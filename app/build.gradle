@@ -45,20 +45,29 @@ def fetchSpeechModel = tasks.register('fetchSpeechModel') {
             // Both locations must supply the same unmodified publisher archive.
             def failures = []
             def verified = speechModelUrls.any { url ->
+                def source = URI.create(url)
+                def connection = (HttpURLConnection) source.toURL().openConnection()
                 try {
-                    def connection = URI.create(url).toURL().openConnection()
                     connection.connectTimeout = 20_000
                     connection.readTimeout = 120_000
+                    int code = connection.responseCode
+                    if (code != HttpURLConnection.HTTP_OK) {
+                        failures.add("${source.host}: HTTP ${code}")
+                        return false
+                    }
                     connection.inputStream.withCloseable { input ->
                         pending.toFile().withOutputStream { output -> input.transferTo(output) }
                     }
                     if (archiveSha256(pending.toFile()) != speechModelSha256) {
-                        throw new IOException("SHA-256 mismatch from ${url}")
+                        failures.add("${source.host}: SHA-256 mismatch")
+                        return false
                     }
                     return true
                 } catch (IOException failure) {
-                    failures.add(failure.message)
+                    failures.add("${source.host}: ${failure.class.simpleName}")
                     return false
+                } finally {
+                    connection.disconnect()
                 }
             }
             if (!verified) {
