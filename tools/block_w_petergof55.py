@@ -219,8 +219,9 @@ def _stairs(f, left, right):
         y = GROUND+(i+1)*.15
         back = front+.28 if i < 3 else PORCH_BACK
         f.face(left,right,last,y,PLINTH,23,front,
-               [(left,0.),(right,0.),(right,1.),(left,1.)])
-        f.ledge(left,right,y,front,back,STONE,24)
+               [(left/.48,0.),(right/.48,0.),(right/.48,1.),(left/.48,1.)])
+        f.panel(((left,y,front),(right,y,front),(right,y,back),(left,y,back)),STONE,24,
+                [(left/.48,0.),(right/.48,0.),(right/.48,1.),(left/.48,1.)])
         if i < 3:
             f.side(left,y,STOOP,front,back,PLINTH,left=False,mat=20)
             f.side(right,y,STOOP,front,back,PLINTH,left=True,mat=20)

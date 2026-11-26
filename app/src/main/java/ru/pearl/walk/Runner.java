@@ -15,6 +15,7 @@ final class Runner {
     // Conservative overlapping torso/head spheres, measured from the foot pivot.
     private static final float[] BODY_HEIGHT={.80f,1.10f,1.40f,1.67f};
     private static final float[] BODY_RADIUS={.20f,.23f,.24f,.18f};
+    static final float STANDING_HEIGHT=1.85f;
     final World world;
     float x,z,y,vx,vz,vy,heading,phase,stride,compression,tip,tipSpeed,downTime,guard;
     float speed,runBlend,turnRate,stepOffset,travel,landingImpact;
@@ -35,6 +36,8 @@ final class Runner {
     private final StrideDynamics gait=new StrideDynamics();
 
     Runner(World w){world=w;x=w.spawnX;z=w.spawnZ;y=w.floor(x,z);heading=w.spawnYaw;}
+
+    void clearBufferedJump(){jumpBuffer=jumpDebounce=0;}
 
     /** One press event, not a held-button state. Duplicate touch events debounce. */
     void jump(){jump(0,0);}
@@ -117,8 +120,8 @@ final class Runner {
         x+=(oldVX+vx)*.5f*dt;z+=(oldVZ+vz)*.5f*dt;
 
         float maxFloor=y+(grounded?STEP_UP:.035f),hit=0,hitNX=0,hitNZ=0;
-        if(!grounded&&vy>0&&jumps>0)maxFloor=Math.max(maxFloor,takeoffFloor+STEP_UP);
-        for(int i=0;i<8&&world.contact(x,z,RADIUS,maxFloor,y,contact);i++){
+        if(!grounded&&vy>0&&jumps>0&&!world.interiorAt(x,z))maxFloor=Math.max(maxFloor,takeoffFloor+STEP_UP);
+        for(int i=0;i<8&&world.contactHeight(x,z,RADIUS,maxFloor,y,y+STANDING_HEIGHT,contact);i++){
             x+=contact.nx*(contact.depth+.00012f);
             z+=contact.nz*(contact.depth+.00012f);
             float inward=vx*contact.nx+vz*contact.nz;
@@ -143,9 +146,16 @@ final class Runner {
             vx+=hitNX*hit*.17f;vz+=hitNZ*hit*.17f;
         }
 
-        float floor=world.floor(x,z);
+        // Only a surface the sole can reach belongs to this step or landing.
+        // The legacy exterior still supplies its single terrain height.
+        float floor=world.floorBelow(x,z,maxFloor+.001f,RADIUS);
         if(grounded){
             float difference=floor-y;
+            if(difference>0&&difference<=STEP_UP+.001f&&floor>riseLimit()){
+                x=oldX;z=oldZ;vx=vz=0;
+                floor=world.floorBelow(x,z,maxFloor+.001f,RADIUS);
+                difference=floor-y;
+            }
             if(difference>=-.001f&&difference<=STEP_UP+.001f||difference<0&&difference>=-SNAP_DOWN){
                 y=floor;vy=0;
                 if(Math.abs(y-oldY)>.006f)stepOffset=Math.max(-.22f,Math.min(.22f,stepOffset+oldY-y));
@@ -154,7 +164,10 @@ final class Runner {
             }
         }
         if(!grounded){
-            y+=vy*dt-.5f*GRAVITY*dt*dt;vy-=GRAVITY*dt;
+            float nextY=y+vy*dt-.5f*GRAVITY*dt*dt;
+            float limit=nextY>y?riseLimit():Float.POSITIVE_INFINITY;
+            if(nextY>limit){y=limit;vy=0;}
+            else{y=nextY;vy-=GRAVITY*dt;}
             if(y<=floor&&vy<=0){
                 float landingSpeed=-vy;
                 compression=Math.max(compression,Math.min(1,landingSpeed*.16f));
@@ -196,6 +209,12 @@ final class Runner {
         }
     }
 
+    private float riseLimit(){
+        float ceiling=world.ceilingAbove(x,z,RADIUS,y+STANDING_HEIGHT);
+        // Roundoff at an already touching head cannot pull the sole down.
+        return Math.max(y,ceiling-STANDING_HEIGHT);
+    }
+
     private void publishGait(){
         comOffset=gait.offset;comVelocity=gait.velocity;supportForce=gait.normalForce;
         leftLoad=gait.leftLoad;rightLoad=gait.rightLoad;gaitDuty=gait.duty;
@@ -226,10 +245,10 @@ final class Runner {
             float h=BODY_HEIGHT[i]-.12f*compression-.05f*brace;
             float px=x+backX*h*sine,pz=z+backZ*h*sine;
             float radius=BODY_RADIUS[i]+skin,bottom=y+gait.offset+h*cosine+lift-radius;
-            if(world.contact(px,pz,radius,bottom,bodyContact)){
+            if(world.contactHeight(px,pz,radius,bottom,bottom,bottom+2*radius,bodyContact)){
                 bodyNX=bodyContact.nx;bodyNZ=bodyContact.nz;return false;
             }
-            if(world.floor(px,pz)>bottom+.002f){
+            if(!world.interiorAt(px,pz)&&world.floor(px,pz)>bottom+.002f){
                 float gx=world.floor(px+.05f,pz)-world.floor(px-.05f,pz);
                 float gz=world.floor(px,pz+.05f)-world.floor(px,pz-.05f);
                 float length=(float)Math.hypot(gx,gz);

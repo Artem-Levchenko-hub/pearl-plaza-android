@@ -224,15 +224,32 @@ def terrain(mesh,scene,canal):
                 ends = ((a[0],a[2]),(b[0],b[2]))
                 low = (min(a[1],d[1]),min(b[1],c[1]))
                 high = (max(a[1],d[1]),max(b[1],c[1]))
-                cap = tuple(y-min(.095,(y-x)*.3) for x,y in zip(low,high))
-                _stone_band(mesh,*ends,low,cap,(202,199,185))
-                _stone_band(mesh,*ends,cap,high,(224,220,207))
+                # Painted retaining face with a shallow shadow under the cap.
+                cap = tuple(y - min(.075, (y - x) * .28) for x, y in zip(low, high))
+                for bottom, top, color in ((low, cap, (238, 239, 232)),
+                                           (cap, high, (206, 209, 201))):
+                    face = [(x, y, z) for (x, z), y in zip(ends, top)]
+                    base = [(x, y, z) for (x, z), y in zip(ends, bottom)]
+                    if top[0] > bottom[0]:
+                        mesh.tri(face[0], face[1], base[0], color)
+                    if top[1] > bottom[1]:
+                        mesh.tri(face[1], base[1], base[0], color)
             elif .075<delta<.15:
                 low0,hi0=sorted((a,d),key=lambda p:p[1]);low1,hi1=sorted((b,c),key=lambda p:p[1])
                 axis=0 if abs(a[0]-b[0])>abs(a[2]-b[2]) else 2
                 row=round(max(hi0[1],hi1[1])/.13)
                 u0=hi0[axis]/1.18+(row%3)*.334;u1=hi1[axis]/1.18+(row%3)*.334
-                mesh.quad(low0,low1,hi1,hi0,(147,146,139),23,[(u0,0.),(u1,0.),(u1,1.),(u0,1.)])
+                lateral = (axis == 2 and min(a[2], b[2]) >= 360.24
+                           and (WEST_TOP < a[0] <= WEST_FOOT or EAST_FOOT <= a[0] < EAST_TOP))
+                if lateral:
+                    def inset(low, high):
+                        return high[0], high[1] - min(.018, (high[1] - low[1]) * .25), high[2]
+                    upper0, upper1 = inset(low0, hi0), inset(low1, hi1)
+                    mesh.quad(low0, low1, upper1, upper0, (162, 160, 151), 23,
+                              [(u0, 0.), (u1, 0.), (u1, .85), (u0, .85)])
+                    mesh.quad(upper0, upper1, hi1, hi0, (123, 124, 119))
+                else:
+                    mesh.quad(low0,low1,hi1,hi0,(147,146,139),23,[(u0,0.),(u1,0.),(u1,1.),(u0,1.)])
                 if axis==0 and -56.61<.5*(a[0]+b[0])<-41.55:
                     def nose(p,out,height):return (p[0],p[1]+height,p[2]-out)
                     mesh.quad(nose(hi0,.011,-.011),nose(hi1,.011,-.011),nose(hi1,-.002,.0008),nose(hi0,-.002,.0008),

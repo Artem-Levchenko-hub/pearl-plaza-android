@@ -6,10 +6,13 @@ import org.json.JSONObject;
 import java.io.*;
 import java.util.ArrayList;
 
-/** Ground-plane collision, in the same metre coordinates as the baked mesh. */
+/** Terrain and finite indoor collision in the same metre coordinates as the baked mesh. */
 final class World {
     final float[] boundary;
+    final JSONObject waterData;
     private static final int CELL=16;
+    private static final float WALK_RADIUS=.28f, STEP_UP=.17f, CONTACT_SKIN=.001f;
+    private final IndoorSupport interior;
     final ArrayList<ArrayList<Solid>> cells = new ArrayList<>();
     final int columns,rows;
     final float originX,originZ;
@@ -18,6 +21,9 @@ final class World {
 
     World(Context context) throws Exception {
         JSONObject scene = new JSONObject(text(context,"world.json"));
+        waterData=scene.optJSONObject("water");
+        JSONObject indoor = scene.optJSONObject("interior");
+        interior = indoor==null?null:new IndoorSupport(indoor);
         boundary = points(scene.getJSONArray("play"));
         float lowX=boundary[0],lowZ=boundary[1],highX=lowX,highZ=lowZ;
         for(int i=2;i<boundary.length;i+=2){
@@ -98,12 +104,19 @@ final class World {
         private float ground00,ground10,ground11,ground01;
         float minX=Float.MAX_VALUE,maxX=-Float.MAX_VALUE,minZ=Float.MAX_VALUE,maxZ=-Float.MAX_VALUE;
         Solid(JSONArray src)throws Exception{
-            rings=new float[src.length()][];
-            for(int j=0;j<rings.length;j++)rings[j]=points(src.getJSONArray(j));
+            this(readRings(src));
+        }
+        Solid(float[][] rings){
+            this.rings=rings;
             for(int i=0;i<rings[0].length;i+=2){
                 float x=rings[0][i],z=rings[0][i+1];
                 minX=Math.min(minX,x);maxX=Math.max(maxX,x);minZ=Math.min(minZ,z);maxZ=Math.max(maxZ,z);
             }
+        }
+        private static float[][] readRings(JSONArray src)throws Exception{
+            float[][] result=new float[src.length()][];
+            for(int j=0;j<result.length;j++)result[j]=points(src.getJSONArray(j));
+            return result;
         }
         boolean hit(float x,float z,float r){
             if(x<minX-r||x>maxX+r||z<minZ-r||z>maxZ+r)return false;
@@ -115,7 +128,7 @@ final class World {
             return solid;
         }
         boolean contains(float x,float z){
-            if(!inside(rings[0],x,z))return false;
+            if(x<minX||x>maxX||z<minZ||z>maxZ||!inside(rings[0],x,z))return false;
             for(int i=1;i<rings.length;i++)if(inside(rings[i],x,z))return false;
             return true;
         }
@@ -237,8 +250,54 @@ final class World {
         return false;
     }
     boolean walkable(float x,float z){
-        return inside(boundary,x,z)&&!near(boundary,x,z,.28f)&&!solid(x,z,.28f);
+        return inside(boundary,x,z)&&!near(boundary,x,z,WALK_RADIUS)&&!solid(x,z,WALK_RADIUS);
     }
+
+    boolean interiorAt(float x,float z){
+        return interior!=null&&interior.contains(x,z);
+    }
+
+    boolean blocksVehicle(float x,float z,float radius){
+        return interior!=null&&interior.overlaps(x,z,radius);
+    }
+
+    float floorNear(float x,float z,float referenceY){
+        return floorBelow(x,z,referenceY+STEP_UP,WALK_RADIUS);
+    }
+
+    float floorBelow(float x,float z,float maxY){
+        return floorBelow(x,z,maxY,0);
+    }
+
+    /** The radius applies to solid prop tops; decks and ramps use the centre. */
+    float floorBelow(float x,float z,float maxY,float radius){
+        return interiorAt(x,z)?interior.floorBelow(x,z,maxY,radius):floor(x,z);
+    }
+
+    float ceilingAbove(float x,float z,float radius,float fromY){
+        return interior==null?Float.POSITIVE_INFINITY:interior.ceilingAbove(x,z,radius,fromY);
+    }
+
+    /** Adds finite indoor contacts against the occupied body interval. */
+    boolean contactHeight(float x,float z,float radius,float maxFloor,float bottom,float top,Contact out){
+        boolean legacy=contact(x,z,radius,maxFloor,bottom,out);
+        return interior!=null&&interior.contact(x,z,radius,maxFloor,bottom+CONTACT_SKIN,top-CONTACT_SKIN,out)||legacy;
+    }
+
+    boolean solidAt(float x,float z,float radius,float y){
+        return solid(x,z,radius)||interior!=null&&interior.contact(x,z,radius,Float.NEGATIVE_INFINITY,
+                y-CONTACT_SKIN,y+CONTACT_SKIN,null);
+    }
+
+    boolean walkable(float x,float z,float y){
+        if(!walkable(x,z))return false;
+        boolean indoors=interiorAt(x,z);
+        float support=indoors?floorNear(x,z,y):floor(x,z);
+        if(indoors&&!(Math.abs(support-y)<=STEP_UP+CONTACT_SKIN))return false;
+        return interior==null||!interior.contact(x,z,WALK_RADIUS,support+STEP_UP,
+                support+CONTACT_SKIN,support+Runner.STANDING_HEIGHT,null);
+    }
+
     float floor(float x,float z){
         float base=GroundRelief.height(x,z),y=base;
         int cx=(int)Math.floor((x-originX)/CELL),cz=(int)Math.floor((z-originZ)/CELL);

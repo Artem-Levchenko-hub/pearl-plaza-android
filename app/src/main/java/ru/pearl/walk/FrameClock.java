@@ -10,6 +10,11 @@ final class FrameClock {
         if(previous==0||presentation<=previous)return 0;
         return Math.min(.10f,(presentation-previous)*1e-9f);
     }
+    static float movementSeconds(float elapsed,int targetFps){
+        // A missed presentation must not turn into a burst of movement in one visible frame.
+        float limit=2f/Math.max(1,targetFps);
+        return Math.min(elapsed,Math.min(.10f,limit));
+    }
     void reset(){rate=0;}
     void setRefreshRate(float hz){
         if(!(hz>0))return;

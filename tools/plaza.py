@@ -8,12 +8,20 @@ its ribbon layout was checked against the manufacturer's reference gallery.
 import math
 import numpy as np
 from PIL import Image
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import linemerge
+
+import east_trib
 
 ATLAS_HEIGHT=26.
 GLASS_BASE=4.6
 BODY_HEIGHT=16.4
+ENTRY_X, ENTRY_Z = -48.089, 456.770
+ENTRY_LEFT, ENTRY_RIGHT = -49.9, -46.3
+ENTRY_HEAD = 2.58
+ENTRY_SILL_OFFSET = .08
+ENTRY_STONE_STEPS = ((.35, 1.04, .035), (0., .57, .07))
+ENTRY_LINTELS = ((.052, .075, 3.21), (.145, .105, ENTRY_HEAD + .075))
 # Exact south vertices rounded to millimetres, for standalone atlas generation.
 _SOUTH_PATH=[(-154.126,394.068),(-154.020,443.468),(-153.981,461.694),(-152.939,464.257),
  (-150.218,465.259),(-63.622,465.237),(-59.780,463.956),(-56.813,460.212),
@@ -34,6 +42,49 @@ def replaces_wall(a,b):
     return (min(a[1],b[1])>443.3
             or min(a[0],b[0])>54.19 and min(a[1],b[1])>397.7
             or max(a[0],b[0])<-153.8 and min(a[1],b[1])>394.)
+
+
+def _west_run(a, b):
+    return (max(a[0], b[0]) < -153.8 and min(a[1], b[1]) >= 379.4
+            and max(a[1], b[1]) <= 461.7)
+
+
+def west_side(m, a, b, top_a, top_b):
+    """Straight western side. Cassette pitch and sign-bay heights are estimates."""
+    if not _west_run(a, b):
+        return False
+    if a[1] > b[1]:
+        a, b, top_a, top_b = b, a, top_b, top_a
+
+    def band(lo_a, lo_b, hi_a, hi_b, color, material=0, pitch=2.5, course=1.25):
+        # Global station keeps the joints registered across OSM subdivisions.
+        uv = [((z-379.43)*1.25/pitch, y*1.05/course)
+              for z, y in ((a[1],lo_a),(b[1],lo_b),(b[1],hi_b),(a[1],hi_a))]
+        m.quad((a[0],lo_a,a[1]), (b[0],lo_b,b[1]),
+               (b[0],hi_b,b[1]), (a[0],hi_a,a[1]), color, material, uv)
+
+    band(.02,.02,.47,.47,(119,119,113),20)
+    band(.47,.47,3.72,3.72,(200,201,194),28)
+    band(3.72,3.72,3.83,3.83,(71,76,73))
+    # Align the sign-bay grid to the same station as the cassettes.
+    band(3.83,3.83,5.66,5.66,(138,143,139),28,3.15,.92)
+    band(5.66,5.66,5.76,5.76,(69,75,73))
+    band(5.76,5.76,top_a-.42,top_b-.42,(228,227,215),28)
+    band(top_a-.42,top_b-.42,top_a,top_b,(205,176,107))
+    return True
+
+
+def entry_surfaces():
+    """Walkable thresholds and overhead obstacles share the entrance mesh dimensions."""
+    def rings(start, end):
+        outline = box(ENTRY_LEFT, start, ENTRY_RIGHT, end).exterior
+        return [[list(point) for point in outline.coords]]
+
+    sill = ENTRY_Z + ENTRY_SILL_OFFSET
+    steps = [[rings(sill, sill + depth), height] for _, depth, height in ENTRY_STONE_STEPS]
+    lintels = [[rings(ENTRY_Z + offset - depth*.5, ENTRY_Z + offset + depth*.5), ENTRY_HEAD, top]
+               for offset, depth, top in ENTRY_LINTELS]
+    return steps, lintels
 
 
 def collision_footprint(footprint):
@@ -83,13 +134,18 @@ def _profile(path,s):
     return x,z,float(h),main_px,main_top,wing_px,wing_mix,west
 
 
-def south_front(m,footprint=None,block=None):
-    """Build one mapped facade and return shallow entrance floor supports."""
+def south_front(m,footprint=None,block=None,*,open_entry=False):
+    """Build the facade and return supports. Open the doors with an interior."""
     path=_path(footprint)
+    east = east_trib.plaza_east_path(footprint) if footprint is not None else None
     distances={0.,path.length,*(path.project(Point(p)) for p in path.coords)}
     for a,b in zip(sorted(distances),sorted(distances)[1:]):
         distances.update(np.linspace(a,b,max(2,math.ceil((b-a)/.72)+1)))
     for x in _WORLD_X:distances.add(path.project(Point(x,465.3)))
+    door_left,door_right=(path.project(Point(edge,ENTRY_Z))
+                          for edge in (ENTRY_LEFT,ENTRY_RIGHT))
+    if open_entry:
+        distances.update((door_left,door_right))
     samples=sorted(distances)
     def uv(s,y):return float(s/path.length),float(1.-y/ATLAS_HEIGHT)
     def outer_z(x,z):
@@ -101,10 +157,21 @@ def south_front(m,footprint=None,block=None):
                [uv(a,lo_a),uv(b,lo_b),uv(b,hi_b),uv(a,hi_a)])
     def skin(s,y,offset=.025):
         p=path.interpolate(float(s));a=path.interpolate(max(0.,float(s)-.05));b=path.interpolate(min(path.length,float(s)+.05))
+        if offset > 0 and east is not None and east.distance(p) < .0001:
+            return p.x, y, p.y
         dx,dz=b.x-a.x,b.y-a.y;ln=max(.001,math.hypot(dx,dz))
         return p.x-dz/ln*offset,y,p.y+dx/ln*offset
     for a,b in zip(samples,samples[1:]):
         xa,za,ha,pxa,*_=_profile(path,a);xb,zb,hb,pxb,*_=_profile(path,b);mid=(xa+xb)*.5
+        if west_side(m, (xa,za), (xb,zb), ha, hb):
+            m.quad((xa,ha,za),(xb,hb,zb),skin(b,BODY_HEIGHT,-8.),skin(a,BODY_HEIGHT,-8.),
+                   (155,153,137))
+            continue
+        if east_trib.plaza_east_edge(east, (xa,za), (xb,zb)):
+            east_trib.plaza_wall(m, east, (xa,za), (xb,zb), ha, hb)
+            m.quad((xa,ha,za), (xb,hb,zb), skin(b,BODY_HEIGHT,-8.),
+                   skin(a,BODY_HEIGHT,-8.), (155,153,137))
+            continue
         if -63.6221<mid<-34.4759:
             # Real glass reveal: crown in front, glazing at the mapped recess.
             def inner(px):return float(np.interp(px,[278,315,351,415.5,479,515,551],[162,157,168,168,165,155,161]))
@@ -120,6 +187,7 @@ def south_front(m,footprint=None,block=None):
         # Cars, people, doors and shop signs in the source first floor are
         # replaced by clean native glazing. Gold piers continue to pavement.
         pier=-78.65<mid<-76.18 or -20.48<mid<-17.79
+        doorway=open_entry and door_left<=a and b<=door_right
         # Closed shop glazing uses restrained native reflection bands. The
         # panorama includes this mall, so sampling it here would paint a second
         # gold facade and duplicate windows onto the doors at close range.
@@ -129,10 +197,12 @@ def south_front(m,footprint=None,block=None):
         else:
             signed=(-93.2<mid<-56.8 or -39.8<mid<-4.4)
             hi=2.93 if signed else GLASS_BASE
-            m.quad(skin(a,.08),skin(b,.08),skin(b,hi),skin(a,hi),(255,255,255),21,
-                   [(a,.08),(b,.08),(b,hi),(a,hi)])
+            lo=ENTRY_HEAD if doorway else .08
+            m.quad(skin(a,lo),skin(b,lo),skin(b,hi),skin(a,hi),(255,255,255),21,
+                   [(a,lo),(b,lo),(b,hi),(a,hi)])
             if signed:photo(a,b,hi,hi,GLASS_BASE,GLASS_BASE)
-        m.quad(skin(a,.08,.04),skin(b,.08,.04),skin(b,.20,.04),skin(a,.20,.04),(98,100,92))
+        if not doorway:
+            m.quad(skin(a,.08,.04),skin(b,.08,.04),skin(b,.20,.04),skin(a,.20,.04),(98,100,92))
         if not pier:
             for y in (2.93,4.43):
                 m.quad(skin(a,y,.052),skin(b,y,.052),skin(b,y+.055,.052),skin(a,y+.055,.052),(174,181,174))
@@ -155,15 +225,36 @@ def south_front(m,footprint=None,block=None):
         if h>BODY_HEIGHT+.01:
             m.tri((x,BODY_HEIGHT,z),(x,h,z),skin(s,BODY_HEIGHT,-8.),(172,170,154))
     for s in np.arange(.4,path.length,1.42):
+        if _west_run(path.interpolate(s-.026).coords[0], path.interpolate(s+.026).coords[0]):
+            continue
+        if east is not None and east.distance(path.interpolate(float(s))) < .0001:
+            continue
         x,_,_=skin(s,0)
         if -78.65<x<-76.18 or -20.48<x<-17.79:continue
-        m.quad(skin(s-.026,.20,.07),skin(s+.026,.20,.07),skin(s+.026,4.43,.07),skin(s-.026,4.43,.07),(171,179,174))
+        lo=ENTRY_HEAD if open_entry and s+.026>door_left and s-.026<door_right else .20
+        m.quad(skin(s-.026,lo,.07),skin(s+.026,lo,.07),skin(s+.026,4.43,.07),skin(s-.026,4.43,.07),(171,179,174))
     supports=[];metal=(174,182,177)
-    def threshold(x,z,width):
-        for w,d,h in ((width+.35,1.04,.035),(width,.57,.07)):
-            m.box(x,0,z+d*.5,w,h,d,(189,187,174));supports.append([x-w*.5,z,x+w*.5,z+d,h])
-    # Main entrance node 2445335527. Closing doors sit on the mapped back line.
-    x,z=-48.089,456.770;threshold(x,z+.08,15.7)
+    def threshold(x,z,width,*,jointed=False):
+        for extra,d,h in ENTRY_STONE_STEPS:
+            w=width+extra
+            left,right,front=x-w*.5,x+w*.5,z+d
+            if jointed:
+                m.walls(box(left,z,right,front),0.,h,(132,136,134))
+                stone,joint=(159,162,160),(113,117,115)
+                start=left
+                # Partition the top so the joints share its edges and depth.
+                for i in range(1,16):
+                    seam=left+i*w/16
+                    m.slab(box(start,z,seam-.004,front),h,stone)
+                    m.slab(box(seam-.004,z,seam+.004,front),h,joint)
+                    start=seam+.004
+                m.slab(box(start,z,right,front),h,stone)
+            else:
+                m.box(x,0,z+d*.5,w,h,d,(189,187,174))
+            supports.append([left,z,right,front,h])
+    # Main entrance node 2445335527.
+    x,z=ENTRY_X,ENTRY_Z
+    threshold(x,z+ENTRY_SILL_OFFSET,15.7,jointed=True)
     # Stainless threshold, dark entrance runners and the weather seal between bays.
     m.box(x,.070,z+.629,15.68,.008,.056,(179,183,174))
     for side in (-1,1):
@@ -171,9 +262,22 @@ def south_front(m,footprint=None,block=None):
         m.box(xx,.004,z+2.38,3.10,.008,.39,(81,87,82))
         for j in range(5):
             m.box(xx,.012,z+2.242+j*.068,3.08,.003,.009,(111,117,108))
-    m.box(x,.08,z+.052,15.8,3.13,.075,(43,58,62));span=15.8/8
+    if open_entry:
+        for left,right in ((x-7.9,ENTRY_LEFT),(ENTRY_RIGHT,x+7.9)):
+            m.box((left+right)*.5,.08,z+.052,right-left,3.13,.075,(43,58,62))
+        middle=(ENTRY_LEFT+ENTRY_RIGHT)*.5
+        opening_width=ENTRY_RIGHT-ENTRY_LEFT
+        for edge in (ENTRY_LEFT-.035,ENTRY_RIGHT+.035):
+            m.box(edge,.08,z+.145,.070,ENTRY_HEAD-.08,.105,metal)
+        for (offset,depth,top),color in zip(ENTRY_LINTELS,((43,58,62),metal)):
+            m.box(middle,ENTRY_HEAD,z+offset,opening_width,top-ENTRY_HEAD,depth,color)
+    else:
+        m.box(x,.08,z+.052,15.8,3.13,.075,(43,58,62))
+    span=15.8/8
     for j in range(8):
         cx=x-7.9+(j+.5)*span
+        if open_entry and cx-span*.5<ENTRY_RIGHT and cx+span*.5>ENTRY_LEFT:
+            continue
         lo,hi=.16,3.04
         m.quad((cx-span*.5+.06,lo,z+.10),(cx+span*.5-.06,lo,z+.10),
                (cx+span*.5-.06,hi,z+.10),(cx-span*.5+.06,hi,z+.10),(255,255,255),22,
@@ -200,9 +304,18 @@ def south_front(m,footprint=None,block=None):
     canopy=Polygon([(x-9.7,z-.38),(x+9.7,z-.38),(x+9.7,z+5.12),
                     *[(x+9.7*math.cos(t),z+5.12+.61*math.sin(t)) for t in np.linspace(.02,math.pi-.02,37)],
                     (x-9.7,z+5.12)]).buffer(.27,quad_segs=5)
-    m.slab(canopy,4.18,(171,164,151),28);m.slab(canopy,4.64,(214,212,203))
-    m.walls(canopy,4.18,4.29,(214,209,197));m.walls(canopy,4.29,4.34,(111,112,106))
-    m.walls(canopy,4.34,4.64,(230,225,210))
+    # Material 28's panel grid uses metre UVs. Keep them near the origin
+    # to preserve narrow joints in the fragment shader's mediump coordinates.
+    m.slab(canopy,4.18,(173,169,161),28,
+           uv_project=lambda px,pz:(px-x+.625,pz-z))
+    m.slab(canopy,4.64,(214,212,203))
+    reveal=canopy.buffer(-.045)
+    shoulders=canopy.difference(reveal)
+    m.walls(canopy,4.18,4.36,(219,216,205))
+    m.slab(shoulders,4.36,(173,172,162))
+    m.walls(reveal,4.36,4.40,(105,108,105))
+    m.slab(shoulders,4.40,(152,153,145))
+    m.walls(canopy,4.40,4.64,(231,229,219))
     # Recessed fittings are visible while approaching the doors under the soffit.
     for xx in (x-7.2,x-3.6,x,x+3.6,x+7.2):
         for depth in (1.55,3.68,4.85):

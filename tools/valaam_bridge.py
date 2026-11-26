@@ -7,6 +7,7 @@ The September 2026 press photo shows the nameplate; its station, all heights
 and the sizes of individual details are estimates.
 """
 import math
+from bisect import bisect_right
 from itertools import groupby
 
 import mapbox_earcut
@@ -135,20 +136,33 @@ class Bridge:
         base = self.kerb(s)-.006
         profile = ((-.30, base), (-.176, .58), (-.067, .979),
                    (.016, 1.176), (.073, 1.11), (-.053, .675), (-.096, base))
-        self.solid(m, s-.025, s+.025, [(rail+side*d, h) for d, h in profile], GREEN, open_base=True)
+        section = [(rail + side * d, h) for d, h in profile]
+        for station in (s - .045, s + .045):
+            self.solid(m, station - .014, station + .014, section, GREEN, open_base=True)
+        foot = [(rail + side * d, height)
+                for d, height in ((-.30, base), (-.09, base), (-.09, base + .023), (-.30, base + .023))]
+        self.solid(m, s - .09, s + .09, foot, (77, 109, 91))
 
     def deck(self, m, cuts):
         # The seals and their steel edges replace the original asphalt faces.
         # All their vertices share the walking surface at the joints.
         seals = (1.6, self.length-1.6)
-        cuts = sorted({*cuts, *(s+offset for s in seals for offset in (-.063, -.028, .028, .063))})
+        offsets = (-.17, -.063, -.037, -.022, .022, .037, .063, .17)
+        cuts = sorted({*cuts, *(s + offset for s in seals for offset in offsets)})
         for a, b in zip(cuts, cuts[1:]):
             half = .068*1.4
             distance = min(abs((a+b)/2-s) for s in seals)
-            joint = SEAL if distance < .028 else (120, 125, 124) if distance < .063 else None
+            joint = None
+            if distance < .022:
+                joint = SEAL
+            elif distance < .037:
+                joint = (145, 149, 146)
+            elif distance < .063:
+                joint = (94, 98, 96)
             asphalt_material = 0 if joint else 38
             asphalt_uv = None if joint else ASPHALT_UV
-            self.ribbon(m, a, b, [(-KERB, 0), (KERB, 0)], joint or ASPHALT,
+            asphalt = (73, 77, 77) if distance < .17 else ASPHALT
+            self.ribbon(m, a, b, [(-KERB, 0), (KERB, 0)], joint or asphalt,
                         material=asphalt_material, uv=asphalt_uv)
             if joint is None:
                 # The analytic paint still measures 136 mm. The full bridge
@@ -173,7 +187,7 @@ class Bridge:
                 wear = round(3.*math.sin(.09*(a+b)+side))
                 dirty = (124+wear, 123+wear, 118+wear)
                 strips = ((EDGE-KERB, joint, 0),) if joint else (
-                    (.18, CONCRETE, 0), (.50, dirty, 38),
+                    (.022, (114, 117, 112), 0), (.18, CONCRETE, 0), (.50, dirty, 38),
                     (EDGE-KERB-.43, FOOT_ASPHALT, 38), (EDGE-KERB, CONCRETE, 0))
                 start = curb
                 for offset, color, material in strips:
@@ -196,9 +210,21 @@ class Bridge:
         for h, radius, sides in ((.27, .026, 5), (.40, .028, 5), (.60, .029, 5),
                                  (.81, .033, 5), (1.11, .063, 8)):
             d = rail + side*(h-1.11)*.23
-            angles = [i*math.tau/sides for i in range(sides)]
-            section = [(d+radius*math.cos(k), h+radius*math.sin(k)) for k in angles]
-            self.ribbon(m, a, b, section, GREEN, close=True)
+            angles = [i * math.tau / sides for i in range(sides)]
+            lamps = (self.length / 3, 2 * self.length / 3) if side < 0 and h == 1.11 else ()
+            stations = sorted({a, b, *(s + delta for s in lamps for delta in (-.28, -.17, .17, .28)
+                                       if a < s + delta < b)})
+
+            def section_at(s):
+                distance = min((abs(s - lamp) for lamp in lamps), default=.28)
+                blend = max(0., min(1., (distance - .17) / .11))
+                r = .021 + (radius - .021) * blend
+                centre_y = h + radius - r
+                return [(d + r * math.cos(k), centre_y + r * math.sin(k)) for k in angles]
+
+            for start, end in zip(stations, stations[1:]):
+                self.ribbon(m, start, end, section_at(start), GREEN,
+                            end_section=section_at(end), close=True)
         guard = side*(KERB+.18)
         # Two cold-formed lower beams and one squared, sloping end rail.
         for h in (.22, .42):
@@ -222,9 +248,8 @@ class Bridge:
     def standard(self, m, s, block):
         d = -EDGE+.45
         for arm in (-1, 1):
-            x, y, z = self.pt(s+arm*.16, d, .13)
-            m.box(x, y-.018, z, .21, .045, .18, SHADOW_STEEL)
-            profile = ((.16,.16,.079), (.16,6.48,.071), (.23,7.15,.066),
+            profile = ((.16,.126,.114), (.16,.154,.114), (.16,.235,.092), (.16,.36,.079),
+                       (.16,6.48,.071), (.23,7.15,.066),
                        (.49,7.74,.060), (.97,8.03,.049), (1.66,8.14,.037))
             # Rings follow the tangent instead of flattening as the arm turns
             # horizontal. The transverse axis stays in the deck plane.
@@ -384,6 +409,19 @@ class Bridge:
                 if i % 4 == 1:
                     x, y, z = self.pt(s, guard-side*.115, .456)
                     m.box(x, y, z, .044, .041, .063, (195, 69, 50))
+                if i % 3 == 2:
+                    for along in (-.105, -.0525, 0., .0525, .105):
+                        points = []
+                        for ds, d in ((-.009, -.025), (.009, -.025), (.009, -.005), (-.009, -.005)):
+                            station = s + along + ds
+                            cut = bisect_right(cuts, station) - 1
+                            start, end = cuts[cut:cut + 2]
+                            t = (station - start) / (end - start)
+                            y0 = self.elevation(start) + self.barrier_height(start)
+                            y1 = self.elevation(end) + self.barrier_height(end)
+                            x, z = self.xy(station, guard + side * d)
+                            points.append((x, y0 + t * (y1 - y0) + .001, z))
+                        m.quad(*points, (73, 80, 81))
             bracket = [(edge-side*d,h) for d,h in ((.15,-.218), (.158,-.303), (.98,-.596))]
             for i in range(26):
                 s = (i+.5)*length/26

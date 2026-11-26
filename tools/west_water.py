@@ -134,39 +134,89 @@ def _closed_vehicle_gate(m, block, shade):
     shade(LineString(((x, za), (x, zb))).buffer(.10, cap_style=2), 44)
 
 
-def _substation(m, areas):
-    """Utility doors/louvres on the real mapped service building west of the mall."""
-    for tags, poly, key in areas:
-        if str(key) != '236510902' or not poly.intersects(REGION):
+def substation(m, footprint, key, height):
+    """Build the separate OSM utility shell in place of the generic building."""
+    if key != '236510902':
+        return False
+    ring = list(footprint.exterior.coords)
+    edges = list(zip(ring, ring[1:]))
+    west = min(edges, key=lambda edge: edge[0][0] + edge[1][0])
+    south = max(edges, key=lambda edge: edge[0][1] + edge[1][1])
+    concrete = (177, 181, 165)
+    m.walls(footprint, .02, .30, (117, 128, 119), 20)
+    for edge in edges:
+        a, b = edge
+        if a[1] > b[1] and edge == west:
+            a, b = b, a
+        length = math.dist(a, b)
+
+        def panel(left, right, low, high, color, material=20):
+            def pt(station, y):
+                t = station/length
+                return a[0]+t*(b[0]-a[0]), y, a[1]+t*(b[1]-a[1])
+            m.quad(pt(left,low),pt(right,low),pt(right,high),pt(left,high),color,material,
+                   [(left,low),(right,low),(right,high),(left,high)])
+
+        if edge == south:
+            left, right = (length-3.10)*.5, (length+3.10)*.5
+            panel(0,left,.30,height,concrete)
+            panel(right,length,.30,height,concrete)
+            panel(left,right,.30,.42,concrete)
+            panel(left,right,1.62,height,concrete)
+            for i in range(10):
+                low = .42+i*.12
+                panel(left,right,low,low+.035,(137,150,134))
+                panel(left,right,low+.035,low+.12,(86,105,99),0)
             continue
-        west, north, east, south = poly.bounds
-        x = west - .018
-        m.quad((x, .12, north + .09), (x, .12, south - .09),
-               (x, 3.50, south - .09), (x, 3.50, north + .09), (177, 181, 165))
-        m.box(west - .037, .08, (north + south) / 2, .075, .21,
-              south - north - .12, (117, 128, 119))
-        for z in (north + 3.05, north + 8.70, north + 14.20):
-            m.box(west - .052, .25, z, .065, 2.62, 2.52, (108, 120, 116))
-            for offset in (-1.19, 0, 1.19):
-                m.box(west - .093, .25, z + offset, .044, 2.62, .042, (153, 161, 146))
-            for offset in range(6):
-                m.box(west - .095, 2.13 + offset * .085, z, .045, .039, 2.30,
-                      (73, 91, 87))
-            m.box(west - .103, 1.15, z - .11, .052, .15, .038, (49, 62, 57))
-        # A solid south wall and a low ventilation grille replace generic windows.
-        zz = south + .018
-        m.quad((west + .07, .12, zz), (east - .07, .12, zz),
-               (east - .07, 3.50, zz), (west + .07, 3.50, zz), (181, 185, 168))
-        xx = east + .018
-        m.quad((xx, .12, south - .07), (xx, .12, north + .07),
-               (xx, 3.50, north + .07), (xx, 3.50, south - .07), (177, 181, 165))
-        zz = north - .018
-        m.quad((east - .07, .12, zz), (west + .07, .12, zz),
-               (west + .07, 3.50, zz), (east - .07, 3.50, zz), (177, 181, 165))
-        cx = (west + east) / 2
-        m.box(cx, .42, south + .045, 3.10, 1.20, .055, (86, 105, 99))
-        for i in range(9):
-            m.box(cx, .48 + i * .12, south + .083, 2.98, .035, .025, (137, 150, 134))
+        if edge != west:
+            panel(0,length,.30,height,concrete)
+            continue
+        # Keep the three service bays of the existing address model.
+        cursor = 0.
+        for center in (3.05, 8.70, 14.20):
+            left, right = center-1.26, center+1.26
+            panel(cursor,left,.30,height,concrete)
+            panel(left,right,2.88,height,concrete)
+            panel(left,left+.045,.30,2.88,(153,161,146))
+            panel(right-.045,right,.30,2.88,(153,161,146))
+            panel(left+.045,right-.045,.30,2.13,(108,120,116))
+            for i in range(6):
+                lower = 2.13+i*.125
+                panel(left+.045,right-.045,lower,lower+.040,(73,91,87),0)
+                panel(left+.045,right-.045,lower+.040,lower+.125,(108,120,116))
+            cursor = right
+        panel(cursor,length,.30,height,concrete)
+    m.walls(footprint,height,height+.12,(128,134,126))
+    m.slab(footprint,height+.12,(151,155,143))
+    return True
+
+
+def _drive_canopy(m, footprint, block):
+    """Mapped western entry roof. Eaves and steel sections are estimated."""
+    x0,z0,x1,z1 = footprint.bounds
+
+    def y(x):
+        return 3.85-.56*(x-x0)/(x1-x0)
+
+    for triangle in _triangulate(footprint):
+        top = [(x,y(x)+.12,z) for x,z in triangle]
+        bottom = [(x,y(x),z) for x,z in triangle]
+        m.tri(*top,(154,160,155))
+        m.tri(*reversed(bottom),(117,126,124))
+    ring = list(footprint.exterior.coords)
+    for (ax,az),(bx,bz) in zip(ring,ring[1:]):
+        m.quad((ax,y(ax),az),(bx,y(bx),bz),(bx,y(bx)+.12,bz),(ax,y(ax)+.12,az),
+               (100,109,107))
+    inset = footprint.buffer(-.40,join_style='mitre')
+    for x in (x0+.65,x1-.65):
+        for z in (z0+.65,z1-.65):
+            if inset.covers(Point(x,z)):
+                post = box(x-.09,z-.09,x+.09,z+.09)
+                corners = list(post.exterior.coords)
+                for (ax,az),(bx,bz) in zip(corners,corners[1:]):
+                    m.quad((ax,0.,az),(bx,0.,bz),(bx,y(bx),bz),(ax,y(ax),az),
+                           (108,118,116))
+                block(post)
 
 
 def decorate(m, areas, roads, block, shade, plaque):
@@ -190,8 +240,11 @@ def decorate(m, areas, roads, block, shade, plaque):
         if tags.get('highway') == 'steps':
             continue
         paving.append(poly.intersection(REGION))
+    drives = unary_union([poly for foot, _, _, poly, _ in roads if not foot])
     if paving:
-        _ground_slab(m, unary_union(paving), .023)
+        walk = unary_union(paving).difference(drives)
+        _ground_slab(m, walk, .023)
+        block(walk, .023)
 
     # Real landscaped islands flanking the asphalt west walk and parking aisle.
     # Kerbs follow original outlines, including where an island crosses REGION.
@@ -201,11 +254,14 @@ def decorate(m, areas, roads, block, shade, plaque):
         if str(key) not in islands or not poly.intersects(REGION):
             continue
         for edge in _lines(poly.boundary.intersection(REGION)):
-            strip = edge.buffer(.075, cap_style=2, join_style=2).intersection(REGION)
+            strip = edge.buffer(.075, cap_style=2, join_style=2).intersection(REGION).difference(drives)
             for kerb in _polys(strip):
                 m.walls(kerb, .008, .135, (181, 183, 165))
                 m.slab(kerb, .135, (199, 199, 181))
-        _ground_slab(m, poly.buffer(-.085).intersection(REGION), .116)
+                block(kerb, .135)
+        bed = poly.buffer(-.085).intersection(REGION).difference(drives)
+        _ground_slab(m, bed, .116)
+        block(bed, .116)
 
     # Drain covers and road-edge wear make the mapped west service lane readable.
     for z in (419.4, 441.8, 459.4):
@@ -214,7 +270,9 @@ def decorate(m, areas, roads, block, shade, plaque):
     for z, length in ((419.0, 1.1), (438.2, 1.7), (452.1, .85)):
         m.box(-174.49, .009, z, .15, .007, length, (136, 137, 121))
 
-    _substation(m, areas)
+    for tags, poly, key in areas:
+        if key == '1002995427' and tags.get('building') == 'roof':
+            _drive_canopy(m, poly, block)
 
     # OSM lift_gate nodes 3514600158 and 1531255674 are shown raised.
     _open_gate(m, -175.15, 466.98, 1, 0, block, shade)

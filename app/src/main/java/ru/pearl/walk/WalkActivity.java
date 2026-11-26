@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.*;
 import android.hardware.display.DisplayManager;
 import android.opengl.GLSurfaceView;
@@ -11,9 +12,14 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.text.InputType;
 import android.view.*;
+import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class WalkActivity extends Activity implements Choreographer.FrameCallback,DisplayManager.DisplayListener {
     private GLSurfaceView surface;
@@ -27,6 +33,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private Runnable stopThermal;
     private final FrameClock frameClock=new FrameClock();
     private DisplayManager displayManager;
+    private final ExecutorService keyWork=Executors.newSingleThreadExecutor();
     private void immersive(){
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|
             View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
@@ -36,12 +43,24 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         displayManager=(DisplayManager)getSystemService(DISPLAY_SERVICE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         try{scene=new Scene(this,new World(this));}catch(Exception e){throw new IllegalStateException(e);}
+        SharedPreferences saved=getPreferences(MODE_PRIVATE);
+        scene.inventory.restoreState(state==null?saved.getInt("inventory",0):state.getInt("inventory",saved.getInt("inventory",0)));
+        scene.setApocalypse(saved.getBoolean("apocalypse",true));
+        float savedHour=saved.getFloat("dayHour",DayCycle.DEFAULT_HOUR);
+        scene.day.setHour(state==null?savedHour:state.getFloat("dayHour",savedHour));
         if(state!=null){
             float x=state.getFloat("x",scene.world.spawnX),z=state.getFloat("z",scene.world.spawnZ);
-            if(scene.world.walkable(x,z)){scene.runner.x=x;scene.runner.z=z;scene.runner.y=scene.world.floor(x,z);}
+            float y=state.getFloat("y",scene.world.floor(x,z));
+            float supported=scene.world.floorNear(x,z,y);
+            if(!Float.isInfinite(supported)&&!Float.isNaN(supported)&&scene.world.walkable(x,z,supported)){
+                scene.runner.x=x;scene.runner.z=z;scene.runner.y=supported;
+            }
             scene.yaw=state.getFloat("yaw",scene.world.spawnYaw);
-            scene.rides.restore(state.getFloatArray("rides"),scene.runner);
+            scene.runner.heading=state.getFloat("heading",scene.yaw);
+            if(!scene.water.restore(state.getFloatArray("water"),scene.runner))
+                scene.rides.restore(state.getFloatArray("rides"),scene.runner);
         }
+        scene.cameraY=scene.runner.y+1.10f;
         FrameLayout root=new FrameLayout(this);
         surface=new GLSurfaceView(this);surface.setEGLContextClientVersion(2);
         surface.setEGLConfigChooser(new DepthConfig());
@@ -118,15 +137,83 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
     private void showMap(){
         View mapView=scene.map.overview(this,scene.world.boundary,scene.hudX,scene.hudZ,scene.hudHeading);
-        openPanel(new AlertDialog.Builder(this).setTitle("Балтийская жемчужина").setView(mapView)
+        openPanel(new AlertDialog.Builder(this).setTitle("Балтийская жемчужина · "+scene.day.clockText()).setView(mapView)
                 .setNeutralButton("Источники",(dlg,id)->sources())
                 .setPositiveButton("К игре",null).create());
     }
+    private void showInventory(){
+        String item=scene.inventory.hasItem()?(scene.inventory.isEquipped()?"Резонатор · снять":"Резонатор · экипировать")
+                :"Пусто · резонатор в центральной галерее";
+        String mode=scene.apocalypse()?"Сценарий апокалипсиса · включён":"Сценарий апокалипсиса · выключен";
+        boolean online=getPreferences(MODE_PRIVATE).getBoolean("npcRemote",false);
+        openPanel(new AlertDialog.Builder(this).setTitle("Денис · инвентарь")
+            .setItems(new String[]{item,mode,online?"Реплики AITunnel · включены":"Реплики AITunnel · выключены"},(dialog,index)->{
+                if(index==0){
+                    scene.inventory.setEquipped(!scene.inventory.isEquipped());
+                    getPreferences(MODE_PRIVATE).edit().putInt("inventory",scene.inventory.saveState()).apply();
+                }else if(index==1){
+                    scene.setApocalypse(!scene.apocalypse());
+                    getPreferences(MODE_PRIVATE).edit().putBoolean("apocalypse",scene.apocalypse()).apply();
+                }else showNpcSettings();
+            }).setPositiveButton("К игре",null).create());
+    }
+
+    private void setNpcRemote(boolean enabled){
+        getPreferences(MODE_PRIVATE).edit().putBoolean("npcRemote",enabled).apply();
+        scene.encounters.setRemoteEnabled(active&&enabled);
+    }
+
+    private void showNpcSettings(){
+        EditText input=new EditText(this);
+        input.setHint("Новый ключ AITunnel");
+        input.setSingleLine(true);
+        input.setSaveEnabled(false);
+        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Реплики DeepSeek через AITunnel")
+            .setMessage("По умолчанию персонажи говорят офлайн. AITunnel получает игровое событие и вымышленное имя при включении.")
+            .setView(input)
+            .setPositiveButton("Сохранить и включить",null)
+            .setNeutralButton("Удалить ключ",(d,id)->{
+                setNpcRemote(false);
+                keyWork.execute(()->{
+                    boolean removed=scene.npcKeys.clear();
+                    runOnUiThread(()->{if(!isDestroyed())Toast.makeText(this,removed?"Ключ удалён":"Не удалось удалить ключ",Toast.LENGTH_SHORT).show();});
+                });
+            })
+            .setNegativeButton("Выключить",(d,id)->setNpcRemote(false)).create();
+        openPanel(dialog);
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String key=input.getText().toString();
+            if(key.trim().isEmpty()){input.setError("Введите ключ");return;}
+            setNpcRemote(false);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+            dialog.setCancelable(false);
+            keyWork.execute(()->{
+                boolean saved=scene.npcKeys.save(key);
+                runOnUiThread(()->{
+                    if(isDestroyed()||!dialog.isShowing())return;
+                    if(saved){input.getText().clear();setNpcRemote(true);dialog.dismiss();return;}
+                    dialog.setCancelable(true);
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);
+                    dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
+                    input.setError("Ключ не сохранён. Проверьте формат.");
+                });
+            });
+        });
+    }
+
     @Override protected void onSaveInstanceState(Bundle b){
         super.onSaveInstanceState(b);
         if(scene.ready)synchronized(scene.rides){
             b.putFloat("x",scene.runner.x);b.putFloat("z",scene.runner.z);b.putFloat("yaw",scene.hudYaw);
+            b.putFloat("y",scene.runner.y);b.putFloat("heading",scene.runner.heading);b.putFloat("dayHour",scene.day.hour());
             b.putFloatArray("rides",scene.rides.snapshot());
+            b.putFloatArray("water",scene.water.snapshot());
+            b.putInt("inventory",scene.inventory.saveState());
         }
     }
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)immersive();else if(controls!=null)controls.reset();}
@@ -161,20 +248,29 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     @Override protected void onResume(){
         super.onResume();surface.onResume();active=true;resetInteraction();
         displayManager.registerDisplayListener(this,null);
+        scene.encounters.setRemoteEnabled(getPreferences(MODE_PRIVATE).getBoolean("npcRemote",false));
         if(Build.VERSION.SDK_INT>=29)stopThermal=ThermalApi29.start(this);
         refreshDisplay();applyProfile();nextFrame();
     }
     @Override protected void onPause(){
         active=false;displayManager.unregisterDisplayListener(this);
+        scene.encounters.setRemoteEnabled(false);
         if(stopThermal!=null){stopThermal.run();stopThermal=null;}
-        applyProfile();nextFrame();resetInteraction();surface.onPause();scene.footfalls.pause();super.onPause();
+        applyProfile();nextFrame();resetInteraction();surface.onPause();
+        getPreferences(MODE_PRIVATE).edit().putFloat("dayHour",scene.day.hour())
+                .putInt("inventory",scene.inventory.saveState()).apply();
+        scene.footfalls.pause();super.onPause();
     }
-    @Override protected void onDestroy(){if(scene!=null)scene.footfalls.release();super.onDestroy();}
+    @Override protected void onDestroy(){
+        if(scene!=null){scene.footfalls.release();scene.encounters.close();}
+        keyWork.shutdown();
+        super.onDestroy();
+    }
     @Override public void doFrame(long now){
         if(!active||!hasSurface||panel!=null)return;
         if(scene.softwareGpu&&profile.useSoftwareRenderer())applyProfile();
         if(frameClock.draw(now,profile.targetFps())){
-            scene.presentAt(now);
+            scene.presentAt(now,profile.targetFps());
             surface.requestRender();controls.invalidate();
             if(scene.ready&&profile.record(now,scene.frames))applyProfile();
         }
@@ -192,7 +288,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         final Path arrow=new Path();
         final float density;
         float baseX,baseY,kx,ky,lastX,lastY,stickRadius,jumpX,jumpY,jumpR;
-        int moveId=-1,lookId=-1,jumpId=-1;
+        int moveId=-1,lookId=-1,jumpId=-1,attackId=-1;
         int interactId=-1,gasId=-1,brakeId=-1;
         int pinchId=-1;
         float previousSpan;
@@ -204,7 +300,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             jumpX=w-1.43f*stickRadius;jumpY=h-1.29f*stickRadius;rest();
         }
         void rest(){kx=ky=0;baseX=stickRadius*1.62f;baseY=getHeight()-stickRadius*1.42f;}
-        void reset(){moveId=lookId=jumpId=pinchId=interactId=gasId=brakeId=-1;previousSpan=0;rest();scene.release();}
+        void reset(){moveId=lookId=jumpId=attackId=pinchId=interactId=gasId=brakeId=-1;previousSpan=0;rest();scene.release();}
         float actionY(){return jumpY-2.0f*jumpR;}
         float actionX(){return getWidth()-2.10f*stickRadius;}
         float brakeX(){return jumpX-2.16f*jumpR;}
@@ -231,14 +327,17 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             scene.map.drawRadar(c,radarR+13*d,radarR+12*d,radarR,scene.hudX,scene.hudZ,scene.hudYaw,scene.hudHeading,scene.world.boundary);
             fill(0x862a383a);c.drawRoundRect(w-122*d,13*d,w-14*d,34*d,8*d,8*d,paint);
             label(c,"Карта района  ⓘ",w-68*d,27*d,11*d,0xfff6f3e5,false,true);
+            fill(0x862a383a);c.drawRoundRect(w-212*d,13*d,w-130*d,34*d,8*d,8*d,paint);
+            label(c,"Инвентарь",w-171*d,27*d,11*d,0xfff6f3e5,false,true);
             fill(0x63313d3c);c.drawCircle(baseX,baseY,stickRadius,paint);
             ring(c,baseX,baseY,stickRadius,0x94fff9df,1.25f*d);
             fill(0xb5f7f3e0);c.drawCircle(baseX+kx*stickRadius*.68f,baseY+ky*stickRadius*.68f,stickRadius*.31f,paint);
-            RideSystem.Kind riding=scene.riding,nearby=scene.nearRide;
+            RideSystem.Kind riding=scene.riding;
+            String actionLabel=scene.actionLabel;
             if(riding!=null){
                 drawPedal(c,brakeX(),"Тормоз",brakeId>=0);drawPedal(c,jumpX,"Газ",gasId>=0);
                 label(c,riding.label+"  ·  "+scene.rideKph+" км/ч",w/2,29*d,13*d,0xfffaf6e8,true,true);
-            }else{
+            }else if(!scene.inWater){
                 fill(jumpId>=0?0xb3a9986a:0x90364342);c.drawCircle(jumpX,jumpY,jumpR,paint);
                 ring(c,jumpX,jumpY,jumpR,0x9cf4edcf,1.2f*d);
                 float u=jumpR*.32f;
@@ -246,11 +345,16 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 arrow.reset();arrow.moveTo(jumpX-u,jumpY+.16f*u);arrow.lineTo(jumpX,jumpY-.86f*u);arrow.lineTo(jumpX+u,jumpY+.16f*u);
                 c.drawPath(arrow,paint);c.drawLine(jumpX,jumpY-.72f*u,jumpX,jumpY+u,paint);paint.setStyle(Paint.Style.FILL);
             }
-            if(riding!=null||nearby!=null){
+            if(scene.inWater)
+                label(c,scene.paddling?"SUP":"Силы  "+Math.round(100*scene.swimStamina)+"%",w/2,29*d,13*d,0xfffaf6e8,true,true);
+            if(scene.attackAvailable)drawPedal(c,brakeX(),"Удар",attackId>=0);
+            NpcEncounters.Speech speech=scene.encounters.speech();
+            if(speech!=null)drawSpeech(c,speech.caption,w,h,d);
+            if(actionLabel!=null){
                 float x=actionX(),y=actionY();
                 fill(interactId>=0?0xd28a7352:0xc3314945);
                 c.drawRoundRect(x-1.67f*jumpR,y-.55f*jumpR,x+1.67f*jumpR,y+.55f*jumpR,.45f*jumpR,.45f*jumpR,paint);
-                label(c,riding!=null?"Выйти":nearby.label+"  ›",x,y+3.5f*d,11*d,0xfffaf3dd,true,true);
+                label(c,actionLabel,x,y+3.5f*d,11*d,0xfffaf3dd,true,true);
             }
             String notice=scene.rideNotice;
             long elapsed=SystemClock.uptimeMillis()-firstReady;
@@ -261,6 +365,24 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 fill(0xb02c3939);c.drawRoundRect(w/2-half,h-38*d,w/2+half,h-12*d,12*d,12*d,paint);
                 label(c,hint,w/2,h-20*d,12*d,0xfffcf6e7,false,true);
             }
+        }
+        private void drawSpeech(Canvas c,String caption,float w,float h,float d){
+            float maxWidth=Math.min(420*d,w*.58f),center=w*.50f;
+            paint.setTypeface(plain);paint.setTextSize(13*d);
+            int first=paint.breakText(caption,true,maxWidth,null);
+            if(first==0)return;
+            int split=first==caption.length()?first:caption.lastIndexOf(' ',first);
+            if(split<=0)split=first;
+            String line=caption.substring(0,split);
+            String next=caption.substring(split).trim();
+            int nextWidth=paint.breakText(next,true,maxWidth,null);
+            if(nextWidth<next.length())next=next.substring(0,Math.max(0,nextWidth-1))+"…";
+            float second=next.isEmpty()?0:17*d;
+            float width=Math.max(paint.measureText(line),paint.measureText(next))/2+12*d;
+            float y=h-56*d;
+            fill(0xcf252f2f);c.drawRoundRect(center-width,y-19*d-second,center+width,y+5*d,8*d,8*d,paint);
+            label(c,line,center,y-second,13*d,0xfff9f4e6,false,true);
+            if(!next.isEmpty())label(c,next,center,y,13*d,0xfff9f4e6,false,true);
         }
         void move(float x,float y){
             float dx=(x-baseX)/stickRadius,dy=(y-baseY)/stickRadius;
@@ -275,15 +397,20 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             if(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_POINTER_DOWN){
                 float radarR=Math.min(40*density,getHeight()*.095f);
                 boolean mapTap=Math.hypot(x-radarR-13*density,y-radarR-12*density)<=radarR;
+                if(action==MotionEvent.ACTION_DOWN&&y<44*density&&x>=getWidth()-220*density&&x<getWidth()-127*density){
+                    reset();((WalkActivity)getContext()).showInventory();return true;
+                }
                 if(action==MotionEvent.ACTION_DOWN&&(mapTap||x>getWidth()-125*density&&y<42*density)){reset();((WalkActivity)getContext()).showMap();return true;}
                 boolean riding=scene.riding!=null;
-                if((riding||scene.nearRide!=null)&&Math.abs(x-actionX())<=1.72f*jumpR&&Math.abs(y-actionY())<=.70f*jumpR){
+                if(scene.actionLabel!=null&&Math.abs(x-actionX())<=1.72f*jumpR&&Math.abs(y-actionY())<=.70f*jumpR){
                     if(interactId<0){interactId=id;scene.interact();}
                 }else if(riding&&Math.hypot(x-brakeX(),y-jumpY)<=jumpR*1.08f){
                     if(brakeId<0){brakeId=id;scene.pedals(gasId>=0,true);}
                 }else if(riding&&Math.hypot(x-jumpX,y-jumpY)<=jumpR*1.08f){
                     if(gasId<0){gasId=id;scene.pedals(true,brakeId>=0);}
-                }else if(!riding&&Math.hypot(x-jumpX,y-jumpY)<jumpR*1.24f&&jumpId==-1){jumpId=id;scene.jump();}
+                }else if(scene.attackAvailable&&Math.hypot(x-brakeX(),y-jumpY)<=jumpR*1.08f){
+                    if(attackId<0){attackId=id;scene.attack();}
+                }else if(!riding&&!scene.inWater&&Math.hypot(x-jumpX,y-jumpY)<jumpR*1.24f&&jumpId==-1){jumpId=id;scene.jump();}
                 else if(x<getWidth()*.47f&&moveId==-1){moveId=id;baseX=x;baseY=y;move(x,y);}
                 else if(lookId==-1){lookId=id;lastX=x;lastY=y;}
                 else if(x>=getWidth()*.47f&&pinchId==-1){
@@ -314,6 +441,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 }
                 if(id==pinchId)pinchId=-1;
                 if(id==jumpId)jumpId=-1;
+                if(id==attackId)attackId=-1;
                 if(id==interactId)interactId=-1;
                 if(id==gasId||id==brakeId){
                     if(id==gasId)gasId=-1;

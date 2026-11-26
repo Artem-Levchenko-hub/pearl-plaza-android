@@ -3,7 +3,7 @@ from pathlib import Path
 import math
 import numpy as np
 from PIL import Image, ImageDraw
-from shapely.geometry import Point,Polygon,box
+from shapely.geometry import LineString, Point, Polygon, box
 
 
 # Tile, typical metres per six-bay module. Each tile has eight floor strips.
@@ -15,6 +15,8 @@ ADDRESSES = {
 }
 DIR=Path(__file__).resolve().parent
 STOREYS=3.05
+# West and east sections are separate OSM volumes. Relief depths are estimates.
+TRIBUTSA_LOGGIAS = {'r6479770': (.27, .43), 'r6187474': (.34, .47)}
 
 
 def picture_samples(photo, target):
@@ -52,13 +54,20 @@ def paint_panel(index, samples):
     rng=np.random.default_rng(283+index)
     def tone(color,delta):
         return tuple(int(np.clip(c+delta,0,255)) for c in color)
-    def pane(x,y,w,h,apron):
+    def pane(x,y,w,h,apron,state=None):
         strip=samples[int(rng.integers(len(samples)))].resize((w,h),Image.Resampling.BICUBIC)
         detail=np.asarray(strip,dtype=float)
         med=np.median(detail,axis=(0,1))
         tint=np.array(glass)+rng.uniform(-10,14)
         if index in (4,6): tint+=np.array([-13,-8,10])
         window=(detail-med)*.70+tint
+        if state in (4,10):
+            curtain = window[2:int(h*.66),3:max(4,w//3)]
+            curtain[:] = curtain*.64 + np.array((149,143,131))*.36
+        elif state == 12:
+            window += np.array((16,6,-4))
+        elif state == 14:
+            window[int(h*.50):int(h*.67),w//2:w//2+3] *= .79
         image.paste(Image.fromarray(window.clip(0,255).astype('uint8')),(x,y))
         if apron:
             draw.rectangle((x,y+h-int(h*.32),x+w-1,y+h-1),fill=tone(glass,-8+int(rng.integers(-9,10))))
@@ -93,7 +102,8 @@ def paint_panel(index, samples):
                 continue
             if mode in 'gG':
                 margin=1 if mode=='G' or index==1 else 5
-                pane(x+margin,y+2,end-x-2*margin,59,True)
+                state = (row*7+bay*3)%17 if index == 6 and 1 <= row <= 4 else None
+                pane(x+margin,y+2,end-x-2*margin,59,True,state)
                 draw.rectangle((x,y+61,end-1,y+63),fill=tone(base,-17))
                 if row==0 and index in (0,2,3) and bay in (1,4):
                     draw.rectangle((x+4,y+1,end-5,y+16),fill=accent)
@@ -121,21 +131,26 @@ def pack(target):
     atlas.save(target,quality=95,subsampling=0)
 
 
-def wall(m,a,b,lo,hi,tile,module,p=None):
+def wall(m,a,b,lo,hi,tile,module,p=None,loggia_depth=None):
     length=math.dist(a,b)
     if length<.04:return
     count=max(1,round(length/module))
     normal=np.array([a[1]-b[1],b[0]-a[0]])/length
     centre=(np.array(a)+b)*.5
-    if p is not None and p.contains(Point(centre+normal*.045)):
+    inward = p is not None and p.contains(Point(centre+normal*.045))
+    if inward:
         normal=-normal
-    detailed=(p is not None and length>10 and tile in (0,2,4)
-              and centre[0]<375 and (normal[0]<-.55 or normal[1]>.55))
+    front = (normal[0] < -.55 or normal[1] > .55
+             or (loggia_depth is not None and normal[0] > .55))
+    detailed = (p is not None and length > 10 and centre[0] < 375 and front
+                and (tile in (0, 2, 4) or loggia_depth is not None))
+    relief = .47 if loggia_depth is None else loggia_depth
+    varied = detailed and tile in (0, 2, 3)
     parts=max(1,round((hi-lo)/STOREYS))
     left=1024+512*(tile%2);upper=512*(tile//2)
     runs=[]
     for i,mode in enumerate(FAMILIES[tile][4]):
-        depth=.47 if detailed and mode in 'gG' else 0.
+        depth = relief if detailed and mode in 'gG' else 0.
         if runs and runs[-1][2]==depth:runs[-1]=(runs[-1][0],i+1,depth)
         else:runs.append((i,i+1,depth))
     def at(t,y,out):
@@ -146,30 +161,40 @@ def wall(m,a,b,lo,hi,tile,module,p=None):
         y2=lo+(hi-lo)*(floor+1)/parts
         row=7 if floor==0 and lo<1 else (6 if floor==1 and lo<1 else
             (5 if floor==2 and lo<1 else (0 if floor==parts-1 else 1+int(floor+round(lo/STOREYS))%4)))
-        v0=(upper+row*64+63.)/2048;v1=(upper+row*64+1.)/2048
         u0=(left+.6)/2048;u1=(left+511.4)/2048
         if length<.55*module:u1=u0+(u1-u0)*max(.10,length/module)
         for j in range(count):
             for start,end,depth in runs:
                 s,e=(j+start/6)/count,(j+end/6)/count
                 x0,x1=u0+(u1-u0)*start/6,u0+(u1-u0)*end/6
-                depth=depth if row!=7 else 0.
+                edge_run = (j == 0 and start == 0) or (j == count-1 and end == 6)
+                if row == 7 or (loggia_depth is not None and edge_run):
+                    depth = 0.
+                sample = row
+                if varied and depth and 1 <= row <= 4:
+                    # Typical rows share their frame grid and have different glass crops.
+                    sample = 1 + (int(a[0] - a[1]) + floor + 3*j + start) % 4
+                v0 = (upper + sample*64 + 63.) / 2048
+                v1 = (upper + sample*64 + 1.) / 2048
                 m.quad(at(s,y1,depth),at(e,y1,depth),at(e,y2,depth),at(s,y2,depth),
                        (250,250,248),34,[(x0,v0),(x1,v0),(x1,v1),(x0,v1)])
                 if depth:
-                    for at_end in (s,e):
-                        m.quad(at(at_end,y1,0),at(at_end,y1,depth),at(at_end,y2,depth),
-                               at(at_end,y2,0),(103,115,118))
+                    for at_end, reverse in ((s, inward), (e, not inward)):
+                        side = (at(at_end,y1,0), at(at_end,y1,depth), at(at_end,y2,depth),
+                                at(at_end,y2,0))
+                        if loggia_depth is not None and reverse:
+                            side = side[::-1]
+                        m.quad(*side, (103,115,118))
                     if row in (0,6):
                         y=y2 if row==0 else y1
                         m.quad(at(s,y,0),at(e,y,0),at(e,y,depth),at(s,y,depth),(147,155,154))
 
 
-def skin(m,p,lo,hi,tile,module):
+def skin(m,p,lo,hi,tile,module,loggia_depth=None):
     for ring in (p.exterior,*p.interiors):
         coords=list(ring.coords)
         for a,b in zip(coords,coords[1:]):
-            wall(m,a,b,lo,hi,tile,module,p)
+            wall(m,a,b,lo,hi,tile,module,p,loggia_depth)
 
 
 def height(p,key,default):
@@ -179,10 +204,58 @@ def height(p,key,default):
     return default
 
 
-def building(m,p,h,key):
+WEST_LOWER = 3.20
+
+
+def covered_passage(footprint, key, ways):
+    """The surveyed covered pedestrian route through the east wing of no. 57."""
+    if key != '95495627':
+        return None
+    tags, points = ways.get('139724970', ({}, ()))
+    if tags.get('covered') != 'yes' or len(points) < 2:
+        return None
+    # OSM fixes the route and portals. The 2.40 m width and height are estimates.
+    # Subtract the full corridor. Subtracting its intersection with the
+    # footprint leaves a sliver at the shared OSM node in the west portal.
+    opening = LineString(points).buffer(1.20,cap_style=3)
+    return opening if opening.intersects(footprint) else None
+
+
+def _west_ground_floor(m, p, tile, module, passage):
+    lower = p if passage is None else p.difference(passage)
+    parts = [lower] if lower.geom_type == 'Polygon' else lower.geoms
+    street = p.boundary.buffer(.02)
+    for part in parts:
+        if part.geom_type != 'Polygon' or part.area < .01:
+            continue
+        m.walls(part,.02,.52,(121,117,109),20)
+        for ring in (part.exterior, *part.interiors):
+            for a,b in zip(ring.coords,list(ring.coords)[1:]):
+                edge = LineString([a,b])
+                if street.covers(edge):
+                    wall(m,a,b,.52,WEST_LOWER,tile,module,part)
+                else:
+                    m.quad((a[0],.52,a[1]),(b[0],.52,b[1]),
+                           (b[0],WEST_LOWER,b[1]),(a[0],WEST_LOWER,a[1]),(174,170,158))
+    if passage is not None:
+        opening = p.intersection(passage)
+        floor_sections = [opening] if opening.geom_type == 'Polygon' else opening.geoms
+        for floor in floor_sections:
+            if floor.geom_type == 'Polygon' and floor.area >= .01:
+                m.slab(floor,0.,(172,170,159),38,lambda x,z:(2.,0.))
+                m.slab(floor,WEST_LOWER,(162,160,148))
+
+
+def building(m,p,h,key,*,passage=None):
     tile,module=ADDRESSES[key]
+    if key in ('95495626','95495627'):
+        _west_ground_floor(m,p,tile,module,passage)
+        skin(m,p,WEST_LOWER,h,tile,module)
+        return False
     if key!='176817694':
-        skin(m,p,.02,h,tile,module)
+        depths = TRIBUTSA_LOGGIAS.get(key)
+        depth = None if depths is None else depths[0 if p.bounds[0] < 250 else 1]
+        skin(m,p,.02,h,tile,module,depth)
         return False  # The caller adds the roof and coping.
     # The photographed south frontage steps down from its 21-storey corner.
     # Clip the original footprint for each wing; the street line stays fixed.

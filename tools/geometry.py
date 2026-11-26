@@ -19,10 +19,10 @@ class Mesh:
         normal = np.cross(np.subtract(b, a), np.subtract(c, a))
         normal = normal / max(float(np.linalg.norm(normal)), 1e-8)
         light = .80 + .20 * abs(normal[1]) + .12 * (normal[0] * -.5 + normal[2] * .85)
-        if material in (1, 5, 6, 8, 9, 14, 29):
+        if material in (1, 5, 6, 8, 9, 14, 29, 51):
             light = 1.
         color = tuple(max(0, min(255, round(v * light))) for v in rgb)
-        if material >= 39 or material in (4,11,12,15,21,22):
+        if (material >= 39 and material not in (50,51,52)) or material in (4,11,12,15,21,22):
             # Textured characters reuse the colour triplet for compact surface normals.
             color=tuple(max(0,min(255,round((c*.5+.5)*255))) for c in normal)
         size=3*self.cell

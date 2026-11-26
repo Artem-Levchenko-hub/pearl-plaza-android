@@ -31,6 +31,7 @@ from katernikov import Wall
 
 
 SECTIONS = {'594547881': 10, '864178456': 11, '864178457': 12}
+BACK_BLOCK = '594547875'
 ENTRY = (346.69402, -486.82352)
 # Two OSM nodes at the ends of the northern wall of the twelve-storey part.
 FRONT = ((306.796605, -475.88795), (353.418, -488.667))
@@ -58,8 +59,10 @@ def _glass_stack(wall, a, b, lo, hi):
     corner = min(.82, (b-a)*.16)
     edges = ((a, 0.), (a+corner, .48), (b-corner, .48), (b, 0.))
     for (s,d), (t,e) in zip(edges,edges[1:]):
-        wall.m.quad(wall.pt(s,lo,d), wall.pt(t,lo,e), wall.pt(t,hi,e),
-                    wall.pt(s,hi,d), GLASS, 27)
+        a0, b0 = wall.pt(s,lo,d), wall.pt(t,lo,e)
+        normal = math.atan2(b0[0] - a0[0], a0[2] - b0[2])
+        wall.m.quad(a0, b0, wall.pt(t,hi,e), wall.pt(s,hi,d),
+                    GLASS, 27, ((normal, 0.),) * 4)
     wall.m.quad(*(wall.pt(s,lo,d) for s,d in edges), PLINTH)
     wall.m.quad(*(wall.pt(s,hi,d) for s,d in reversed(edges)), MULLION)
     for x in (a+corner, (a+b)/2, b-corner):
@@ -78,8 +81,13 @@ def _portal(wall, left, right, lo, hi):
         cap = min(hi,3.04)
         wall.face(a,b,lo,sill,0,PLINTH)
         wall.face(a,b,sill,cap,-.18,RECESS)
-        wall.face(a+.19,b-.18,sill+.12,cap-.19,-.15,GLASS,27)
+        centre = (a + b) * .5
+        glass_uv = ((math.atan2(wall.dx, -wall.dz), 0.),) * 4
+        for start, end in ((a+.19, centre-.028), (centre+.028, b-.18)):
+            wall.face(start,end,sill+.12,cap-.19,-.15,GLASS,27,glass_uv)
+        wall.face(centre-.028,centre+.028,sill+.12,cap-.19,-.15,MULLION)
         wall.face(a+.17,b-.16,cap-.72,cap-.66,-.11,MULLION)
+        wall.shelf(a,b,sill,-.18,0,PLINTH)
         wall.jamb(a,sill,cap,-.18,0,PLINTH)
         wall.jamb(b,sill,cap,-.18,0,PLINTH)
         wall.face(a,b,cap,hi,0,PORCELAIN)

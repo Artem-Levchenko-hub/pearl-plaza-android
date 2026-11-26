@@ -25,6 +25,10 @@ KERB_SURVEYS = (('782564094', {'1185663419'}),
                 ('782564083', {'95495620'}))
 STREET_SEGMENTS = KERB_SURVEYS[0][1] | KERB_SURVEYS[1][1]
 KERB_HEIGHT = .105
+# Widths of the low section along the road edge are model values from the views.
+LOWERED_HALF_WIDTH = {'782564083': 1.50, '782564089': 1.50, CROSSING: 1.23, '782564094': 1.48}
+LOWERED_HEIGHT = .018
+KERB_CUT = 3.8  # Match the clearance cut in outer_district._street_edges.
 PLATFORM_HEIGHT = .116
 GRAIN = 38
 METAL = (117, 127, 128)
@@ -235,8 +239,8 @@ def _driveway_approach(m, line, width, block):
         next_point = line.coords[1 if index==0 else -2]
         half = width*.5
         stations = ((-.33,.006,half,(120,123,116),3.),
-                    (-.13,.028,half,(149,150,141),2.),
-                    (.06,.024,half,(110,114,110),3.),
+                    (-.13,.028,half+.06,(149,150,141),2.),
+                    (.06,.024,half+.06,(110,114,110),3.),
                     (.55,.006,half,None,None))
         _ramp(m, start, next_point, stations, block)
 
@@ -279,23 +283,74 @@ def _concrete_ball(m, x, z, base, color, block):
     block(Point(x,z).buffer(.25,quad_segs=3), base+.255, step=False)
 
 
-def _kerb_returns(m, edges, z, block):
-    # Join the lowered asphalt opening to the retained OSM kerb. The ends
-    # stop inside the generic 3.8 m crossing cutout so their tops never overlap.
-    for edge, outside in ((0,-1),(1,1)):
-        for side in (-1,1):
-            a, b = z+side*1.23, z+side*1.87
-            x0, x1 = edges(a)[edge], edges(b)[edge]
-            lo, hi = .018, KERB_HEIGHT
-            end0, end1 = x0+outside*.15, x1+outside*.15
-            m.quad((x0,lo,a),(x1,hi,b),(end1,hi,b),(end0,lo,a),(174,172,158))
-            m.quad((x0,0.,a),(x1,0.,b),(x1,hi,b),(x0,lo,a),(133,137,129))
-            for i in range(5):
-                u, v = i/5, (i+1)/5
-                s, t = a+(b-a)*u, a+(b-a)*v
-                left, right = x0+(x1-x0)*u, x0+(x1-x0)*v
-                footprint = Polygon([(left,s),(right,t),(right+outside*.15,t),(left+outside*.15,s)])
-                block(footprint,lo+(hi-lo)*(u+v)*.5)
+def _kerb_shoulder(m, footprint, axis, opening, brow, block):
+    from outer_district import _components, _corridor
+
+    rise = KERB_HEIGHT - LOWERED_HEIGHT
+    def height_at(x, z):
+        fraction = min(1., max(0., (axis.distance(Point(x, z)) - opening) / (brow - opening)))
+        return LOWERED_HEIGHT + rise * fraction
+
+    limit = _corridor(axis, brow * 2.)
+    slope = list(_components(footprint.intersection(limit), 'Polygon'))
+    landing = list(_components(footprint.difference(limit), 'Polygon'))
+    drape = m.drape
+    try:
+        m.drape = lambda x, z, mat: height_at(x, z) + (drape(x, z, mat) if drape else 0.)
+        for p in slope:
+            m.slab(p, 0., (174,172,158))
+    finally:
+        m.drape = drape
+    for p in landing:
+        m.slab(p, KERB_HEIGHT, (174,172,158))
+        block(p, KERB_HEIGHT)
+    for p in (*slope, *landing):
+        for ring in (p.exterior, *p.interiors):
+            for (x, z), (xx, zz) in zip(ring.coords, list(ring.coords)[1:]):
+                m.quad((x,0.,z), (xx,0.,zz), (xx,height_at(xx,zz),zz),
+                       (x,height_at(x,z),z), (133,137,129))
+
+    slices = math.ceil(rise / .010)
+    inner = _corridor(axis, opening * 2.)
+    for i in range(slices):
+        width = opening + (brow - opening) * (i + 1) / slices
+        outer = limit if i == slices - 1 else _corridor(axis, width * 2.)
+        height = LOWERED_HEIGHT + rise * (i + .5) / slices
+        for p in _components(footprint.intersection(outer.difference(inner)), 'Polygon'):
+            block(p, height)
+        inner = outer
+
+
+def _crossing_kerbs(m, roads, by_road, block):
+    # Fill only the shoulders inside the same 3.8 m cut as the generic kerb.
+    from outer_district import FOOTWAYS, _components, _corridor
+
+    for key, segments in KERB_SURVEYS:
+        if key not in by_road:
+            continue
+        crossing, _ = by_road[key]
+        street = unary_union([_corridor(*by_road[k]) for k in sorted(segments) if k in by_road])
+        a, b = crossing.coords[0], crossing.coords[-1]
+        length = math.dist(a, b)
+        if street.is_empty or length < 1.:
+            continue
+        cut = _corridor(crossing, KERB_CUT)
+        drive = unary_union([_corridor(line, width) for tags, line, width, _ in roads
+                             if tags['highway'] not in FOOTWAYS
+                             and line.distance(crossing) <= width * .5 + KERB_CUT * .5 + .15])
+        kerb = street.buffer(.15, quad_segs=2).difference(drive).intersection(cut)
+
+        # Extend the straight section past the carriageway edges. A round cap
+        # ending at an OSM node would narrow the low opening at the real kerb.
+        dx, dz = 3. * (b[0] - a[0]) / length, 3. * (b[1] - a[1]) / length
+        axis = LineString([(a[0] - dx, a[1] - dz), (b[0] + dx, b[1] + dz)])
+        opening = LOWERED_HALF_WIDTH[key]
+        low = _corridor(axis, opening * 2.)
+        edge = cut.boundary.buffer(.001)
+        for p in _components(kerb.difference(low), 'Polygon'):
+            join = p.intersection(edge)
+            brow = min(KERB_CUT * .5, axis.distance(join)) if not join.is_empty else KERB_CUT * .5
+            _kerb_shoulder(m, p, axis, opening, max(opening + .001, brow), block)
 
 
 def _painted_kerb(m, road_x, start, end, block):
@@ -362,6 +417,7 @@ def _yellow_zebra(m, crossing, street):
 def decorate(m,features,block):
     _, roads, points = features
     by_road = {key:(line,width) for _,line,width,key in roads}
+    _crossing_kerbs(m, roads, by_road, block)
     if CROSSING not in by_road:
         return
     crossing, _ = by_road[CROSSING]
@@ -392,7 +448,6 @@ def decorate(m,features,block):
     crossing_sign(m,west[0]-.48,z-2.1,-1,block)
     crossing_sign(m,east[0]+.48,z+2.1,1,block)
     _yellow_zebra(m,crossing,street)
-    _kerb_returns(m,edges,z,block)
     _painted_kerb(m,road_east,z-11.1,z-1.95,block)
     _painted_kerb(m,road_east,z+1.95,z+17.4,block)
     _concrete_ball(m,east[0]+.42,z-1.61,.01,(158,98,87),block)

@@ -2,8 +2,8 @@
 
 OSM way 782564081 is the 4,060.96 m² footprint. The parcel is way
 559011032. The two main doors are nodes 14100399297 (east, adult) and
-14100399299 (south, children's). Nodes 14100399294 and 14100399293 mark
-the infection ward and the service door on the two courtyard faces.
+14100399299 (south, children's). The local OSM snapshot labels nodes
+14100399294 and 14100399293 as CT and outpatient urology courtyard entries.
 The paired approach ways are 1190810641/1550288579 and 1190810634/1550288578.
 The dated OSM snapshot assigns three levels and no building passage.
 
@@ -158,7 +158,8 @@ def _portal_back(face, height, label):
     leaf_top = 2.42 if label else 2.26
     panes = 4 if label else 2
     pitch = length / panes
-    face.rect(0, length, 0., .11, BRONZE)
+    face.rect(0, length, 0., .038, ENTRY_STONE)
+    face.rect(0, length, .038, .11, BRONZE)
     face.rect(0, length, .98, 1.05, BRONZE)
     face.rect(0, length, leaf_top, height, BRONZE)
     if label:

@@ -217,7 +217,7 @@ final class GaitPose {
         foot.pitch=mix(foot.pitch,.28f,guard);
         if(r.grounded&&!r.fallen&&jumpBlend<.35f){
             float floor=FootPlacement.ground(world,r,foot.x,foot.z,foot.yaw);
-            foot.y+=clamp(floor-r.y,-.33f,.33f);
+            if(FootPlacement.reachable(r,floor))foot.y+=clamp(floor-r.y,-.33f,.33f);
         }
     }
 
@@ -239,8 +239,9 @@ final class GaitPose {
                 float dx=wx-r.x,dz=wz-r.z;
                 foot.x=cs*dx+sn*dz;foot.z=-sn*dx+cs*dz;
                 foot.pitch*=1-h;
-                foot.y=FootPlacement.sole(foot.pitch)+clamp(world.floor(wx,wz)-r.y,-.33f,.33f)
-                    +.72f*t*t*(1-t)*(1-t);
+                float floor=FootPlacement.floor(world,wx,wz,r.y);
+                float height=FootPlacement.reachable(r,floor)?clamp(floor-r.y,-.33f,.33f):0;
+                foot.y=FootPlacement.sole(foot.pitch)+height+.72f*t*t*(1-t)*(1-t);
                 foot.yaw=angleLerp(foot.settleYaw-r.heading,foot.side*.045f,h);
                 support=t>=1;
                 if(support)foot.settling=false;
@@ -268,7 +269,7 @@ final class GaitPose {
                 float wx=r.x+cs*foot.x-sn*foot.z,wz=r.z+sn*foot.x+cs*foot.z;
                 foot.lockX=wx+(float)Math.sin(foot.lockYaw)*shift;
                 foot.lockZ=wz-(float)Math.cos(foot.lockYaw)*shift;
-                foot.lockFloor=FootPlacement.groundWorld(world,foot.lockX,foot.lockZ,foot.lockYaw);
+                foot.lockFloor=FootPlacement.groundWorld(world,foot.lockX,foot.lockZ,foot.lockYaw,r.y);
                 foot.locked=true;
             }
             float shift=FootPlacement.roll(foot.pitch);
@@ -279,11 +280,13 @@ final class GaitPose {
             float headingError=wrap(foot.lockYaw-r.heading);
             // A reversal or teleport must release contact before the knee can
             // cross behind the other leg or the planted shoe twists >65 degrees.
-            if(separation>.64f||Math.abs(headingError)>1.12f||foot.side*lx<-.075f){
+            // The same release applies when the strike reaches over an opening.
+            boolean missedFloor=!FootPlacement.reachable(r,foot.lockFloor);
+            if(separation>.64f||Math.abs(headingError)>1.12f||foot.side*lx<-.075f||missedFloor){
                 foot.locked=false;foot.brokenSupport=true;support=false;
                 foot.x=targetX;foot.z=targetZ;
                 if(wasPlanted)foot.release(lx,lz,dt,.11f);
-                else foot.resumeSwing(r,cs,sn,dt);
+                else if(initialized||!missedFloor)foot.resumeSwing(r,cs,sn,dt);
             }else{
                 foot.x=lx;foot.z=lz;foot.yaw=headingError;
                 foot.y=FootPlacement.sole(foot.pitch)+clamp(foot.lockFloor-r.y,-.36f,.36f);
@@ -327,7 +330,7 @@ final class GaitPose {
         if(foot.landing&&!support&&until>.14f&&foot.landTime>foot.landDuration+.025f)
             foot.resumeSwing(r,cs,sn,dt);
         if(!foot.landing&&(scheduled||support)){
-            planStrike(foot,world,r,scheduled,until,dt);
+            planStrike(foot,r,scheduled,until,dt);
         }
         if(foot.landing){
             float t=Math.min(1,(foot.landTime+=dt)/foot.landDuration);
@@ -340,7 +343,7 @@ final class GaitPose {
             foot.x=cs*dx+sn*dz;foot.z=-sn*dx+cs*dz;
             float height=mix(foot.startY,foot.landFloor,h)+foot.startVY*tangent
                 +16*t*t*(1-t)*(1-t)*foot.landLift;
-            foot.y=FootPlacement.sole(foot.pitch)+Math.max(height,world.floor(wx,wz))-r.y;
+            foot.y=FootPlacement.sole(foot.pitch)+Math.max(height,FootPlacement.floor(world,wx,wz,r.y))-r.y;
             support=support&&t>=1;
             foot.releaseTime=0;
             if(support)foot.landing=false;
@@ -349,10 +352,10 @@ final class GaitPose {
     }
 
     /** Plan heel strike where the advancing pelvis will be, including its first accelerating step. */
-    private void planStrike(Foot foot,World world,Runner r,boolean scheduled,float until,float dt){
+    private void planStrike(Foot foot,Runner r,boolean scheduled,float until,float dt){
         if(!scheduled){
             float duration=.065f;
-            foot.beginLanding(world,duration,foot.lastX+.4f*duration*foot.speedX,
+            foot.beginLanding(r,duration,foot.lastX+.4f*duration*foot.speedX,
                 foot.lastZ+.4f*duration*foot.speedZ,foot.lastYaw);
             return;
         }
@@ -368,7 +371,7 @@ final class GaitPose {
         float strikeYaw=yaw+foot.yaw,shift=FootPlacement.roll(pitch);
         float endX=r.x+(r.vx+.5f*accelX*duration)*duration+yawCos*foot.x-yawSin*z+(float)Math.sin(strikeYaw)*shift;
         float endZ=r.z+(r.vz+.5f*accelZ*duration)*duration+yawSin*foot.x+yawCos*z-(float)Math.cos(strikeYaw)*shift;
-        foot.beginLanding(world,duration,endX,endZ,strikeYaw);
+        foot.beginLanding(r,duration,endX,endZ,strikeYaw);
     }
 
     private float supportLimit(Foot foot,Runner r,float weight,float run){
@@ -491,13 +494,14 @@ final class GaitPose {
             }
             lastX=wx;lastY=wy;lastZ=wz;lastYaw=worldYaw;lastPitch=pitch;
         }
-        void beginLanding(World world,float duration,float endX,float endZ,float endYaw){
+        void beginLanding(Runner r,float duration,float endX,float endZ,float endYaw){
             landing=true;landTime=0;landDuration=duration;
             startX=lastX;startY=lastY;startZ=lastZ;startYaw=lastYaw;
             startVX=speedX;startVY=speedY;startVZ=speedZ;
             landX=endX;landZ=endZ;landYaw=endYaw;
-            landFloor=FootPlacement.groundWorld(world,endX,endZ,endYaw);
-            float clearance=startY-world.floor(startX,startZ);
+            float floor=FootPlacement.groundWorld(r.world,endX,endZ,endYaw,r.y);
+            landFloor=FootPlacement.reachable(r,floor)?floor:r.y;
+            float clearance=startY-FootPlacement.floor(r.world,startX,startZ,startY);
             float travel=(float)Math.hypot(endX-startX,endZ-startZ);
             landLift=Math.min(.035f,.16f*travel)*(1-smooth(clearance/.026f))*(1-smooth(-startVY/.5f));
         }

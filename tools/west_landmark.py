@@ -83,19 +83,38 @@ def _face(m, point, lo, hi, left, right, depth, color, material=0, sample=None):
 
 def _plinth(m, a, b, lo, hi, upper=False):
     length, pt = _edge(a, b)
-    _face(m, pt, lo, hi, 0, length, 0, STONE, 16)
     if length < 3.6:
+        _face(m, pt, lo, hi, 0, length, 0, STONE, 16)
         return
+
+    def opening(left, right, sill, head, sample):
+        depth = -.12
+        _face(m, pt, lo, sill, left, right, 0, STONE, 16)
+        _face(m, pt, head, hi, left, right, 0, STONE, 16)
+        _face(m, pt, sill, head, left, right, depth, REVEAL, 39, sample)
+        for s in (left,right):
+            m.quad(pt(s,sill,0),pt(s,sill,depth),pt(s,head,depth),pt(s,head,0),STONE)
+        for y in (sill,head):
+            m.quad(pt(left,y,0),pt(right,y,0),pt(right,y,depth),pt(left,y,depth),STONE)
+
     count = max(1, round(length/5.15))
     pitch = length/count
+    cursor = 0.
     for i in range(count):
         left, right = pitch*(i+.12), pitch*(i+.88)
-        sill = lo + (.42 if upper or i%4 != 1 else .09)
-        _face(m, pt, sill, hi-.40, left, right, .045, REVEAL, 39, 8+i%4)
+        _face(m, pt, lo, hi, cursor, left, 0, STONE, 16)
         if not upper and i%4 == 1:
             centre = (left+right)/2
-            _face(m, pt, lo+.12, lo+2.44, centre-.47, centre+.47, .075, REVEAL, 39, 8)
-            _face(m, pt, lo+2.44, lo+2.56, centre-.74, centre+.74, .14, METAL)
+            door_left, door_right = centre-.47, centre+.47
+            opening(left,door_left-.08,lo+.42,hi-.40,8+i%4)
+            _face(m, pt, lo, hi, door_left-.08, door_left, 0, STONE, 16)
+            opening(door_left,door_right,lo+.12,lo+2.44,8)
+            _face(m, pt, lo, hi, door_right, door_right+.08, 0, STONE, 16)
+            opening(door_right+.08,right,lo+.42,hi-.40,8+i%4)
+        else:
+            opening(left,right,lo+.42,hi-.40,8+i%4)
+        cursor = right
+    _face(m, pt, lo, hi, cursor, length, 0, STONE, 16)
 
 
 def _apartments(m, a, b, levels):
@@ -118,6 +137,7 @@ def _apartments(m, a, b, levels):
             y = BASE+floor*FLOOR
             sample = (bay*3+floor//3+int(abs(a[0])*.5))%8
             if glazed:
+                sample = (sample + 3*floor + int(abs(a[1])))%8
                 _face(m, pt, y+.20, y+2.92, left+.075, right-.075, .10,
                       REVEAL, 39, sample)
                 _face(m, pt, y+.10, y+.72, left+.075, right-.075, .12,

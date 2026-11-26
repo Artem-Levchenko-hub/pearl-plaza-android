@@ -16,6 +16,10 @@ uniform vec4 uSkeleton[8];
 uniform float uShadow;
 uniform mediump float uTime;
 uniform vec3 uEye;
+#ifndef ENVIRONMENT_PASS
+uniform mediump vec2 uWetness;
+uniform vec2 uWaterPose;
+#endif
 varying mediump vec3 vReflect;
 varying mediump vec3 vFoot;
 varying mediump vec2 vUv;
@@ -165,6 +169,10 @@ void main(){
             normal.xz=rotate2(normal.xz,yaw);
             normal.xy=rotate2(normal.xy,roll);
         }
+        vec2 waterPivot=vec2(.90,0.);
+        p.yz=rotate2(p.yz-waterPivot,uWaterPose.x)+waterPivot;
+        normal.yz=rotate2(normal.yz,uWaterPose.x);
+        p.y+=uWaterPose.y;
         // Existing contact-driven fall and recovery rotate the solved body.
         p.yz=rotate2(p.yz,uPose.x);
         normal.yz=rotate2(normal.yz,uPose.x);
@@ -205,16 +213,26 @@ void main(){
         vec3 light=vec3(-.481,.816,.317);
         float key=max(0.,dot(n,light));
         vColor=vec3(.90,.93,.97)+key*vec3(.22,.17,.095);
-        if(kind==40.&&aUv.x>.5){
+        bool head=kind==40.&&aUv.x>.5;
+        if(head){
             float sky=.5+.5*n.y;
             float fill=max(0.,dot(n,vec3(.34,.44,-.831)));
             vColor=vec3(.73,.75,.77)+sky*vec3(.12,.13,.15)
                    +fill*vec3(.112,.111,.105)+key*vec3(.25,.20,.14);
-            vec3 halfway=normalize(normalize(uEye-p)+light);
-            float gloss=max(0.,dot(n,halfway));
-            gloss*=gloss;
-            gloss*=gloss;
-            vReflect.x=gloss*gloss*gloss;
+        }
+        bool wet=max(uWetness.x,uWetness.y)>0.;
+        if(head||wet){
+            float gloss=max(0.,dot(n,normalize(normalize(uEye-p)+light)));
+            float gloss2=gloss*gloss;
+            float gloss4=gloss2*gloss2;
+            if(head)vReflect.x=gloss4*gloss4*gloss4;
+            // Interpolate two specular widths on the skinned mesh. The UV
+            // material masks stay per-fragment to preserve the hairline.
+            if(wet){
+                float gloss8=gloss4*gloss4;
+                vReflect.y=gloss8*(.42+.58*key);
+                vReflect.z=gloss8*gloss8;
+            }
         }
     }
     #endif

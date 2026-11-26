@@ -182,10 +182,14 @@ def _entrance_paving(m, obstacles, hall):
             m.walls(surface, 0., height, (162, 161, 147))
         obstacles(surface, height)
         previous = surface
-    m.slab(previous, .10, (169, 165, 151), 38, lambda x,z: (0.,0.))
-    # The tactile strip is on the level landing before the ramp.
-    m.slab(box(edge-1.92,crossing-1.20,edge-1.38,crossing+1.20),
-           .102, (197, 171, 107), 38, lambda x,z: (0.,0.))
+    # The tactile inlay shares the landing's surface and collision height.
+    tactile = box(edge-1.92,crossing-1.20,edge-1.38,crossing+1.20)
+    inlay = previous.intersection(tactile)
+    for surface, color in ((previous.difference(inlay), (169, 165, 151)),
+                           (inlay, (197, 171, 107))):
+        for piece in getattr(surface, 'geoms', (surface,)):
+            if piece.area > 0.:
+                m.slab(piece, .10, color, 38, lambda x,z: (0.,0.))
 
 
 def build(m, obstacles, areas, old_skyline):

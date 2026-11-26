@@ -26,6 +26,7 @@ TERRA = (145, 99, 71)
 SLATE = (103, 111, 112)
 GLASS = (115, 142, 153)
 TRIM = (188, 189, 177)
+PASSAGE_TOP = 3.20  # Existing district fallback for a passage without maxheight.
 
 
 def _polygons(shape):
@@ -93,10 +94,46 @@ def _horizontal(m, a, b, y, depth, color):
            (a[0] + nx * depth, y, a[1] + nz * depth), color)
 
 
-def _loggia(m, a, b, lo, top, levels, framed):
-    """One continuous glazed stack; the shader supplies mullions within panes."""
+def _line_parts(shape):
+    if shape.geom_type == 'LineString' and not shape.is_empty:
+        yield shape
+    else:
+        for part in getattr(shape, 'geoms', ()):
+            yield from _line_parts(part)
+
+
+def _wall(m, a, b, lo, hi, color, mat=0, offset=0., u0=0., *, passage):
+    if passage is None or lo >= PASSAGE_TOP:
+        _quad(m, a, b, lo, hi, color, mat, offset, u0)
+        return
+    _quad(m, a, b, PASSAGE_TOP, hi, color, mat, offset, u0)
+    for part in _line_parts(LineString((a, b)).difference(passage)):
+        first, last = part.coords[0], part.coords[-1]
+        if math.dist(a, first) > math.dist(a, last):
+            first, last = last, first
+        _quad(m, first, last, lo, min(hi, PASSAGE_TOP), color, mat, offset, u0 + math.dist(a, first))
+
+
+def _glazing(m, a, b, lo, hi, seed):
+    # Shift by whole panes to vary reflection without moving the mullions.
+    phase = 1.56 * (seed % 13)
+    row = math.ceil((lo + .35) / 1.82) + seed % 3
+    y0, y1 = row * 1.82 + .20, row * 1.82 + 1.48
+    if seed % 5 or y1 >= hi:
+        _quad(m, a, b, lo, hi, GLASS, 4, .26, phase)
+        return
+    _quad(m, a, b, lo, y0, GLASS, 4, .26, phase)
+    _quad(m, a, b, y1, hi, GLASS, 4, .26, phase)
+    for start, end in ((0., .22), (.79, math.dist(a, b))):
+        _quad(m, *_span(a, b, start, end), y0, y1, GLASS, 4, .26, phase + start)
+    tones = ((121, 117, 106), (131, 124, 108)) if seed % 2 else ((94, 105, 109), (107, 116, 117))
+    for start, end, color in ((.22, .47, tones[0]), (.47, .79, tones[1])):
+        _quad(m, *_span(a, b, start, end), y0, y1, color, offset=.26)
+
+
+def _loggia(m, a, b, lo, top, levels, framed, seed):
     length = math.dist(a, b)
-    _quad(m, a, b, lo, top - .55, GLASS, 4, .26)
+    _glazing(m, a, b, lo, top - .55, seed)
     for edge in (_span(a, b, 0, .11), _span(a, b, length - .11, length)):
         _quad(m, *edge, lo, top - .4, SLATE, offset=.30)
     for floor in range(1, levels + 1):
@@ -123,22 +160,36 @@ def _entrance(m, a, b, centre, base):
           GLASS, 4, .052)
     _quad(m, *_span(a, b, centre - .035, centre + .035), base + .04, base + 2.38,
           TRIM, offset=.075)
-    _quad(m, *_span(a, b, centre + .95, centre + 1.16), base + 1.1, base + 1.53,
-          (61, 67, 64), offset=.08)
-    canopy = _span(a, b, centre - 1.55, centre + 1.55)
-    _horizontal(m, *canopy, base + 2.60, 1.05, (184, 180, 164))
-    _quad(m, *canopy, base + 2.52, base + 2.68, TERRA, offset=1.05)
 
 
-def _elevation(m, a, b, base, top, levels, index, outer):
+def _mapped_doors(m, p, doors, base, passage):
+    wall = p.boundary.buffer(.025)
+    edges = [LineString((a, b)) for ring in (p.exterior, *p.interiors)
+             for a, b in zip(ring.coords, list(ring.coords)[1:]) if math.dist(a, b) > .025]
+    for point in doors:
+        if not wall.covers(point):
+            continue
+        for edge in edges:
+            if edge.distance(point) > .025:
+                continue
+            a, b = edge.coords
+            station = edge.project(point)
+            span = _span(a, b, station - .76, station + .76)
+            frame = LineString(span)
+            if wall.covers(frame) and (passage is None or not passage.intersects(frame)):
+                _entrance(m, *span, .76, base)
+                break
+
+
+def _elevation(m, a, b, base, top, levels, index, outer, passage):
     length = math.dist(a, b)
     if length < .02:
         return
     # The plan has many tiny returns around surveyed bays. Keep their real
     # edges, then add complete modules only along sufficiently long faces.
-    _quad(m, a, b, base, top, CREAM, 7, u0=index * 1.13)
-    _quad(m, a, b, base, base + .48, SLATE)
-    _quad(m, a, b, base + 2.9, base + 3.27, TERRA, offset=.04)
+    _wall(m, a, b, base + .48, top, CREAM, 7, u0=index * 1.13, passage=passage)
+    _wall(m, a, b, base, base + .48, SLATE, passage=passage)
+    _wall(m, a, b, base + 2.9, base + 3.27, TERRA, offset=.04, passage=passage)
     if length < 6:
         return
     bays = max(1, int(length / 11.2))
@@ -150,19 +201,18 @@ def _elevation(m, a, b, base, top, levels, index, outer):
         panel = _span(a, b, max(.1, centre - width / 2 - 1.25),
                       min(length - .1, centre - width / 2 - .14))
         _quad(m, *panel, base + 3.27, top, color, 7, .015, u0=centre)
-        _loggia(m, qa, qb, base + 3.30, top, levels, levels >= 14 and outer and bay % 2 == 0)
-        if (bay + index) % 2 == 0:
-            _entrance(m, a, b, centre, base)
+        seed = index * 17 + bay * 7 + levels * 11
+        _loggia(m, qa, qb, base + 3.30, top, levels, levels >= 14 and outer and bay % 2 == 0, seed)
     if outer and length > 15:
         # Recessed shop glazing and columns make the route past the house
         # readable at eye level without introducing ground-plane obstacles.
         for bay in range(max(1, int(length / 6))):
             centre = length * (bay + .5) / max(1, int(length / 6))
             qa, qb = _span(a, b, centre - 1.6, centre + 1.6)
-            _quad(m, qa, qb, base + .65, base + 2.62, GLASS, 4, .025)
+            _wall(m, qa, qb, base + .65, base + 2.62, GLASS, 4, .025, passage=passage)
 
 
-def build_facade(m, p, key, tags, base, eave):
+def build_facade(m, p, key, tags, base, eave, *, passage=None, doors=()):
     """Own these three complete surveyed volumes and their stepped flat roofs."""
     key = str(key)
     if key not in ADDRESSES:
@@ -184,12 +234,19 @@ def build_facade(m, p, key, tags, base, eave):
                 if is_external:
                     midpoint = line.interpolate(.5, normalized=True)
                     outer = p.exterior.distance(midpoint) < .03
-                    _elevation(m, a, b, base, top, levels, index + part_index * 3, outer)
+                    _elevation(m, a, b, base, top, levels, index + part_index * 3, outer, passage)
                 else:
-                    _quad(m, a, b, base, top, CREAM)
+                    _wall(m, a, b, base, top, CREAM, passage=passage)
         safe = part.buffer(-2.7)
         if not safe.is_empty and part.area > 150:
             point = safe.representative_point()
             m.box(point.x, top, point.y, 3.7, 1.2, 3.2, (157, 161, 150))
             m.box(point.x, top + 1.2, point.y, 3.9, .13, 3.4, (125, 133, 129))
+    if passage is not None:
+        for cut in _polygons(p.intersection(passage)):
+            m.slab(cut, PASSAGE_TOP, (153, 155, 149))
+        for line in _line_parts(p.intersection(passage.boundary)):
+            for a, b in zip(line.coords, list(line.coords)[1:]):
+                _quad(m, a, b, base, PASSAGE_TOP, (155, 154, 145))
+    _mapped_doors(m, p, doors, base, passage)
     return True
