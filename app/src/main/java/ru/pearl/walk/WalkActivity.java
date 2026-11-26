@@ -339,7 +339,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
     @Override public boolean onKeyDown(int keyCode,KeyEvent event){
         if(keyCode==KeyEvent.KEYCODE_SPACE&&active&&hasSurface&&panel==null){
-            handledSpaceTime=event.getDownTime();
+            handledSpaceTime=Math.max(handledSpaceTime,event.getDownTime());
             if(event.getRepeatCount()==0)scene.jump();
             return true;
         }
@@ -350,7 +350,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         if(keyCode==KeyEvent.KEYCODE_SPACE&&active&&hasSurface&&panel==null){
             // Some Android input paths deliver only the release. Keep that recovery specific to climbing.
             long downTime=event.getDownTime();
-            if(downTime!=handledSpaceTime&&downTime>=spaceReadySince&&hasWindowFocus()&&!event.isCanceled()){
+            if(downTime>handledSpaceTime&&downTime>=spaceReadySince&&hasWindowFocus()&&!event.isCanceled()){
                 handledSpaceTime=downTime;
                 scene.climbOnSpaceRelease();
             }
