@@ -63,7 +63,89 @@ def plaza_wall(mesh, path, a, b, top_a, top_b):
     panel(3.82, top_a, top_b, (234, 235, 230), 28)
 
 
+def _tributsa_10_approach(m, areas, block):
+    """Paved return beside the west block's north driveway."""
+    house = next((p for _, p, key in areas
+                  if key == 'r6187474' and p.bounds[0] < 180.), None)
+    if house is None:
+        return
+
+    def polygons(geometry):
+        if geometry.geom_type == 'Polygon':
+            if not geometry.is_empty:
+                yield geometry
+        else:
+            for part in getattr(geometry, 'geoms', ()):
+                yield from polygons(part)
+
+    def exposed_sides(polygon, lo, hi, color, covered, material=0):
+        for ring in (polygon.exterior, *polygon.interiors):
+            coords = list(ring.coords)
+            start = 0.
+            for a, b in zip(coords, coords[1:]):
+                end = start + math.dist(a, b)
+                if not covered.covers(LineString((a, b))):
+                    m.quad((a[0], lo, a[1]), (b[0], lo, b[1]),
+                           (b[0], hi, b[1]), (a[0], hi, a[1]), color, material,
+                           ((start, lo), (end, lo), (end, hi), (start, hi)))
+                start = end
+
+    # Way 307078711 fixes the building corner. The radius and paving width
+    # are estimated from the street view at 30.147704 E, 59.852207 N.
+    x, z = min(house.exterior.coords, key=lambda p: p[0])
+    curb_x, curb_z, radius = 152.735, 90.77, 3.05
+    bend = [(curb_x + radius*(1.-math.cos(t)),
+             curb_z + radius*(1.-math.sin(t)))
+            for t in (math.pi*i/12 for i in range(7))]
+    edge = LineString([(152.76, 107.6), *bend, (185., 90.70)])
+    walk = edge.buffer(1.66, single_sided=True, join_style='mitre')
+    landing = box(x+4.35, z-4., x+5.85, z+.04).difference(house)
+    pavement = walk.union(landing)
+    kerb = edge.buffer(.16, single_sided=True, join_style='mitre').intersection(walk)
+    wall_contact = house.exterior.buffer(.0001, quad_segs=1)
+    top = .082
+    for part in polygons(pavement):
+        exposed_sides(part, 0., top, (117, 116, 109), wall_contact)
+    for surface, color in ((walk.difference(kerb), (154, 149, 139)),
+                           (landing.difference(walk), (144, 141, 133))):
+        for part in polygons(surface):
+            m.slab(part, top, color, 38, lambda x,z: (0., 0.))
+    for part in polygons(kerb):
+        m.slab(part, top, (155, 154, 146), 28,
+               lambda x,z: (edge.project(Point(x,z)), .525))
+    block(pavement, top)
+
+    # The asphalt at the curved mouth is wider than the mapped service
+    # corridors 647848202 and 530097461. Fill only their missing shoulder.
+    street = LineString([(150.621, -81.296), (150.559, 81.084), (150.823, 220.804)])
+    driveway = LineString([(145.016, 80.895), (150.559, 81.084), (157.111, 81.04),
+                           (162.889, 88.615), (243.993, 88.359)])
+    mouth = Polygon([*bend, (185., 90.70), (185., 88.546), (162.889, 88.615),
+                     (157.111, 81.04), (150.559, 81.084), (150.583, 93.82)])
+    road_edges = [line.buffer(2.15, quad_segs=2, join_style='mitre', mitre_limit=2.)
+                  for line in (street, driveway)]
+    mapped = road_edges[0].union(road_edges[1])
+    shoulder = mouth.difference(mapped).difference(pavement)
+    kerb_contact = pavement.boundary.buffer(.0001, quad_segs=1)
+    for part in polygons(shoulder):
+        if part.area > .01:
+            exposed_sides(part, 0., .018, (105, 105, 100), kerb_contact)
+            m.slab(part, .018, (109, 110, 105), 38, lambda x,z: (3., 0.))
+            block(part, .018)
+
+    # Low stone facing follows the actual two walls and stops at the landing.
+    corner = house.exterior.intersection(box(x-.1, z-.1, x+13., z+8.))
+    stone = corner.buffer(.032, cap_style='flat', join_style='mitre')
+    stone = stone.difference(house).difference(pavement)
+    for part in polygons(stone):
+        if part.area > .0001:
+            exposed_sides(part, .006, .186, (91, 94, 91), wall_contact, 16)
+            m.slab(part, .186, (110, 109, 102))
+
+
 def decorate(m, areas, roads, block, shade, plaque):
+    _tributsa_10_approach(m, areas, block)
+
     concrete = (188, 190, 181)
     cap = (211, 210, 196)
     steel = (104, 113, 110)
