@@ -130,6 +130,67 @@ def _terrace_lights(m, apron, block, shade):
         block(base)
 
 
+
+def _forest_camp(m, footprint):
+    """Face the mapped Forest Camp shell with its timber, glass and steel."""
+    rim = list(footprint.exterior.coords)
+    a, b = max(zip(rim, rim[1:]), key=lambda edge: edge[0][1] + edge[1][1])
+    a, b = sorted((a, b))
+    width = math.dist(a, b)
+    ux, uz = (b[0] - a[0]) / width, (b[1] - a[1]) / width
+
+    def at(s, y, depth):
+        return a[0] + ux * s - uz * depth, y, a[1] + uz * s + ux * depth
+
+    def panel(start, end, bottom, top, depth, color, mat=0):
+        corners = ((start, bottom), (end, bottom), (end, top), (start, top))
+        m.quad(*(at(s, y, depth) for s, y in corners), color, mat,
+               [(s - .10, y - .37) for s, y in corners])
+
+    def trim(start, end, y, height, depth, thickness, color):
+        x, _, z = at((start + end) * .5, y, depth)
+        m.box(x, y, z, end - start, height, thickness, color)
+
+    # The general building bake keeps its 3.65 m roof and 0.33 m parapet.
+    # The thicker skin covers them and preserves the mapped collision shell.
+    roof, crown = 3.65, 3.995
+    steel = (40, 46, 46)
+    body = footprint.buffer(.025, join_style='mitre')
+    fascia = footprint.buffer(.049, join_style='mitre')
+    louvre = footprint.buffer(.077, join_style='mitre')
+    well = footprint.buffer(-.024, join_style='mitre')
+    m.walls(body, .018, 3.36, (53, 55, 51))
+    m.walls(fascia, 3.28, crown, (62, 66, 64))
+    m.walls(well, roof + .014, crown, steel)
+    m.slab(body, roof + .014, steel)
+    m.slab(louvre.difference(well), crown, steel)
+    band = louvre.difference(fascia)
+    for y in (3.30, 3.46, 3.62, 3.78, 3.93):
+        m.walls(louvre, y, y + .055, steel)
+        m.slab(band, y, steel)
+        m.slab(band, y + .055, steel)
+
+    # The full-height glass on the left shares the charcoal frames of the roof.
+    glass_left, glass_right = .10, 3.22
+    panel(glass_left, glass_right, .37, 3.12, .044, (106, 133, 136), 4)
+    for s in (glass_left, 1.66, glass_right):
+        trim(s - .036, s + .036, .29, 2.89, .063, .054, steel)
+    for y in (.30, 2.16, 3.115):
+        trim(.064, 3.256, y, .065, .063, .060, steel)
+    trim(1.48, 1.63, 1.12, .046, .086, .029, (151, 154, 146))
+
+    # Warm vertical battens meet the broad honey-coloured timber panels.
+    timber = ((180, 119, 64), (193, 131, 72), (177, 115, 62), (186, 126, 70))
+    for i in range(16):
+        s = 3.34 + i * .125
+        trim(s, s + .052, .18, 2.98, .057, .057, timber[i % len(timber)])
+    boards = (5.34, 6.46, 7.55, width - .10)
+    for i, (start, end) in enumerate(zip(boards, boards[1:])):
+        panel(start, end - .012, .18, 3.16, .054, timber[(i + 1) % len(timber)])
+    trim(3.318, width - .075, .128, .053, .064, .079, steel)
+    trim(3.318, width - .075, 3.16, .060, .064, .079, steel)
+
+
 def decorate(m, areas, roads, block, shade, plaque, *, paint=None, open_portals=False):
     """Add the facade and upper terrace, with portal cuts enabled by the baker."""
     # Opening these cuts requires the baker to remove the matching shell and
@@ -380,10 +441,15 @@ def decorate(m, areas, roads, block, shade, plaque, *, paint=None, open_portals=
             m.box(x, .531, z + dz, 1.85, .018, .15, (146, 149, 135))
         shade(box(x - 1.02, z - .35, x + 1.18, z + .45), 56)
 
-    # Both kiosks are in the supplied OSM, with no invented terrace seating.
-    # Coffee SOS is tagged outdoor_seating=no: keep the apron clear.
-    for t, p, _ in areas:
-        if t.get('name') not in ('Coffee SOS', 'Forest Camp') or not t.get('building'):
+    # Forest Camp (way 1002818266) uses the archived facade photographs.
+    for t, p, key in areas:
+        if not t.get('building'):
+            continue
+        if str(key) == '1002818266':
+            _forest_camp(m, p)
+            continue
+        # Coffee SOS is tagged outdoor_seating=no: keep the apron clear.
+        if t.get('name') != 'Coffee SOS':
             continue
         left, _, right, front = p.bounds
         x = (left + right) * .5
