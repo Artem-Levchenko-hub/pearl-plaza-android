@@ -90,9 +90,38 @@ public final class DistrictRoutes {
         return distance;
     }
 
+    private static void coveredPassage57(World world) {
+        // Start and end 48 cm beyond the mapped endpoints so both portals are crossed.
+        float westX = -480.21716f, westZ = 432.54453f;
+        float eastX = -463.24260f, eastZ = 432.32016f;
+        float length = (float)Math.hypot(eastX - westX, eastZ - westZ);
+        Runner runner = new Runner(world);
+        runner.x = westX;
+        runner.z = westZ;
+        runner.y = world.floor(westX, westZ);
+        for (boolean eastbound : new boolean[]{true, false}) {
+            float x = eastbound ? eastX : westX;
+            float z = eastbound ? eastZ : westZ;
+            float remaining = length;
+            for (int tick = 0; tick < 1500; tick++) {
+                float dx = x - runner.x, dz = z - runner.z;
+                remaining = (float)Math.hypot(dx, dz);
+                if (remaining < .07f) break;
+                float stick = Math.min(.62f, .10f + .95f * remaining);
+                runner.step(dx / remaining * stick, dz / remaining * stick, DT);
+                float lateral = (runner.x - westX) * (eastZ - westZ) - (runner.z - westZ) * (eastX - westX);
+                require(Math.abs(lateral / length) < .12f && runner.grounded && !runner.fallen
+                        && world.walkable(runner.x, runner.z), "Left the axis of passage no. 57");
+            }
+            require(remaining < .07f, "Passage no. 57 blocked at " + runner.x + ", " + runner.z);
+        }
+        System.out.println("Covered passage no. 57 (OSM way 139724970): both portals crossed in both directions.");
+    }
+
     public static void main(String[] args) throws Exception {
         World world = new World(new android.content.Context());
         require(world.boundary.length == 18, "Expected the complete original eight-vertex district");
+        coveredPassage57(world);
         DistrictReachability.audit(world);
         nearestVertex = new double[8];
         Arrays.fill(nearestVertex, Double.POSITIVE_INFINITY);

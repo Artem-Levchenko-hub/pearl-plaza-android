@@ -215,8 +215,10 @@ def covered_passage(footprint, key, ways):
     if tags.get('covered') != 'yes' or len(points) < 2:
         return None
     # OSM fixes the route and portals. The 2.40 m width and height are estimates.
-    opening = LineString(points).buffer(1.20,cap_style=3).intersection(footprint)
-    return None if opening.is_empty else opening
+    # Subtract the full corridor. Subtracting its intersection with the
+    # footprint leaves a sliver at the shared OSM node in the west portal.
+    opening = LineString(points).buffer(1.20,cap_style=3)
+    return opening if opening.intersects(footprint) else None
 
 
 def _west_ground_floor(m, p, tile, module, passage):
@@ -236,7 +238,8 @@ def _west_ground_floor(m, p, tile, module, passage):
                     m.quad((a[0],.52,a[1]),(b[0],.52,b[1]),
                            (b[0],WEST_LOWER,b[1]),(a[0],WEST_LOWER,a[1]),(174,170,158))
     if passage is not None:
-        floor_sections = [passage] if passage.geom_type == 'Polygon' else passage.geoms
+        opening = p.intersection(passage)
+        floor_sections = [opening] if opening.geom_type == 'Polygon' else opening.geoms
         for floor in floor_sections:
             if floor.geom_type == 'Polygon' and floor.area >= .01:
                 m.slab(floor,0.,(172,170,159),38,lambda x,z:(2.,0.))

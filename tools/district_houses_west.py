@@ -86,6 +86,14 @@ def _span(a, b, start, end):
             (a[0] + ux * end, a[1] + uz * end))
 
 
+def _horizontal(m, a, b, y, depth, color):
+    length = math.dist(a, b)
+    nx, nz = (b[1] - a[1]) / length, (a[0] - b[0]) / length
+    m.quad((a[0], y, a[1]), (b[0], y, b[1]),
+           (b[0] + nx * depth, y, b[1] + nz * depth),
+           (a[0] + nx * depth, y, a[1] + nz * depth), color)
+
+
 def _line_parts(shape):
     if shape.geom_type == 'LineString' and not shape.is_empty:
         yield shape
