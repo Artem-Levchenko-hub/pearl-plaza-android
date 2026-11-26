@@ -133,8 +133,11 @@ vec3 galleryLight(vec2 position,float floorIndex,float night){
 #if defined(GL_OES_standard_derivatives) && !defined(ACTOR_PASS)
 vec3 facadeLight(float night,float twilight){
     // The world-position derivatives recover the direction of the drawn plane.
-    vec3 dx=dFdx(vFoot.xzy)*4.,dy=dFdy(vFoot.xzy)*4.;
-    vec3 normal=cross(dx,dy);
+    vec3 dx=dFdx(vFoot.xzy),dy=dFdy(vFoot.xzy);
+    // Rescale each derivative before crossing so pixel size cannot turn light on or off.
+    float sx=max(abs(dx.x),max(abs(dx.y),abs(dx.z)));
+    float sy=max(abs(dy.x),max(abs(dy.y),abs(dy.z)));
+    vec3 normal=cross(dx/max(sx,.00012),dy/max(sy,.00012));
     float range=max(abs(normal.x),max(abs(normal.y),abs(normal.z)));
     if(range<.0005)return vec3(1.);
     normal=normalize(normal/range);
@@ -518,7 +521,9 @@ void main(){
     #endif
         vec2 uv=(vTile.zw*vec2(560.,480.)+vec2(460.,970.))/1664.;
         float shade=0.;
-        if(uv.x>=392./1664.||uv.y>=248./1664.)shade=1.-texture2D(uDaylight,uv).a;
+        bool insideAtlas=all(greaterThanEqual(uv,vec2(0.)))&&all(lessThan(uv,vec2(1.)));
+        if(insideAtlas&&(uv.x>=392./1664.||uv.y>=248./1664.))
+            shade=1.-texture2D(uDaylight,uv).a;
         color*=vec3(1.)-vec3(.91,.82,.69)*shade*strength*(1.-.70*night);
     }
     float luminance=dot(color,vec3(.2126,.7152,.0722));
@@ -536,8 +541,15 @@ void main(){
     vec3 interiorLight=vec3(1.);
     #ifdef ACTOR_PASS
     if(indoor>0.){
-        float floorIndex=clamp(floor(vTile.x*.5),0.,2.);
-        interiorLight=galleryLight(vTile.xy-vec2(2.*floorIndex,0.),floorIndex,night);
+        vec2 local=(vTile.zw*vec2(560.,480.)-vec2(170.,196.))/vec2(230.,110.);
+        float deck=clamp(vTile.x/5.10,0.,2.);
+        float floorIndex=floor(deck);
+        float transition=smoothstep(.86,1.,deck-floorIndex);
+        interiorLight=galleryLight(local,floorIndex,night);
+        if(transition>0.){
+            vec3 next=galleryLight(local,min(floorIndex+1.,2.),night);
+            interiorLight=mix(interiorLight,next,transition);
+        }
     }
     #else
     if(indoor>0.){

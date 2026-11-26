@@ -248,10 +248,7 @@ void main(){
     if(kind==50.||kind==52.)
         vTile.xyz=vec3((p.xz-vec2(-170.,366.))/vec2(230.,110.),p.y);
     #else
-    if(kind>=40.){
-        float floorIndex=clamp(floor((uActor.w+.075)/5.10),0.,2.);
-        vTile.xy=(p.xz-vec2(-170.,366.))/vec2(230.,110.)+vec2(2.*floorIndex,0.);
-    }
+    if(kind>=40.)vTile.x=uActor.w;
     #endif
     if(kind==26.||kind==27.){
         // Reflection and incident direction give the incidence cosine
