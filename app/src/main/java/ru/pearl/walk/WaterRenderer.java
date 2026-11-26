@@ -2,12 +2,19 @@ package ru.pearl.walk;
 
 import android.content.Context;
 import android.opengl.GLES30;
+import android.util.JsonReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.TreeSet;
 import static android.opengl.GLES20.*;
 
-/** Opaque SUP geometry drawn after the city, actor and land vehicles. */
+/** SUP geometry and the canal surface drawn against the city's depth buffer. */
 final class WaterRenderer {
     private static final int STRIDE=20;
     private static final int PAINT=0, PAD=64, HARDWARE=127;
@@ -32,6 +39,7 @@ final class WaterRenderer {
     };
 
     private final int program, projection, transform, eye, ambient, buffer, array;
+    private final Canal canal;
     private final int[] hullFirst=new int[2], hullCount=new int[2];
     private final int[] paddleFirst=new int[2], paddleCount=new int[2];
     private final float[] model=new float[16], grips=new float[6];
@@ -40,7 +48,9 @@ final class WaterRenderer {
         String version=glGetString(GL_VERSION);
         if(version==null)throw new IllegalStateException("SUP renderer requires a current GLES context");
         boolean vertexArrays=version.startsWith("OpenGL ES 3.");
-        program=link(World.text(context,"water_sup.vert"),World.text(context,"water_sup.frag"));
+        String vertex=World.text(context,"water_sup.vert");
+        String fragment=World.text(context,"water_sup.frag");
+        program=link(vertex,fragment);
         projection=glGetUniformLocation(program,"uVP");
         transform=glGetUniformLocation(program,"uModel");
         eye=glGetUniformLocation(program,"uEye");
@@ -72,6 +82,8 @@ final class WaterRenderer {
         }
         glBindBuffer(GL_ARRAY_BUFFER,0);
         model[15]=1;
+        Surface surface=Surface.load(context);
+        canal=surface==null?null:new Canal(surface,vertex,fragment,vertexArrays);
     }
 
     void draw(float[] vp,WaterSystem water,float eyeX,float eyeY,float eyeZ){
@@ -82,7 +94,7 @@ final class WaterRenderer {
         draw(vp,water,pose,runner,eyeX,eyeY,eyeZ,null);
     }
 
-    /** Final opaque pass. A null pose draws both paddles stowed. */
+    /** A null pose draws both paddles stowed. */
     void draw(float[] vp,WaterSystem water,SwimPose pose,Runner runner,float eyeX,float eyeY,float eyeZ,
               float[] lighting){
         boolean bound=false;
@@ -123,13 +135,414 @@ final class WaterRenderer {
             glUniformMatrix4fv(transform,1,false,model,0);
             glDrawArrays(GL_TRIANGLES,paddleFirst[variant],paddleCount[variant]);
         }
-        if(!bound)return;
-        if(array!=0)GLES30.glBindVertexArray(0);
-        else{
-            glDisableVertexAttribArray(0);
-            glDisableVertexAttribArray(1);
-            glDisableVertexAttribArray(2);
+        if(bound){
+            if(array!=0)GLES30.glBindVertexArray(0);
+            else{
+                glDisableVertexAttribArray(0);
+                glDisableVertexAttribArray(1);
+                glDisableVertexAttribArray(2);
+                glBindBuffer(GL_ARRAY_BUFFER,0);
+            }
+        }
+        if(canal!=null)canal.draw(vp,water,eyeX,eyeY,eyeZ,lighting);
+    }
+
+    private static final class Canal {
+        private static final int STRIDE=4*Float.BYTES;
+        private static final float VIEW_DISTANCE=110, WAKE_BIAS=.003f;
+        private final Surface surface;
+        private final Trail[] trails={new Trail(),new Trail()};
+        private final FloatBuffer wakes;
+        private final int program, vpUniform, eyeUniform, dayUniform, surfaceUniform, phaseUniform, wakeUniform;
+        private final int surfaceBuffer, wakeBuffer, array;
+        private final long start=System.nanoTime();
+
+        Canal(Surface surface,String vertex,String fragment,boolean vertexArrays){
+            this.surface=surface;
+            String define="#define CANAL_SURFACE\n";
+            program=link(define+vertex,define+fragment);
+            vpUniform=glGetUniformLocation(program,"uVP");
+            eyeUniform=glGetUniformLocation(program,"uEye");
+            dayUniform=glGetUniformLocation(program,"uDayCycle");
+            surfaceUniform=glGetUniformLocation(program,"uSurface");
+            phaseUniform=glGetUniformLocation(program,"uPhase");
+            wakeUniform=glGetUniformLocation(program,"uWake");
+            glUseProgram(program);
+            // Scene keeps the shared daylight atlas on unit four.
+            glUniform1i(glGetUniformLocation(program,"uDaylight"),4);
+
+            int[] ids=new int[2];
+            glGenBuffers(2,ids,0);
+            surfaceBuffer=ids[0];
+            wakeBuffer=ids[1];
+            FloatBuffer vertices=buffer(surface.vertexCount()*4);
+            for(int i=0;i<surface.positions.length;i+=3)vertices.put(surface.positions,i,3).put(0);
+            vertices.flip();
+            glBindBuffer(GL_ARRAY_BUFFER,surfaceBuffer);
+            glBufferData(GL_ARRAY_BUFFER,vertices.remaining()*Float.BYTES,vertices,GL_STATIC_DRAW);
+            // Two ribbons with six vertices per link. Each trail has at most one live link.
+            wakes=buffer(trails.length*Trail.CAPACITY*12*4);
+            glBindBuffer(GL_ARRAY_BUFFER,wakeBuffer);
+            glBufferData(GL_ARRAY_BUFFER,wakes.capacity()*Float.BYTES,null,GL_DYNAMIC_DRAW);
             glBindBuffer(GL_ARRAY_BUFFER,0);
+            if(vertexArrays){
+                GLES30.glGenVertexArrays(1,ids,0);
+                array=ids[0];
+            }else array=0;
+        }
+
+        void draw(float[] vp,WaterSystem water,float eyeX,float eyeY,float eyeZ,float[] lighting){
+            float level=water.level();
+            if(eyeY<=level||!surface.near(eyeX,eyeZ,VIEW_DISTANCE))return;
+            double now=(System.nanoTime()-start)*1.e-9;
+            int count=Math.min(water.boardCount(),trails.length);
+            for(int i=0;i<count;i++)trails[i].observe(water.board(i),now);
+            if(!surface.visible(vp,level,level+WAKE_BIAS))return;
+
+            if(array!=0)GLES30.glBindVertexArray(array);
+            glUseProgram(program);
+            glUniformMatrix4fv(vpUniform,1,false,vp,0);
+            glUniform3f(eyeUniform,eyeX,eyeY,eyeZ);
+            if(lighting!=null)glUniform4fv(dayUniform,1,lighting,0);
+            else glUniform4f(dayUniform,0,0,0,0);
+            glUniform2f(phaseUniform,phase(now,-.91),phase(now,1.62));
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(false);
+            // The baked water is coplanar. Use a depth unit, independent of its screen slope.
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glPolygonOffset(0,-1);
+            glEnableVertexAttribArray(0);
+            surfaceAttribute(surfaceBuffer);
+            glUniform3f(surfaceUniform,surface.centreX,surface.minZ,level);
+            glUniform1f(wakeUniform,0);
+            glDrawArrays(GL_TRIANGLES,0,surface.vertexCount());
+
+            wakes.clear();
+            for(int i=0;i<count;i++)trails[i].write(wakes,surface,now);
+            if(wakes.position()>0){
+                wakes.flip();
+                surfaceAttribute(wakeBuffer);
+                glBufferSubData(GL_ARRAY_BUFFER,0,wakes.remaining()*Float.BYTES,wakes);
+                glUniform3f(surfaceUniform,surface.centreX,surface.minZ,level+WAKE_BIAS);
+                glUniform1f(wakeUniform,1);
+                glDrawArrays(GL_TRIANGLES,0,wakes.remaining()/4);
+            }
+            if(array!=0)GLES30.glBindVertexArray(0);
+            else glDisableVertexAttribArray(0);
+            glBindBuffer(GL_ARRAY_BUFFER,0);
+            glPolygonOffset(0,0);
+            glDisable(GL_POLYGON_OFFSET_FILL);
+            glDepthMask(true);
+            glDisable(GL_BLEND);
+        }
+
+        private static float phase(double time,double rate){
+            return (float)((time*rate)%(2*Math.PI));
+        }
+
+        private static void surfaceAttribute(int handle){
+            glBindBuffer(GL_ARRAY_BUFFER,handle);
+            glVertexAttribPointer(0,4,GL_FLOAT,false,STRIDE,0);
+        }
+
+        private static FloatBuffer buffer(int floats){
+            return ByteBuffer.allocateDirect(floats*Float.BYTES).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        }
+    }
+
+    private static final class Surface {
+        private static final int MAX_FLOATS=512*9;
+        private static final float[] SECTION={0,.044f,.16f,.50f,.84f,.956f,1};
+        private static final float[] APRON_DISTANCES={.78f,2.05f,4.6f,8};
+        final float[] positions;
+        final ArrayList<float[]> rings;
+        final float minX,maxX,minZ,maxZ,centreX,centreZ,halfX,halfZ;
+
+        Surface(float[] positions,ArrayList<float[]> rings){
+            this.positions=positions;
+            this.rings=rings;
+            float x0=positions[0],x1=x0,z0=positions[1],z1=z0;
+            for(int i=3;i<positions.length;i+=3){
+                x0=Math.min(x0,positions[i]);x1=Math.max(x1,positions[i]);
+                z0=Math.min(z0,positions[i+1]);z1=Math.max(z1,positions[i+1]);
+            }
+            minX=x0;maxX=x1;minZ=z0;maxZ=z1;
+            centreX=(x0+x1)*.5f;centreZ=(z0+z1)*.5f;
+            halfX=(x1-x0)*.5f;halfZ=(z1-z0)*.5f;
+        }
+
+        static Surface load(Context context)throws IOException{
+            // Read only the water fields. The world has already been parsed by Scene's World.
+            try(JsonReader reader=new JsonReader(new InputStreamReader(
+                    context.getAssets().open("world.json"),StandardCharsets.UTF_8))){
+                reader.beginObject();
+                while(reader.hasNext()){
+                    if("water".equals(reader.nextName()))return readWater(reader);
+                    reader.skipValue();
+                }
+                return null;
+            }
+        }
+
+        private static Surface readWater(JsonReader reader)throws IOException{
+            ArrayList<float[]> rings=new ArrayList<>(), coast=new ArrayList<>();
+            float edgeZ=Float.NaN;
+            reader.beginObject();
+            while(reader.hasNext()){
+                String field=reader.nextName();
+                if("areas".equals(field))readArea(reader,rings);
+                else if("shoreGuards".equals(field))readRings(reader,coast);
+                else if("access".equals(field))edgeZ=readEdgeZ(reader);
+                else reader.skipValue();
+            }
+            reader.endObject();
+            if(rings.isEmpty())return null;
+            float[] vertices=slice(rings,coast.isEmpty()?rings:coast,edgeZ);
+            return vertices==null?null:new Surface(vertices,rings);
+        }
+
+        private static float readEdgeZ(JsonReader reader)throws IOException{
+            float z=Float.NaN;
+            reader.beginArray();
+            if(reader.hasNext()){
+                reader.beginObject();
+                while(reader.hasNext()){
+                    if("edge".equals(reader.nextName())){
+                        reader.beginArray();
+                        reader.skipValue();
+                        z=(float)reader.nextDouble();
+                        reader.endArray();
+                    }else reader.skipValue();
+                }
+                reader.endObject();
+            }
+            while(reader.hasNext())reader.skipValue();
+            reader.endArray();
+            return z;
+        }
+
+        private static void readArea(JsonReader reader,ArrayList<float[]> rings)throws IOException{
+            reader.beginArray();
+            // WaterSystem already chose the connected reach from the stone slipway.
+            if(reader.hasNext())readRings(reader,rings);
+            while(reader.hasNext())reader.skipValue();
+            reader.endArray();
+        }
+
+        private static void readRings(JsonReader reader,ArrayList<float[]> rings)throws IOException{
+            reader.beginArray();
+            while(reader.hasNext()){
+                float[] ring=new float[32];
+                int size=0;
+                reader.beginArray();
+                while(reader.hasNext()){
+                    reader.beginArray();
+                    if(size==ring.length)ring=Arrays.copyOf(ring,size*2);
+                    ring[size++]=(float)reader.nextDouble();
+                    ring[size++]=(float)reader.nextDouble();
+                    reader.endArray();
+                }
+                reader.endArray();
+                if(size>=8)rings.add(Arrays.copyOf(ring,size));
+            }
+            reader.endArray();
+        }
+
+        private static float[] slice(ArrayList<float[]> rings,ArrayList<float[]> coast,float edgeZ){
+            TreeSet<Float> rows=new TreeSet<>();
+            for(float[] ring:rings)for(int i=1;i<ring.length;i+=2)rows.add(ring[i]);
+            float start=rows.first(),end=rows.last();
+            for(float z=start+8;z<end;z+=8)rows.add(z);
+            for(float d:APRON_DISTANCES){
+                float z=edgeZ-d;
+                if(start<z&&z<end)rows.add(z);
+            }
+
+            float[] data=new float[MAX_FLOATS];
+            ArrayList<float[]> crossings=new ArrayList<>();
+            float lo=start;
+            int next=0;
+            for(float hi:rows){
+                if(hi-lo<1.e-5f)continue;
+                float middle=(lo+hi)*.5f;
+                crossings.clear();
+                for(float[] ring:rings)for(int i=2;i<ring.length;i+=2){
+                    float ax=ring[i-2],az=ring[i-1],bx=ring[i],bz=ring[i+1];
+                    if(middle<=Math.min(az,bz)||middle>=Math.max(az,bz))continue;
+                    float near=mix(ax,bx,(lo-az)/(bz-az)),far=mix(ax,bx,(hi-az)/(bz-az));
+                    crossings.add(new float[]{(near+far)*.5f,near,far});
+                }
+                crossings.sort((a,b)->Float.compare(a[0],b[0]));
+                if(crossings.size()%2!=0)return null;
+                // Even/odd pairs cover both the concave landing and holes under bridges.
+                for(int i=0;i<crossings.size();i+=2){
+                    float[] left=crossings.get(i),right=crossings.get(i+1);
+                    for(int k=1;k<SECTION.length;k++){
+                        float a=SECTION[k-1],b=SECTION[k];
+                        float al=mix(left[1],right[1],a),bl=mix(left[1],right[1],b);
+                        float ah=mix(left[2],right[2],a),bh=mix(left[2],right[2],b);
+                        if(next+18>data.length)return null;
+                        if(bh-ah>1.e-5f){
+                            next=surfaceVertex(data,next,al,lo,coast);
+                            next=surfaceVertex(data,next,ah,hi,coast);
+                            next=surfaceVertex(data,next,bh,hi,coast);
+                        }
+                        if(bl-al>1.e-5f){
+                            next=surfaceVertex(data,next,al,lo,coast);
+                            next=surfaceVertex(data,next,bh,hi,coast);
+                            next=surfaceVertex(data,next,bl,lo,coast);
+                        }
+                    }
+                }
+                lo=hi;
+            }
+            return next==0?null:Arrays.copyOf(data,next);
+        }
+
+        private static int surfaceVertex(float[] data,int next,float x,float z,ArrayList<float[]> coast){
+            float closest=Float.POSITIVE_INFINITY;
+            for(float[] ring:coast)for(int i=2;i<ring.length;i+=2){
+                float ax=ring[i-2],az=ring[i-1],dx=ring[i]-ax,dz=ring[i+1]-az;
+                float length=dx*dx+dz*dz;
+                if(length<=0)continue;
+                float t=Math.max(0,Math.min(1,((x-ax)*dx+(z-az)*dz)/length));
+                float rx=x-(ax+t*dx),rz=z-(az+t*dz);
+                closest=Math.min(closest,rx*rx+rz*rz);
+            }
+            // Projected bed colour from shoreline distance, using the grade of the stone slope.
+            float distance=(float)Math.sqrt(closest);
+            data[next++]=x;
+            data[next++]=z;
+            data[next++]=Math.min(2.15f,.035f+.31f*Math.max(0,distance-.42f));
+            return next;
+        }
+
+        int vertexCount(){return positions.length/3;}
+
+        boolean near(float eyeX,float eyeZ,float distance){
+            float dx=Math.max(0,Math.max(minX-eyeX,eyeX-maxX));
+            float dz=Math.max(0,Math.max(minZ-eyeZ,eyeZ-maxZ));
+            return dx*dx+dz*dz<=distance*distance;
+        }
+
+        boolean visible(float[] vp,float minY,float maxY){
+            // Reject by the six clip planes against the horizontal bounds of the surface.
+            for(int axis=0;axis<3;axis++){
+                for(int side=-1;side<=1;side+=2){
+                    float x=vp[3]+side*vp[axis], y=vp[7]+side*vp[4+axis];
+                    float z=vp[11]+side*vp[8+axis], w=vp[15]+side*vp[12+axis];
+                    if(x*centreX+y*(y>0?maxY:minY)+z*centreZ+w
+                            +Math.abs(x)*halfX+Math.abs(z)*halfZ<0)return false;
+                }
+            }
+            return true;
+        }
+
+        boolean contains(float x0,float z0,float x1,float z1){
+            float cx=(x0+x1)*.5f,cz=(z0+z1)*.5f;
+            if(!World.inside(rings.get(0),cx,cz))return false;
+            float hx=(x1-x0)*.5f,hz=(z1-z0)*.5f;
+            for(int j=0;j<rings.size();j++){
+                float[] ring=rings.get(j);
+                if(j>0&&World.inside(ring,cx,cz))return false;
+                for(int i=2;i<ring.length;i+=2){
+                    float ax=ring[i-2],az=ring[i-1],bx=ring[i],bz=ring[i+1];
+                    if(Math.max(ax,bx)<x0||Math.min(ax,bx)>x1||
+                            Math.max(az,bz)<z0||Math.min(az,bz)>z1)continue;
+                    // The box-hull overlap must never straddle the clipping ring or a hole.
+                    float dx=bx-ax,dz=bz-az;
+                    if(Math.abs(dx*(cz-az)-dz*(cx-ax))<=Math.abs(dx)*hz+Math.abs(dz)*hx)return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    private static final class Trail {
+        static final int CAPACITY=14;
+        private static final float LIFE=1.90f, SPACING=.44f;
+        private final Sample[] samples=new Sample[CAPACITY];
+        private final Sample live=new Sample();
+        private int next,size;
+        private float lastX,lastZ;
+        private double lastFrame=Double.NEGATIVE_INFINITY;
+
+        Trail(){for(int i=0;i<samples.length;i++)samples[i]=new Sample();}
+
+        void observe(WaterSystem.Board board,double time){
+            double dt=time-lastFrame;
+            float jump=.24f+3.6f*(float)dt;
+            if(dt>.38||square(board.x-lastX)+square(board.z-lastZ)>jump*jump)size=0;
+            lastFrame=time;
+            lastX=board.x;
+            lastZ=board.z;
+            while(size>0&&time-sample(0).time>=LIFE)size--;
+            if(board.speed<.35f){
+                if(size>0&&live.strength>0){
+                    Sample previous=sample(size-1);
+                    if(square(live.x-previous.x)+square(live.z-previous.z)>=.0064f)remember();
+                }
+                live.strength=0;
+                return;
+            }
+
+            float s=(float)Math.sin(board.heading),c=(float)Math.cos(board.heading);
+            live.set(board.x-1.43f*s,board.z+1.43f*c,c,s,
+                    .28f*Math.min(1,(board.speed-.28f)/1.55f),time);
+            Sample previous=size>0?sample(size-1):null;
+            if(previous==null||time-previous.time>.54||
+                    square(live.x-previous.x)+square(live.z-previous.z)>=SPACING*SPACING)remember();
+        }
+
+        private void remember(){
+            samples[next].set(live.x,live.z,live.rx,live.rz,live.strength,live.time);
+            next=(next+1)%CAPACITY;
+            size=Math.min(size+1,CAPACITY);
+        }
+
+        void write(FloatBuffer out,Surface surface,double time){
+            for(int i=1;i<size;i++)link(out,surface,sample(i-1),sample(i),time);
+            if(size>0&&live.strength>0)link(out,surface,sample(size-1),live,time);
+        }
+
+        private Sample sample(int i){return samples[(next-size+i+CAPACITY)%CAPACITY];}
+
+        private static void link(FloatBuffer out,Surface surface,Sample a,Sample b,double time){
+            float distanceSquared=square(b.x-a.x)+square(b.z-a.z);
+            if(distanceSquared<.0064f||distanceSquared>1.10f*1.10f)return;
+            float ageA=(float)(time-a.time),ageB=(float)(time-b.time);
+            float strengthA=a.strength*square(1-ageA/LIFE),strengthB=b.strength*square(1-ageB/LIFE);
+            for(int side=-1;side<=1;side+=2){
+                float spreadA=side*(.275f+.33f*ageA),spreadB=side*(.275f+.33f*ageB);
+                float widthA=.072f+.032f*ageA,widthB=.072f+.032f*ageB;
+                float ax=a.x+a.rx*(spreadA-widthA),az=a.z+a.rz*(spreadA-widthA);
+                float bx=a.x+a.rx*(spreadA+widthA),bz=a.z+a.rz*(spreadA+widthA);
+                float cx=b.x+b.rx*(spreadB+widthB),cz=b.z+b.rz*(spreadB+widthB);
+                float dx=b.x+b.rx*(spreadB-widthB),dz=b.z+b.rz*(spreadB-widthB);
+                if(!surface.contains(Math.min(Math.min(ax,bx),Math.min(cx,dx)),
+                        Math.min(Math.min(az,bz),Math.min(cz,dz)),
+                        Math.max(Math.max(ax,bx),Math.max(cx,dx)),
+                        Math.max(Math.max(az,bz),Math.max(cz,dz))))continue;
+                point(out,ax,az,strengthA,-side);point(out,bx,bz,strengthA,side);
+                point(out,cx,cz,strengthB,side);point(out,ax,az,strengthA,-side);
+                point(out,cx,cz,strengthB,side);point(out,dx,dz,strengthB,-side);
+            }
+        }
+
+        private static void point(FloatBuffer out,float x,float z,float strength,float side){
+            out.put(x).put(z).put(strength).put(side);
+        }
+
+        private static float square(float x){return x*x;}
+
+        private static final class Sample {
+            float x,z,rx,rz,strength;
+            double time;
+
+            void set(float x,float z,float rx,float rz,float strength,double time){
+                this.x=x;this.z=z;this.rx=rx;this.rz=rz;this.strength=strength;this.time=time;
+            }
         }
     }
 
