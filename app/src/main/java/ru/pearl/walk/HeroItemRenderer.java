@@ -8,7 +8,6 @@ import static android.opengl.GLES20.*;
 /** One opaque draw for the pair of grips, articulated chain links and blades. */
 final class HeroItemRenderer {
     private static final int STRIDE = TideBladeMesh.STRIDE;
-    private static final float TAU = (float) (2 * Math.PI);
 
     // aUv.xyz carries the local normal. Its signed fourth component selects the part and hand.
     private static final String VERTEX =
@@ -109,32 +108,29 @@ final class HeroItemRenderer {
         glBindBuffer(GL_ARRAY_BUFFER, 0);
     }
 
-    void drawPickup(float[] vp, HeroInventory inventory, float timeSeconds, float daylight,
+    void drawPickup(float[] vp, HeroInventory inventory, float daylight,
                     float eyeX, float eyeY, float eyeZ) {
         if (inventory.hasItem()) return;
         float dx = inventory.pickupX - eyeX, dy = inventory.pickupY - eyeY;
         float dz = inventory.pickupZ - eyeZ;
         if (dx * dx + dy * dy + dz * dz > 36 * 36) return;
 
-        float bob = .032f * (float) Math.sin(timeSeconds * TAU / 4f);
-        float yaw = (timeSeconds % 8f) * 45f;
-        pickupModels(rightGrip, rightBlade, inventory, 1f, bob, yaw);
-        pickupModels(leftGrip, leftBlade, inventory, -1f, bob, yaw);
+        pickupModels(rightGrip, rightBlade, inventory, 1f);
+        pickupModels(leftGrip, leftBlade, inventory, -1f);
         draw(vp, daylight, 1f);
     }
 
     private static void pickupModels(float[] grip, float[] blade, HeroInventory inventory,
-                                     float side, float bob, float yaw) {
+                                     float side) {
+        // Lay the blade flats on the floor with a little slack in the chains.
         Matrix.setIdentityM(grip, 0);
-        Matrix.translateM(grip, 0, inventory.pickupX, inventory.pickupY + .33f + bob, inventory.pickupZ);
-        Matrix.rotateM(grip, 0, yaw, 0, 1, 0);
-        Matrix.translateM(grip, 0, side * .19f, 0, 0);
-        Matrix.rotateM(grip, 0, -side * 23f, 0, 0, 1);
-        Matrix.rotateM(grip, 0, -29f, 1, 0, 0);
+        Matrix.translateM(grip, 0, inventory.pickupX + side * .23f,
+                inventory.pickupY + .047f, inventory.pickupZ + side * .08f);
+        Matrix.rotateM(grip, 0, 12f + side * 8f, 0, 1, 0);
+        Matrix.rotateM(grip, 0, 90f, 1, 0, 0);
         System.arraycopy(grip, 0, blade, 0, blade.length);
-        Matrix.translateM(blade, 0, 0, TideBladeMesh.GRIP_EYE, 0);
-        Matrix.rotateM(blade, 0, side * 19f, 0, 1, 0);
-        Matrix.translateM(blade, 0, 0, .20f, 0);
+        Matrix.translateM(blade, 0, 0, TideBladeMesh.GRIP_EYE + .23f, 0);
+        Matrix.rotateM(blade, 0, side * 11f, 0, 0, 1);
     }
 
     void drawHeld(float[] vp, HeroCombat combat, float[] pose, float x, float y, float z,

@@ -503,7 +503,7 @@ final class Scene implements GLSurfaceView.Renderer {
         npcRenderer.draw(this,npcs,eyeX,eyeY,eyeZ,lighting);
         if(waterRenderer!=null)waterRenderer.draw(vp,water,swimPose,runner,eyeX,eyeY,eyeZ,lighting);
         float daylight=1f-.68f*lighting[0];
-        itemRenderer.drawPickup(vp,inventory,time,daylight,eyeX,eyeY,eyeZ);
+        itemRenderer.drawPickup(vp,inventory,daylight,eyeX,eyeY,eyeZ);
         if(holding&&coverage>0)
             itemRenderer.drawHeld(vp,combat,rig,runner.x,actorY,runner.z,runner.heading,tip,daylight,coverage);
         hudX=runner.x;hudZ=runner.z;hudYaw=yaw;hudHeading=runner.heading;
