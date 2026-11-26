@@ -128,15 +128,16 @@ def storefront(photo,target):
     result.save(target,quality=95,subsampling=0)
 
 
-def grass_geometry(m,greens,roads,buildings,limit):
+def grass_geometry(m,greens,roads,buildings,limit,samples=59000,seed=9971,cut_height=1.):
     from shapely import contains_xy
     habitat=greens.intersection(limit.buffer(4)).difference(roads.buffer(.14)).difference(buildings).buffer(-.15)
-    rng=np.random.default_rng(9971)
+    if habitat.is_empty:return 0
+    rng=np.random.default_rng(seed)
     x0,z0,x1,z1=habitat.bounds
-    xs=rng.uniform(x0,x1,59000);zs=rng.uniform(z0,z1,59000)
+    xs=rng.uniform(x0,x1,samples);zs=rng.uniform(z0,z1,samples)
     keep=contains_xy(habitat,xs,zs)
     for x,z in zip(xs[keep],zs[keep]):
-        width=rng.uniform(.23,.51);h=rng.uniform(.095,.22);theta=rng.uniform(0,math.pi)
+        width=rng.uniform(.23,.51);h=rng.uniform(.095,.22)*cut_height;theta=rng.uniform(0,math.pi)
         index=int(rng.integers(4));u0=(index+.002)/4;u1=(index+.998)/4
         shade=int(rng.integers(193,245))
         for angle in (theta,theta+1.83):

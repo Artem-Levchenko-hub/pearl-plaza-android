@@ -1,6 +1,9 @@
 #ifdef GL_OES_standard_derivatives
 #extension GL_OES_standard_derivatives : enable
 #endif
+#ifdef GL_EXT_shader_texture_lod
+#extension GL_EXT_shader_texture_lod : enable
+#endif
 precision mediump float;
 uniform sampler2D uGround;
 uniform sampler2D uSign;
@@ -20,10 +23,23 @@ varying mediump vec3 vReflect;
 varying mediump vec3 vFoot;
 // Four columns and four rows. Insets protect neighbours under mobile filtering.
 vec3 grainTile(float column,float row,vec2 cell){
-    return texture2D(uGrain,(vec2(column,row)+.004+.992*fract(cell))*.25).rgb;
+    vec2 uv=(vec2(column,row)+.004+.992*fract(cell))*.25;
+    // Derivatives of fract jump at every tile edge. Base the mip footprint
+    // on continuous metre coordinates to avoid pale lines across the lawn.
+    #if defined(GL_EXT_shader_texture_lod) && defined(GL_OES_standard_derivatives)
+    return texture2DGradEXT(uGrain,uv,.248*dFdx(cell),.248*dFdy(cell)).rgb;
+    #elif defined(GL_OES_standard_derivatives)
+    vec2 seam=step(fwidth(cell)+.35,fwidth(fract(cell)));
+    return texture2D(uGrain,uv,-4.*max(seam.x,seam.y)).rgb;
+    #else
+    return texture2D(uGrain,uv).rgb;
+    #endif
 }
 vec3 oldCladding(vec2 uv){
     return texture2D(uCladding,vec2(.001+.498*fract(uv.x),uv.y)).rgb;
+}
+vec4 originalSign(vec2 uv){
+    return texture2D(uSign,vec2(uv.x*.5,uv.y));
 }
 vec3 reliefTile(float column,float row,float normalsRow,vec2 cell,vec2 direction,float grazing,float amplitude){
     float strength=(1.-smoothstep(7.,18.,length(vReflect)))*amplitude;
@@ -56,6 +72,14 @@ void main(){
         float contact=1.-smoothstep(.16,1.48,length(feet));
         color*=1.-.18*contact*(1.-smoothstep(.025,.7,abs(vFoot.z)));
         if(material==31.)color*=vec3(.64,.68,.73);
+    }
+    else if(material==38.){
+        float type=clamp(floor(vUv.x+.5),0.,3.);
+        vec3 ray=normalize(vReflect);
+        vec3 detail=reliefTile(type,0.,2.,vTile.xy*(type==1.?1.56:1.0),ray.xz,abs(ray.y),1.);
+        color*=mix(vec3(1.),detail*1.97,.89);
+        vec2 feet=vFoot.xy/vec2(.46,.37);
+        color*=1.-.18*(1.-smoothstep(.16,1.48,length(feet)))*(1.-smoothstep(.025,.7,abs(vFoot.z)));
     }
     else if(material==37.){
         // Local, dimensionless shape coordinates preserve metric paint widths.
@@ -94,6 +118,51 @@ void main(){
         color*=1.-.18*contact*(1.-smoothstep(.025,.7,abs(vFoot.z)));
     }
     else if(material==9.)color=texture2D(uElevation,vUv).rgb;
+    else if(material==39.){
+        // The inset pane samples a window from the photo-derived cladding atlas.
+        // Work in local pane coordinates so mullions stay straight at grazing angles.
+        vec2 pane=vec2(fract(vUv.x),clamp(vUv.y,0.,1.));
+        float sampleIndex=floor(vUv.x);
+        bool shop=sampleIndex>=8.;
+        float ix=shop?sampleIndex-8.:sampleIndex;
+        vec2 cell=shop?vec2(1536.+256.*mod(ix,2.),512.+256.*floor(ix*.5)):
+                       vec2(1024.+128.*mod(ix,4.),256.*floor(ix*.25));
+        vec2 swatch=(cell+vec2(2.)+vec2(pane.x,1.-pane.y)*vec2(shop?252.:124.,252.))/vec2(2048.,1024.);
+        vec3 interior=texture2D(uSign,swatch).rgb;
+        vec3 ray=normalize(vReflect);
+        vec2 reflection=vec2(.44+atan(ray.x,-ray.z)*.159155,.75-clamp(asin(clamp(ray.y,-1.,1.)),-.50,.50)*.465);
+        vec3 outdoors=texture2D(uDaylight,reflection).rgb;
+        vec2 edge=min(pane,1.-pane);
+        float frame=min(min(edge.x*2.1,edge.y*1.55),min(abs(pane.x-.53)*2.1,abs(pane.y-.70)*1.55));
+        #ifdef GL_OES_standard_derivatives
+        float aa=max(.004,fwidth(frame));
+        #else
+        float aa=.012;
+        #endif
+        float glass=smoothstep(.023-aa,.023+aa,frame);
+        vec3 glazing=interior*vec3(.76,.80,.83)+outdoors*vec3(.11,.14,.16);
+        color=mix(vec3(.20,.22,.22),glazing,glass);
+    }
+    else if(material==29.)color=texture2D(uSign,vUv).rgb*vColor;
+    else if(material==16.){
+        vec2 tile=vec2(.003)+.994*fract(vUv/vec2(1.24,.72));
+        vec3 ceramic=texture2D(uSign,(vec2(1536.,256.)+tile*256.)/vec2(2048.,1024.)).rgb;
+        bool granite=vColor.r<.43;
+        vec2 size=granite?vec2(.84,.41):vec2(1.12,.135);
+        vec2 course=fract((vUv+vec2(.5*size.x*mod(floor(vUv.y/size.y),2.),0.))/size);
+        vec2 joints=min(course,1.-course)*size;
+        float edge=min(joints.x,joints.y);
+        #ifdef GL_OES_standard_derivatives
+        float aa=max(.0007,fwidth(edge));
+        #else
+        float aa=.002;
+        #endif
+        float grout=1.-smoothstep(.002-aa,.004+aa,edge);
+        if(granite){
+            vec3 stone=texture2D(uSign,(vec2(1792.,768.)+tile*256.)/vec2(2048.,1024.)).rgb;
+            color=vColor*(.78+.40*dot(stone,vec3(.24,.60,.16)))+grout*.049;
+        }else color=vColor*(.76+.27*dot(ceramic,vec3(.24,.60,.16))-.12*grout);
+    }
     else if(material==28.){
         vec2 tile=fract(vUv/vec2(1.25,1.05));
         vec2 edge=min(tile,1.-tile);
@@ -101,12 +170,25 @@ void main(){
     }
     else if(material==26.||material==27.){
         vec3 ray=normalize(vReflect);
-        vec3 sky=texture2D(uDaylight,vec2(.44+atan(ray.x,-ray.z)*.159155,.49-asin(clamp(ray.y,0.,1.))*.30)).rgb;
-        float horizon=1.-smoothstep(.02,.38,abs(ray.y));
-        vec3 environment=mix(sky,vec3(.27,.33,.32),clamp(.35*step(ray.y,0.)+.42*horizon,0.,1.));
-        color=material==26.?color+.115*environment:mix(color*.51,environment*vec3(.67,.77,.84),.65);
+        float azimuth=atan(ray.x,-ray.z)*.159155;
+        float elevation=asin(clamp(ray.y,-1.,1.));
+        vec3 sky=texture2D(uDaylight,vec2(.44+azimuth,min(.496,.5-elevation*.31831))).rgb;
+        vec3 street=texture2D(uDaylight,vec2(.5+azimuth,.75-clamp(elevation,-.51,.51)*.465)).rgb;
+        vec3 environment=mix(street,sky,smoothstep(.22,.46,elevation));
+        float grazing=1.-clamp(vTile.z,0.,1.);
+        float fresnel=grazing*grazing*grazing;
+        float sun=max(0.,dot(ray,vec3(-.481,.816,.317)));
+        sun*=sun;sun*=sun;sun*=sun;sun*=sun;
+        if(material==26.){
+            color=mix(color*(.80+.15*environment),environment,.095+.36*fresnel);
+            color+=sun*sun*vec3(.22,.21,.17);
+        }else{
+            color=mix(vec3(.075,.105,.118),environment*vec3(.69,.78,.83),.55+.43*fresnel);
+            color+=sun*sun*vec3(.19,.18,.14);
+        }
     }
-    else if(material==20.){
+    // Keep material dispatch in shallow groups for GLES2 shader compilers.
+    if(material==20.){
         color*=.20+1.6*grainTile(1.,0.,vUv*1.4);
     }
     else if(material==23.||material==24.){
@@ -126,7 +208,7 @@ void main(){
         float segment=door?floor(vUv.x):floor(vUv.x/3.55);
         float variant=door?(segment==1.?2.:3.):mod(segment,2.);
         vec2 local=vec2(door?fract(vUv.x):fract(vUv.x/3.55),1.-clamp(door?vUv.y:vUv.y/4.6,.003,.997));
-        vec3 photo=texture2D(uSign,vec2((variant+.008+.984*local.x)*.25,.501+.497*local.y)).rgb;
+        vec3 photo=originalSign(vec2((variant+.008+.984*local.x)*.25,.501+.497*local.y)).rgb;
         vec3 ray=normalize(vReflect);
         vec3 outside=texture2D(uDaylight,vec2(.44+atan(ray.x,-ray.z)*.159155,.47-.22*max(ray.y,0.))).rgb;
         color=photo*.88+outside*vec3(.075,.097,.11);
@@ -157,15 +239,16 @@ void main(){
         if(sprig.a<.26)discard;
         color=sprig.rgb*vColor/max(sprig.a,.46);
     }
-    else if(material==34.)color=texture2D(uCladding,vUv).rgb*(.73+.32*vColor);
+    if(material==34.)color=texture2D(uCladding,vUv).rgb*(.73+.32*vColor);
     else if(material==3.) color=oldCladding(vec2(vUv.x/34.,clamp(1.-vUv.y/16.4,.003,.997)*.25))*(vColor*1.12);
     else if(material==13.){
         vec2 uv=vec2(vUv.x/17.4,.251+(1.-fract(vUv.y/12.2))*.247);
         color=oldCladding(uv)*(vec3(.78)+.27*vColor);
     }
     else if(material==35.){
-        // Address-specific canal elevations, already registered in uSign.
-        color=texture2D(uSign,vUv).rgb;
+        // Negative U selects the photo of Katernikov 7 in the free bottom
+        // row of the surface atlas. Canal elevations retain their original UV.
+        color=vUv.x<0.?texture2D(uGrain,vec2(-vUv.x,vUv.y)).rgb:originalSign(vUv).rgb;
     }
     else if(material==36.){
         // Cream stone, bronze belts and full-height glazed loggias visible in
@@ -185,7 +268,7 @@ void main(){
         // Two real balcony and window arrangements from the canal-side blocks.
         float tower=step(2.,mod(floor(vUv.x/14.2),5.));
         vec2 uv=fract(vUv/vec2(14.2,12.2));
-        color=texture2D(uSign,vec2(.501+uv.x*.498,(1.-uv.y)*.248+.25*tower)).rgb;
+        color=originalSign(vec2(.501+uv.x*.498,(1.-uv.y)*.248+.25*tower)).rgb;
         color*=vec3(.82)+vColor*.20;
         color*=mix(.68,1.,smoothstep(0.,3.2,vUv.y));
     }
@@ -250,7 +333,7 @@ void main(){
         color=mix(color, mix(vec3(.72,.74,.69),vec3(.24,.36,.41)+cell.y*.15,mull),pane);
     }
     else if(material==6.){
-        vec4 c=texture2D(uSign,vUv*.5);
+        vec4 c=originalSign(vUv*.5);
         if(c.a<.42) discard;
         color=c.rgb;
     }
@@ -262,7 +345,7 @@ void main(){
         color+=vReflect.x*smoothstep(.22,.65,clothOrSkin.r)*vec3(.023,.021,.018);
     }
     #ifndef ACTOR_PASS
-    if((material<30.||material==37.)&&material!=11.&&abs(vFoot.x)<4.&&abs(vFoot.y)<4.&&abs(vFoot.z)<3.){
+    if((material<30.||material==37.||material==38.)&&material!=11.&&abs(vFoot.x)<4.&&abs(vFoot.y)<4.&&abs(vFoot.z)<3.){
         vec2 projected=(vFoot.xy+vec2(.59,-.41)*vFoot.z)*.20+.5;
         if(all(greaterThan(projected,vec2(.012)))&&all(lessThan(projected,vec2(.988)))){
             float d=clamp((vFoot.z+.40)/3.,0.,1.);
@@ -274,6 +357,12 @@ void main(){
         }
     }
     #endif
+    if(material==1.||material==31.||material==37.||material==38.||material>=40.){
+        vec2 uv=(vTile.zw*vec2(560.,480.)+vec2(460.,970.))/1664.;
+        float shade=1.-texture2D(uDaylight,uv).a;
+        float strength=material==38.?1.:material>=40.?.86:.58;
+        color*=vec3(1.)-vec3(.91,.82,.69)*shade*strength;
+    }
     float luminance=dot(color,vec3(.2126,.7152,.0722));
     float saturation=material>=40.?1.02:1.11;
     color=mix(vec3(luminance),color,saturation);

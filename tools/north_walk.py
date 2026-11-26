@@ -187,9 +187,12 @@ def decorate(m, areas, roads, block, shade, plaque):
         for j in range(5):
             x = x0 + (x1 - x0) * j / 4
             m.box(x, .02, z, .055, .86, .055, metal)
-            block(Point(x, z).buffer(.055, quad_segs=3))
-        m.box((x0 + x1) * .5, .88, z, abs(x1 - x0) + .07,
-              .055, .055, metal)
+        width = .055
+        left, right = x0 - .035, x1 + .035
+        m.box((left + right) * .5, .88, z, right - left, width, width, metal)
+        # A finite beam is not a curb: keep the STEP_UP allowance from letting
+        # a descending shoe enter its side, while a clear jump stays possible.
+        block(box(left, z - width / 2, right, z + width / 2), .88 + width, step=False)
 
     for x0, x1, z in ((-81.915, -72.418, 361.235),
                       (-25.747, -16.647, 361.381)):

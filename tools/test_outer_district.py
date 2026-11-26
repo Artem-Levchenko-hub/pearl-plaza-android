@@ -1,0 +1,177 @@
+"""Geometry contracts for the OSM district extension. Run with unittest."""
+import unittest
+import xml.etree.ElementTree as ET
+
+import numpy as np
+from shapely.geometry import Point, Polygon, box
+from shapely.ops import unary_union
+
+from geometry import Mesh
+import embankment
+import outer_district as district
+
+
+VERTEX = np.dtype([('position', '<f4', (3,)), ('uv', '<f4', (2,)), ('color', 'u1', (4,))])
+
+
+def source(passage=False):
+    """A river, mapped bridge deck, and a two-height building, in metres."""
+    root = ET.Element('osm')
+    next_node = 1
+
+    def way(key, coords, **tags):
+        nonlocal next_node
+        element = ET.SubElement(root, 'way', id=str(key))
+        for x, z in coords:
+            node = ET.SubElement(root, 'node', id=str(next_node), lon=str(x), lat=str(z))
+            ET.SubElement(element, 'nd', ref=node.get('id'))
+            next_node += 1
+        for key, value in tags.items():
+            ET.SubElement(element, 'tag', k=key, v=str(value))
+
+    way(1, [(40, 40), (60, 40), (60, 100), (40, 100), (40, 40)], natural='water')
+    way(2, [(25, 65), (75, 65)], highway='residential', bridge='yes', width=6)
+    way(3, [(38, 60), (62, 60), (62, 70), (38, 70), (38, 60)], man_made='bridge')
+    way(4, [(65, 10), (85, 10), (85, 30), (65, 30), (65, 10)], building='apartments', height=12)
+    way(5, [(65, 10), (75, 10), (75, 30), (65, 30), (65, 10)], **{'building:part': 'yes', 'height': 21})
+    if passage:
+        way(6, [(60, 20), (90, 20)], highway='service', tunnel='building_passage', maxheight=3.4, width=3)
+    return ET.ElementTree(root)
+
+
+def bake_fixture(facade=None, passage=False):
+    mesh = Mesh()
+    obstacles = []
+
+    def block(shape, height=None, *, step=True):
+        if height is None:
+            obstacles.append(shape)
+
+    result = district.build(mesh, source(passage), lambda x, z: (x, z), box(0, 0, 20, 20),
+                            box(0, 0, 20, 20), box(0, 0, 100, 100), block, facade=facade)
+    vertices = np.concatenate([np.frombuffer(part, VERTEX) for part in mesh.parts.values()])
+    return mesh, vertices, unary_union(obstacles), result
+
+
+class OuterDistrictTest(unittest.TestCase):
+    def require_builder(self):
+        self.assertTrue(callable(getattr(district, 'build', None)), 'missing district build entry point')
+
+    def test_canal_taper_matches_walkable_relief(self):
+        # A second taper makes the floor and the visual bank disagree at z=164.
+        self.assertAlmostEqual(district._bank_height(-49, 164), embankment.height(-49, 164))
+        self.assertEqual(district._bank_height(-49, 158), 0)
+
+    def test_bridge_deck_opens_water_collision(self):
+        self.require_builder()
+        _, _, obstacles, stats = bake_fixture()
+        self.assertTrue(obstacles.covers(Point(50, 50)))
+        self.assertTrue(obstacles.covers(Point(50, 85)))
+        self.assertFalse(obstacles.covers(Point(50, 65)), 'bridge centre must be traversable')
+        self.assertFalse(obstacles.covers(Point(10, 10)), 'original core is owned by bake.py')
+        self.assertGreater(stats['water_m2'], 1100)
+
+    def test_building_parts_keep_their_mapped_heights_and_collision(self):
+        self.require_builder()
+        _, vertices, obstacles, stats = bake_fixture()
+        pos = vertices['position']
+        high = pos[np.abs(pos[:, 1] - 21) < .001]
+        self.assertTrue(len(high), 'the upper mapped building part needs a roof')
+        self.assertLessEqual(high[:, 0].max(), 75.01)
+        self.assertTrue(obstacles.covers(Point(80, 20)))
+        self.assertEqual(stats['buildings'], 1)
+        self.assertEqual(stats['building_parts'], 1)
+
+    def test_water_has_no_coincident_ground_and_original_core_stays_empty(self):
+        self.require_builder()
+        _, vertices, _, _ = bake_fixture()
+        ground = vertices[vertices['color'][:, 3] == 38]['position'].reshape(-1, 3, 3)
+        faces = [Polygon(tri[:, [0, 2]]) for tri in ground]
+        covered = unary_union(faces)
+        self.assertFalse(covered.covers(Point(50, 50)))
+        self.assertTrue(covered.covers(Point(50, 65)))
+        self.assertTrue(covered.covers(Point(95, 95)))
+        self.assertLess(covered.intersection(box(0, 0, 20, 20)).area, .001)
+
+    def test_specialized_facade_receives_the_unchanged_mapped_footprint(self):
+        self.require_builder()
+        calls = []
+
+        def facade(mesh, polygon, key, tags, base, eave):
+            calls.append((key, base, eave, round(polygon.area)))
+            mesh.walls(polygon, base, eave, (190, 180, 170))
+            mesh.slab(polygon, eave, (140, 145, 145))
+            return True
+
+        _, _, _, stats = bake_fixture(facade)
+        self.assertEqual(calls, [('4', 0., 12., 400)])
+        self.assertEqual(stats['facades'], 1)
+
+    def test_mapped_building_passage_keeps_a_ground_floor_and_clear_opening(self):
+        self.require_builder()
+        _, vertices, obstacles, _ = bake_fixture(passage=True)
+        self.assertFalse(obstacles.covers(Point(80, 20)))
+        self.assertTrue(obstacles.covers(Point(80, 12)))
+        ground = vertices[vertices['color'][:, 3] == 38]['position'].reshape(-1, 3, 3)
+        self.assertTrue(unary_union([Polygon(t[:, [0, 2]]) for t in ground]).covers(Point(80, 20)))
+        walls = vertices['position'].reshape(-1, 3, 3)
+        east = [Polygon(t[:, [2, 1]]) for t in walls if np.max(np.abs(t[:, 0] - 85)) < .001]
+        wall = unary_union(east)
+        self.assertFalse(wall.covers(Point(20, 1.5)))
+        self.assertTrue(wall.covers(Point(20, 6)))
+
+    def test_a_shared_feature_snapshot_can_be_used_for_the_bake(self):
+        self.require_builder()
+        mesh = Mesh()
+        boundary = box(0, 0, 100, 100)
+        features = district.read_features(source(), lambda x, z: (x, z), boundary)
+        result = district.build(mesh, None, None, box(0, 0, 20, 20), box(0, 0, 20, 20),
+                                boundary, lambda *args,**kwargs:None, features=features)
+        self.assertEqual(result['buildings'], 1)
+
+    def test_bridge_side_rails_have_finite_nonstep_collision(self):
+        self.require_builder()
+        volumes=[]
+
+        def block(shape, height=None, *, step=True):
+            if height is not None and not step:
+                volumes.append((shape,height))
+
+        district.build(Mesh(),source(),lambda x,z:(x,z),box(0,0,20,20),
+                       box(0,0,20,20),box(0,0,100,100),block)
+        self.assertTrue(volumes,'bridge side rails need finite collision entries')
+        self.assertTrue(all(height>=.9 and height<1.1 for _,height in volumes))
+
+    def test_tree_and_shrub_cards_use_their_own_atlas_columns(self):
+        for shrub in (False,True):
+            mesh=Mesh()
+            district._tree(mesh,0,0,1.2 if shrub else 6.,0,lambda *a,**k:None,shrub)
+            data=np.concatenate([np.frombuffer(part,VERTEX) for part in mesh.parts.values()])
+            cards=data[data['color'][:,3]==10]
+            if shrub:
+                self.assertGreater(cards['uv'][:,0].min(),.5)
+            else:
+                self.assertLess(cards['uv'][:,0].max(),.5)
+
+    def test_incomplete_river_relation_uses_shores_instead_of_closing_across_land(self):
+        xml=ET.fromstring('''<osm>
+          <node id="1" lon="40" lat="-20"/><node id="2" lon="40" lat="120"/>
+          <node id="3" lon="60" lat="120"/><node id="4" lon="60" lat="-20"/>
+          <node id="5" lon="50" lat="-20"/><node id="6" lon="50" lat="120"/>
+          <way id="1"><nd ref="1"/><nd ref="2"/></way>
+          <way id="2"><nd ref="3"/><nd ref="4"/></way>
+          <way id="3"><nd ref="5"/><nd ref="6"/><tag k="waterway" v="river"/></way>
+          <relation id="99"><member type="way" ref="1" role="outer"/>
+          <member type="way" ref="2" role="outer"/><member type="way" ref="999" role="outer"/>
+          <tag k="type" v="multipolygon"/><tag k="natural" v="water"/></relation>
+        </osm>''')
+        boundary=box(0,0,100,100)
+        areas,roads,_=district.read_features(xml,lambda x,z:(x,z),boundary)
+        water,_=district.water_mask(areas,roads,boundary)
+        self.assertAlmostEqual(water.area,2000.)
+        self.assertTrue(water.covers(Point(50,50)))
+        self.assertFalse(water.covers(Point(20,50)))
+
+
+if __name__ == '__main__':
+    unittest.main()

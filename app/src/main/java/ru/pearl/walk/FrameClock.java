@@ -6,6 +6,10 @@ final class FrameClock {
     private long next,lastVsync;
     private long vsyncPeriod=16_666_667L;
     private int rate;
+    static float simulationSeconds(long previous,long presentation){
+        if(previous==0||presentation<=previous)return 0;
+        return Math.min(.10f,(presentation-previous)*1e-9f);
+    }
     void reset(){rate=0;}
     void setRefreshRate(float hz){
         if(hz<=0)return;

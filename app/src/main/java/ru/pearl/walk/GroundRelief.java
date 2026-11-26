@@ -4,7 +4,7 @@ package ru.pearl.walk;
 final class GroundRelief {
     private static float unit(float v){return Math.max(0,Math.min(1,v));}
     static float height(float x,float z){
-        if(z>=362.66f || x<=-81.915f || x>=-16.647f) return 0;
+        if(z<=158 || z>=362.66f || x<=-81.915f || x>=-16.647f) return 0;
         float across=Math.min(unit((x+81.915f)/9.497f),unit((-16.647f-x)/9.100f));
         if(z>=360.24f) across=(float)Math.floor(across*17+1e-6f)/17;
         float lower=unit((361.314f-z)/10.562f);
@@ -13,6 +13,6 @@ final class GroundRelief {
         float stairs=-1.70f*across-1.95f*lower*centre;
         float grassBank=Math.min(unit((x+81.915f)/22.8f),unit((-16.647f-x)/22.1f));
         float blend=unit((341f-z)/20f);
-        return stairs*(1-blend)-3.79f*grassBank*blend;
+        return (stairs*(1-blend)-3.79f*grassBank*blend)*unit((z-158)/12);
     }
 }

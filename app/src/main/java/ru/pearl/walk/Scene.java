@@ -35,7 +35,7 @@ final class Scene implements GLSurfaceView.Renderer {
     volatile float hudHeading;
     private float leadX,leadZ,turnWeight,driveWeight;
     volatile boolean atEdge;
-    long previous;
+    private long previous,requestedFrame;
     volatile int frames;
     Scene(Context c,World w)throws java.io.IOException {
         context=c;world=w;runner=new Runner(w);yaw=w.spawnYaw;
@@ -49,7 +49,8 @@ final class Scene implements GLSurfaceView.Renderer {
         if(ratio>.3f&&ratio<3)desiredDistance=Math.max(.88f,Math.min(5.65f,desiredDistance/ratio));
     }
     synchronized void jump(){jumpRequested=true;}
-    synchronized void release(){stickX=stickY=lookX=lookY=0;jumpRequested=false;previous=0;}
+    synchronized void presentAt(long timestamp){requestedFrame=timestamp;}
+    synchronized void release(){stickX=stickY=lookX=lookY=0;jumpRequested=false;previous=requestedFrame=0;}
     int shader(int kind,String source){
         int s=glCreateShader(kind);glShaderSource(s,source);glCompileShader(s);
         int[] ok=new int[1];glGetShaderiv(s,GL_COMPILE_STATUS,ok,0);
@@ -139,12 +140,13 @@ final class Scene implements GLSurfaceView.Renderer {
             skeletonLocation=glGetUniformLocation(program,"uSkeleton[0]");
             eye=glGetUniformLocation(program,"uEye");
             String[] uniforms={"uGround","uSign","uFace","uCladding","uDaylight","uElevation","uGrain","uFoliage"};
-            String[] textures={"ground.webp","sign.png","human.jpg","cladding.jpg","daylight.jpg","south-facade.jpg","surfaces.jpg","foliage.png"};
+            String[] textures={"ground.webp","sign.png","human.jpg","cladding.jpg","daylight.webp","south-facade.jpg","surfaces.webp","foliage.png"};
             for(int i=0;i<textures.length;i++){
                 int handle=texture(textures[i],i,i==3||i==4);
                 if(i==2)bodyTexture=handle;
             }
             glUniform1i(glGetUniformLocation(program,"uFace"),2);
+            glUniform1i(glGetUniformLocation(program,"uDaylight"),4);
             glUseProgram(streetsProgram);
             for(int i=0;i<uniforms.length;i++)glUniform1i(glGetUniformLocation(streetsProgram,uniforms[i]),i);
             city=Mesh.load(context,"world.bin");hero=Mesh.load(context,"hero.bin");
@@ -154,7 +156,8 @@ final class Scene implements GLSurfaceView.Renderer {
             glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glClearColor(.77f,.82f,.85f,1);
             int error=glGetError();
             if(error!=GL_NO_ERROR)throw new IllegalStateException("GL initialization "+error);
-            previous=0;ready=true;
+            synchronized(this){previous=0;}
+            ready=true;
             Log.i("PearlWalk","scene ready, batches="+city.length);
         }catch(Exception e){throw new RuntimeException("Scene load",e);}
     }
@@ -178,9 +181,13 @@ final class Scene implements GLSurfaceView.Renderer {
         return true;
     }
     @Override public void onDrawFrame(GL10 gl){
-        long now=System.nanoTime();float dt=previous==0?0:Math.min(.10f,(now-previous)*1e-9f);previous=now;
+        long now;float dt;
         float sx,sy;boolean pressedJump;
         synchronized(this){
+            // Coalesced GL draws consume the latest display timestamp once.
+            // A late driver wakeup should not change the length of a stride.
+            now=requestedFrame;
+            dt=FrameClock.simulationSeconds(previous,now);previous=now;
             yaw+=lookX;pitch=Math.min(1.08f,Math.max(-.36f,pitch+lookY));
             lookX=lookY=0;sx=stickX;sy=stickY;
             pressedJump=jumpRequested;jumpRequested=false;

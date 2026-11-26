@@ -22,7 +22,7 @@ class Mesh:
         if material in (1, 5, 6, 8, 9, 14, 29):
             light = 1.
         color = tuple(max(0, min(255, round(v * light))) for v in rgb)
-        if material >= 40 or material in (4,11,12,15,21,22):
+        if material >= 39 or material in (4,11,12,15,21,22):
             # Textured characters reuse the colour triplet for compact surface normals.
             color=tuple(max(0,min(255,round((c*.5+.5)*255))) for c in normal)
         size=3*self.cell

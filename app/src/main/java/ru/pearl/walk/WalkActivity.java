@@ -11,7 +11,7 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.*;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
+import java.util.Locale;
 
 public final class WalkActivity extends Activity implements Choreographer.FrameCallback,DisplayManager.DisplayListener {
     private GLSurfaceView surface;
@@ -40,6 +40,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         }
         FrameLayout root=new FrameLayout(this);
         surface=new GLSurfaceView(this);surface.setEGLContextClientVersion(2);
+        surface.setEGLConfigChooser(new DepthConfig());
         surface.setPreserveEGLContextOnPause(true);
         surface.setRenderer(scene);surface.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
         ActivityManager memory=(ActivityManager)getSystemService(ACTIVITY_SERVICE);
@@ -85,24 +86,18 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         dialog.show();
     }
     private void sources(){
+        float[] ring=scene.world.boundary;
+        double twiceArea=0;
+        for(int i=0,j=ring.length-2;i<ring.length;j=i,i+=2)
+            twiceArea+=(double)ring[j]*ring[i+1]-(double)ring[i]*ring[j+1];
+        String area=String.format(new Locale("ru","RU"),"%.3f км²",Math.abs(twiceArea)/2_000_000d);
         openPanel(new AlertDialog.Builder(this).setTitle("Об участке")
-            .setMessage("Петергофское шоссе, 51А. Игровая зона 272 × 186 м.\n\nКарта © участники OpenStreetMap, ODbL 1.0.\nwww.openstreetmap.org/copyright\n\nФотографии Плазы, улицы Адмирала Трибуца и делового центра © Алексей Фёдоров, Wikimedia Commons, 2014. Балконы у Матисова канала © ВикторияКириллова, 2016. Фрагменты фотографий выправлены и наложены на модели зданий. Фототекстуры распространяются под лицензией CC BY-SA 4.0.\nНебо и сканы покрытий — Poly Haven, CC0.\nШаги — swuing и congusbongus, CC BY 3.0. Движение — с адаптацией three.js, MIT.\ncreativecommons.org/licenses/by-sa/4.0/")
+            .setMessage("Жемчужная Плаза, Петергофское шоссе, 51А. Площадь игрового района — "+area+".\n\nКарта © участники OpenStreetMap, ODbL 1.0.\nwww.openstreetmap.org/copyright\n\nФотографии Плазы, улиц Катерников и Адмирала Трибуца и делового центра © Алексей Фёдоров, 2014. Балконы у Матисова канала © ВикторияКириллова, 2016. Фотографии с Wikimedia Commons выправлены по перспективе для игровых фасадов. CC BY-SA 4.0.\ncreativecommons.org/licenses/by-sa/4.0/\n\nНебо и покрытия — Poly Haven и ambientCG, CC0. Шаги — swuing и congusbongus, CC BY 3.0. Ходьба и бег — CMU Motion Capture Database. Контроллер использует части three.js, MIT.")
             .setPositiveButton("К игре",null).create());
     }
     private void showMap(){
-        Bitmap image=Bitmap.createBitmap(680,400,Bitmap.Config.ARGB_8888);
-        Canvas c=new Canvas(image);Paint p=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
-        c.scale(2,2);c.translate(202,-333);
-        c.drawBitmap(scene.map.bitmap,-340,170,p);
-        p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(.9f);p.setColor(0xfff0e8cd);
-        Path path=new Path();float[] b=scene.world.boundary;path.moveTo(b[0],b[1]);
-        for(int i=2;i<b.length;i+=2)path.lineTo(b[i],b[i+1]);path.close();c.drawPath(path,p);
-        p.setStyle(Paint.Style.FILL);p.setTextAlign(Paint.Align.CENTER);p.setTypeface(Typeface.DEFAULT_BOLD);p.setTextSize(8);
-        p.setColor(0xff283331);c.drawText("Жемчужная Плаза",-48,419,p);
-        p.setColor(0xffffffff);c.drawCircle(scene.hudX,scene.hudZ,3.7f,p);
-        p.setColor(0xff247ea5);c.drawCircle(scene.hudX,scene.hudZ,2.4f,p);
-        ImageView mapView=new ImageView(this);mapView.setImageBitmap(image);mapView.setAdjustViewBounds(true);
-        openPanel(new AlertDialog.Builder(this).setTitle("Район Плазы").setView(mapView)
+        View mapView=scene.map.overview(this,scene.world.boundary,scene.hudX,scene.hudZ,scene.hudHeading);
+        openPanel(new AlertDialog.Builder(this).setTitle("Балтийская жемчужина").setView(mapView)
                 .setNeutralButton("Источники",(dlg,id)->sources())
                 .setPositiveButton("К игре",null).create());
     }
@@ -136,6 +131,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             fitSurface(surface.getWidth(),surface.getHeight());
         }
         if(frameClock.draw(now,targetFps)){
+            scene.presentAt(now);
             surface.requestRender();controls.invalidate();
         }
         if(scene.ready){
@@ -194,7 +190,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             }
             if(firstReady<0)firstReady=SystemClock.uptimeMillis();
             float radarR=Math.min(40*d,h*.095f);
-            scene.map.drawRadar(c,radarR+13*d,radarR+12*d,radarR,scene.hudX,scene.hudZ,scene.hudYaw,scene.hudHeading);
+            scene.map.drawRadar(c,radarR+13*d,radarR+12*d,radarR,scene.hudX,scene.hudZ,scene.hudYaw,scene.hudHeading,scene.world.boundary);
             fill(0x862a383a);c.drawRoundRect(w-122*d,13*d,w-14*d,34*d,8*d,8*d,paint);
             label(c,"Карта района  ⓘ",w-68*d,27*d,11*d,0xfff6f3e5,false,true);
             fill(0x63313d3c);c.drawCircle(baseX,baseY,stickRadius,paint);

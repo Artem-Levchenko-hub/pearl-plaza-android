@@ -8,6 +8,7 @@ from pathlib import Path
 import math
 from shapely.geometry import Polygon
 from shapely import affinity
+import vehicle_shell
 
 
 SOURCES=Path(__file__).with_name('vehicles')
@@ -178,7 +179,7 @@ def _plate_marks(name,number):
                         yy=y+.032-row*.013
                         rect(xx,yy-.011,xx+.014,yy,'PlateInk')
         for xx in (-.227,.229):rect(xx-.003,y-.003,xx+.003,y+.003,'Brake')
-    return p.faces
+    return vehicle_shell.shape(p.faces,SPECS[name])
 
 
 @lru_cache(maxsize=8)
@@ -200,6 +201,7 @@ def read_model(name,detailed=True):
             assert len(face)==3
             triangles.append(([positions[int(p[0])-1] for p in face],normals[int(face[0][-1])-1],material))
     if detailed:triangles=[t for t in triangles if t[2]!='Hub']+_details(name)
+    triangles=vehicle_shell.shape(triangles,SPECS[name])
     colors.update(DETAIL_COLORS)
     positions=[p for face,_,_ in triangles for p in face]
     return triangles,colors,min(p[0] for p in positions),max(p[0] for p in positions),min(p[2] for p in positions),max(p[2] for p in positions)

@@ -4,8 +4,7 @@ The low crossed steel panels and bent street-light shape follow tributsa-ref.jpg
 Their exact spacing is estimated; road edges, lawn extents and access gaps follow
 the supplied OSM geometries. east_trib.py already supplies the mapped bus-stop
 post, bin, bay and dropped kerbs (shelter=no, bench=no); those are not duplicated.
-Everything is outside the playable east boundary. This module adds static render
-geometry and shadows only, and deliberately does not register any new obstacle.
+The baker clips collision footprints to the playable map and its margin.
 """
 import math
 
@@ -23,7 +22,7 @@ def _lines(geometry):
 
 def decorate(m, areas, roads, block, shade, plaque):
     """Append verge rails, road lamps and low shrubs; return useful bake counts."""
-    del block, plaque  # Distant decorative geometry has no gameplay collision.
+    del plaque
     scope = box(98, 340, 133, 550)
     steel = (138, 148, 140)
     pole_color = (146, 155, 149)
@@ -105,6 +104,11 @@ def decorate(m, areas, roads, block, shade, plaque):
             return
         panels = max(1, math.ceil(line.length / 2.55))
         points = [line.interpolate(i * line.length / panels) for i in range(panels + 1)]
+        # Follow the same chords as the rendered panels. Separate runs leave
+        # the bus platform, side streets and pedestrian crossings open.
+        footprint = LineString([(p.x, p.y) for p in points]).buffer(
+            .0275, cap_style=3, join_style=2)
+        block(footprint, 1.06, step=False)
         for p in points:
             m.box(p.x, .035, p.y, .055, 1.025, .055, steel)
             stats["posts"] += 1

@@ -32,6 +32,13 @@ import street_materials
 import parked_cars
 import canal_housing
 import road_markings
+import outer_district
+import katernikov
+import district_light
+import katernikov_materials
+import katernikov_odd
+import outer_surroundings
+import district_houses_west
 
 assets=Path(__file__).resolve().parents[1]/'app/src/main/assets'
 assets.mkdir(exist_ok=True,parents=True)
@@ -47,7 +54,9 @@ outline=[]
 for dx,dy in deltas:
     lon+=dx;lat+=dy
     outline.append(local(lon,lat))
-test=box(-187,340,85,526).intersection(Polygon(outline))
+boundary=Polygon(outline)
+near_plaza=box(-187,340,85,526).intersection(boundary)
+collision_extent=boundary.buffer(8)
 scene=box(-340,170,220,650)
 skyline=scene.buffer(155,join_style='mitre')
 tags=lambda el:{v.get('k'):v.get('v') for v in el.findall('tag')}
@@ -149,14 +158,14 @@ def shade(g,amount):
     for p in polys(g):
         sd.polygon([pix(*v) for v in p.exterior.coords],fill=amount)
 raised=[]
-def block(poly,height=None):
-    for p in polys(poly.intersection(test.buffer(8))):
+def block(poly,height=None,*,step=True):
+    for p in polys(poly.intersection(collision_extent)):
         rings=[[list(v) for v in r.coords] for r in [p.exterior,*p.interiors]]
         if height is None:obstacles.append(rings)
-        else:raised.append([rings,height])
+        else:raised.append([rings,height] if step else [rings,height,False])
 bridges = unary_union([p for _, t, _, p, _ in roads if t.get('bridge') not in (None, 'no')])
 for t, p, key in areas:
-    if t.get('natural') == 'water' and p.intersects(test):
+    if t.get('natural') == 'water' and p.intersects(boundary):
         block(p.difference(bridges))
         for pond in polys(p.intersection(scene).difference(bridges)):
             m.slab(pond, .016, (72, 112, 113), 11)
@@ -190,6 +199,8 @@ for t,p,key in areas:
             if south_replaces_wall(a,b):continue
             length=math.dist(a,b)
             m.quad((a[0],.02,a[1]),(b[0],.02,b[1]),(b[0],h,b[1]),(a[0],h,a[1]),(242,243,239),3,[(0,0),(length,0),(length,h),(0,h)])
+    elif district_houses_west.build_facade(m,p,key,t,0,h):
+        continue
     elif canal_housing.build_walls(m,p,key,h):
         pass
     elif key in house_facades.ADDRESSES:
@@ -234,7 +245,13 @@ for row,(name,bg,fg) in enumerate([('P   →',(44,92,129),(246,246,232)),('COFFE
     face=ImageFont.truetype(str(font_path) if font_path.exists() else 'DejaVuSans-Bold.ttf',size)
     sign_draw.rectangle((0,row*128,511,row*128+127),fill=bg+(255,))
     sign_draw.text((256,row*128+64),name,anchor='mm',font=face,fill=fg+(255,))
-canal_housing.add_to_signs(sign).save(assets/'sign.png')
+regular_font=font_directory/'arial.ttf'
+elevation_atlas=katernikov_materials.pack(canal_housing.add_to_signs(sign),
+                          regular_font if regular_font.exists() else 'DejaVuSans.ttf',
+                          font_path if font_path.exists() else 'DejaVuSans-Bold.ttf')
+elevation_atlas.save(assets/'sign.png')
+with Image.open(Path(__file__).with_name('surfaces-base.jpg')) as surface_source:
+    katernikov_odd.pack_into(surface_source.convert('RGB')).save(assets/'surfaces.webp',lossless=True,method=4)
 def plaque(x,y,z,width,height,row):
     lo=row*.25+.004;hi=(row+1)*.25-.004
     m.quad((x-width/2,y,z),(x+width/2,y,z),(x+width/2,y+height,z),(x-width/2,y+height,z),(255,255,255),6,[(0,hi),(1,hi),(1,lo),(0,lo)])
@@ -316,7 +333,7 @@ def tree(x,z,size,unplantable=unary_union(
         [surface for _,_,_,surface,_ in roads] + [p for p,_ in buildings]
         + [p for t,p,_ in areas if t.get('natural')=='water'])):
     point=Point(x,z)
-    distance=test.distance(point)
+    distance=near_plaza.distance(point)
     if unplantable.contains(point):
         rng.random()  # Preserve the deterministic layout of subsequent site features.
         return
@@ -342,8 +359,7 @@ raised_lawns=unary_union([p for p in grass if p.area>=10 and p.intersects(box(-1
 from shapely.prepared import prep
 raised_ground=prep(raised_lawns)
 grass_mesh.drape=lambda x,z,mat:embankment.drape(x,z,mat)+(.112 if raised_ground.contains(Point(x,z)) else 0.)
-tufts=street_materials.grass_geometry(grass_mesh,greens,road_surface,unary_union([p for p,_ in buildings]),test)
-grass_mesh.write(assets/'grass.bin')
+tufts=street_materials.grass_geometry(grass_mesh,greens,road_surface,unary_union([p for p,_ in buildings]),near_plaza)
 print('Mapped grass tufts:',tufts)
 for p in grass:
     if p.area<10:continue
@@ -395,7 +411,7 @@ for t,p,key in areas:
             if not p.contains(stall) or road_surface.intersects(stall) or greens.intersects(stall):continue
             parking_stalls.append((x,z,p))
             if vehicle_rng.random()<.58:
-                name=parked_cars.park(m,x,z,vehicle_rng,block,shade,p,road_surface,greens,test.distance(Point(x,z))<38)
+                name=parked_cars.park(m,x,z,vehicle_rng,block,shade,p,road_surface,greens,near_plaza.distance(Point(x,z))<38)
                 if name:parked[name]=parked.get(name,0)+1
 print('Parked vehicles:',parked,flush=True)
 east_trib.decorate(m,areas,roads,block,shade,plaque)
@@ -415,15 +431,21 @@ ground=Image.composite(Image.new('RGB',ground.size,(37,51,64)),ground,soft_shado
 ground.putalpha(Image.fromarray(surface))
 ground.save(assets/'ground.webp',quality=92,method=4)
 m.drape=None
-district_map.render(assets,areas,roads,test)
+district_features=outer_district.read_features(xml,local,boundary)
+district_map.render_full(assets,xml,local,boundary,district_features)
 canal=next(poly for _,poly,key in areas if key=='72064245')
 embankment.terrain(m,scene,canal)
-embankment.distant_canal(m,Polygon(ways['72064245'][1]),scene.bounds[1])
+district_features=katernikov.garden(m,district_features,block,grass_mesh)
+grass_mesh.write(assets/'grass.bin')
+print('Outer district:',outer_district.build(m,xml,local,scene,skyline,boundary,block,
+                                              features=district_features,facade=katernikov.build_facade),flush=True)
+print('Outside the walking boundary:',outer_surroundings.build(m,xml,local,boundary,skyline,core=scene),flush=True)
 for support in supports:
     x0,z0,x1,z1,y=support
     support[4]=y+embankment.height((x0+x1)*.5,(z0+z1)*.5)
 m.write(assets/'world.bin')
+district_light.bake(m,assets/'daylight.webp')
 if '--world-only' not in sys.argv:build_avatar(assets/'hero.bin')
-meta={'play':list(test.exterior.coords),'obstacles':obstacles,'raised':raised,'supports':supports,'spawn':[-53,518],'yaw':.115,'mall':list(next(p for t,p,key in areas if key=='168301122').exterior.coords)}
+meta={'play':list(boundary.exterior.coords),'obstacles':obstacles,'raised':raised,'supports':supports,'spawn':[-53,518],'yaw':.115,'mall':list(next(p for t,p,key in areas if key=='168301122').exterior.coords)}
 (assets/'world.json').write_text(json.dumps(meta,separators=(',',':')),encoding='utf8')
-print('Play area',test.bounds,'square metres',test.area,'world triangles',sum(len(b)//72 for b in m.parts.values()),'batches',len(m.parts),'obstacles',len(obstacles))
+print('Play area',boundary.bounds,'square metres',boundary.area,'world triangles',sum(len(b)//72 for b in m.parts.values()),'batches',len(m.parts),'obstacles',len(obstacles))

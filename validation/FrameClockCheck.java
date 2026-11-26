@@ -86,6 +86,12 @@ public final class FrameClockCheck {
         }
         fractionalCadenceAfterStall();
         changesAndOverload();
+        long last=tick(1,60),next=tick(2,60);
+        check(FrameClock.simulationSeconds(0,last)==0,"Unexpected advance on resume");
+        check(FrameClock.simulationSeconds(last,last)==0,"Double-counted display frame");
+        check(Math.abs(FrameClock.simulationSeconds(last,next)-1f/60)<.000001,"Unexpected display delta");
+        check(Math.abs(FrameClock.simulationSeconds(last,tick(4,60))-.05f)<.000001,"Lost coalesced frames");
+        check(FrameClock.simulationSeconds(last,tick(120,60))==.10f,"Unbounded pause catch-up");
         System.out.println("FrameClock cadence and missed vsync checks passed");
     }
 }

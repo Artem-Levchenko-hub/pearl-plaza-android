@@ -23,7 +23,7 @@ https://commons.wikimedia.org/wiki/File:Admirala_Tributsa_Street_SPB_01.jpg
 https://commons.wikimedia.org/wiki/File:Baltic_Pearl_Centre_SPB_01.jpg
 https://creativecommons.org/licenses/by-sa/4.0/
 
-Покрытие площади в surfaces.jpg получено из участка переднего плана Pearl Plaza Mall SPB 02: перспектива выправлена, яркость нормализована, швы совмещены. Золотая оболочка делового центра в cladding.jpg использует также фрагменты Baltic Pearl Centre SPB 01. © Алексей Фёдоров, Wikimedia Commons, CC BY-SA 4.0.
+Покрытие площади в surfaces.webp получено из участка переднего плана Pearl Plaza Mall SPB 02: перспектива выправлена, яркость нормализована, швы совмещены. Золотая оболочка делового центра в cladding.jpg использует также фрагменты Baltic Pearl Centre SPB 01. © Алексей Фёдоров, Wikimedia Commons, CC BY-SA 4.0.
 
 Контроллер использует адаптированные части three.js games_fps, MIT, copyright three.js authors. Исходник и лицензия в licenses/threejs.txt.
 Шаги по твёрдому покрытию и траве записаны swuing и подготовлены congusbongus для C-Dogs SDL, CC BY 3.0. Записи, оригинальные ссылки и лицензия в licenses/footsteps.txt.
@@ -32,7 +32,7 @@ https://creativecommons.org/licenses/by-sa/4.0/
 https://commons.wikimedia.org/wiki/File:Вид_на_Матисов_канал.jpg
 https://creativecommons.org/licenses/by-sa/4.0/
 
-Витрины в sign.png и тротуар в surfaces.jpg используют части Pearl Plaza Mall SPB 02. © Алексей Фёдоров, Wikimedia Commons, CC BY-SA 4.0.
+Витрины в sign.png и тротуар в surfaces.webp используют части Pearl Plaza Mall SPB 02. © Алексей Фёдоров, Wikimedia Commons, CC BY-SA 4.0.
 Микрорельеф травы Grass001 и каменная плита PavingStones144 — ambientCG, CC0. Изолированные травинки Grass Medium 02 — Rico Cilliers / Poly Haven, CC0.
 https://ambientcg.com/view?id=Grass001
 https://ambientcg.com/view?id=PavingStones144
@@ -52,3 +52,7 @@ https://github.com/google-ai-edge/mediapipe/blob/master/mediapipe/modules/face_g
 Фрагменты восьми окон из Baltic Pearl Centre SPB 01.jpg выправлены по перспективе для house-window-samples.png и встроены в cladding.jpg. Автор исходного снимка — Алексей Фёдоров (Florstein). Производные фототекстуры — CC BY-SA 4.0.
 https://commons.wikimedia.org/wiki/File:Baltic_Pearl_Centre_SPB_01.jpg
 https://creativecommons.org/licenses/by-sa/4.0/
+Керамические панели, окна, лоджии и цоколи на улице Катерников используют фрагменты Katernikov Street SPB 01, © Алексей Фёдоров (Alex "Florstein" Fedorov), 31 июля 2014 года. Перспектива выправлена, часть фрагментов скомпонована в атласы. Исходные фотопанели и производные части атласов sign.png и surfaces.webp распространяются на условиях CC BY-SA 4.0.
+https://commons.wikimedia.org/wiki/File:Katernikov_Street_SPB_01.jpg
+https://creativecommons.org/licenses/by-sa/4.0/
+

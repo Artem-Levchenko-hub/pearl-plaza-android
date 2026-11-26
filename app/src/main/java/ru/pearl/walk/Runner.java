@@ -118,7 +118,7 @@ final class Runner {
 
         float maxFloor=y+(grounded?STEP_UP:.035f),hit=0,hitNX=0,hitNZ=0;
         if(!grounded&&vy>0&&jumps>0)maxFloor=Math.max(maxFloor,takeoffFloor+STEP_UP);
-        for(int i=0;i<8&&world.contact(x,z,RADIUS,maxFloor,contact);i++){
+        for(int i=0;i<8&&world.contact(x,z,RADIUS,maxFloor,y,contact);i++){
             x+=contact.nx*(contact.depth+.00012f);
             z+=contact.nz*(contact.depth+.00012f);
             float inward=vx*contact.nx+vz*contact.nz;

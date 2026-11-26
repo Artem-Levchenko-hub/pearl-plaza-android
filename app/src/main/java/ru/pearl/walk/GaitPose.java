@@ -21,7 +21,7 @@ final class GaitPose {
     private final float[] meanHip=new float[2];
     private float neutralTorsoLean;
     private final Foot left=new Foot(1),right=new Foot(-1);
-    private float jumpBlend,movingBlend,turn,drive,previousVX,previousVZ,stillTime,hipConstraint;
+    private float jumpBlend,movingBlend,turn,drive,previousVX,previousVZ,stillTime,hipConstraint,hipVelocity;
     private float hipY,hipX,hipZ,lean,twist,roll,pelvisYaw,pelvisRoll;
     private final Damped chestConstraint=new Damped(),chestPitch=new Damped(),
         chestYaw=new Damped(),chestRoll=new Damped();
@@ -119,7 +119,16 @@ final class GaitPose {
         float constraint=Math.min(0,limit-hipY);
         // Contact may lower the pelvis immediately to preserve bone length.
         // On release, posture recovers over time instead of popping upwards.
-        hipConstraint=Math.min(constraint,hipConstraint*(float)Math.exp(-12*dt));
+        float omega=25f,decay=(float)Math.exp(-omega*dt);
+        float rate=hipVelocity+omega*hipConstraint;
+        float released=(hipConstraint+rate*dt)*decay;
+        if(constraint<released){
+            hipVelocity=dt>.0001f?clamp((constraint-hipConstraint)/dt,-1.35f,0):0;
+            hipConstraint=constraint;
+        }else{
+            hipVelocity=(hipVelocity-omega*rate*dt)*decay;
+            hipConstraint=released;
+        }
         hipY+=hipConstraint;
         hipY=clamp(hipY,-.34f,.17f);
         limitReach(left);limitReach(right);
@@ -210,8 +219,10 @@ final class GaitPose {
         }
         if(!support)foot.brokenSupport=false;
         if(foot.brokenSupport)support=false;
+        float targetX=foot.x,targetZ=foot.z;
         if(support){
             if(!foot.locked){
+                foot.releaseTime=0;
                 foot.lockYaw=r.heading+foot.yaw;
                 float shift=FootPlacement.roll(foot.pitch);
                 foot.lockX=wx+(float)Math.sin(foot.lockYaw)*shift;
@@ -229,7 +240,7 @@ final class GaitPose {
             // cross behind the other leg or the planted shoe twists >65 degrees.
             if(separation>.64f||Math.abs(headingError)>1.12f||foot.side*lx<-.075f){
                 foot.locked=false;foot.brokenSupport=true;support=false;
-                foot.releaseX=lx;foot.releaseZ=lz;foot.releaseTime=.11f;foot.releaseDuration=.11f;
+                foot.release(lx,lz,dt,.11f);
             }else{
                 foot.x=lx;foot.z=lz;foot.yaw=headingError;
                 foot.y=FootPlacement.sole(foot.pitch)+clamp(foot.lockFloor-r.y,-.36f,.36f);
@@ -238,14 +249,25 @@ final class GaitPose {
             float shift=FootPlacement.roll(foot.pitch);
             float dx=foot.lockX-(float)Math.sin(foot.lockYaw)*shift-r.x;
             float dz=foot.lockZ+(float)Math.cos(foot.lockYaw)*shift-r.z;
-            foot.releaseX=cs*dx+sn*dz;foot.releaseZ=-sn*dx+cs*dz;
-            foot.releaseTime=.075f;foot.releaseDuration=.075f;foot.locked=false;
+            foot.release(cs*dx+sn*dz,-sn*dx+cs*dz,dt,.075f);
+            foot.locked=false;
         }
         if(!support&&foot.releaseTime>0&&!foot.settling){
-            float weight=foot.releaseTime/Math.max(.001f,foot.releaseDuration);
-            foot.x=mix(foot.x,foot.releaseX,weight);foot.z=mix(foot.z,foot.releaseZ,weight);
+            // Carry the contact's position and velocity into swing, then remove
+            // both offsets smoothly. Holding a world anchor after toe-off would
+            // drag the trailing leg beyond its reach and pull down the pelvis.
+            float remaining=foot.releaseTime/foot.releaseDuration;
+            float t=1-remaining,weight=smooth(remaining);
+            float tangent=foot.releaseDuration*t*remaining*remaining;
+            foot.x+=foot.offsetX*weight+foot.deltaVX*tangent;
+            foot.z+=foot.offsetZ*weight+foot.deltaVZ*tangent;
+            float plantY=FootPlacement.sole(foot.pitch)+clamp(foot.lockFloor-r.y,-.36f,.36f);
+            foot.y=mix(foot.y,plantY,weight);
+            foot.yaw=angleLerp(foot.yaw,wrap(foot.lockYaw-r.heading),weight);
             foot.releaseTime=Math.max(0,foot.releaseTime-dt);
         }
+        foot.targetX=targetX;foot.targetZ=targetZ;
+        foot.previousX=foot.x;foot.previousZ=foot.z;
         foot.contact+=( (support?1:0)-foot.contact)*(1-(float)Math.exp(-35*dt));
         if(!initialized)foot.contact=support?1:0;
     }
@@ -272,7 +294,10 @@ final class GaitPose {
             foot.side>0?2:7,run)*weight;
         float shift=FootPlacement.roll(pitch)-FootPlacement.roll(foot.pitch);
         float floor=foot.y-FootPlacement.sole(foot.pitch);
-        float end=reachHeight(floor+FootPlacement.sole(pitch),dx,dz+r.speed*remaining+shift);
+        // Leave a centimetre of extension at full sprint for the first free
+        // sample. Without this small margin the reach clamp snaps the ankle
+        // forward immediately after the trailing toe unloads.
+        float end=reachHeight(floor+FootPlacement.sole(pitch),dx,dz+r.speed*(remaining+.002f*run)+shift);
         float anticipation=1-smooth((remaining-.075f)/.05f);
         return mix(limit,Math.min(limit,end+.30f*remaining),anticipation);
     }
@@ -289,7 +314,19 @@ final class GaitPose {
         float distance=(float)Math.sqrt(dx*dx+dy*dy+dz*dz);
         if(distance>REACH){
             float scale=REACH/distance;
-            foot.x=hx+dx*scale;foot.y=hy+dy*scale;foot.z=hz+dz*scale;
+            float sy=scale,sxz=scale;
+            if(!foot.locked&&foot.releaseTime>0){
+                // Keep the sole at its rolling height as load leaves the toe.
+                // Recover the horizontal reach by drawing the trailing leg in;
+                // a free leg must not pull down the runner's hip or head.
+                float weight=smooth(foot.releaseTime/foot.releaseDuration);
+                float y=clamp(dy,-REACH,REACH);
+                float reach=(float)Math.sqrt(Math.max(0,REACH*REACH-y*y));
+                float horizontal=(float)Math.sqrt(dx*dx+dz*dz);
+                if(horizontal>.0001f)sxz=mix(scale,Math.min(1,reach/horizontal),weight);
+                if(Math.abs(dy)>.0001f)sy=mix(scale,y/dy,weight);
+            }
+            foot.x=hx+dx*sxz;foot.y=hy+dy*sy;foot.z=hz+dz*sxz;
         }
     }
 
@@ -326,9 +363,17 @@ final class GaitPose {
     private static final class Foot {
         final int side;
         float x,y,z,pitch,yaw,contact,lockX,lockZ,lockFloor,lockYaw;
-        float releaseX,releaseZ,releaseTime,releaseDuration,settleX,settleZ,settleYaw,settleTime;
+        float releaseTime,releaseDuration,settleX,settleZ,settleYaw,settleTime;
+        float previousX,previousZ,targetX,targetZ,offsetX,offsetZ,deltaVX,deltaVZ;
         boolean locked,settling,brokenSupport;
         Foot(int side){this.side=side;}
+        void release(float fromX,float fromZ,float dt,float duration){
+            releaseTime=releaseDuration=duration;
+            offsetX=fromX-x;offsetZ=fromZ-z;
+            float scale=dt>.0001f?1/dt:0;
+            deltaVX=clamp((fromX-previousX-x+targetX)*scale,-8,8);
+            deltaVZ=clamp((fromZ-previousZ-z+targetZ)*scale,-8,8);
+        }
         float restError(Runner r){
             if(!locked)return 0;
             float cs=(float)Math.cos(r.heading),sn=(float)Math.sin(r.heading);

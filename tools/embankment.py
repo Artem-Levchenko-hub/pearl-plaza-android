@@ -19,7 +19,7 @@ def unit(t):
 
 
 def height(x,z):
-    if z>=RIM or x<=WEST_TOP or x>=EAST_TOP:
+    if z<=158. or z>=RIM or x<=WEST_TOP or x>=EAST_TOP:
         return 0.
     across=min(unit((x-WEST_TOP)/(WEST_FOOT-WEST_TOP)),
                unit((EAST_TOP-x)/(EAST_TOP-EAST_FOOT)))
@@ -32,7 +32,7 @@ def height(x,z):
     stairs=-1.70*across-1.95*lower*centre
     grass_bank=min(unit((x-WEST_TOP)/22.8),unit((EAST_TOP-x)/22.1))
     blend=unit((341.-z)/20.)
-    return stairs*(1.-blend)+(WATER_LEVEL+.05)*grass_bank*blend
+    return (stairs*(1.-blend)+(WATER_LEVEL+.05)*grass_bank*blend)*unit((z-158.)/12.)
 
 
 def drape(x,z,material):

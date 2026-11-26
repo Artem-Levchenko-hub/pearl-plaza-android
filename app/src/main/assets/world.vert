@@ -57,13 +57,13 @@ void main(){
     vec3 normal=aColor.rgb*2.-1.;
     float kind=floor(aColor.a*255.+.5);
     vReflect=vec3(0.,1.,0.);
-    if(kind==1.||kind==31.||kind==23.||kind==24.||kind==37.)vReflect=uEye-p;
+    if(kind==1.||kind==31.||kind==23.||kind==24.||kind==37.||kind==38.)vReflect=uEye-p;
     if(kind==26.||kind==27.){
         float horizontal=sqrt(max(0.,1.-aUv.y*aUv.y));
         vec3 carNormal=vec3(cos(aUv.x)*horizontal,aUv.y,sin(aUv.x)*horizontal);
         vReflect=reflect(normalize(p-uEye),carNormal);
     }
-    if(kind==4.||kind==11.||kind==12.||kind==15.||kind==21.||kind==22.){
+    if(kind==4.||kind==11.||kind==12.||kind==15.||kind==21.||kind==22.||kind==39.){
         vReflect=reflect(p-uEye,normalize(normal));
     }
     #ifndef ENVIRONMENT_PASS
@@ -189,6 +189,11 @@ void main(){
     vFog=smoothstep(65.,290.,gl_Position.w)*.60;
     vTile=vec4((p.xz-uActor.xy)/2.56+fract(uActor.xy/2.56),
                (p.xz-vec2(-340.,170.))/vec2(560.,480.));
+    if(kind==26.||kind==27.){
+        // Reflection and incident direction give the incidence cosine
+        // without storing another normal in the mesh.
+        vTile.z=sqrt(clamp(.5-.5*dot(normalize(p-uEye),vReflect),0.,1.));
+    }
     vUv=kind==31.?(p.xz-vec2(-340.,170.))/vec2(560.,480.):aUv;
     vColor=aColor.rgb;
     #ifndef ENVIRONMENT_PASS

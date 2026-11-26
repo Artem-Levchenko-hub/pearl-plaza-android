@@ -6,7 +6,7 @@ from shapely.geometry import Polygon
 SKYLIGHTS=('875286175','875286176','875286177')
 
 
-def _skylight(mesh, shape, deck):
+def _skylight(mesh, shape, deck, open_south):
     # OSM also supplies intermediate, collinear nodes along the short ends.
     # Their midpoints define the ridge even when the bay is slightly skewed.
     coords=list(shape.exterior.coords)[:-1]
@@ -24,7 +24,14 @@ def _skylight(mesh, shape, deck):
     eave=deck+(1.10 if along_z else .83)
     rise=width*(.134 if along_z else .143)
     curb=(146,155,155);metal=(190,193,187)
-    mesh.walls(shape,deck,eave,curb)
+    south_z=shape.bounds[3]
+    for left,right in zip(shape.exterior.coords,list(shape.exterior.coords)[1:]):
+        # The long lantern meets the entrance curtain wall. A second opaque
+        # curb in that plane used to replace a patch of glass with grey.
+        if open_south and min(left[1],right[1])>south_z-.65:
+            continue
+        mesh.quad((left[0],deck,left[1]),(right[0],deck,right[1]),
+                  (right[0],eave,right[1]),(left[0],eave,left[1]),curb)
 
     def point(t,s,lift=0.):
         l=(a[0]+t*(c[0]-a[0]),a[1]+t*(c[1]-a[1]))
@@ -43,6 +50,8 @@ def _skylight(mesh, shape, deck):
     for lo,hi in ((0.,.5),(.5,1.)):
         pane(0.,1.,lo,hi,(202,214,215),4)
     for t in (0.,1.):
+        if open_south and t==1.:
+            continue
         end=[point(t,0.),point(t,.5),point(t,1.)]
         if (t==1.)==along_z:end.reverse()
         mesh.tri(*end,curb)
@@ -63,7 +72,7 @@ def build(mesh,ways,footprint,deck):
         shape=Polygon(ways[key][1])
         if not footprint.buffer(.20).covers(shape):
             raise ValueError('Skylight outside mapped Pearl Plaza roof: '+key)
-        _skylight(mesh,shape,deck)
+        _skylight(mesh,shape,deck,key=='875286177')
         area+=shape.area
     # The two prominent plant banks are set back behind the north parapet.
     # Cabinet heights and access strips are estimated from the overhead view.

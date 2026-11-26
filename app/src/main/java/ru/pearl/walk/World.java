@@ -38,6 +38,8 @@ final class World {
             else{
                 JSONArray entry=raised.getJSONArray(i-obstaclesJson.length());
                 s=new Solid(entry.getJSONArray(0));s.height=(float)entry.getDouble(1);
+                s.step=entry.optBoolean(2,true);
+                if(!s.step)s.railProfile();
             }
             int left=Math.max(0,(int)Math.floor((s.minX-originX-1)/CELL));
             int right=Math.min(columns-1,(int)Math.floor((s.maxX-originX+1)/CELL));
@@ -92,6 +94,8 @@ final class World {
     static final class Solid {
         final float[][] rings;
         float height=Float.POSITIVE_INFINITY;
+        boolean step=true;
+        private float ground00,ground10,ground11,ground01;
         float minX=Float.MAX_VALUE,maxX=-Float.MAX_VALUE,minZ=Float.MAX_VALUE,maxZ=-Float.MAX_VALUE;
         Solid(JSONArray src)throws Exception{
             rings=new float[src.length()][];
@@ -114,6 +118,20 @@ final class World {
             if(!inside(rings[0],x,z))return false;
             for(int i=1;i<rings.length;i++)if(inside(rings[i],x,z))return false;
             return true;
+        }
+        void railProfile(){
+            // The stair member is one continuous draped box, whose endpoints
+            // slope across the treads. Other finite rail runs sit on flat land.
+            ground00=GroundRelief.height(minX,minZ);ground10=GroundRelief.height(maxX,minZ);
+            ground11=GroundRelief.height(maxX,maxZ);ground01=GroundRelief.height(minX,maxZ);
+        }
+        float railTop(float x,float z){
+            float u=Math.max(0,Math.min(1,(x-minX)/Math.max(.00001f,maxX-minX)));
+            float v=Math.max(0,Math.min(1,(z-minZ)/Math.max(.00001f,maxZ-minZ)));
+            // Same diagonal and two planar triangles as Mesh.box's top quad.
+            float base=v<=u?ground00+u*(ground10-ground00)+v*(ground11-ground10):
+                    ground00+u*(ground11-ground01)+v*(ground01-ground00);
+            return base+height;
         }
         void contact(float x,float z,float r,Contact out){
             if(x<minX-r||x>maxX+r||z<minZ-r||z>maxZ+r)return;
@@ -178,6 +196,9 @@ final class World {
 
     /** Finds the deepest contact without allocating in the simulation loop. */
     boolean contact(float x,float z,float radius,float maxFloor,Contact out){
+        return contact(x,z,radius,maxFloor,maxFloor,out);
+    }
+    boolean contact(float x,float z,float radius,float maxFloor,float sole,Contact out){
         out.depth=0;out.obstacle=false;
         out.nearestReset();out.nearest(boundary,x,z);
         float nx=out.edgeZ,nz=-out.edgeX;
@@ -189,7 +210,17 @@ final class World {
             float localFloor=GroundRelief.height(x,z);
             for(int i=0;i<nearby.size();i++){
                 Solid s=nearby.get(i);
-                if(Float.isInfinite(s.height)||localFloor+s.height>maxFloor+.001f)s.contact(x,z,radius,out);
+                if(Float.isInfinite(s.height))s.contact(x,z,radius,out);
+                else if(s.step){
+                    if(localFloor+s.height>maxFloor+.001f)s.contact(x,z,radius,out);
+                }else if(x>=s.minX-radius&&x<=s.maxX+radius&&z>=s.minZ-radius&&z<=s.maxZ+radius){
+                    // Rails remain finite. Sample their own footprint rather
+                    // than the runner's side of a sharp terrain transition.
+                    out.nearestReset();
+                    for(float[] ring:s.rings)out.nearest(ring,x,z);
+                    float top=s.railTop(out.nearX,out.nearZ);
+                    if(top>sole+.001f)s.contact(x,z,radius,out);
+                }
             }
         }
         for(float[] b:supports)if(b[4]>maxFloor+.001f)out.box(b,x,z,radius);
@@ -216,7 +247,7 @@ final class World {
             for(int i=0;i<local.size();i++){
                 Solid s=local.get(i);
                 if(!Float.isInfinite(s.height)&&x>=s.minX&&x<=s.maxX&&z>=s.minZ&&z<=s.maxZ&&s.contains(x,z))
-                    y=Math.max(y,base+s.height);
+                    y=Math.max(y,s.step?base+s.height:s.railTop(x,z));
             }
         }
         for(float[] b:supports)if(x>b[0]&&x<b[2]&&z>b[1]&&z<b[3])y=Math.max(y,b[4]);

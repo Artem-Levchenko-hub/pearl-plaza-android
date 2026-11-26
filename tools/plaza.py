@@ -112,7 +112,10 @@ def south_front(m,footprint=None,block=None):
             gla,glb=(354-inner(pxa))*.106,(354-inner(pxb))*.106
             fra,frb=(354-gold(pxa))*.106,(354-gold(pxb))*.106
             photo(a,b,GLASS_BASE,GLASS_BASE,gla,glb);photo(a,b,fra,frb,ha,hb,True)
-            m.quad((xa,gla,za),(xb,glb,zb),(xb,frb,outer_z(xb,zb)),(xa,fra,outer_z(xa,za)),(100,96,78))
+            # The photo contains the actual cassette seams and depth shading
+            # under the arch. Register them on the recessed soffit in 3D.
+            m.quad((xa,gla,za),(xb,glb,zb),(xb,frb,outer_z(xb,zb)),(xa,fra,outer_z(xa,za)),
+                   (255,255,255),9,[uv(a,gla),uv(b,glb),uv(b,frb),uv(a,fra)])
         else:photo(a,b,GLASS_BASE,GLASS_BASE,ha,hb)
         # Cars, people, doors and shop signs in the source first floor are
         # replaced by clean native glazing. Gold piers continue to pavement.
@@ -136,7 +139,16 @@ def south_front(m,footprint=None,block=None):
         # The raised photographic crown joins the lower body with a roof,
         # avoiding the former thin floating facade strip at an oblique angle.
         pa,pb=(xa,ha,outer_z(xa,za)),(xb,hb,outer_z(xb,zb))
-        m.quad(pa,pb,skin(b,BODY_HEIGHT,-8.),skin(a,BODY_HEIGHT,-8.),(155,153,137))
+        if -63.6221<mid<-34.4759:
+            # At the concave reveals a normal-offset roof can fold through the
+            # soffit. Follow the photographed glass line before returning to
+            # the roof body behind it, keeping a finite crown thickness.
+            aft_a=(xa,gla+.42,za)
+            aft_b=(xb,glb+.42,zb)
+            m.quad(pa,pb,aft_b,aft_a,(155,153,137))
+            m.quad(aft_a,aft_b,(xb,BODY_HEIGHT,zb-8.),(xa,BODY_HEIGHT,za-8.),(155,153,137))
+        else:
+            m.quad(pa,pb,skin(b,BODY_HEIGHT,-8.),skin(a,BODY_HEIGHT,-8.),(155,153,137))
         m.quad((pa[0],ha-.12,pa[2]+.015),(pb[0],hb-.12,pb[2]+.015),pb,pa,(203,176,112))
     for s in (0.,path.length):
         x,z,h,*_=_profile(path,s)
