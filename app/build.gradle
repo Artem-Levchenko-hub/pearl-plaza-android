@@ -18,8 +18,8 @@ android {
         applicationId 'ru.pearl.walk'
         minSdk 23
         targetSdk 35
-        versionCode 9
-        versionName '0.5.1'
+        versionCode 10
+        versionName '0.5.2-west'
     }
 }
 tasks.named('preBuild').configure { dependsOn(packGameMeshes) }
