@@ -12,13 +12,14 @@ final class Runner {
     private static final float RADIUS=.28f,STEP_UP=.17f,SNAP_DOWN=.18f;
     private static final float GRAVITY=9.81f,JUMP_SPEED=4.8f,MAX_DT=1f/120;
     private static final float COYOTE_TIME=.10f,JUMP_BUFFER=.14f,JUMP_DEBOUNCE=.16f;
+    private static final float BACKWARD_WALK_SPEED=1.45f,BACKWARD_RUN_SPEED=3.55f;
     // Conservative overlapping torso/head spheres, measured from the foot pivot.
     private static final float[] BODY_HEIGHT={.80f,1.10f,1.40f,1.67f};
     private static final float[] BODY_RADIUS={.20f,.23f,.24f,.18f};
     static final float STANDING_HEIGHT=1.85f;
     final World world;
     float x,z,y,vx,vz,vy,heading,phase,stride,compression,tip,tipSpeed,downTime,guard;
-    float speed,runBlend,turnRate,stepOffset,travel,landingImpact;
+    float speed,runBlend,turnRate,stepOffset,travel,landingImpact,backwardBlend;
     // y/grounded retain the terrain-adhesion and explicit jump contract. Tiny
     // locomotion flights live in this separate, physically integrated COM state.
     float comOffset,comVelocity,supportForce=1,leftLoad=.5f,rightLoad=.5f;
@@ -30,7 +31,7 @@ final class Runner {
     private float coyote=COYOTE_TIME,jumpBuffer,jumpDebounce;
     private float jumpAimX,jumpAimZ,takeoffFloor;
     private float fallHeading,fallSeverity,restTime,fallCrouch,bodyNX,bodyNZ;
-    private boolean recovering;
+    private boolean recovering,backwardInput,backwardFacing;
     private final World.Contact contact=new World.Contact();
     private final World.Contact bodyContact=new World.Contact();
     private final StrideDynamics gait=new StrideDynamics();
@@ -64,14 +65,33 @@ final class Runner {
     }
 
     void step(float dx,float dz,float dt){
+        step(dx,dz,false,dt);
+    }
+
+    /** The stick selects facing independently of the velocity used by the terrain solver. */
+    void stepOnFoot(float dx,float dz,float stickX,float stickY,float dt){
+        float down=-stickY;
+        // Hysteresis around the lower diagonals keeps a moving thumb from flipping the body.
+        backwardInput=down>.045f&&down>=Math.abs(stickX)*(backwardInput?.85f:1.15f);
+        step(dx,dz,backwardInput,dt);
+    }
+
+    /** Water owns the runner's heading and motion until it returns to dry land. */
+    void resetBackwardRun(){
+        backwardInput=backwardFacing=false;
+        backwardBlend=0;
+    }
+
+    private void step(float dx,float dz,boolean backwards,float dt){
         if(Float.isNaN(dt)||Float.isInfinite(dt)||dt<=0)return;
         if(Float.isNaN(dx)||Float.isInfinite(dx)||Float.isNaN(dz)||Float.isInfinite(dz)){dx=0;dz=0;}
         float raw=(float)Math.hypot(dx,dz),amount=Math.min(1,raw);
-        float desiredSpeed=0;
         if(amount>.045f){
             amount=(amount-.045f)/.955f;
-            desiredSpeed=amount<=.68f?1.75f*amount/.68f:
-                1.75f+3.35f*smooth((amount-.68f)/.32f);
+            float walkSpeed=backwards?BACKWARD_WALK_SPEED:1.75f;
+            float runRange=backwards?BACKWARD_RUN_SPEED-BACKWARD_WALK_SPEED:3.35f;
+            float desiredSpeed=amount<=.68f?walkSpeed*amount/.68f:
+                walkSpeed+runRange*smooth((amount-.68f)/.32f);
             dx=dx/raw*desiredSpeed;dz=dz/raw*desiredSpeed;
         }else {dx=0;dz=0;}
         // Like the upstream example, substeps prevent crossing a thin wall in a
@@ -79,10 +99,10 @@ final class Runner {
         dt=Math.min(.1f,dt);
         int count=Math.max(1,(int)Math.ceil(dt/MAX_DT-1e-5f));
         float sub=dt/count;
-        for(int i=0;i<count;i++)integrate(dx,dz,sub);
+        for(int i=0;i<count;i++)integrate(dx,dz,backwards,sub);
     }
 
-    private void integrate(float desiredX,float desiredZ,float dt){
+    private void integrate(float desiredX,float desiredZ,boolean backwards,float dt){
         guard=Math.max(0,guard-dt);jumpDebounce=Math.max(0,jumpDebounce-dt);
         jumpBuffer=Math.max(0,jumpBuffer-dt);
         if(grounded&&!strideAir)coyote=COYOTE_TIME;else coyote=Math.max(0,coyote-dt);
@@ -91,11 +111,14 @@ final class Runner {
         float oldX=x,oldZ=z,oldY=y,oldVX=vx,oldVZ=vz,oldSpeed=(float)Math.hypot(vx,vz);
         boolean wasGrounded=grounded;
         float wishSpeed=(float)Math.hypot(desiredX,desiredZ);
-        float run=smooth((oldSpeed-1.9f)/2.4f);
+        if(backwards&&wishSpeed>.10f&&!fallen)backwardFacing=true;
+        updateBackwardGait(dt);
+        float run=smooth((oldSpeed-1.9f+.30f*backwardBlend)/(2.4f-.60f*backwardBlend));
         float envelope=grounded&&!fallen?smooth(oldSpeed/.85f):0;
         stride+=(envelope-stride)*(1-(float)Math.exp(-12*dt));
         runBlend+=(run-runBlend)*(1-(float)Math.exp(-8*dt));
-        gaitReach=StrideDynamics.reachScale(oldSpeed,runBlend);
+        // Shorter reaches retain an alternating flight at the lower backing pace.
+        gaitReach=StrideDynamics.reachScale(oldSpeed,runBlend)*(1-.24f*backwardBlend);
         strideLength=StrideDynamics.cycleLength(runBlend,stride,gaitReach);
         gait.prepare(phase,oldSpeed,stride,runBlend,grounded,fallen);
         if(fallen){desiredX=0;desiredZ=0;wishSpeed=0;}
@@ -192,21 +215,40 @@ final class Runner {
         float previousTurn=turnRate;
         turnRate=0;
         if((speed>.12f||wishSpeed>.1f)&&!fallen){
-            float desired=(float)Math.atan2(vx,-vz);
-            // Unweight the trailing leg and start facing the requested exit
-            // while the old momentum is being arrested. Waiting for velocity
-            // to cross zero makes a reversing runner accelerate backwards.
-            if(grounded&&wishSpeed>.1f&&speed<2.5f){
-                float intent=(float)Math.atan2(desiredX,-desiredZ);
-                float offset=(float)Math.atan2(Math.sin(intent-desired),Math.cos(intent-desired));
-                if(Math.abs(offset)>3.10f)offset=previousTurn<0?-(float)Math.PI:(float)Math.PI;
-                desired+=offset*smooth((2.5f-speed)/1.75f);
+            float desired=heading;
+            if(backwardFacing){
+                // Retain the facing on release and during explicit jumps.
+                if(grounded&&wishSpeed>.1f)
+                    desired=(float)Math.atan2(backwards?-desiredX:desiredX,backwards?desiredZ:-desiredZ);
+            }else{
+                desired=(float)Math.atan2(vx,-vz);
+                // Turn toward the requested exit while the old momentum is being arrested.
+                if(grounded&&wishSpeed>.1f&&speed<2.5f){
+                    float intent=(float)Math.atan2(desiredX,-desiredZ);
+                    float offset=(float)Math.atan2(Math.sin(intent-desired),Math.cos(intent-desired));
+                    if(Math.abs(offset)>3.10f)offset=previousTurn<0?-(float)Math.PI:(float)Math.PI;
+                    desired+=offset*smooth((2.5f-speed)/1.75f);
+                }
             }
             float difference=(float)Math.atan2(Math.sin(desired-heading),Math.cos(desired-heading));
             float angle=difference*(1-(float)Math.exp(-12*dt));
             float limit=(8-3.8f*run)*dt;
             angle=Math.max(-limit,Math.min(limit,angle));heading+=angle;turnRate=angle/dt;
         }
+        if(backwardFacing&&!backwards&&grounded){
+            // On a forward restart keep the requested facing through braking and reversal.
+            if(wishSpeed>.1f?vx*desiredX+vz*desiredZ>.8f*speed*wishSpeed:speed<=.12f)
+                backwardFacing=false;
+        }
+    }
+
+    private void updateBackwardGait(float dt){
+        if(!backwardFacing&&backwardBlend==0)return;
+        // Transition with actual motion in body space, so the old stride can finish braking.
+        float backSpeed=vz*(float)Math.cos(heading)-vx*(float)Math.sin(heading);
+        float target=backwardFacing&&grounded&&!fallen?smooth((backSpeed-.10f)/.72f):0;
+        backwardBlend+=(target-backwardBlend)*(1-(float)Math.exp(-12*dt));
+        if(backwardBlend<.001f)backwardBlend=0;
     }
 
     private float riseLimit(){

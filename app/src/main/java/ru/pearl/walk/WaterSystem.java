@@ -15,13 +15,15 @@ final class WaterSystem {
     private static final float SWIM_DEPTH = .80f;
     private static final float BOARD_LENGTH = 3.10f, BOARD_WIDTH = .80f, BOARD_DECK = .08f;
     private static final float BOARD_SPEED = 2.85f, EXIT_SPEED = .48f, BOARD_REACH = .78f;
-    private static final float MOUNT_SECONDS = .46f, DISMOUNT_DROP_SECONDS = .27f;
+    private static final float MOUNT_RISE_SECONDS = .42f, MOUNT_SLIDE_SECONDS = .36f;
+    private static final float MOUNT_SECONDS = MOUNT_RISE_SECONDS + MOUNT_SLIDE_SECONDS;
+    private static final float MOUNT_CLEARANCE = .10f, DISMOUNT_DROP_SECONDS = .27f;
     private static final int HULL_SLICES = 5;
     private static final float HULL_SLICE = BOARD_LENGTH / HULL_SLICES;
     private static final float HULL_RADIUS = .5f * (float) Math.hypot(BOARD_WIDTH, HULL_SLICE);
     private static final int WORLD_CELL_METRES = 16; // Same grid as World.contact.
     private static final int SAVE_VERSION = 1, SAVE_HEADER = 22;
-    private static final int LAND = 0, WADE = 1, SWIM = 2, SUP = 3, LEAVING_SUP = 4;
+    private static final int LAND = 0, WADE = 1, SWIM = 2, SUP = 3, LEAVING_SUP = 4, BOARDING_SUP = 5;
     private static final float[] EXIT_SIDE = {-1, 1, -1, 1, 0, 0};
     private static final float[] EXIT_ALONG = {0, 0, .66f, .66f, 1.96f, -1.96f};
 
@@ -174,6 +176,20 @@ final class WaterSystem {
                 .66f * smooth((dismountTime - slide) / DISMOUNT_DROP_SECONDS);
     }
 
+    float seatPoseWeight() {
+        if (riding()) return smooth(mountTime / (.80f * MOUNT_RISE_SECONDS));
+        if (departing < 0) return 0;
+        float slide = dismountSlideSeconds(boards[departing], exitX, exitZ);
+        return 1 - smooth((dismountTime - slide) / DISMOUNT_DROP_SECONDS);
+    }
+
+    float seatFootExtension() {
+        if (riding()) return smooth((mountAcross(mountTime) - .47f) / .53f);
+        if (departing < 0) return 1;
+        float slide = dismountSlideSeconds(boards[departing], exitX, exitZ);
+        return 1 - smooth(dismountTime / (.62f * slide));
+    }
+
     boolean cameraSolid(float x, float z, float radius) {
         if (!ownsRunner()) return world.solid(x, z, radius);
         return hitsCollider(x, z, radius, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY);
@@ -261,13 +277,16 @@ final class WaterSystem {
         float oldX = r.x, oldZ = r.z;
         float depth = floating ? SWIM_DEPTH : level - rampFloor(ramp, r.x, r.z);
         float afloat = smooth((depth - .13f) / .62f);
-        float swimSpeed = .72f + .48f * (float) Math.sqrt(stamina);
+        // The arms pull between the catch and recovery keys, then the body glides.
+        float pull = smooth((phase - .08f) / .12f) * smooth((.65f - phase) / .23f);
+        float swimSpeed = (.72f + .48f * (float) Math.sqrt(stamina)) *
+                (1 + stroke * (.18f * pull - .09f));
         float wish = mix(1.55f, swimSpeed, afloat) * drive;
         float oldVX = r.vx, oldVZ = r.vz;
         if (drive > 0) {
             float changeX = dx * wish - r.vx, changeZ = dz * wish - r.vz;
             float change = (float) Math.hypot(changeX, changeZ);
-            float impulse = mix(4.8f, 1.42f, afloat) * dt;
+            float impulse = mix(4.8f, 1.15f + .48f * pull, afloat) * dt;
             float scale = change > impulse ? impulse / change : 1;
             r.vx += changeX * scale;
             r.vz += changeZ * scale;
@@ -369,10 +388,7 @@ final class WaterSystem {
         swimWeight = approach(swimWeight, 0, dt / MOUNT_SECONDS);
         if (mountTime < MOUNT_SECONDS) {
             mountTime = Math.min(MOUNT_SECONDS, mountTime + dt);
-            float lift = smooth(mountTime / MOUNT_SECONDS);
-            r.x = mix(mountX, b.x, lift);
-            r.z = mix(mountZ, b.z, lift);
-            r.y = mix(mountY, b.y + BOARD_DECK, lift);
+            placeBoardingRunner(r, b);
             r.heading = wrap(r.heading + turn(r.heading, b.heading, 8, dt));
             r.vx = r.vz = r.speed = 0;
             stroke = approach(stroke, 0, 4 * dt);
@@ -412,6 +428,21 @@ final class WaterSystem {
         r.stride = 0;
         publishStance(r);
         if (r.y >= level) recover(dt, .105f, .016f, .028f);
+    }
+
+    private void placeBoardingRunner(Runner r, Board b) {
+        // Rise beside the hull before moving over its raised ends.
+        float rise = smooth(mountTime / MOUNT_RISE_SECONDS);
+        float slide = (mountTime - MOUNT_RISE_SECONDS) / MOUNT_SLIDE_SECONDS;
+        float across = mountAcross(mountTime);
+        float settle = smooth((slide - .55f) / .45f);
+        r.x = mix(mountX, b.x, across);
+        r.z = mix(mountZ, b.z, across);
+        r.y = mix(mountY, b.y + BOARD_DECK + MOUNT_CLEARANCE, rise) - MOUNT_CLEARANCE * settle;
+    }
+
+    private static float mountAcross(float elapsed) {
+        return smooth((elapsed - MOUNT_RISE_SECONDS) / MOUNT_SLIDE_SECONDS);
     }
 
     private int nearbyBoard(Runner r) {
@@ -688,7 +719,9 @@ final class WaterSystem {
     float[] snapshot() {
         float[] out = new float[SAVE_HEADER + boards.length * 4];
         out[0] = SAVE_VERSION;
-        out[1] = riding() ? SUP : departing >= 0 ? LEAVING_SUP : floating ? SWIM : ramp != null ? WADE : LAND;
+        boolean boarding = riding() && mountTime < MOUNT_SECONDS;
+        out[1] = boarding ? BOARDING_SUP : riding() ? SUP :
+                departing >= 0 ? LEAVING_SUP : floating ? SWIM : ramp != null ? WADE : LAND;
         if (ownsRunner() && player != null) {
             out[2] = player.x; out[3] = player.z; out[4] = player.y; out[5] = player.heading;
             out[6] = player.vx; out[7] = player.vz; out[8] = player.vy;
@@ -696,10 +729,13 @@ final class WaterSystem {
         out[9] = stamina; out[10] = clothingWet; out[11] = hairWet;
         out[12] = swimWeight; out[13] = stroke; out[14] = phase;
         out[15] = -1; out[16] = departing >= 0 ? departing : occupied; out[17] = clock;
-        if (departing >= 0) {
+        if (boarding) {
+            out[18] = mountTime; out[19] = mountX; out[20] = mountZ; out[21] = mountY;
+        } else if (departing >= 0) {
             out[18] = dismountTime; out[19] = exitX; out[20] = exitZ;
+        } else if (!ownsRunner()) {
+            out[21] = reentryLocked ? 1 : 0;
         }
-        out[21] = reentryLocked ? 1 : 0;
         for (int i = 0; i < accesses.length; i++) if (accesses[i] == ramp) out[15] = i;
         for (int i = 0; i < boards.length; i++) {
             Board b = boards[i];
@@ -715,8 +751,9 @@ final class WaterSystem {
                 src[0] != SAVE_VERSION) return false;
         for (float value : src) if (!finite(value)) return false;
         int mode = (int) src[1], accessIndex = (int) src[15], boardIndex = (int) src[16];
-        boolean onBoard = mode == SUP, leaving = mode == LEAVING_SUP;
-        if (src[1] != mode || mode < LAND || mode > LEAVING_SUP ||
+        boolean boarding = mode == BOARDING_SUP;
+        boolean onBoard = mode == SUP || boarding, leaving = mode == LEAVING_SUP;
+        if (src[1] != mode || mode < LAND || mode > BOARDING_SUP ||
                 src[15] != accessIndex || src[16] != boardIndex ||
                 (mode == WADE ? accessIndex < 0 || accessIndex >= accesses.length : accessIndex != -1) ||
                 (onBoard || leaving ? boardIndex < 0 || boardIndex >= boards.length : boardIndex != -1)) return false;
@@ -725,7 +762,7 @@ final class WaterSystem {
         for (int i = 0; i < boards.length; i++) {
             int p = SAVE_HEADER + i * 4;
             restored[i] = new Board(src[p], src[p + 1], wrap(src[p + 2]), level);
-            restored[i].speed = onBoard && i == boardIndex ? Math.max(0, Math.min(BOARD_SPEED, src[p + 3])) : 0;
+            restored[i].speed = mode == SUP && i == boardIndex ? Math.max(0, Math.min(BOARD_SPEED, src[p + 3])) : 0;
         }
         for (int i = 0; i < restored.length; i++) {
             Board b = restored[i];
@@ -737,6 +774,19 @@ final class WaterSystem {
                 !rampFits(a, x, z, restored) || y < level - 1.1f ||
                 y > Math.max(a.edgeY, world.floor(x, z)) + .25f)) return false;
         if (mode == SWIM && (!swimFits(restored, x, z, -1) || y < level - 1.1f || y > level + .14f)) return false;
+        if (boarding) {
+            Board b = restored[boardIndex];
+            float fromX = src[19], fromZ = src[20], fromY = src[21];
+            float gap = b.gapSquared(fromX, fromZ);
+            float across = mountAcross(src[18]);
+            if (src[18] < 0 || src[18] >= MOUNT_SECONDS ||
+                    gap < (RADIUS - .001f) * (RADIUS - .001f) || gap >= BOARD_REACH * BOARD_REACH ||
+                    fromY < level - 1.1f || fromY > level + .14f ||
+                    !swimFits(restored, fromX, fromZ, boardIndex) ||
+                    !clearSwimLine(restored, fromX, fromZ, b.x, b.z, boardIndex) ||
+                    distanceSquared(x, z, mix(fromX, b.x, across), mix(fromZ, b.z, across)) > .0004f ||
+                    y < level - 1.1f || y > level + .21f) return false;
+        }
         if (leaving) {
             Board b = restored[boardIndex];
             float slide = dismountSlideSeconds(b, src[19], src[20]);
@@ -772,7 +822,11 @@ final class WaterSystem {
         r.grounded = a != null && level - rampFloor(a, r.x, r.z) < .18f;
         r.fallen = false;
         r.tip = r.tipSpeed = r.stride = r.turnRate = 0;
-        if (riding()) {
+        if (boarding) {
+            mountTime = src[18]; mountX = src[19]; mountZ = src[20]; mountY = src[21];
+            placeBoardingRunner(r, boards[occupied]);
+            r.vx = r.vz = 0;
+        } else if (riding()) {
             Board b = boards[occupied];
             mountTime = MOUNT_SECONDS;
             swimWeight = 0;

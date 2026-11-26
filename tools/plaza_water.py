@@ -25,15 +25,15 @@ def _lerp(a, b, t):
     return a + (b - a) * t
 
 
-def _ramp_mesh(mesh, lip, toe, toe_y):
+def _ramp_mesh(mesh, lip, toe, toe_y, level):
     def top(u, v):
         x = _lerp(_lerp(lip[0][0], lip[1][0], u), _lerp(toe[0][0], toe[1][0], u), v)
         z = _lerp(_lerp(lip[0][1], lip[1][1], u), _lerp(toe[0][1], toe[1][1], u), v)
         return x, _lerp(pier.DECK, toe_y, v), z
 
-    # Reuse the pier's stone paving and masonry materials.
+    # A narrow coping course and staggered gray slabs echo the landing.
     tones = ((174, 174, 170), (181, 179, 174), (169, 169, 166))
-    courses = (0., .23, .48, .74, 1.)
+    courses = (0., .11, .32, .54, .77, 1.)
     for row, (near, far) in enumerate(zip(courses, courses[1:])):
         joints = (0., 1 / 3, 2 / 3, 1.) if row % 2 == 0 else (0., 1 / 6, .5, 5 / 6, 1.)
         for col, (west, east) in enumerate(zip(joints, joints[1:])):
@@ -42,11 +42,29 @@ def _ramp_mesh(mesh, lip, toe, toe_y):
                       ((0., .055), (1., .055), (1., .94), (0., .94)))
 
     base = toe_y - .14
+    damp = level + .05  # Estimated visible wet band, matching the dark edge in the panorama.
+    scale = .66 / (pier.DECK - base)
+
+    def facing(a, b, high_a, high_b, low_a, low_b, u0, u1, color):
+        vertices = ((a[0], high_a, a[2]), (b[0], high_b, b[2]),
+                    (b[0], low_b, b[2]), (a[0], low_a, a[2]))
+        uv = [(u, .12 + (v[1] - base) * scale) for u, v in zip((u0, u1, u1, u0), vertices)]
+        for i, j, k, height in ((0, 1, 2, high_b - low_b), (0, 2, 3, high_a - low_a)):
+            if height > 1.e-7:
+                mesh.tri(vertices[i], vertices[j], vertices[k], color, 23, (uv[i], uv[j], uv[k]))
+
     for a, b in ((top(0., 0.), top(0., 1.)), (top(1., 1.), top(1., 0.)),
                  (top(0., 1.), top(1., 1.))):
         count = max(1, round(math.hypot(a[0] - b[0], a[2] - b[2]) / 1.42))
-        mesh.quad(a, b, (b[0], base, b[2]), (a[0], base, a[2]), (128, 134, 125), 23,
-                  ((0., .78), (count, .78), (count, .12), (0., .12)))
+        stations = [0., 1.]
+        if min(a[1], b[1]) < damp < max(a[1], b[1]):
+            stations.insert(1, (damp - a[1]) / (b[1] - a[1]))
+        for t0, t1 in zip(stations, stations[1:]):
+            p = tuple(_lerp(x, y, t0) for x, y in zip(a, b))
+            q = tuple(_lerp(x, y, t1) for x, y in zip(a, b))
+            wet_p, wet_q = min(p[1], damp), min(q[1], damp)
+            facing(p, q, wet_p, wet_q, base, base, count * t0, count * t1, (105, 112, 105))
+            facing(p, q, p[1], q[1], wet_p, wet_q, count * t0, count * t1, (152, 153, 147))
 
 
 def build(mesh, water, decks, boundary):
@@ -95,7 +113,7 @@ def build(mesh, water, decks, boundary):
         raise ValueError('A Matisov SUP lacks launch clearance in the water reach')
 
     toe_y = level - TOE_DEPTH
-    _ramp_mesh(mesh, lip, toe, toe_y)
+    _ramp_mesh(mesh, lip, toe, toe_y, level)
     return {
         'level': level,
         'areas': [[list(map(list, ring.coords)) for ring in (area.exterior, *area.interiors)]],

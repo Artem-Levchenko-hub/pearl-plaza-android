@@ -31,29 +31,29 @@ final class BikeRig {
             float pedalZ=CRANK_Z-side*CRANK_RADIUS*crankSin;
             int foot=i*4;
             bodyPoint(out,foot,side*PEDAL_X,pedalY+PEDAL_TOP+FootPlacement.sole(0),pedalZ+BALL_FROM_ANKLE,roll,grade);
-            if(back>0)pushFoot(bike,world,out,foot,i,side,back);
+            if(back>0)pushFoot(bike,world,out,foot,i,side,back,.243f);
         }
     }
 
-    private static void pushFoot(RideSystem.Vehicle bike,World world,float[] out,int foot,int index,float side,float blend){
-        float phase=bike.backPhase+.5f*index;
+    static void pushFoot(RideSystem.Vehicle vehicle,World world,float[] out,int foot,int index,float side,float blend,float lateral){
+        float phase=vehicle.backPhase+.5f*index;
         if(phase>=1)phase-=1;
-        // In stance the bicycle travels over the planted foot. Only the returning foot lifts.
-        float x=side*.243f,z=.22f-PUSH_CYCLE_METRES*phase,lift=0;
+        // The foot stays planted as the vehicle moves. Only the returning foot lifts.
+        float x=side*lateral,z=.22f-PUSH_CYCLE_METRES*phase,lift=0;
         if(phase>=STANCE){
             float t=(phase-STANCE)/(1-STANCE);
             z=.22f-PUSH_CYCLE_METRES*STANCE*(1-t*t*(3-2*t));
             lift=.105f*(float)Math.sin(t*Math.PI);
         }
-        float c=(float)Math.cos(bike.heading),s=(float)Math.sin(bike.heading);
-        float y=FootPlacement.groundWorld(world,bike.x+c*x-s*z,bike.z+s*x+c*z,bike.heading,bike.y)
-                -bike.y+FootPlacement.sole(0)+lift;
+        float c=(float)Math.cos(vehicle.heading),s=(float)Math.sin(vehicle.heading);
+        float y=FootPlacement.groundWorld(world,vehicle.x+c*x-s*z,vehicle.z+s*x+c*z,vehicle.heading,vehicle.y)
+                -vehicle.y+FootPlacement.sole(0)+lift;
         out[foot]+=(x-out[foot])*blend;
         out[foot+1]+=(y-out[foot+1])*blend;
         out[foot+2]+=(z-out[foot+2])*blend;
     }
 
-    private static void bodyPoint(float[] out,int at,float x,float y,float z,float roll,float grade){
+    static void bodyPoint(float[] out,int at,float x,float y,float z,float roll,float grade){
         float cr=(float)Math.cos(roll),sr=(float)Math.sin(roll);
         float cg=(float)Math.cos(grade),sg=(float)Math.sin(grade);
         float bankedY=x*sr+y*cr;

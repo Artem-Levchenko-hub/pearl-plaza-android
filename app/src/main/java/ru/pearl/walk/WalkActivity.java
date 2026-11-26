@@ -141,11 +141,15 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         View mapView=scene.map.overview(this,scene.world.boundary,scene.hudX,scene.hudZ,scene.hudHeading);
         openPanel(new AlertDialog.Builder(this).setTitle("Балтийская жемчужина · "+scene.day.clockText()).setView(mapView)
                 .setNeutralButton("Источники",(dlg,id)->sources())
+                .setNegativeButton("День",(dlg,id)->{
+                    scene.day.setHour(DayCycle.DEFAULT_HOUR);
+                    getPreferences(MODE_PRIVATE).edit().putFloat("dayHour",DayCycle.DEFAULT_HOUR).apply();
+                })
                 .setPositiveButton("К игре",null).create());
     }
     private void showInventory(){
-        String item=scene.inventory.hasItem()?(scene.inventory.isEquipped()?"Резонатор · снять":"Резонатор · экипировать")
-                :"Пусто · резонатор в центральной галерее";
+        String item=scene.inventory.hasItem()?(scene.inventory.isEquipped()?"Приливные клинки · снять":"Приливные клинки · экипировать")
+                :"Пусто · клинки в центральной галерее";
         String mode=scene.apocalypse()?"Сценарий апокалипсиса · включён":"Сценарий апокалипсиса · выключен";
         boolean online=getPreferences(MODE_PRIVATE).getBoolean("npcRemote",false);
         openPanel(new AlertDialog.Builder(this).setTitle("Денис · инвентарь")
@@ -356,10 +360,14 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             RideSystem.Kind riding=scene.riding;
             String actionLabel=scene.actionLabel;
             if(riding!=null){
-                boolean bike=riding==RideSystem.Kind.BICYCLE;
-                if(bike)drawPedal(c,backX(),"Назад",rideButtons.held(BACK));
+                String driveLabel=switch(riding){
+                    case BICYCLE -> "Педали";
+                    case SCOOTER -> "Толчок";
+                    case CAR -> "Газ";
+                };
+                drawPedal(c,backX(),"Назад",rideButtons.held(BACK));
                 drawPedal(c,brakeX(),"Тормоз",rideButtons.held(BRAKE));
-                drawPedal(c,jumpX,bike?"Педали":"Газ",rideButtons.held(DRIVE));
+                drawPedal(c,jumpX,driveLabel,rideButtons.held(DRIVE));
                 label(c,riding.label+"  ·  "+scene.rideKph+" км/ч",w/2,29*d,13*d,0xfffaf6e8,true,true);
             }else if(!scene.inWater){
                 fill(jumpId>=0?0xb3a9986a:0x90364342);c.drawCircle(jumpX,jumpY,jumpR,paint);
@@ -431,7 +439,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 boolean riding=ride!=null;
                 if(scene.actionLabel!=null&&Math.abs(x-actionX())<=1.72f*jumpR&&Math.abs(y-actionY())<=.70f*jumpR){
                     if(interactId<0){interactId=id;scene.interact();}
-                }else if(ride==RideSystem.Kind.BICYCLE&&rideButtonHit(x,y,backX())){
+                }else if(riding&&rideButtonHit(x,y,backX())){
                     pressRideButton(BACK,id);
                 }else if(riding&&rideButtonHit(x,y,brakeX())){
                     pressRideButton(BRAKE,id);

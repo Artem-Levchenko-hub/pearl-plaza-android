@@ -3,7 +3,8 @@ package ru.pearl.walk;
 /** Local pedestrian simulation. Positions and distances use the world's metre coordinates. */
 final class NpcSystem {
     enum Kind { HUMAN, ZOMBIE }
-    enum State { PAUSE, TURN, WALK, STARTLED, RETREAT, LURK, ALERT, CHASE, RETURN, STAGGER, FALL, DOWN }
+    enum State { PAUSE, TURN, WALK, STARTLED, RETREAT, HOLD, LURK, ALERT, CHASE, SEARCH, RETURN, STAGGER, FALL, DOWN }
+    enum Cue { NONE, BUMP, STARTLE, RETREAT, FLEE, WARN, SHELTER, RECOVER }
 
     interface Environment {
         float floor(float x, float z);
@@ -18,7 +19,6 @@ final class NpcSystem {
     static final float FALL_ANGLE = 1.53f;
     private static final float PI = (float) Math.PI;
     private static final float TAU = 2f * PI;
-    private static final float ALERT_SECONDS = .43f;
     private static final float STAGGER_SECONDS = .56f;
     private static final float FALL_SECONDS = .68f;
     private static final float DOWN_SECONDS = 2.4f;
@@ -31,6 +31,14 @@ final class NpcSystem {
     private static final int FALL_PROBES = 15;
     private static final float DETECT_RADIUS = 12f;
     private static final float LEASH_RADIUS = 17f;
+    private static final float SURVIVOR_SIGHT = 7.5f;
+    private static final float CLEAR_DELAY = 2.6f;
+    private static final float STARTLE_SECONDS = .24f;
+    private static final float[] ESCAPE_ANGLES = {0f, .62f, -.62f, 1.13f, -1.13f, 1.57f, -1.57f};
+    private static final float[] ESCAPE_RANGES = {4.2f, 2.4f, 1.12f};
+    private static final float[] BACKSTEP_RANGES = {1.12f, .67f};
+    private static final float[] DETOUR_ANGLES = {1.50f, 1.92f, 2.40f};
+    private static final float[] DETOUR_RANGES = {1.40f, .68f};
 
     static final class Actor {
         int id = -1, appearance;
@@ -39,11 +47,18 @@ final class NpcSystem {
         float x, y, z, heading;
         float phase, swing, aggression, elapsed, recoil, fall, kneel;
         float impactX, impactZ;
-        float startle, guard;
-        private float awayHeading, alarm, responseDuration, responseSpeed;
-        private float homeX, homeZ, goalX, goalZ;
-        private float speed, timer, senseIn, unseen, detour, detourTime, fallExtent;
-        private int random, contactsLeft;
+        float startle, guard, running, lookYaw, stepClearance;
+        Cue cue = Cue.NONE;
+        int cueRevision;
+        float cueAge;
+        private int dangerId, visibleDangers, lastHeard, detourSide, contactsLeft, random;
+        private float dangerX, dangerY, dangerZ, dangerMissing, escapeX, escapeZ;
+        private boolean shortStep, protectedGoal, sheltered;
+        private float alarm, faceHeading, responseSpeed;
+        private float homeX, homeZ, goalX, goalZ, detourX, detourZ;
+        private float speed, pace, timer, senseIn, unseen, detourTime, stalled, retrySight, scanHeading;
+        private float fallExtent, detourRetry, progressX, progressZ, closest;
+        private boolean scanning, relocated;
 
         private float nextFloat() {
             random ^= random << 13;
@@ -56,6 +71,9 @@ final class NpcSystem {
     private final Environment environment;
     private final Actor[] actors = new Actor[CAPACITY];
     private int nextId;
+    private int noiseRevision, previousHalf;
+    private float noiseX, noiseY, noiseZ, noiseRadius, noiseTime;
+    private boolean previousHero, previousGrounded;
 
     NpcSystem(Environment environment) {
         this.environment = environment;
@@ -89,11 +107,27 @@ final class NpcSystem {
         if (slot.random == 0) slot.random = 1;
         slot.phase = slot.nextFloat();
         slot.elapsed = 10f * slot.nextFloat();
-        slot.speed = slot.swing = slot.aggression = slot.unseen = slot.detour = slot.detourTime = 0f;
+        slot.speed = slot.swing = slot.aggression = slot.running = slot.lookYaw = 0f;
+        slot.unseen = 10f;
+        slot.detourTime = slot.stalled = slot.retrySight = slot.detourRetry = 0f;
+        slot.progressX = x;
+        slot.progressZ = z;
+        slot.closest = Float.POSITIVE_INFINITY;
+        slot.detourSide = (slot.id & 1) == 0 ? 1 : -1;
+        slot.scanning = slot.relocated = false;
+        slot.lastHeard = noiseRevision;
         slot.recoil = slot.fall = slot.kneel = slot.impactX = slot.impactZ = 0f;
         slot.fallExtent = 1f;
-        slot.startle = slot.guard = 0f;
+        slot.startle = slot.guard = slot.dangerMissing = 0f;
+        slot.dangerId = -1;
+        slot.visibleDangers = 0;
+        slot.stepClearance = 1f;
+        slot.shortStep = slot.protectedGoal = slot.sheltered = false;
+        slot.cue = Cue.NONE;
+        slot.cueRevision = 0;
+        slot.cueAge = 0f;
         slot.senseIn = slot.nextFloat() * .17f;
+        slot.pace = 1.18f + ((appearance & 3) * .22f) + slot.nextFloat() * .12f;
         slot.contactsLeft = kind == Kind.ZOMBIE ? 2 : 0;
         slot.state = kind == Kind.HUMAN ? State.PAUSE : State.LURK;
         slot.timer = .32f + slot.nextFloat() * .73f;
@@ -109,59 +143,108 @@ final class NpcSystem {
         return actor.id >= 0 ? actor : null;
     }
 
-    void reactHuman(Actor actor, float sourceX, float sourceZ, float alarm, float speed, float seconds) {
-        if (actor.id < 0 || actor.kind != Kind.HUMAN) return;
-        float dx = actor.x - sourceX, dz = actor.z - sourceZ;
-        actor.awayHeading = dx * dx + dz * dz < .001f ? wrapAngle(actor.heading + PI) : bearing(dx, dz);
-        actor.alarm = alarm;
-        actor.responseSpeed = speed;
-        actor.responseDuration = seconds;
-        actor.state = State.STARTLED;
-        actor.timer = .27f;
-        actor.speed = 0f;
+    /** A close encounter with the player is secondary to a survivor's own danger response. */
+    boolean reactHuman(Actor a, float sourceX, float sourceZ, float alarm, float speed, float seconds, Cue cue) {
+        if (a.id < 0 || a.kind != Kind.HUMAN || a.dangerId >= 0 ||
+                a.state == State.STARTLED || a.state == State.RETREAT || a.state == State.HOLD) return false;
+        a.dangerX = sourceX;
+        a.dangerY = a.y;
+        a.dangerZ = sourceZ;
+        a.responseSpeed = speed;
+        if (!chooseEscape(a, Math.max(.38f, speed * seconds))) a.responseSpeed = 0f;
+        startle(a, alarm);
+        a.cue = Cue.NONE;
+        emit(a, cue);
+        return true;
     }
 
     /** Update on the GL thread, with the hero's current foot position. */
     void step(float dt, float heroX, float heroY, float heroZ, boolean heroTargetable) {
+        step(dt, heroX, heroY, heroZ, heroTargetable, 0f, Float.NaN, false);
+    }
+
+    /** The phase is in radians, with a foot contact at each multiple of pi. */
+    void step(float dt, float heroX, float heroY, float heroZ, boolean heroTargetable,
+              float heroSpeed, float heroPhase, boolean heroGrounded) {
         if (!(dt > 0f) || !finite(dt)) return;
         dt = Math.min(dt, .10f);
         heroTargetable &= finite(heroX) && finite(heroY) && finite(heroZ);
-        for (Actor actor : actors) {
-            if (actor.id < 0) continue;
-            actor.elapsed += dt;
-            if (actor.elapsed >= 10f) actor.elapsed -= 10f;
-            if (actor.kind == Kind.HUMAN) tickHuman(actor, dt, heroX, heroY, heroZ);
-            else tickZombie(actor, dt, heroX, heroY, heroZ, heroTargetable);
-            float normalSpeed = actor.kind == Kind.HUMAN ? 1.12f : 1.58f;
-            actor.swing = approach(actor.swing, Math.min(1f, actor.speed / normalSpeed), dt * 5.5f);
-            float threat = actor.state == State.CHASE ? 1f : actor.state == State.ALERT ? .5f : 0f;
-            actor.aggression = approach(actor.aggression, threat, dt * 2.8f);
+        recordFootfall(dt, heroX, heroY, heroZ, heroTargetable, heroSpeed, heroPhase, heroGrounded);
+        for (Actor a : actors) {
+            if (a.id < 0) continue;
+            a.elapsed += dt;
+            if (a.elapsed >= 10f) a.elapsed -= 10f;
+            a.cueAge += dt;
+            if (a.kind == Kind.HUMAN) tickHuman(a, dt, heroX, heroY, heroZ);
+            else tickZombie(a, dt, heroX, heroY, heroZ, heroTargetable);
+            float normalSpeed = a.kind == Kind.HUMAN ? 1.12f : 1.52f;
+            a.swing = approach(a.swing, Math.min(1f, a.speed / normalSpeed), dt * (a.speed > 0f ? 5.5f : 10f));
+            float run = a.kind == Kind.HUMAN ? clampUnit((a.speed - 1.18f) / 1.28f) : 0f;
+            a.running = approach(a.running, run, dt * 5f);
+            float threat = a.state == State.CHASE ? 1f : a.state == State.ALERT ? .58f
+                    : a.state == State.SEARCH ? .36f : 0f;
+            a.aggression = approach(a.aggression, threat, dt * 2.8f);
         }
     }
 
+    private void recordFootfall(float dt, float x, float y, float z, boolean targetable,
+                                float speed, float phase, boolean grounded) {
+        if (!targetable || !finite(speed) || !finite(phase)) {
+            previousHero = false;
+            noiseTime = 0f;
+            return;
+        }
+        noiseTime = Math.max(0f, noiseTime - dt);
+        int half = (int) Math.floor(phase / PI);
+        boolean landing = previousHero && grounded && !previousGrounded;
+        boolean stride = previousHero && grounded && speed > .27f && half != previousHalf;
+        previousHero = true;
+        previousGrounded = grounded;
+        previousHalf = half;
+        if (!landing && !stride) return;
+        noiseX = x;
+        noiseY = y;
+        noiseZ = z;
+        noiseRadius = landing ? 7.4f : 2.5f + 6.4f * clampUnit((speed - .35f) / 4.5f);
+        noiseTime = .34f;
+        noiseRevision++;
+    }
+
     private void tickHuman(Actor a, float dt, float heroX, float heroY, float heroZ) {
-        float alert = a.state == State.STARTLED || a.state == State.RETREAT ? a.alarm : 0f;
-        a.guard = approach(a.guard, alert, (alert > a.guard ? 6f : 1.8f) * dt);
+        senseDanger(a, dt);
+        float alert = a.state == State.STARTLED || a.state == State.RETREAT || a.state == State.HOLD ? a.alarm : 0f;
+        a.guard = approach(a.guard, a.sheltered ? alert * .56f : alert, (alert > a.guard ? 6f : 1.8f) * dt);
         a.startle = approach(a.startle, 0f, 4.9f * dt);
+        float glance = 0f;
+        if ((a.state == State.RETREAT || a.state == State.HOLD) && a.dangerId >= 0) {
+            float offset = wrapAngle(bearing(a.dangerX - a.x, a.dangerZ - a.z) - a.heading);
+            float scan = .25f + .75f * (.5f + .5f * sine(a.elapsed * 4.7f));
+            glance = scan * Math.max(-1.15f, Math.min(1.15f, offset));
+        }
+        a.lookYaw = approach(a.lookYaw, glance, 3.8f * dt);
+
         switch (a.state) {
             case STARTLED:
                 a.timer = Math.max(0f, a.timer - dt);
-                a.startle = a.alarm * sine(PI * (1f - a.timer / .27f));
-                turn(a, a.awayHeading + PI, (a.alarm > .5f ? 8f : 3f) * dt);
+                a.startle = a.alarm * sine(PI * (1f - a.timer / STARTLE_SECONDS));
+                turn(a, a.faceHeading, 5.8f * dt);
                 if (a.timer == 0f) {
                     a.startle = 0f;
-                    a.state = State.RETREAT;
-                    a.timer = a.responseDuration;
+                    if (a.responseSpeed > 0f) {
+                        a.state = State.RETREAT;
+                        a.timer = a.shortStep ? 1.7f : 3.5f;
+                    } else hold(a, Cue.NONE);
                 }
                 break;
             case RETREAT:
-                a.timer -= dt;
-                if (a.timer <= 0f) {
-                    pause(a, .65f);
-                } else if (a.responseSpeed > 0f && turn(a, a.awayHeading, 7.7f * dt) < .66f &&
-                        !advance(a, dt, a.responseSpeed, 1f, heroX, heroY, heroZ)) {
-                    a.awayHeading = wrapAngle(a.awayHeading + (a.nextFloat() < .5f ? -1f : 1f) * 1.05f);
-                }
+                retreat(a, dt, heroX, heroY, heroZ);
+                break;
+            case HOLD:
+                watch(a, dt);
+                break;
+            case RETURN:
+                follow(a, dt, .98f, .14f, heroX, heroY, heroZ);
+                if (distance2(a.x, a.z, a.goalX, a.goalZ) <= .19f * .19f || a.stalled > 2.6f) pause(a, .45f);
                 break;
             case PAUSE:
                 a.timer -= dt;
@@ -180,11 +263,235 @@ final class NpcSystem {
                 turn(a, bearing(dx, dz), 1.95f * dt);
                 float cruise = .98f + (a.appearance & 3) * .065f;
                 float speed = Math.min(cruise, .23f + distance * 1.55f);
-                if (!advance(a, dt, speed, distance, heroX, heroY, heroZ)) pause(a, .22f + a.nextFloat() * .38f);
+                if (!advance(a, dt, speed, distance, a.heading, heroX, heroY, heroZ)) pause(a, .22f + a.nextFloat() * .38f);
                 break;
             default:
                 break;
         }
+    }
+
+    private void senseDanger(Actor a, float dt) {
+        a.dangerMissing += dt;
+        a.senseIn -= dt;
+        if (a.senseIn > 0f) return;
+        a.senseIn = .15f + a.nextFloat() * .06f;
+        Actor danger = null;
+        float nearest = SURVIVOR_SIGHT * SURVIVOR_SIGHT;
+        a.visibleDangers = 0;
+        for (int slot = 0; slot < CAPACITY; slot++) {
+            Actor other = actors[slot];
+            if (!uprightZombie(other) || Math.abs(other.y - a.y) > 1.1f) continue;
+            float d = distance2(a.x, a.z, other.x, other.z);
+            if (d >= SURVIVOR_SIGHT * SURVIVOR_SIGHT ||
+                    !environment.lineClear(a.x, a.y + 1.22f, a.z, other.x, other.y + 1.2f, other.z)) continue;
+            a.visibleDangers |= 1 << slot;
+            if (d < nearest) {
+                danger = other;
+                nearest = d;
+            }
+        }
+        if (danger == null) return;
+        boolean first = a.dangerId < 0;
+        a.dangerId = danger.id;
+        a.dangerX = danger.x;
+        a.dangerY = danger.y;
+        a.dangerZ = danger.z;
+        a.dangerMissing = 0f;
+        if (first) {
+            a.escapeX = a.x;
+            a.escapeZ = a.z;
+            int temperament = a.appearance & 3;
+            a.shortStep = temperament == 1 || (temperament == 2 && nearest < 2.4f * 2.4f);
+            boolean pauseToWarn = temperament == 3 && nearest > 2f * 2f;
+            if (pauseToWarn) warn(a);
+            else planEscape(a);
+            startle(a, a.shortStep ? .96f : .78f);
+        } else if (a.state == State.RETREAT && !keepsDistance(a, a.goalX, a.goalZ)) {
+            hold(a, Cue.WARN);
+        }
+        if (a.sheltered) {
+            a.sheltered = false;
+            emit(a, Cue.WARN);
+        }
+    }
+
+    private void startle(Actor a, float alarm) {
+        a.faceHeading = bearing(a.dangerX - a.x, a.dangerZ - a.z);
+        a.alarm = alarm;
+        a.state = State.STARTLED;
+        a.timer = STARTLE_SECONDS;
+        a.startle = .14f * alarm;
+        a.speed = 0f;
+    }
+
+    private void retreat(Actor a, float dt, float heroX, float heroY, float heroZ) {
+        float dx = a.goalX - a.x, dz = a.goalZ - a.z;
+        float distance = (float) Math.hypot(dx, dz);
+        a.timer -= dt;
+        if (distance <= .13f || a.timer <= 0f) {
+            if (a.shortStep && a.dangerId >= 0 && a.dangerMissing < 1f) {
+                a.shortStep = false;
+                if (planEscape(a)) {
+                    a.timer = 3.5f;
+                    return;
+                }
+            }
+            boolean covered = a.dangerId >= 0 && a.protectedGoal && distance <= .19f && occluded(a, a.x, a.y, a.z);
+            hold(a, covered ? Cue.SHELTER : a.dangerId >= 0 ? Cue.WARN : Cue.NONE);
+            return;
+        }
+        float direction = bearing(dx, dz);
+        if (turn(a, direction, 8.2f * dt) >= .24f) {
+            a.speed = 0f;
+            return;
+        }
+        float speed = Math.min(a.responseSpeed, .28f + distance * 3f);
+        if (!advance(a, dt, speed, distance, direction, heroX, heroY, heroZ) && a.dangerId >= 0) {
+            // Replan on the hold's next tick. The current step never crosses an obstacle.
+            hold(a, Cue.WARN);
+        }
+    }
+
+    private void watch(Actor a, float dt) {
+        a.timer -= dt;
+        if (a.dangerId < 0) {
+            if (a.timer <= 0f) pause(a, .38f);
+        } else if (a.dangerMissing >= CLEAR_DELAY && a.timer <= 0f) {
+            if (a.sheltered && returnExposed(a)) {
+                a.timer = .80f;
+                return;
+            }
+            a.dangerId = -1;
+            a.sheltered = false;
+            emit(a, Cue.RECOVER);
+            setDestination(a, a.escapeX, a.escapeZ, State.RETURN);
+        } else if (!a.sheltered && a.dangerMissing < .45f && a.timer <= 0f) {
+            a.shortStep = false;
+            if (planEscape(a)) {
+                a.state = State.RETREAT;
+                a.timer = 3.5f;
+            } else {
+                a.timer = .68f;
+            }
+        }
+    }
+
+    private static void hold(Actor a, Cue cue) {
+        a.state = State.HOLD;
+        a.sheltered = cue == Cue.SHELTER;
+        a.speed = 0f;
+        a.timer = a.dangerId >= 0 ? .68f : .48f;
+        if (cue != Cue.NONE) emit(a, cue);
+    }
+
+    private boolean planEscape(Actor a) {
+        if (!chooseEscape(a, a.shortStep ? 1.15f : 4.2f)) {
+            warn(a);
+            return false;
+        }
+        a.responseSpeed = a.shortStep ? 1.92f : 2.55f + (a.appearance & 1) * .16f;
+        emit(a, a.shortStep ? Cue.RETREAT : Cue.FLEE);
+        return true;
+    }
+
+    private static void warn(Actor a) {
+        a.responseSpeed = 0f;
+        emit(a, Cue.WARN);
+    }
+
+    private static void emit(Actor a, Cue cue) {
+        if (a.cue == cue) return;
+        a.cue = cue;
+        a.cueRevision++;
+        a.cueAge = 0f;
+    }
+
+    private boolean chooseEscape(Actor a, float range) {
+        float dx = a.x - a.dangerX, dz = a.z - a.dangerZ;
+        float away = distance2(a.x, a.z, a.dangerX, a.dangerZ) < .001f ? a.heading + PI : bearing(dx, dz);
+        float initial = (float) Math.hypot(dx, dz);
+        float best = Float.NEGATIVE_INFINITY;
+        a.protectedGoal = false;
+        float[] ranges = range <= 1.15f ? BACKSTEP_RANGES : ESCAPE_RANGES;
+        for (float reach : ranges) {
+            float length = Math.min(reach, range);
+            for (float angle : ESCAPE_ANGLES) {
+                float direction = away + ((a.appearance & 1) == 0 ? angle : -angle);
+                float x = a.x + sine(direction) * length, z = a.z - cosine(direction) * length;
+                float y = environment.floor(x, z);
+                if (!finite(y) || !environment.canOccupy(x, z, RADIUS, a.y) || occupied(a, x, y, z, RADIUS)) continue;
+                float gain = (float) Math.sqrt(distance2(x, z, a.dangerX, a.dangerZ)) - initial;
+                if (gain < .08f || !keepsDistance(a, x, z)) continue;
+                boolean protectedSpot = a.dangerId >= 0 && occluded(a, x, y, z);
+                float score = (protectedSpot ? 5f : 0f) + gain - .16f * length;
+                if (score <= best || !walkablePath(a, x, z)) continue;
+                best = score;
+                a.goalX = x;
+                a.goalZ = z;
+                a.protectedGoal = protectedSpot;
+            }
+        }
+        return best > Float.NEGATIVE_INFINITY;
+    }
+
+    private boolean keepsDistance(Actor a, float x, float z) {
+        float dx = x - a.x, dz = z - a.z;
+        float squared = dx * dx + dz * dz;
+        if (squared < .0001f) return true;
+        for (int slot = 0; slot < CAPACITY; slot++) {
+            if ((a.visibleDangers & (1 << slot)) == 0) continue;
+            Actor danger = actors[slot];
+            if (!uprightZombie(danger)) continue;
+            float t = clampUnit(((danger.x - a.x) * dx + (danger.z - a.z) * dz) / squared);
+            float nearest = distance2(a.x + t * dx, a.z + t * dz, danger.x, danger.z);
+            float initial = distance2(a.x, a.z, danger.x, danger.z);
+            if (nearest < Math.min(initial, 1.52f * 1.52f) - .015f) return false;
+        }
+        return true;
+    }
+
+    private boolean occluded(Actor a, float x, float y, float z) {
+        if (environment.lineClear(a.dangerX, a.dangerY + 1.2f, a.dangerZ, x, y + 1.18f, z)) return false;
+        for (int slot = 0; slot < CAPACITY; slot++) {
+            if ((a.visibleDangers & (1 << slot)) == 0) continue;
+            Actor danger = actors[slot];
+            if (danger.id != a.dangerId && uprightZombie(danger) &&
+                    environment.lineClear(danger.x, danger.y + 1.20f, danger.z, x, y + 1.18f, z)) return false;
+        }
+        return true;
+    }
+
+    private boolean returnExposed(Actor a) {
+        // A covered survivor may wait out the threat that would still see the way back.
+        float y = environment.floor(a.escapeX, a.escapeZ);
+        if (!finite(y)) return false;
+        for (Actor danger : actors) {
+            if (!uprightZombie(danger) || Math.abs(danger.y - y) > 1.1f) continue;
+            if (distance2(danger.x, danger.z, a.escapeX, a.escapeZ) < SURVIVOR_SIGHT * SURVIVOR_SIGHT &&
+                    environment.lineClear(danger.x, danger.y + 1.2f, danger.z, a.escapeX, y + 1.22f, a.escapeZ)) return true;
+        }
+        return false;
+    }
+
+    private static boolean uprightZombie(Actor a) {
+        return a.id >= 0 && a.kind == Kind.ZOMBIE && a.state != State.FALL && a.state != State.DOWN;
+    }
+
+    private boolean walkablePath(Actor a, float x, float z) {
+        float dx = x - a.x, dz = z - a.z;
+        float length = (float) Math.hypot(dx, dz);
+        if (length <= .004f) return true;
+        int count = (int) Math.ceil(length / .25f);
+        float y = a.y;
+        // Probe the start as well as the segment. A coarse sample can skip a corner at the actor's feet.
+        for (int i = 0; i <= count; i++) {
+            float fraction = i == 0 ? .004f / length : (float) i / count;
+            float px = a.x + dx * fraction, pz = a.z + dz * fraction;
+            float nextY = environment.floor(px, pz);
+            if (!validStep(px, pz, y, nextY) || occupied(a, px, nextY, pz, RADIUS)) return false;
+            y = nextY;
+        }
+        return true;
     }
 
     private void choosePatrol(Actor a) {
@@ -216,88 +523,231 @@ final class NpcSystem {
             react(a, dt, heroX, heroY, heroZ);
             return;
         }
-        a.senseIn -= dt;
         a.unseen += dt;
-        if (a.senseIn <= 0f) {
-            a.senseIn = .17f + a.nextFloat() * .065f;
-            boolean pursuing = a.state == State.CHASE || a.state == State.ALERT;
-            float limit = pursuing ? LEASH_RADIUS : DETECT_RADIUS;
-            boolean visible = heroTargetable && Math.abs(a.y - heroY) < 1.35f
-                    && distance2(a.homeX, a.homeZ, heroX, heroZ) < LEASH_RADIUS * LEASH_RADIUS
-                    && distance2(a.x, a.z, heroX, heroZ) < limit * limit
-                    && environment.lineClear(a.x, a.y + 1.27f, a.z, heroX, heroY + 1.18f, heroZ);
-            if (visible) {
-                a.goalX = heroX;
-                a.goalZ = heroZ;
-                a.unseen = 0f;
-                if (!pursuing) {
-                    a.state = State.ALERT;
-                    a.timer = ALERT_SECONDS;
-                }
-            }
-        }
-        if ((a.state == State.CHASE || a.state == State.ALERT) && (!heroTargetable || a.unseen > 1.15f)) {
+        a.senseIn -= dt;
+        a.retrySight = Math.max(0f, a.retrySight - dt);
+        if (!heroTargetable && (a.state == State.CHASE || a.state == State.ALERT || a.state == State.SEARCH)) {
             goHome(a);
         }
+        if (heroTargetable && a.senseIn <= 0f) {
+            a.senseIn = .17f + a.nextFloat() * .06f;
+            senseHero(a, heroX, heroY, heroZ);
+        }
+        if (a.state == State.CHASE && a.unseen > .67f) searchAtLastContact(a);
+        float glance = 0f;
 
         switch (a.state) {
             case ALERT:
                 a.speed = 0f;
-                turn(a, bearing(a.goalX - a.x, a.goalZ - a.z), 3.8f * dt);
+                turn(a, bearing(a.goalX - a.x, a.goalZ - a.z), 5.2f * dt);
                 a.timer -= dt;
-                if (a.timer <= 0f) a.state = State.CHASE;
+                if (a.timer <= 0f) {
+                    if (a.unseen < .45f) a.state = State.CHASE;
+                    else searchAtLastContact(a);
+                }
                 break;
             case CHASE:
-                follow(a, dt, 1.62f, .83f, heroX, heroY, heroZ);
+                follow(a, dt, a.pace, .83f, heroX, heroY, heroZ);
+                if (a.stalled > 3.1f && (a.detourTime == 0f || a.stalled > 4.5f)) {
+                    a.retrySight = 2.8f;
+                    searchAtLastContact(a);
+                }
+                break;
+            case SEARCH:
+                a.timer -= dt;
+                if (a.scanning) {
+                    float offset = sine((1f - a.timer / 1.55f) * TAU) * .9f;
+                    turn(a, a.scanHeading + offset, 2.8f * dt);
+                    glance = offset * .42f;
+                    if (a.timer <= 0f) goHome(a);
+                } else {
+                    follow(a, dt, .75f * a.pace, .25f, heroX, heroY, heroZ);
+                    if (a.timer <= 0f || a.stalled > 2.7f || distance2(a.x, a.z, a.goalX, a.goalZ) <= .29f * .29f) {
+                        a.scanning = true;
+                        a.scanHeading = a.heading;
+                        a.speed = 0f;
+                        a.timer = 1.55f;
+                    }
+                }
                 break;
             case RETURN:
-                follow(a, dt, .85f, .18f, heroX, heroY, heroZ);
-                if (distance2(a.x, a.z, a.homeX, a.homeZ) <= .23f * .23f) {
-                    a.speed = 0f;
+                follow(a, dt, .66f * a.pace, .16f, heroX, heroY, heroZ);
+                if (distance2(a.x, a.z, a.homeX, a.homeZ) <= .22f * .22f || a.stalled > 3.7f) {
                     a.state = State.LURK;
+                    a.speed = 0f;
                 }
                 break;
             default:
                 break;
         }
+        a.lookYaw = approach(a.lookYaw, glance, dt * 2.9f);
+    }
+
+    private void senseHero(Actor a, float x, float y, float z) {
+        boolean engaged = a.state == State.CHASE || a.state == State.ALERT || a.state == State.SEARCH;
+        float limit = engaged ? LEASH_RADIUS : DETECT_RADIUS;
+        float dx = x - a.x, dz = z - a.z;
+        float distance = dx * dx + dz * dz;
+        if ((a.retrySight == 0f || distance2(x, z, a.goalX, a.goalZ) > 1.25f * 1.25f)
+                && Math.abs(a.y - y) < 1.35f && distance < limit * limit && withinLeash(a, x, z)
+                && (distance < 1.05f * 1.05f || sine(a.heading) * dx - cosine(a.heading) * dz >
+                    (engaged ? -.10f : .38f) * (float) Math.sqrt(distance))
+                && environment.lineClear(a.x, a.y + 1.27f, a.z, x, y + 1.18f, z)) {
+            boolean moved = distance2(x, z, a.goalX, a.goalZ) > .82f * .82f;
+            a.unseen = 0f;
+            a.goalX = x;
+            a.goalZ = z;
+            if (!engaged) alert(a);
+            if (a.state == State.SEARCH) {
+                a.state = State.CHASE;
+                if (moved) resetNavigation(a);
+            }
+            return;
+        }
+        if (noiseTime <= 0f || a.lastHeard == noiseRevision || a.unseen < .45f ||
+                a.retrySight > 0f && distance2(noiseX, noiseZ, a.goalX, a.goalZ) <= 1.25f * 1.25f) return;
+        a.lastHeard = noiseRevision;
+        if (Math.abs(a.y - noiseY) > 1.35f || !withinLeash(a, noiseX, noiseZ)) return;
+        float soundDistance = distance2(a.x, a.z, noiseX, noiseZ);
+        if (soundDistance > noiseRadius * noiseRadius) return;
+        boolean clear = environment.lineClear(a.x, a.y + 1.24f, a.z, noiseX, noiseY + .80f, noiseZ);
+        float effective = clear ? noiseRadius : .43f * noiseRadius;
+        if (soundDistance > effective * effective) return;
+        boolean newPoint = distance2(a.goalX, a.goalZ, noiseX, noiseZ) >= .75f * .75f;
+        boolean resume = a.state == State.SEARCH && a.scanning;
+        if (a.state == State.SEARCH && (!newPoint || (resume && a.relocated))) return;
+        a.goalX = noiseX;
+        a.goalZ = noiseZ;
+        a.retrySight = 0f;
+        if (!engaged) {
+            alert(a);
+        } else if (resume) {
+            a.scanning = false;
+            a.relocated = true;
+            a.timer = searchDuration(a);
+            resetNavigation(a);
+        }
+    }
+
+    private static void alert(Actor a) {
+        a.state = State.ALERT;
+        resetNavigation(a);
+        a.timer = .31f + (a.appearance & 3) * .065f;
+    }
+
+    private static void searchAtLastContact(Actor a) {
+        a.state = State.SEARCH;
+        a.scanning = a.relocated = false;
+        a.stalled = 0f;
+        a.timer = searchDuration(a);
+    }
+
+    private static float searchDuration(Actor a) {
+        float distance = (float) Math.hypot(a.goalX - a.x, a.goalZ - a.z);
+        return Math.max(3.1f, Math.min(10f, distance / (.75f * a.pace) + .85f));
     }
 
     private void follow(Actor a, float dt, float cruise, float gap, float heroX, float heroY, float heroZ) {
-        float dx = a.goalX - a.x, dz = a.goalZ - a.z;
-        float distance = (float) Math.sqrt(dx * dx + dz * dz);
-        a.detourTime = Math.max(0f, a.detourTime - dt);
-        float direction = bearing(dx, dz);
-        float error = turn(a, direction + (a.detourTime > 0f ? a.detour : 0f), 3.15f * dt);
-        if (distance <= gap || error > 1.1f) {
-            a.speed = 0f;
+        float goalDistance = (float) Math.hypot(a.goalX - a.x, a.goalZ - a.z);
+        a.detourRetry = Math.max(0f, a.detourRetry - dt);
+        if (distance2(a.goalX, a.goalZ, a.progressX, a.progressZ) > .55f * .55f) {
+            a.progressX = a.goalX;
+            a.progressZ = a.goalZ;
+            a.closest = goalDistance;
+        }
+        if (goalDistance <= gap + .025f) {
+            if (a.state == State.CHASE && goalDistance > .12f) {
+                turn(a, bearing(a.goalX - a.x, a.goalZ - a.z), 4.4f * dt);
+            }
+            a.speed = a.stalled = a.detourTime = 0f;
             return;
         }
-        float speed = Math.min(cruise, .30f + (distance - gap) * 2.4f);
-        if (!advance(a, dt, speed, distance - gap, heroX, heroY, heroZ) && a.detourTime == 0f) {
-            float side = a.nextFloat() < .5f ? -1f : 1f;
-            a.detour = side * 1.03f;
-            a.detourTime = .66f;
+        a.detourTime = Math.max(0f, a.detourTime - dt);
+        if (distance2(a.x, a.z, a.detourX, a.detourZ) < .16f * .16f) a.detourTime = 0f;
+        boolean detour = a.detourTime > 0f;
+        float dx = (detour ? a.detourX : a.goalX) - a.x;
+        float dz = (detour ? a.detourZ : a.goalZ) - a.z;
+        float bearing = bearing(dx, dz);
+        if (turn(a, bearing, (a.kind == Kind.ZOMBIE ? 4.4f : 3.3f) * dt) > (detour ? .12f : .61f)) {
+            a.speed = 0f;
+            a.stalled += dt;
+            return;
         }
+        float limit = detour ? (float) Math.hypot(dx, dz) : goalDistance - gap;
+        float speed = Math.min(cruise, .31f + limit * 2.4f);
+        if (!advance(a, dt, speed, limit, detour ? bearing : a.heading, heroX, heroY, heroZ)) {
+            a.detourTime = 0f;
+            if (!detour && a.detourRetry == 0f) {
+                a.detourRetry = .24f;
+                startDetour(a, bearing);
+            }
+        }
+        float after = (float) Math.hypot(a.progressX - a.x, a.progressZ - a.z);
+        a.stalled += dt;
+        if (after < a.closest - .045f) {
+            a.closest = after;
+            a.stalled = 0f;
+        }
+    }
+
+    private void startDetour(Actor a, float bearing) {
+        for (int i = 0, side = a.detourSide; i < 2; i++, side = -side) {
+            for (float length : DETOUR_RANGES) {
+                for (float turn : DETOUR_ANGLES) {
+                    float heading = bearing + side * turn;
+                    float x = a.x + sine(heading) * length, z = a.z - cosine(heading) * length;
+                    if (a.kind == Kind.ZOMBIE && !withinLeash(a, x, z)) continue;
+                    if (!walkablePath(a, x, z)) continue;
+                    a.detourX = x;
+                    a.detourZ = z;
+                    a.detourSide = side;
+                    a.detourTime = 2.7f;
+                    return;
+                }
+            }
+        }
+    }
+
+    private static boolean withinLeash(Actor a, float x, float z) {
+        return distance2(a.homeX, a.homeZ, x, z) < LEASH_RADIUS * LEASH_RADIUS;
     }
 
     private static void goHome(Actor a) {
-        a.state = State.RETURN;
-        a.goalX = a.homeX;
-        a.goalZ = a.homeZ;
-        a.detourTime = 0f;
+        setDestination(a, a.homeX, a.homeZ, State.RETURN);
     }
 
-    private boolean advance(Actor a, float dt, float targetSpeed, float limit, float heroX, float heroY, float heroZ) {
-        a.speed = approach(a.speed, targetSpeed, 3.3f * dt);
-        float distance = Math.min(a.speed * dt, limit);
-        boolean accepted = move(a, sine(a.heading) * distance, -cosine(a.heading) * distance, heroX, heroY, heroZ);
-        if (accepted) {
-            a.phase += distance / (a.kind == Kind.HUMAN ? 1.19f : 1.34f);
-            if (a.phase >= 1f) a.phase -= 1f;
-        } else {
-            a.speed = 0f;
+    private static void setDestination(Actor a, float x, float z, State state) {
+        a.state = state;
+        a.goalX = x;
+        a.goalZ = z;
+        resetNavigation(a);
+    }
+
+    private static void resetNavigation(Actor a) {
+        a.progressX = a.goalX;
+        a.progressZ = a.goalZ;
+        a.closest = Float.POSITIVE_INFINITY;
+        a.stalled = a.detourTime = a.detourRetry = 0f;
+    }
+
+    private boolean advance(Actor a, float dt, float targetSpeed, float limit, float direction, float heroX, float heroY, float heroZ) {
+        float distance = Math.min(approach(a.speed, targetSpeed, 3.3f * dt) * dt, limit);
+        float x = a.x, z = a.z;
+        float forwardX = sine(direction), forwardZ = -cosine(direction);
+        if (!move(a, forwardX * distance, forwardZ * distance, heroX, heroY, heroZ)) {
+            a.speed = a.stepClearance = 0f;
+            return false;
         }
-        return accepted;
+        float traveled = (float) Math.hypot(a.x - x, a.z - z);
+        a.speed = traveled / dt;
+        float probe = a.kind == Kind.HUMAN ? .255f : .16f;
+        boolean clear = environment.canOccupy(a.x + forwardX * probe, a.z + forwardZ * probe, RADIUS, a.y);
+        a.stepClearance = clear ? approach(a.stepClearance, 1f, 7f * dt) : 0f;
+        float stride = a.kind == Kind.HUMAN ? 1.19f + .45f * clampUnit((a.speed - 1.18f) / 1.28f)
+                : 1.18f + .15f * (a.appearance & 3);
+        a.phase += traveled / stride;
+        if (a.phase >= 1f) a.phase -= 1f;
+        return traveled > .00001f;
     }
 
     private boolean move(Actor a, float dx, float dz, float heroX, float heroY, float heroZ) {
@@ -305,13 +755,19 @@ final class NpcSystem {
         if (Math.abs(a.y - heroY) < 1.45f
                 && distance2(x, z, heroX, heroZ) < .61f * .61f
                 && distance2(x, z, heroX, heroZ) <= distance2(a.x, a.z, heroX, heroZ)) return false;
-        if (!environment.canOccupy(x, z, RADIUS, a.y)) return false;
+        if (a.kind == Kind.ZOMBIE && !withinLeash(a, x, z) &&
+                distance2(x, z, a.homeX, a.homeZ) >= distance2(a.x, a.z, a.homeX, a.homeZ)) return false;
         float y = environment.floor(x, z);
-        if (!finite(y) || y - a.y > .18f || y - a.y < -.34f || occupied(a, x, y, z, RADIUS)) return false;
+        if (!validStep(x, z, a.y, y) || occupied(a, x, y, z, RADIUS)) return false;
         a.x = x;
         a.y = y;
         a.z = z;
         return true;
+    }
+
+    private boolean validStep(float x, float z, float fromY, float toY) {
+        return finite(toY) && toY - fromY <= .18f && toY - fromY >= -.34f
+                && environment.canOccupy(x, z, RADIUS, fromY);
     }
 
     private boolean occupied(Actor ignored, float x, float y, float z, float radius) {
@@ -431,6 +887,8 @@ final class NpcSystem {
         if (value < -PI) return value + TAU;
         return value > PI ? value - TAU : value;
     }
+
+    private static float clampUnit(float value) { return Math.max(0f, Math.min(1f, value)); }
 
     private static float bearing(float dx, float dz) { return (float) Math.atan2(dx, -dz); }
     private static float sine(float angle) { return (float) Math.sin(angle); }

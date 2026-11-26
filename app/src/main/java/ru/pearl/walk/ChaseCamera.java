@@ -20,6 +20,7 @@ final class ChaseCamera {
         float high=eyeHeight(floor,x,z,backX,backY,backZ,desired);
         float limit=clearance(solid,x,z,backX,backZ,desired,high);
         float next=limit<=distance?limit:distance+(limit-distance)*(float)-Math.expm1(-6.2f*dt);
+        if(limit-next<.0005f)next=limit;
 
         // A shorter ray can have a different floor at its endpoint. Recheck the
         // rendered ray with that floor, rather than lifting the eye after the collision test.
@@ -59,8 +60,11 @@ final class ChaseCamera {
         return reach;
     }
 
-    float actorCoverage(float x,float z){
-        float t=Math.max(0,Math.min(1,((float)Math.hypot(eyeX-x,eyeZ-z)-.50f)/.34f));
+    float actorCoverage(float x,float feetY,float z){
+        float dx=eyeX-x,dz=eyeZ-z;
+        float dy=Math.max(0,Math.max(feetY+.18f-eyeY,eyeY-(feetY+1.62f)));
+        float separation=(float)Math.sqrt(dx*dx+dy*dy+dz*dz);
+        float t=Math.max(0,Math.min(1,(separation-.50f)/.34f));
         return t*t*(3-2*t);
     }
 }

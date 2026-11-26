@@ -12,7 +12,7 @@ final class NpcRenderer {
     private static final float HIP = .875f, KNEE = .485f, ANKLE = .112f;
     private static final float SHOULDER = 1.395f, ELBOW = 1.112f;
     private static final float PI = (float) Math.PI;
-    private static final int TORSO = 0, LEFT_THIGH = 1, RIGHT_THIGH = 4, LEFT_ARM = 7, RIGHT_ARM = 9;
+    private static final int TORSO = 0, LEFT_THIGH = 1, RIGHT_THIGH = 4, LEFT_ARM = 7, RIGHT_ARM = 9, HEAD = 11;
     private static final int COAT = 0, TROUSERS = 1, SKIN = 2, HAIR = 3, PAINT = 4, EYES = 5;
     private static final int WHITE = 0xffffff;
 
@@ -174,7 +174,8 @@ final class NpcRenderer {
         float swing = a.swing * (1f - a.fall);
         float wave = (float) Math.cos(a.phase * 2f * PI);
         float bob = (float) Math.cos(a.phase * 4f * PI);
-        float drop = swing * (.061f + .011f * bob) + .27f * a.kneel;
+        float run = a.running;
+        float drop = swing * (.061f + (.011f + .016f * run) * bob) + .27f * a.kneel;
         pose[0] = a.x;
         pose[1] = a.y;
         pose[2] = a.z;
@@ -183,12 +184,13 @@ final class NpcRenderer {
         pose[5] = drop;
         float breathing = .018f * (float) Math.sin(a.elapsed * .6f * PI);
         float lean = zombie ? -.12f - .17f * a.aggression + .36f * a.recoil
-                : -.02f - .045f * swing + .23f * a.startle - .08f * a.guard;
+                : -.02f - .045f * swing - .13f * run + .23f * a.startle - .08f * a.guard;
         rotation(6, (lean + breathing) * (1f - a.fall));
-        leg(8, a.phase, swing, drop, zombie ? .090f : .116f);
-        leg(12, a.phase < .5f ? a.phase + .5f : a.phase - .5f, swing, drop, zombie ? .14f : .116f);
+        float reach = .115f + a.stepClearance * (.17f + .095f * run);
+        leg(8, a.phase, swing, drop, reach, zombie ? .090f : .116f + .09f * run);
+        leg(12, a.phase < .5f ? a.phase + .5f : a.phase - .5f, swing, drop, reach, zombie ? .14f : .116f + .09f * run);
 
-        float armSwing = wave * swing * (zombie ? .18f : .43f);
+        float armSwing = wave * swing * (zombie ? .18f : .43f + .14f * run);
         float left = zombie ? .31f + a.aggression * 1.08f - armSwing : -.04f - armSwing + .48f * a.startle;
         float right = zombie ? .45f + a.aggression * .79f + armSwing : -.04f + armSwing + .61f * a.startle;
         float elbow = zombie ? .27f + a.recoil * .35f : .18f + .53f * a.guard;
@@ -201,6 +203,7 @@ final class NpcRenderer {
         rotation(26, a.fall * NpcSystem.FALL_ANGLE);
         pose[28] = width;
         pose[29] = height;
+        rotation(30, a.lookYaw);
     }
 
     private void rotation(int at, float angle) {
@@ -208,7 +211,7 @@ final class NpcRenderer {
         pose[at + 1] = (float) Math.sin(angle);
     }
 
-    private void leg(int at, float phase, float swing, float drop, float lift) {
+    private void leg(int at, float phase, float swing, float drop, float reach, float lift) {
         final float stance = .55f;
         float ankleY = ANKLE;
         float forward;
@@ -219,7 +222,7 @@ final class NpcRenderer {
             forward = -1f + 2f * t * t * (3f - 2f * t);
             ankleY += lift * swing * (float) Math.sin(PI * t);
         }
-        forward *= .285f * swing;
+        forward *= reach * swing;
         float vertical = HIP - drop - ankleY;
         float thigh = HIP - KNEE, shin = KNEE - ANKLE;
         float distance = Math.min((float) Math.hypot(forward, vertical), thigh + shin);
@@ -293,24 +296,24 @@ final class NpcRenderer {
                         .886f,-.002f,.036f,.029f, .924f,0f,.029f,.027f);
             }
 
-            profile(TORSO, SKIN, WHITE, 12, 0f,
+            profile(HEAD, SKIN, WHITE, 12, 0f,
                     1.488f,-.020f,.034f,.042f, 1.534f,-.013f,.066f,.074f,
                     1.576f,-.017f,.087f,.076f, 1.635f,-.007f,.093f,.089f,
                     1.692f, .002f,.087f,.089f, 1.746f,.011f,.055f,.064f, 1.765f,.01f,.021f,.023f);
-            profile(TORSO, HAIR, WHITE, 12, 0f,
+            profile(HEAD, HAIR, WHITE, 12, 0f,
                     zombie ? 1.665f : 1.647f,.016f,.094f,.090f, 1.696f,.016f,.094f,.108f,
                     1.748f,.016f,.067f,.073f, 1.778f,.013f,.021f,.023f);
-            profile(TORSO, SKIN, 0xedddd3, 5, 0f,
+            profile(HEAD, SKIN, 0xedddd3, 5, 0f,
                     1.554f,-.091f,.012f,.011f, 1.577f,-.100f,.018f,.021f, 1.616f,-.091f,.010f,.013f);
-            strip(TORSO, PAINT, zombie ? 0x53625c : 0x855c52, -.023f,1.543f,-.0895f,.022f,1.544f,-.0895f,.007f);
+            strip(HEAD, PAINT, zombie ? 0x53625c : 0x855c52, -.023f,1.543f,-.0895f,.022f,1.544f,-.0895f,.007f);
             for (int side = -1; side <= 1; side += 2) {
-                profile(TORSO, SKIN, 0xe6dbd2, 5, side*.086f,
+                profile(HEAD, SKIN, 0xe6dbd2, 5, side*.086f,
                         1.57f,-.002f,.008f,.018f, 1.599f,.003f,.018f,.023f, 1.632f,.002f,.013f,.018f);
                 float x = side * .038f;
                 int eye = zombie ? 0x80c9aa : 0x554941;
-                profile(TORSO, zombie ? EYES : PAINT, eye, 4, x,
+                profile(HEAD, zombie ? EYES : PAINT, eye, 4, x,
                         1.604f,-.087f,.010f,.006f, 1.614f,-.092f,.018f,.008f, 1.622f,-.087f,.013f,.004f);
-                strip(TORSO, zombie ? SKIN : HAIR, zombie ? 0x9ba4a0 : 0xa9a6a0,
+                strip(HEAD, zombie ? SKIN : HAIR, zombie ? 0x9ba4a0 : 0xa9a6a0,
                         x-.018f,1.631f,-.092f,x+.018f,1.635f,-.090f,.008f);
             }
         }
@@ -403,7 +406,9 @@ final class NpcRenderer {
             "    else if(section==2.){p.yz=kneecap+rot(p.yz-vec2(knee,0.),legs.zw);n.yz=rot(n.yz,legs.zw);}\n" +
             "    else p.yz+=kneecap+rot(vec2(ankle-knee,0.),legs.zw)-vec2(ankle,0.);\n" +
             "  }else{\n" +
-            "    if(part>=7.){\n" +
+            "    if(part==11.){\n" +
+            "      vec2 neck=vec2(0.,-.014);p.xz=neck+rot(p.xz-neck,uPose[7].zw);n.xz=rot(n.xz,uPose[7].zw);\n" +
+            "    }else if(part>=7.){\n" +
             "      vec4 arms=part<=8.?uPose[4]:uPose[5];\n" +
             "      if(part==7.||part==9.){p.yz=vec2(shoulder,0.)+rot(p.yz-vec2(shoulder,0.),arms.xy);n.yz=rot(n.yz,arms.xy);}\n" +
             "      else{p.yz=vec2(shoulder,0.)+rot(vec2(elbow-shoulder,0.),arms.xy)+rot(p.yz-vec2(elbow,0.),arms.zw);n.yz=rot(n.yz,arms.zw);}\n" +

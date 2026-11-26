@@ -2,7 +2,7 @@ package ru.pearl.walk;
 
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Keeps a nearby civilian's visible reaction and spoken line on the same event. */
+/** Chooses a nearby caption after the simulation has decided what each survivor will do. */
 final class NpcEncounters implements AutoCloseable {
     interface Sight {
         boolean clear(float x, float y, float z, float targetX, float targetY, float targetZ);
@@ -10,8 +10,11 @@ final class NpcEncounters implements AutoCloseable {
 
     static final class Speech {
         final String caption;
+        final NpcDialogue.Emotion emotion;
+
         Speech(NpcDialogue.Actor actor, NpcDialogue.Reply reply) {
             caption = actor.displayName() + "  ·  " + reply.line;
+            emotion = reply.emotion;
         }
     }
 
@@ -30,113 +33,169 @@ final class NpcEncounters implements AutoCloseable {
     private final NpcDialogue dialogue;
     private final Sight sight;
     private final AtomicReference<Remote> pending = new AtomicReference<>();
-    private final float[] cooldown = new float[NpcSystem.CAPACITY];
-    private final boolean[] afraid = new boolean[NpcSystem.CAPACITY];
+    private final int[] actorIds = new int[NpcSystem.CAPACITY];
+    private final int[] spokenRevisions = new int[NpcSystem.CAPACITY];
+    private final float[] greetingIn = new float[NpcSystem.CAPACITY];
+    private final float[] reactIn = new float[NpcSystem.CAPACITY];
     private volatile int epoch;
     private volatile Speech speech;
-    private int serial, currentActorId = -1;
-    private float remaining, thinkIn, sourceX, sourceZ;
+    private int serial, currentActorId = -1, currentCue;
+    private boolean apocalypse;
+    private float remaining, thinkIn;
     private NpcSystem.Actor currentActor;
-    private NpcDialogue.Reply currentReply;
+    private NpcDialogue.Event currentEvent;
+    private NpcDialogue.Ticket currentTicket;
 
     NpcEncounters(NpcSystem npcs, NpcDialogue dialogue, Sight sight) {
         this.npcs = npcs;
         this.dialogue = dialogue;
         this.sight = sight;
+        for (int i = 0; i < actorIds.length; i++) actorIds[i] = -1;
     }
 
     Speech speech() { return speech; }
 
-    void setRemoteEnabled(boolean enabled) {
+    synchronized void setRemoteEnabled(boolean enabled) {
         epoch++;
-        dialogue.setEnabled(enabled);
         pending.set(null);
+        dialogue.setEnabled(enabled);
     }
 
-    @Override public void close() { dialogue.close(); }
+    @Override public synchronized void close() {
+        epoch++;
+        pending.set(null);
+        dialogue.close();
+    }
 
     void update(float dt, Runner hero, boolean onFoot, boolean apocalypse) {
-        if (dt <= 0f) return;
+        update(dt, hero.x, hero.y, hero.z, hero.speed, onFoot, apocalypse);
+    }
+
+    void update(float dt, float heroX, float heroY, float heroZ, float heroSpeed, boolean onFoot, boolean apocalypse) {
+        if (!(dt > 0f) || Float.isInfinite(dt)) return;
+        if (apocalypse != this.apocalypse) {
+            this.apocalypse = apocalypse;
+            dismiss();
+            thinkIn = 0f;
+        }
         remaining = Math.max(0f, remaining - dt);
-        if (remaining == 0f || !onFoot || currentActor != null &&
-                (currentActor.id != currentActorId || Math.abs(currentActor.y - hero.y) > 1.7f ||
-                 distance2(currentActor.x, currentActor.z, hero.x, hero.z) > 11f * 11f)) {
-            remaining = 0f;
-            speech = null;
-            currentActor = null;
+        if (currentActor != null && (remaining == 0f || !onFoot || currentActor.id != currentActorId
+                || currentActor.cueRevision != currentCue || Math.abs(currentActor.y - heroY) > 1.5f
+                || distance2(currentActor.x, currentActor.z, heroX, heroZ) > 9f * 9f)) {
+            dismiss();
         }
         Remote remote = pending.getAndSet(null);
-        if (remote != null && currentActor != null && remote.serial == serial && remote.epoch == epoch &&
-                (currentReply.emotion == NpcDialogue.Emotion.CALM) == (remote.reply.emotion == NpcDialogue.Emotion.CALM) &&
-                (currentReply.intent == NpcDialogue.Intent.IDLE || remote.reply.intent != NpcDialogue.Intent.IDLE)) {
-            if (remote.reply.intent != currentReply.intent || remote.reply.emotion != currentReply.emotion) {
-                apply(currentActor, remote.reply);
-            }
-            speech = new Speech(NpcDialogue.Actor.forIndex(currentActor.appearance), remote.reply);
-            currentReply = remote.reply;
-            remaining = Math.max(remaining, 2.1f);
+        if (remote != null && currentActor != null && remote.serial == serial && remote.epoch == epoch
+                && currentEvent.permits(remote.reply) && inSight(currentActor, heroX, heroY, heroZ)) {
+            publish(remote);
         }
+
         thinkIn -= dt;
         if (thinkIn > 0f) return;
         thinkIn = .18f;
+        if (currentActor != null && !inSight(currentActor, heroX, heroY, heroZ)) dismiss();
+
+        int speaker = -1;
+        NpcDialogue.Event event = null;
+        int bestPriority = 0;
+        float bestDistance = Float.POSITIVE_INFINITY;
         for (int slot = 0; slot < NpcSystem.CAPACITY; slot++) {
-            cooldown[slot] = Math.max(0f, cooldown[slot] - .18f);
+            greetingIn[slot] = Math.max(0f, greetingIn[slot] - .18f);
+            reactIn[slot] = Math.max(0f, reactIn[slot] - .18f);
             NpcSystem.Actor actor = npcs.actorAt(slot);
-            if (actor == null || actor.kind != NpcSystem.Kind.HUMAN || cooldown[slot] > 0f || !onFoot ||
-                    Math.abs(actor.y - hero.y) > 1.15f) continue;
-            float distance = distance2(actor.x, actor.z, hero.x, hero.z);
-            if (distance > 8.5f * 8.5f || !sight.clear(hero.x, hero.y + 1.25f, hero.z,
-                                                       actor.x, actor.y + 1.32f, actor.z)) continue;
-            NpcSystem.Actor danger = apocalypse ? nearbyDanger(actor) : null;
-            NpcDialogue.Event event;
-            if (danger != null) event = NpcDialogue.Event.DANGER;
-            else if (distance < .74f * .74f && hero.speed > .38f) event = NpcDialogue.Event.BUMP;
-            else if (distance < 2.05f * 2.05f && hero.speed > 4.1f) event = NpcDialogue.Event.STARTLE;
-            else if (remaining > 0f || distance > 2.6f * 2.6f) continue;
-            else if (afraid[slot]) event = NpcDialogue.Event.RECOVER;
-            else event = apocalypse ? NpcDialogue.Event.SHELTER : NpcDialogue.Event.APPROACH;
-            boolean alarm = NpcDialogue.fallback(event).emotion != NpcDialogue.Emotion.CALM;
-            if (remaining > 2.2f && alarm && actor != currentActor) continue;
-            afraid[slot] = alarm;
-            cooldown[slot] = alarm ? 5.8f : 14f;
-            begin(actor, event, danger == null ? hero.x : danger.x, danger == null ? hero.z : danger.z);
-            break;
+            if (actor == null || actor.kind != NpcSystem.Kind.HUMAN) continue;
+            if (actorIds[slot] != actor.id) {
+                actorIds[slot] = actor.id;
+                greetingIn[slot] = reactIn[slot] = 0f;
+                spokenRevisions[slot] = 0;
+            }
+            if (!onFoot || Math.abs(actor.y - heroY) > 1.15f) continue;
+            float distance = distance2(actor.x, actor.z, heroX, heroZ);
+            if (distance > 8.5f * 8.5f) continue;
+
+            boolean relaxed = actor.state == NpcSystem.State.WALK || actor.state == NpcSystem.State.PAUSE ||
+                    actor.state == NpcSystem.State.TURN;
+            boolean canGreet = remaining == 0f && greetingIn[slot] <= 0f && distance < 2.6f * 2.6f;
+            if (relaxed && reactIn[slot] <= 0f && distance < 2.05f * 2.05f) {
+                if (distance < .82f * .82f && heroSpeed > .38f && inSight(actor, heroX, heroY, heroZ)) {
+                    if (npcs.reactHuman(actor, heroX, heroZ, .88f, .86f, .62f, NpcSystem.Cue.BUMP)) reactIn[slot] = 4.4f;
+                } else if (heroSpeed > 4.1f && inSight(actor, heroX, heroY, heroZ)) {
+                    if (npcs.reactHuman(actor, heroX, heroZ, .74f, 1.42f, 1.0f, NpcSystem.Cue.STARTLE)) reactIn[slot] = 4.4f;
+                }
+            }
+            NpcDialogue.Event candidate = null;
+            boolean playerCue = actor.cue == NpcSystem.Cue.BUMP || actor.cue == NpcSystem.Cue.STARTLE;
+            if ((apocalypse || playerCue) && actor.cueRevision != spokenRevisions[slot] && actor.cueAge < 3.4f) {
+                candidate = eventFor(actor.cue);
+            }
+            if (candidate == null && relaxed && canGreet && reactIn[slot] == 0f) candidate = NpcDialogue.Event.APPROACH;
+            if (candidate == null) continue;
+            int priority = priority(candidate);
+            if (remaining > 0f && priority <= priority(currentEvent) && (priority < 2 || remaining > 2.1f)) continue;
+            if (priority < bestPriority || (priority == bestPriority && distance >= bestDistance)
+                    || !inSight(actor, heroX, heroY, heroZ)) continue;
+            speaker = slot;
+            event = candidate;
+            bestPriority = priority;
+            bestDistance = distance;
+        }
+        if (speaker < 0) return;
+        NpcSystem.Actor actor = npcs.actorAt(speaker);
+        spokenRevisions[speaker] = actor.cueRevision;
+        greetingIn[speaker] = 14f;
+        begin(actor, event);
+    }
+
+    private boolean inSight(NpcSystem.Actor actor, float x, float y, float z) {
+        return sight.clear(x, y + 1.25f, z, actor.x, actor.y + 1.30f, actor.z);
+    }
+
+    private static int priority(NpcDialogue.Event event) {
+        return event == NpcDialogue.Event.DANGER || event == NpcDialogue.Event.DANGER_RETREAT ||
+                event == NpcDialogue.Event.DANGER_WARN ? 3
+                : event == NpcDialogue.Event.BUMP || event == NpcDialogue.Event.STARTLE ? 2 : 1;
+    }
+
+    private static NpcDialogue.Event eventFor(NpcSystem.Cue cue) {
+        switch (cue) {
+            case BUMP: return NpcDialogue.Event.BUMP;
+            case STARTLE: return NpcDialogue.Event.STARTLE;
+            case RETREAT: return NpcDialogue.Event.DANGER_RETREAT;
+            case FLEE: return NpcDialogue.Event.DANGER;
+            case WARN: return NpcDialogue.Event.DANGER_WARN;
+            case SHELTER: return NpcDialogue.Event.SHELTER;
+            case RECOVER: return NpcDialogue.Event.RECOVER;
+            default: return null;
         }
     }
 
-    private NpcSystem.Actor nearbyDanger(NpcSystem.Actor actor) {
-        for (int slot = 0; slot < NpcSystem.CAPACITY; slot++) {
-            NpcSystem.Actor other = npcs.actorAt(slot);
-            if (other != null && other.kind == NpcSystem.Kind.ZOMBIE && other.fall == 0f &&
-                    Math.abs(other.y - actor.y) < 1.15f && distance2(other.x, other.z, actor.x, actor.z) < 6.3f * 6.3f &&
-                    sight.clear(actor.x, actor.y + 1.22f, actor.z, other.x, other.y + 1.2f, other.z)) return other;
+    private synchronized void publish(Remote remote) {
+        if (remote.epoch == epoch) {
+            speech = new Speech(NpcDialogue.Actor.forIndex(currentActor.appearance), remote.reply);
         }
-        return null;
     }
 
-    private void begin(NpcSystem.Actor actor, NpcDialogue.Event event, float x, float z) {
+    private void dismiss() {
+        if (currentTicket != null) currentTicket.cancel();
+        currentTicket = null;
+        currentActor = null;
+        speech = null;
+        remaining = 0f;
+    }
+
+    private synchronized void begin(NpcSystem.Actor actor, NpcDialogue.Event event) {
+        dismiss();
         int eventSerial = ++serial, eventEpoch = epoch;
         currentActor = actor;
         currentActorId = actor.id;
-        sourceX = x;
-        sourceZ = z;
-        remaining = 4.4f;
+        currentCue = actor.cueRevision;
+        currentEvent = event;
+        remaining = 3.65f;
         NpcDialogue.Actor character = NpcDialogue.Actor.forIndex(actor.appearance);
-        currentReply = dialogue.request(event, character, reply -> pending.set(new Remote(eventSerial, eventEpoch, reply)));
-        apply(actor, currentReply);
-        speech = new Speech(character, currentReply);
-    }
-
-    private void apply(NpcSystem.Actor actor, NpcDialogue.Reply reply) {
-        float alarm = reply.emotion == NpcDialogue.Emotion.SHOCK ? 1f :
-                reply.emotion == NpcDialogue.Emotion.FEAR ? .75f : .12f;
-        switch (reply.intent) {
-            case FLEE: npcs.reactHuman(actor, sourceX, sourceZ, alarm, 2.55f, 2.25f); break;
-            case RETREAT: npcs.reactHuman(actor, sourceX, sourceZ, alarm, 1.38f, 1.25f); break;
-            case STARTLE: npcs.reactHuman(actor, sourceX, sourceZ, alarm, .85f, .48f); break;
-            case WARN: npcs.reactHuman(actor, sourceX, sourceZ, alarm, 0f, .9f); break;
-            case IDLE: npcs.reactHuman(actor, sourceX, sourceZ, alarm, 0f, .95f); break;
-        }
+        currentTicket = new NpcDialogue.Ticket();
+        NpcDialogue.Reply local = dialogue.request(event, character, currentTicket,
+                reply -> pending.set(new Remote(eventSerial, eventEpoch, reply)));
+        speech = new Speech(character, local);
     }
 
     private static float distance2(float x, float z, float otherX, float otherZ) {
