@@ -11,6 +11,7 @@ final class NpcRenderer {
     private static final int STRIDE = 20;
     private static final float HIP = .875f, KNEE = .485f, ANKLE = .112f;
     private static final float SHOULDER = 1.395f, ELBOW = 1.112f;
+    private static final float TOE_REACH = .170f;
     private static final float PI = (float) Math.PI;
     private static final int TORSO = 0, LEFT_THIGH = 1, RIGHT_THIGH = 4, LEFT_ARM = 7, RIGHT_ARM = 9, HEAD = 11;
     private static final int COAT = 0, TROUSERS = 1, SKIN = 2, HAIR = 3, PAINT = 4, EYES = 5;
@@ -189,9 +190,21 @@ final class NpcRenderer {
         float lean = zombie ? -.12f - .17f * a.aggression + .36f * a.recoil - .20f * drawBack + .51f * extension
                 : -.02f - .045f * swing - .13f * run + .23f * a.startle - .08f * a.guard;
         rotation(6, (lean + breathing) * (1f - a.fall));
-        float reach = .115f + a.stepClearance * (.17f + .095f * run);
-        leg(8, a.phase, swing, drop, reach, zombie ? .090f : .116f + .09f * run);
-        leg(12, a.phase < .5f ? a.phase + .5f : a.phase - .5f, swing, drop, reach, zombie ? .14f : .116f + .09f * run);
+        float stance = zombie ? .52f : .55f - .075f * run;
+        // NpcSystem advances the phase by actual travel divided by this cycle length.
+        float cycleDistance = zombie ? 1.18f + .15f * (a.appearance & 3) : 1.19f + .45f * run;
+        float halfTravel = .5f * stance * cycleDistance / width;
+        // Keep the shoe inside the forward clearance probed by NpcSystem.
+        float clearReach = (zombie ? .455f : .55f) / width - TOE_REACH;
+        float fullReach = Math.min(.285f + .095f * run, clearReach);
+        float envelope = (.115f + a.stepClearance * (fullReach - .115f)) * swing;
+        float vertical = HIP - drop - ANKLE;
+        float length = HIP - ANKLE;
+        float legReach = (float) Math.sqrt(Math.max(0f, length * length - vertical * vertical));
+        float reach = Math.min(halfTravel, Math.min(envelope, legReach));
+        leg(8, a.phase, stance, drop, halfTravel, reach, swing * (zombie ? .090f : .116f + .09f * run));
+        leg(12, a.phase < .5f ? a.phase + .5f : a.phase - .5f, stance, drop, halfTravel, reach,
+                swing * (zombie ? .14f : .116f + .09f * run));
 
         float armSwing = wave * swing * (zombie ? .18f : .43f + .14f * run);
         float left = zombie ? .31f + a.aggression * 1.08f - armSwing : -.04f - armSwing + .48f * a.startle;
@@ -217,18 +230,16 @@ final class NpcRenderer {
         pose[at + 1] = (float) Math.sin(angle);
     }
 
-    private void leg(int at, float phase, float swing, float drop, float reach, float lift) {
-        final float stance = .55f;
+    private void leg(int at, float phase, float stance, float drop, float halfTravel, float reach, float lift) {
         float ankleY = ANKLE;
         float forward;
         if (phase < stance) {
-            forward = 1f - 2f * phase / stance;
+            forward = plantedForward(1f - 2f * phase / stance, halfTravel, reach);
         } else {
             float t = (phase - stance) / (1f - stance);
-            forward = -1f + 2f * t * t * (3f - 2f * t);
-            ankleY += lift * swing * (float) Math.sin(PI * t);
+            forward = reach * (-1f + 2f * t * t * (3f - 2f * t));
+            ankleY += lift * (float) Math.sin(PI * t);
         }
-        forward *= reach * swing;
         float vertical = HIP - drop - ankleY;
         float thigh = HIP - KNEE, shin = KNEE - ANKLE;
         float distance = Math.min((float) Math.hypot(forward, vertical), thigh + shin);
@@ -237,6 +248,14 @@ final class NpcRenderer {
         float shinBend = angleBetween(shin, distance, thigh);
         rotation(at, axis + thighBend);
         rotation(at + 2, axis - shinBend);
+    }
+
+    private static float plantedForward(float position, float halfTravel, float reach) {
+        // Match ground travel around midstance. Leave the original stroke at both ends.
+        float taper = Math.max(0f, Math.min(1f, (.68f - Math.abs(position)) / .28f));
+        float limit = .14f * reach;
+        float correction = Math.max(-limit, Math.min(limit, position * (halfTravel - reach)));
+        return position * reach + correction * taper * taper * (3f - 2f * taper);
     }
 
     private static float angleBetween(float a, float b, float opposite) {

@@ -53,7 +53,9 @@ void main(){
     float path=vCanal.z/(.42+.58*clamp(view.y,0.,1.));
     float absorption=1.-1./(1.+1.24*path);
     vec3 shallow=vec3(.261,.290,.235), deep=vec3(.061,.148,.180);
-    vec3 body=mix(shallow,deep,absorption);
+    // Blend the shallow body tint into the dark shoreline contact.
+    float contact=1.-smoothstep(.040,.175,vCanal.z);
+    vec3 body=mix(shallow,deep,absorption)*(1.-.18*contact);
     vec3 color=mix(body,reflected*vec3(.82,.90,.95),fresnel);
     gl_FragColor=vec4(mix(color*light,skyFog,fog),patch);
 }
