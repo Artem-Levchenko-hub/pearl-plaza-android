@@ -14,6 +14,7 @@ final class FenceClimbPose {
     private float takeoffY;
     private float leadSide;
     private float nearRailZ;
+    private float supportReach = -1;
 
     /** Reset between crossings. The shader needs only the two zero weights. */
     void clearHands() {
@@ -31,6 +32,7 @@ final class FenceClimbPose {
         if (t < previousTime || t == 0) {
             takeoffY = actorY;
             leadSide = gait[2] <= gait[6] ? 1 : -1;
+            supportReach = -1;
         }
         // Finish the approach step before holding its support height for the lift.
         if (t <= .16f) takeoffY = actorY;
@@ -49,7 +51,7 @@ final class FenceClimbPose {
 
         float load = pulse(t, .04f, .20f, .39f);
         float brace = pulse(t, .07f, .278f, .49f);
-        float supportLoad = pulse(t, .323f, .51f, .675f);
+        float supportLoad = ease(t, .31f, .408f) * (1 - ease(t, .52f, .675f));
         float transfer = pulse(t, .365f, .58f, .815f);
         float settle = pulse(t, .74f, .88f, 1);
         float launchHip = takeoffY + HIP_REST_Y - .205f * load;
@@ -153,6 +155,15 @@ final class FenceClimbPose {
         float reach = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
         // The arms let go before the hop would stretch either link.
         float withinReach = ease(reach, .101f, .145f) * (1 - ease(reach, .594f, .643f));
+        if (support && t >= .20f) {
+            // Once the plant begins to release, do not grab the rail again.
+            if (supportReach >= 0) {
+                supportReach = Math.min(supportReach, withinReach);
+                withinReach = supportReach;
+            } else if (withinReach >= .995f) {
+                supportReach = withinReach;
+            }
+        }
         hands[at] = x;
         hands[at + 1] = railY;
         hands[at + 2] = railZ;
