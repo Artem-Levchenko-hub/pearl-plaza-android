@@ -492,11 +492,52 @@ def _surveyed_props(m, roads, points, by_road, block):
             katernikov_props.planter(m, x, z, block)
 
 
+def _driveway_island_kerb(m, island, roads, block):
+    # Street and lawn edges of the two angled runs visible between the
+    # garage and courtyard driveways at No. 8. Kerb dimensions are estimates.
+    stations = (((619.01,145.11), (619.05,145.25)),
+                ((615.99,146.91), (616.23,146.94)),
+                ((618.88,149.87), (618.96,149.73)))
+    tops = ((166,165,159), (159,160,154), (163,162,156), (156,158,152))
+    face = (143,144,138)
+    joint = (130,132,126)
+
+    def lerp(a, b, t):
+        return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+
+    for (front_a, back_a), (front_b, back_b) in zip(stations, stations[1:]):
+        footprint = Polygon((front_a, front_b, back_b, back_a))
+        if not island.covers(footprint) or not katernikov_props.has_room(footprint, roads, ()):
+            continue
+
+        def section(t):
+            x, z = lerp(front_a, front_b, t)
+            bx, bz = lerp(back_a, back_b, t)
+            bevel_x, bevel_z = lerp((x, z), (bx, bz), .18)
+            return ((x,0.,z), (bx,0.,bz), (bx,KERB_HEIGHT,bz), (bevel_x,KERB_HEIGHT,bevel_z))
+
+        length = math.dist(front_a, front_b)
+        count = math.ceil(length / 1.20)
+        half_joint = .006 / length
+        for i in range(count):
+            a0, a1, a2, a3 = section(i / count + half_joint)
+            b0, b1, b2, b3 = section((i + 1) / count - half_joint)
+            m.quad(a0, b0, b3, a3, face)
+            m.quad(a3, b3, b2, a2, tops[i % len(tops)])
+            m.quad(b1, a1, a2, b2, face)
+            m.quad(a1, a0, a3, a2, joint)
+            m.quad(b0, b1, b2, b3, joint)
+        block(footprint, KERB_HEIGHT)
+
+
 def decorate(m,features,block):
-    _, roads, points = features
+    areas, roads, points = features
     by_road = {key:(line,width) for _,line,width,key in roads}
     _crossing_kerbs(m, roads, by_road, block)
     _surveyed_props(m, roads, points, by_road, block)
+    island = next((p for _, p, key in areas if key == '801376499'), None)
+    if island is not None:
+        _driveway_island_kerb(m, island, roads, block)
     if CROSSING not in by_road:
         return
     crossing, _ = by_road[CROSSING]
