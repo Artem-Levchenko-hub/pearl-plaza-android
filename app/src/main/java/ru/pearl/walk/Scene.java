@@ -72,6 +72,7 @@ final class Scene implements GLSurfaceView.Renderer {
     float yaw,pitch=.035f,lookX,lookY,stickX,stickY,cameraY=1.05f;
     volatile float desiredDistance=3.85f;
     boolean jumpRequested;
+    private boolean climbOnlyJump;
     volatile boolean ready;
     volatile boolean softwareGpu;
     volatile float hudX,hudZ,hudYaw;
@@ -125,7 +126,10 @@ final class Scene implements GLSurfaceView.Renderer {
     void zoom(float ratio){
         if(ratio>.3f&&ratio<3)desiredDistance=Math.max(.88f,Math.min(5.65f,desiredDistance/ratio));
     }
-    synchronized void jump(){jumpRequested=true;}
+    synchronized void jump(){jumpRequested=true;climbOnlyJump=false;}
+    synchronized void climbOnSpaceRelease(){
+        if(!jumpRequested){jumpRequested=true;climbOnlyJump=true;}
+    }
     synchronized void interact(){interactRequested=true;}
     synchronized void attack(){attackRequested=true;}
     synchronized void requestRespawn(){respawnRequested=true;}
@@ -146,7 +150,7 @@ final class Scene implements GLSurfaceView.Renderer {
     synchronized void presentAt(long timestamp,int fps){requestedFrame=timestamp;requestedFps=fps;}
     synchronized void release(){
         stickX=stickY=lookX=lookY=0;
-        jumpRequested=interactRequested=attackRequested=gasPressed=brakePressed=backPressed=false;
+        jumpRequested=climbOnlyJump=interactRequested=attackRequested=gasPressed=brakePressed=backPressed=false;
         combatCancelRequested=true;
         voicePhrase=null;
         previous=requestedFrame=0;
@@ -317,7 +321,7 @@ final class Scene implements GLSurfaceView.Renderer {
     }
     @Override public void onDrawFrame(GL10 gl){
         long now;float dt,elapsed;
-        float sx,sy;boolean pressedJump,interact,attack,cancelCombat,gas,brake,back,respawn;
+        float sx,sy;boolean pressedJump,climbOnly,interact,attack,cancelCombat,gas,brake,back,respawn;
         String utterance;
         synchronized(this){
             // Coalesced GL draws consume the latest display timestamp once.
@@ -328,7 +332,8 @@ final class Scene implements GLSurfaceView.Renderer {
             yaw+=lookX;pitch=Math.min(1.08f,Math.max(-.36f,pitch+lookY));
             if(lookX!=0||lookY!=0)lookHold=1.4f;
             lookX=lookY=0;sx=stickX;sy=stickY;
-            pressedJump=jumpRequested;jumpRequested=false;
+            pressedJump=jumpRequested;climbOnly=climbOnlyJump;
+            jumpRequested=climbOnlyJump=false;
             interact=interactRequested;interactRequested=false;
             attack=attackRequested;attackRequested=false;gas=gasPressed;brake=brakePressed;back=backPressed;
             cancelCombat=combatCancelRequested;combatCancelRequested=false;
@@ -379,7 +384,7 @@ final class Scene implements GLSurfaceView.Renderer {
                 boolean movingInWater=water.ownsRunner();
                 if(attack)combat.requestAttack(inventory,canAttack());
                 if(pressedJump&&!movingInWater&&!combat.isAttacking()&&
-                        !runner.beginFenceClimb(dx,dz,climbObstruction))runner.jump(dx,dz);
+                        !runner.beginFenceClimb(dx,dz,climbObstruction)&&!climbOnly)runner.jump(dx,dz);
                 for(int i=0;i<steps;i++){
                     float step=dt/steps;
                     if(!runner.climb.active()&&vitals.alive()&&water.step(runner,dx,dz,step)){

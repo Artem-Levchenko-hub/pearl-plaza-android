@@ -36,6 +36,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private Controls controls;
     private AlertDialog panel;
     private boolean active,hasSurface;
+    private long spaceReadySince=Long.MAX_VALUE,handledSpaceTime=-1;
     private RenderProfile profile;
     private int bufferWidth,bufferHeight;
     private int displayId=-1,hintedFps=-1;
@@ -136,7 +137,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         // Resume and dialog dismissal can both request the next callback.
         // Keep exactly one pending callback; GLSurfaceView coalesces draws while busy.
         choreographer.removeFrameCallback(this);
-        if(active&&hasSurface&&panel==null)choreographer.postFrameCallback(this);
+        if(active&&hasSurface&&panel==null){
+            spaceReadySince=SystemClock.uptimeMillis();
+            choreographer.postFrameCallback(this);
+        }
     }
     private void openPanel(AlertDialog dialog){
         panel=dialog;
@@ -335,15 +339,30 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
     @Override public boolean onKeyDown(int keyCode,KeyEvent event){
         if(keyCode==KeyEvent.KEYCODE_SPACE&&active&&hasSurface&&panel==null){
+            handledSpaceTime=event.getDownTime();
             if(event.getRepeatCount()==0)scene.jump();
             return true;
         }
         return super.onKeyDown(keyCode,event);
     }
 
+    @Override public boolean onKeyUp(int keyCode,KeyEvent event){
+        if(keyCode==KeyEvent.KEYCODE_SPACE&&active&&hasSurface&&panel==null){
+            // Some Android input paths deliver only the release. Keep that recovery specific to climbing.
+            long downTime=event.getDownTime();
+            if(downTime!=handledSpaceTime&&downTime>=spaceReadySince&&hasWindowFocus()&&!event.isCanceled()){
+                handledSpaceTime=downTime;
+                scene.climbOnSpaceRelease();
+            }
+            return true;
+        }
+        return super.onKeyUp(keyCode,event);
+    }
+
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
         if(focused){
+            spaceReadySince=SystemClock.uptimeMillis();
             nextVoiceCheck=0;
             immersive();
         }else if(controls!=null){
