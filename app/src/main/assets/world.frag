@@ -74,7 +74,7 @@ void main(){
     #else
     // Interior surfaces retain their baked RGB and luminaires remain emissive.
     if(material==51.){gl_FragColor=vec4(vColor,1.);return;}
-    float indoor=float(material==50.);
+    float indoor=float(material==50.||material==52.);
     #endif
     vec3 color=vColor;
     #ifndef ACTOR_PASS
@@ -183,7 +183,7 @@ void main(){
             color=vColor*(.78+.40*dot(stone,vec3(.24,.60,.16)))+grout*.049;
         }else color=vColor*(.76+.27*dot(ceramic,vec3(.24,.60,.16))-.12*grout);
     }
-    else if(material==28.){
+    else if(material==28.||material==52.){
         vec2 tile=fract(vUv/vec2(1.25,1.05));
         vec2 edge=min(tile,1.-tile);
         color*=mix(.60,1.,smoothstep(.005,.018,min(edge.x,edge.y)));
@@ -385,7 +385,7 @@ void main(){
     }
     #endif
     #ifndef ACTOR_PASS
-    if((material<30.||material==37.||material==38.||material==50.)&&material!=11.&&abs(vFoot.x)<4.&&abs(vFoot.y)<4.&&abs(vFoot.z)<3.){
+    if((material<30.||material==37.||material==38.||material==50.||material==52.)&&material!=11.&&abs(vFoot.x)<4.&&abs(vFoot.y)<4.&&abs(vFoot.z)<3.){
         vec2 projected=(vFoot.xy+vec2(.59,-.41)*vFoot.z)*.20+.5;
         if(all(greaterThan(projected,vec2(.012)))&&all(lessThan(projected,vec2(.988)))){
             float d=clamp((vFoot.z+.40)/3.,0.,1.);

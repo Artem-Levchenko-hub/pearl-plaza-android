@@ -51,7 +51,8 @@ final class Scene implements GLSurfaceView.Renderer {
     private static final int SHADOW_SIZE=256;
     private float anisotropy=1;
     private int streetsProgram,streetsVP,streetsEye,streetsActor,streetsTime;
-    private int streetsDay,actorDay,skyDay,actorWetness,waterPoseLocation;
+    private int streetsDay,actorDay,skyDay,actorWetness,waterPoseLocation,actorInteriorLight;
+    private float interiorLight;
     int program,sky,p,uv,col,matrix,actor,gait,pose,balance,soles,shadow,eye,skyPos,skyAim;
     float yaw,pitch=.035f,lookX,lookY,stickX,stickY,cameraDistance=3.9f,cameraY=1.05f;
     volatile float desiredDistance=3.85f;
@@ -83,9 +84,9 @@ final class Scene implements GLSurfaceView.Renderer {
             npcs.spawn(NpcSystem.Kind.HUMAN,-64.4f,420.5f,-1.4f,2);
             npcs.spawn(NpcSystem.Kind.HUMAN,-45.2f,466.0f,2.6f,3);
         }
-        fantasyContact=(x,y,z,h,reach,arc)->{
-            int id=npcs.findContact(x,y,z,h,reach,arc);
-            if(id>=0)npcs.applyContact(id,x,z);
+        fantasyContact=(hx,hy,hz,rx,ry,rz,radius)->{
+            int id=npcs.findRingContact(hx,hy,hz,rx,ry,rz,radius);
+            return id>=0&&npcs.applyContact(id,hx,hz);
         };
         npcKeys=new NpcKeyStore(c);
         encounters=new NpcEncounters(npcs,new NpcDialogue(npcKeys),this::npcLineClear);
@@ -210,6 +211,7 @@ final class Scene implements GLSurfaceView.Renderer {
             streetsDay=glGetUniformLocation(streetsProgram,"uDayCycle");
             actorDay=glGetUniformLocation(program,"uDayCycle");actorWetness=glGetUniformLocation(program,"uWetness");
             waterPoseLocation=glGetUniformLocation(program,"uWaterPose");
+            actorInteriorLight=glGetUniformLocation(program,"uInteriorLight");
             sky=link("attribute vec2 a;varying mediump vec2 pos;void main(){pos=a;gl_Position=vec4(a,1.,1.);}",World.text(context,"sky.frag"));
             skyPos=glGetAttribLocation(sky,"a");skyAim=glGetUniformLocation(sky,"aim");skyDay=glGetUniformLocation(sky,"uDayCycle");
             glUseProgram(sky);glUniform1i(glGetUniformLocation(sky,"clouds"),4);
@@ -327,7 +329,8 @@ final class Scene implements GLSurfaceView.Renderer {
                     skeleton.update(world,runner,step);
                 }
             }
-            combat.advance(dt,inventory,canAttack(),runner.x,runner.y,runner.z,runner.heading,fantasyContact);
+            combat.advance(dt,inventory,canAttack(),runner.x,runner.y,runner.z,runner.heading,
+                    runner.tip,skeleton.uniforms,fantasyContact);
         }
         boolean afloat=water.swimming()||water.riding();
         npcs.step(dt,runner.x,runner.y,runner.z,vehicle==null&&!afloat);
@@ -340,6 +343,7 @@ final class Scene implements GLSurfaceView.Renderer {
             sn=(float)Math.sin(yaw);cs=(float)Math.cos(yaw);
         }
         float response=(float)-Math.expm1(-11f*dt);
+        interiorLight+=((world.interiorAt(runner.x,runner.z)?1f:0f)-interiorLight)*response;
         float turn=Math.max(-1,Math.min(1,runner.turnRate/5f))*Math.min(1,runner.speed/5.8f);
         float drive=Math.max(-1,Math.min(1,(runner.speed-priorSpeed)/Math.max(.0001f,8f*dt)));
         turnWeight+=(turn-turnWeight)*response;driveWeight+=(drive-driveWeight)*response;
@@ -382,6 +386,7 @@ final class Scene implements GLSurfaceView.Renderer {
         glEnable(GL_DEPTH_TEST);glUseProgram(program);
         glUniform4fv(actorDay,1,lighting,0);glUniform2f(actorWetness,water.clothingWet(),water.hairWet());
         glUniform2f(waterPoseLocation,swimPose.pitch(),swimPose.lift());
+        glUniform1f(actorInteriorLight,interiorLight);
         glUniformMatrix4fv(matrix,1,false,vp,0);
         glUniform3f(eye,eyeX,eyeY,eyeZ);
         glUniform4f(actor,runner.x,runner.z,runner.heading,actorY);

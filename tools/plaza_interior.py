@@ -14,7 +14,9 @@ from shapely.ops import unary_union
 FLOORS = (0., 5.1, 10.2)
 ROOF = 16.4
 PORTAL = box(-49.9, 454.7, -46.3, 457.1)
-TILE = 28
+INTERIOR = 50
+EMISSIVE = 51
+TILE = 52
 WHITE = (242, 239, 229)
 PLASTER = (225, 225, 216)
 GRAPHITE = (57, 65, 67)
@@ -111,9 +113,9 @@ class _Span:
         return (self.x + distance * self.dx + depth * self.dz, height,
                 self.z + distance * self.dz - depth * self.dx)
 
-    def panel(self, mesh, start, end, lo, hi, color, depth=0.):
+    def panel(self, mesh, start, end, lo, hi, color, depth=0., material=INTERIOR):
         mesh.quad(self.point(start, lo, depth), self.point(end, lo, depth),
-                  self.point(end, hi, depth), self.point(start, hi, depth), color)
+                  self.point(end, hi, depth), self.point(start, hi, depth), color, material)
 
     def rectangle(self, start, end, near, far):
         corners = [self.point(s, 0., d) for s, d in
@@ -139,7 +141,7 @@ def _wall(walls, polygon, low, high):
     walls.extend([_rings(part), low, high] for part in _polygons(polygon) if part.area > 1e-5)
 
 
-def _slab(mesh, geometry, height, color, material=0):
+def _slab(mesh, geometry, height, color, material=INTERIOR):
     for polygon in _polygons(geometry):
         if polygon.area > 1e-5:
             mesh.slab(polygon, height, color, material)
@@ -262,7 +264,7 @@ def _showcase(mesh, span, a, b, floor, label, color, food):
     else:
         for s, w in ((-.78, .46), (-.22, .83), (.70, .31)):
             span.panel(mesh, center + s, center + s + w, floor + 3.87, floor + 3.97, color, -.031)
-    span.panel(mesh, a, b, floor + 4.29, floor + 4.33, LAMP, -.029)
+    span.panel(mesh, a, b, floor + 4.29, floor + 4.33, LAMP, -.029, EMISSIVE)
 
 
 def _storefronts(mesh, walls, outline, footprint, floor, ceiling, number):
@@ -379,7 +381,7 @@ def _ramp(mesh, walls, ramp):
 def _disk(mesh, x, y, z, r, housing=GRAPHITE):
     sides = 16 if r >= .8 else 12
     mesh.rings([(x, y, z, r, r), (x, y + .13, z, r, r)], housing, n=sides)
-    mesh.slab(Point(x, z).buffer(r * .95, quad_segs=sides // 4), y - .007, LAMP)
+    mesh.slab(Point(x, z).buffer(r * .95, quad_segs=sides // 4), y - .007, LAMP, EMISSIVE)
 
 
 def _ceiling(mesh, footprint, outline, openings, y, number):
