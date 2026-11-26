@@ -6,11 +6,18 @@ uniform vec4 uBody;  // x, ground, z, heading
 uniform vec4 uMotion; // wheel rotation, steering, crank rotation, roll
 uniform vec3 uWheel;  // half wheelbase, radius, half track
 uniform vec3 uSurface; // longitudinal grade, crossfall and sprung chassis pitch
+uniform vec4 uBikeSteering; // bearing Y/Z, rake from vertical, bicycle flag
 uniform vec3 uEye;
 varying lowp vec4 vPaint;
 vec2 rot(vec2 v,float a){
     float c=cos(a),s=sin(a);
     return vec2(c*v.x-s*v.y,s*v.x+c*v.y);
+}
+vec3 steerBike(vec3 v){
+    v.yz=rot(v.yz,-uBikeSteering.z);
+    v.xz=rot(v.xz,uMotion.y);
+    v.yz=rot(v.yz,uBikeSteering.z);
+    return v;
 }
 void main(){
     vec3 p=aPos,n=aUv.xyz;
@@ -20,8 +27,17 @@ void main(){
         vec3 hub=vec3(sign(p.x)*uWheel.z,uWheel.y,front?-uWheel.x:uWheel.x);
         p-=hub;
         if(part<2.5){p.yz=rot(p.yz,uMotion.x);n.yz=rot(n.yz,uMotion.x);}
-        if(front){p.xz=rot(p.xz,uMotion.y);n.xz=rot(n.xz,uMotion.y);}
+        if(front&&uBikeSteering.w<.5){p.xz=rot(p.xz,uMotion.y);n.xz=rot(n.xz,uMotion.y);}
         p+=hub;
+        if(front&&uBikeSteering.w>.5){
+            vec3 bearing=vec3(0.,uBikeSteering.xy);
+            p=bearing+steerBike(p-bearing);
+            n=steerBike(n);
+        }
+    }else if(part>5.5){
+        // A flat pedal rotates on its spindle. Only its centre follows the crank.
+        vec2 throwOffset=vec2(part<6.5?.16:-.16,0.);
+        p.yz+=rot(throwOffset,-uMotion.z)-throwOffset;
     }else if(part>4.5){
         vec3 pivot=vec3(-.37,1.018,-.54);
         p-=pivot;

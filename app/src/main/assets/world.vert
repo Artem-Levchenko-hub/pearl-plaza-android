@@ -19,6 +19,7 @@ uniform vec3 uEye;
 #ifndef ENVIRONMENT_PASS
 uniform mediump vec2 uWetness;
 uniform vec2 uWaterPose;
+uniform float uBikeRig;
 #endif
 varying mediump vec3 vReflect;
 varying mediump vec3 vFoot;
@@ -55,6 +56,31 @@ vec3 pelvisNormal(vec3 normal){
     normal.xy=rotate2(normal.xy,uSkeleton[7].x);
     return normal;
 }
+
+#ifndef ENVIRONMENT_PASS
+void bikeArm(float side,vec3 palm,vec3 shoulder,inout vec3 p,inout vec3 normal){
+    vec3 shoulderRest=vec3(side*.180,1.465,0.);
+    vec3 elbowRest=vec3(side*.247,1.105,-.002);
+    vec3 palmRest=vec3(side*.253,.831,-.047);
+    vec3 upper=elbowRest-shoulderRest,lower=palmRest-elbowRest;
+    float upperLength=length(upper),lowerLength=length(lower);
+    vec3 direction=normalize(palm-shoulder);
+    float reach=clamp(length(palm-shoulder),.09,upperLength+lowerLength-.0001);
+    float along=(upperLength*upperLength-lowerLength*lowerLength+reach*reach)/(2.*reach);
+    vec3 pole=vec3(side*.40,-1.,.30);
+    pole=normalize(pole-direction*dot(pole,direction));
+    vec3 elbow=shoulder+direction*along+pole*sqrt(max(.00001,upperLength*upperLength-along*along));
+    float forearm=1.-smoothstep(1.055,1.165,aPos.y);
+    float seam=smoothstep(1.405,1.505,aPos.y);
+    vec3 upperPoint=shoulder+boneRotate(aPos-shoulderRest,upper,elbow-shoulder);
+    vec3 forePoint=palm+boneRotate(aPos-palmRest,lower,palm-elbow);
+    vec3 restNormal=aColor.rgb*2.-1.;
+    vec3 upperNormal=boneRotate(restNormal,upper,elbow-shoulder);
+    vec3 foreNormal=boneRotate(restNormal,lower,palm-elbow);
+    p=mix(mix(upperPoint,forePoint,forearm),p,seam);
+    normal=mix(mix(upperNormal,foreNormal,forearm),normal,seam);
+}
+#endif
 
 void main(){
     vec3 p=aPos;
@@ -100,20 +126,27 @@ void main(){
             vec3 shoe=aPos-ankleRest;
             shoe.yz=rotate2(shoe.yz,foot.w);
             shoe.xz=rotate2(shoe.xz,shoeYaw);
-            shoe+=target;
-            p=mix(mix(thigh,shin,shinWeight),shoe,shoeWeight);
             vec3 thighN=boneRotate(normal,kneeRest-hipRest,knee-hip);
             vec3 shinN=boneRotate(normal,ankleRest-kneeRest,target-knee);
             vec3 shoeN=normal;
             shoeN.yz=rotate2(shoeN.yz,foot.w);
             shoeN.xz=rotate2(shoeN.xz,shoeYaw);
+            if(uBikeRig>.5){
+                // The platforms stay level with the frame while the crank turns.
+                shoe.xy=rotate2(shoe.xy,uSkeleton[6].z);
+                shoe.yz=rotate2(shoe.yz,uSkeleton[6].w);
+                shoeN.xy=rotate2(shoeN.xy,uSkeleton[6].z);
+                shoeN.yz=rotate2(shoeN.yz,uSkeleton[6].w);
+            }
+            p=mix(mix(thigh,shin,shinWeight),shoe+target,shoeWeight);
             normal=mix(mix(thighN,shinN,shinWeight),shoeN,shoeWeight);
             float waistWeight=smoothstep(.84,.958,rest);
             p=mix(p,pelvisPoint(aPos),waistWeight);
             normal=mix(normal,pelvisNormal(aColor.rgb*2.-1.),waistWeight);
         }else{
             float chestWeight=smoothstep(.92,1.36,rest);
-            if(kind==45.||kind==46.){
+            bool armPart=kind==45.||kind==46.;
+            if(armPart&&uBikeRig<.5){
                 vec4 arm=kind==45.?uSkeleton[4]:uSkeleton[5];
                 vec3 shoulder=vec3(side*.180,1.465,0.);
                 vec3 elbowRest=vec3(side*.247,1.105,-.002);
@@ -140,9 +173,9 @@ void main(){
                 float shoulderWeight=1.-smoothstep(1.405,1.505,rest);
                 p=mix(aPos,p,shoulderWeight);
                 normal=mix(aColor.rgb*2.-1.,normal,shoulderWeight);
-                // The entire shoulder and sleeve use the same chest transform.
-                chestWeight=1.;
             }
+            // The entire shoulder and sleeve use the same chest transform.
+            if(armPart)chestWeight=1.;
             float lean=uSkeleton[3].x*chestWeight;
             float yaw=mix(uSkeleton[2].w,uSkeleton[3].y,chestWeight);
             float roll=mix(uSkeleton[7].x,uSkeleton[3].z,chestWeight);
@@ -168,11 +201,22 @@ void main(){
             normal.yz=rotate2(normal.yz,lean);
             normal.xz=rotate2(normal.xz,yaw);
             normal.xy=rotate2(normal.xy,roll);
+            if(armPart&&uBikeRig>.5){
+                vec3 shoulder=vec3(side*.180,.565,0.);
+                shoulder.yz=rotate2(shoulder.yz,lean);
+                shoulder.xz=rotate2(shoulder.xz,yaw);
+                shoulder.xy=rotate2(shoulder.xy,roll);
+                shoulder+=vec3(uSkeleton[2].x,.90+uSkeleton[2].y+uSkeleton[7].z,uSkeleton[2].z);
+                vec3 palm=kind==45.?uSkeleton[4].xyz:uSkeleton[5].xyz;
+                bikeArm(side,palm,shoulder,p,normal);
+            }
         }
-        vec2 waterPivot=vec2(.90,0.);
-        p.yz=rotate2(p.yz-waterPivot,uWaterPose.x)+waterPivot;
-        normal.yz=rotate2(normal.yz,uWaterPose.x);
-        p.y+=uWaterPose.y;
+        if(uBikeRig<.5){
+            vec2 waterPivot=vec2(.90,0.);
+            p.yz=rotate2(p.yz-waterPivot,uWaterPose.x)+waterPivot;
+            normal.yz=rotate2(normal.yz,uWaterPose.x);
+            p.y+=uWaterPose.y;
+        }
         // Existing contact-driven fall and recovery rotate the solved body.
         p.yz=rotate2(p.yz,uPose.x);
         normal.yz=rotate2(normal.yz,uPose.x);

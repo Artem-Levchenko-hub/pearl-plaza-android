@@ -21,6 +21,8 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import static ru.pearl.walk.RideButtons.Button.*;
+
 public final class WalkActivity extends Activity implements Choreographer.FrameCallback,DisplayManager.DisplayListener {
     private GLSurfaceView surface;
     private Scene scene;
@@ -289,7 +291,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         final float density;
         float baseX,baseY,kx,ky,lastX,lastY,stickRadius,jumpX,jumpY,jumpR;
         int moveId=-1,lookId=-1,jumpId=-1,attackId=-1;
-        int interactId=-1,gasId=-1,brakeId=-1;
+        int interactId=-1;
+        final RideButtons rideButtons=new RideButtons();
         int pinchId=-1;
         float previousSpan;
         long firstReady=-1;
@@ -300,10 +303,26 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             jumpX=w-1.43f*stickRadius;jumpY=h-1.29f*stickRadius;rest();
         }
         void rest(){kx=ky=0;baseX=stickRadius*1.62f;baseY=getHeight()-stickRadius*1.42f;}
-        void reset(){moveId=lookId=jumpId=attackId=pinchId=interactId=gasId=brakeId=-1;previousSpan=0;rest();scene.release();}
+        void reset(){
+            moveId=lookId=jumpId=attackId=pinchId=interactId=-1;
+            rideButtons.clear();previousSpan=0;rest();scene.release();
+        }
+        void syncRideInput(){
+            if(rideButtons.sync(scene.rideInputGeneration)){moveId=-1;rest();}
+        }
+        void publishRideButtons(){
+            scene.pedals(rideButtons.generation(),rideButtons.held(DRIVE),rideButtons.held(BRAKE),rideButtons.held(BACK));
+        }
+        void pressRideButton(RideButtons.Button button,int id){
+            rideButtons.press(button,id);publishRideButtons();
+        }
         float actionY(){return jumpY-2.0f*jumpR;}
         float actionX(){return getWidth()-2.10f*stickRadius;}
         float brakeX(){return jumpX-2.16f*jumpR;}
+        float backX(){return brakeX()-2.16f*jumpR;}
+        boolean rideButtonHit(float x,float y,float buttonX){
+            return Math.hypot(x-buttonX,y-jumpY)<=jumpR*1.08f;
+        }
         void drawPedal(Canvas c,float x,String text,boolean down){
             fill(down?0xd28a7352:0xaf34433e);c.drawCircle(x,jumpY,jumpR,paint);
             ring(c,x,jumpY,jumpR,0xa4f4edcf,1.2f*density);
@@ -332,10 +351,14 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             fill(0x63313d3c);c.drawCircle(baseX,baseY,stickRadius,paint);
             ring(c,baseX,baseY,stickRadius,0x94fff9df,1.25f*d);
             fill(0xb5f7f3e0);c.drawCircle(baseX+kx*stickRadius*.68f,baseY+ky*stickRadius*.68f,stickRadius*.31f,paint);
+            syncRideInput();
             RideSystem.Kind riding=scene.riding;
             String actionLabel=scene.actionLabel;
             if(riding!=null){
-                drawPedal(c,brakeX(),"Тормоз",brakeId>=0);drawPedal(c,jumpX,"Газ",gasId>=0);
+                boolean bike=riding==RideSystem.Kind.BICYCLE;
+                if(bike)drawPedal(c,backX(),"Назад",rideButtons.held(BACK));
+                drawPedal(c,brakeX(),"Тормоз",rideButtons.held(BRAKE));
+                drawPedal(c,jumpX,bike?"Педали":"Газ",rideButtons.held(DRIVE));
                 label(c,riding.label+"  ·  "+scene.rideKph+" км/ч",w/2,29*d,13*d,0xfffaf6e8,true,true);
             }else if(!scene.inWater){
                 fill(jumpId>=0?0xb3a9986a:0x90364342);c.drawCircle(jumpX,jumpY,jumpR,paint);
@@ -391,9 +414,11 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             if(len<.09f)scene.stick(0,0);else scene.stick(kx,-ky);
         }
         @Override public boolean onTouchEvent(MotionEvent e){
-            int action=e.getActionMasked(),idx=e.getActionIndex();
-            int id=e.getPointerId(idx);float x=e.getX(idx),y=e.getY(idx);
+            int action=e.getActionMasked();
             if(action==MotionEvent.ACTION_CANCEL){reset();return true;}
+            syncRideInput();
+            int idx=e.getActionIndex(),id=e.getPointerId(idx);
+            float x=e.getX(idx),y=e.getY(idx);
             if(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_POINTER_DOWN){
                 float radarR=Math.min(40*density,getHeight()*.095f);
                 boolean mapTap=Math.hypot(x-radarR-13*density,y-radarR-12*density)<=radarR;
@@ -401,13 +426,16 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                     reset();((WalkActivity)getContext()).showInventory();return true;
                 }
                 if(action==MotionEvent.ACTION_DOWN&&(mapTap||x>getWidth()-125*density&&y<42*density)){reset();((WalkActivity)getContext()).showMap();return true;}
-                boolean riding=scene.riding!=null;
+                RideSystem.Kind ride=scene.riding;
+                boolean riding=ride!=null;
                 if(scene.actionLabel!=null&&Math.abs(x-actionX())<=1.72f*jumpR&&Math.abs(y-actionY())<=.70f*jumpR){
                     if(interactId<0){interactId=id;scene.interact();}
-                }else if(riding&&Math.hypot(x-brakeX(),y-jumpY)<=jumpR*1.08f){
-                    if(brakeId<0){brakeId=id;scene.pedals(gasId>=0,true);}
-                }else if(riding&&Math.hypot(x-jumpX,y-jumpY)<=jumpR*1.08f){
-                    if(gasId<0){gasId=id;scene.pedals(true,brakeId>=0);}
+                }else if(ride==RideSystem.Kind.BICYCLE&&rideButtonHit(x,y,backX())){
+                    pressRideButton(BACK,id);
+                }else if(riding&&rideButtonHit(x,y,brakeX())){
+                    pressRideButton(BRAKE,id);
+                }else if(riding&&rideButtonHit(x,y,jumpX)){
+                    pressRideButton(DRIVE,id);
                 }else if(scene.attackAvailable&&Math.hypot(x-brakeX(),y-jumpY)<=jumpR*1.08f){
                     if(attackId<0){attackId=id;scene.attack();}
                 }else if(!riding&&!scene.inWater&&Math.hypot(x-jumpX,y-jumpY)<jumpR*1.24f&&jumpId==-1){jumpId=id;scene.jump();}
@@ -443,11 +471,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 if(id==jumpId)jumpId=-1;
                 if(id==attackId)attackId=-1;
                 if(id==interactId)interactId=-1;
-                if(id==gasId||id==brakeId){
-                    if(id==gasId)gasId=-1;
-                    if(id==brakeId)brakeId=-1;
-                    scene.pedals(gasId>=0,brakeId>=0);
-                }
+                if(action==MotionEvent.ACTION_UP){
+                    rideButtons.clear();publishRideButtons();
+                }else if(rideButtons.release(id))publishRideButtons();
             }
             return true;
         }

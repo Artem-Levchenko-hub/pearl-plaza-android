@@ -74,12 +74,12 @@ class Model:
                           for j in range(3)) for t in range(n)]
         self.hull([end(a),end(b)],color)
 
-    def wheel(self,x,y,z,r,w,front,bicycle=False):
+    def wheel(self,x,y,z,r,w,front):
         self.part=2 if front else 1
-        n=20 if bicycle else 16
+        n=16
         def hoop(offset,radius):
             return [(x+offset,y+radius*math.cos(i*math.tau/n),z+radius*math.sin(i*math.tau/n)) for i in range(n)]
-        inner=r*(.83 if bicycle else .59)
+        inner=r*.59
         profile=[(-w*.36,inner),(-w*.50,r*.93),(-w*.30,r),(w*.30,r),(w*.50,r*.93),(w*.36,inner)]
         for (oa,ra),(ob,rb) in zip(profile,profile[1:]):
             self.connect(hoop(oa,ra),hoop(ob,rb),TYRE)
@@ -89,17 +89,12 @@ class Model:
         hub=w*.45
         self.tube((x-hub,y,z),(x+hub,y,z),r*.16,STEEL,8)
         # Two-sided, angled spokes rotate around each wheel's own hub.
-        count=12 if bicycle else 6
+        count=6
         for i in range(count):
             a=i*math.tau/count
             near=(x+w*.39*(1 if i%2 else -1),y+r*.12*math.cos(a+.19),z+r*.12*math.sin(a+.19))
             end=(x,y+inner*math.cos(a),z+inner*math.sin(a))
-            if bicycle:
-                dy,dz=.0035*math.sin(a),-.0035*math.cos(a)
-                self.quad((near[0],near[1]-dy,near[2]-dz),(near[0],near[1]+dy,near[2]+dz),
-                          (end[0],end[1]+dy,end[2]+dz),(end[0],end[1]-dy,end[2]-dz),STEEL)
-            else:
-                self.tube(near,end,r*.073,ALLOY,4)
+            self.tube(near,end,r*.073,ALLOY,4)
         self.part=0
 
     def shadow(self,rx,rz):
@@ -110,11 +105,45 @@ class Model:
             self.tri(inner[0],inner[i],inner[i+1],(30,39,43,54))
         self.connect(inner,outer,(40,46,47,22))
 
+
+def bicycle_wheel(m, z, front):
+    m.part = 2 if front else 1
+
+    def hoop(x, radius):
+        return [(x, .34 + radius * math.cos(i * math.tau / 24),
+                 z + radius * math.sin(i * math.tau / 24)) for i in range(24)]
+
+    # Rounded sidewalls meet a narrower crown and a contrasting deep rim.
+    tyre = [(-.018,.294),(-.027,.312),(-.021,.333),(-.010,.34),
+            (.010,.34),(.021,.333),(.027,.312),(.018,.294)]
+    for i, (a, b) in enumerate(zip(tyre, tyre[1:])):
+        m.connect(hoop(*a), hoop(*b), TYRE if 1 <= i <= 5 else RUBBER)
+    for side in (-1, 1):
+        m.connect(hoop(side*.018,.294), hoop(side*.020,.278), ALLOY)
+    m.connect(hoop(.020,.278), hoop(-.020,.278), STEEL)
+    m.tube((-.052,.34,z),(.052,.34,z),.027,STEEL,8)
+    for i in range(16):
+        angle = i * math.tau / 16
+        dy,dz = math.cos(angle),math.sin(angle)
+        flange = angle + (-.53 if i%4 < 2 else .53)
+        hub = ((-.035 if i%2 else .035), .34+.026*math.cos(flange), z+.026*math.sin(flange))
+        end = (0, .34+.279*dy, z+.279*dz)
+        offset = (.0035*dz, -.0035*dy)
+        a,b = offset
+        m.quad((hub[0],hub[1]-a,hub[2]-b),(hub[0],hub[1]+a,hub[2]+b),
+               (end[0],end[1]+a,end[2]+b),(end[0],end[1]-a,end[2]-b),STEEL)
+    m.tube((-.039,.34,z),(-.046,.34,z),.079,ALLOY,12)
+    m.part = 0
+
+
 def bicycle():
     m=Model()
     m.shadow(.24,.83)
-    rear=(0,.34,.55); front=(0,.34,-.55)
-    bb=(0,.325,-.09);seat=(0,.795,.14);head=(0,.80,-.40);crown=(0,.65,-.42)
+    # The fork and both bearings use the steering axis in BikeRig and ride.vert.
+    def axis(y):
+        return (0, y, -.42 + (y-.65)*math.tan(.28))
+
+    bb=(0,.325,-.09);seat=(0,.795,.14);head=axis(.80);crown=axis(.65)
     for a,b,r in [(bb,seat,.032),(head,seat,.033),(bb,crown,.043),(head,crown,.04)]:
         m.tube(a,b,r,BLUE)
     for side in (-1,1):
@@ -124,19 +153,28 @@ def bicycle():
     m.tube(seat,(0,.85,.15),.021,STEEL)
     m.hull([m.ring(0,.83,.13,.077,.133,.038),m.ring(0,.866,.13,.079,.133,.041)],RUBBER)
     for is_front,z in [(False,.55),(True,-.55)]:
-        m.wheel(0,.34,z,.34,.052,is_front,True)
+        bicycle_wheel(m,z,is_front)
+    m.box(-.056,.407,.519,.042,.054,.049,DARK)
+    m.tube((.067,.34,.55),(.084,.34,.55),.055,STEEL,8)
+    for front_y,rear_y in ((.422,.395),(.228,.285)):
+        m.tube((.077,front_y,-.09),(.077,rear_y,.55),.008,DARK,4)
     m.part=3
     for side in (-1,1):
         m.tube((side*.061,.34,-.55),(side*.046,.65,-.42),.022,STEEL)
-    m.tube(head,(0,.99,-.45),.022,STEEL)
-    m.tube((0,.99,-.45),(0,1.016,-.46),.022,STEEL)
+    m.box(-.061,.403,-.531,.042,.052,.046,DARK)
+    m.tube(head,axis(.99),.022,STEEL)
+    m.tube(axis(.99),(0,1.016,-.46),.022,STEEL)
     m.tube((-.295,1.016,-.46),(.295,1.016,-.46),.014,STEEL)
     for side in (-1,1):
-        m.tube((side*.19,1.016,-.46),(side*.298,1.016,-.455),.022,RUBBER)
+        m.tube((side*.19,1.016,-.46),(side*.298,1.016,-.46),.022,RUBBER)
+        m.tube((side*.181,1.016,-.464),(side*.258,1.006,-.516),.010,DARK,4)
     m.part=4
+    m.tube((.067,bb[1],bb[2]),(.084,bb[1],bb[2]),.099,STEEL,12)
     for side in (-1,1):
         p=(side*.116,.325+side*.16,-.09)
+        m.part=4
         m.tube((side*.074,.325,-.09),p,.015,STEEL)
+        m.part=6 if side>0 else 7
         m.box(side*.154,p[1],p[2],.093,.023,.072,DARK)
     m.part=0
     return m

@@ -20,6 +20,7 @@ final class RideSystem {
     static final class Vehicle {
         final Kind kind;
         float x,z,y,heading,speed,steer,spin,pedal,lean,grade,crossfall,slip,pitch;
+        float backPhase,backBlend;
         Vehicle(Kind kind,float x,float z,float heading,World w){
             this.kind=kind;this.x=x;this.z=z;this.heading=heading;settle(w);
         }
@@ -48,6 +49,8 @@ final class RideSystem {
     private final World.Contact contact=new World.Contact();
     Vehicle active;
     private static final float EXIT_SPEED=.40f;
+    private static final float BICYCLE_BACK_SPEED=.85f;
+    private static final float BICYCLE_BACK_LOOKAHEAD=.24f;
     private static final float[] EXIT_ACROSS={-1,1,-1,1,0,0};
     private static final float[] EXIT_ALONG={0,0,.32f,.32f,1,-1};
 
@@ -119,7 +122,7 @@ final class RideSystem {
             if(!clearLine(v.x,v.z,x,z,v.y,.29f))continue;
             r.x=x;r.z=z;r.y=floor;r.heading=v.heading;
             r.vx=r.vy=r.vz=r.speed=r.turnRate=0;
-            v.speed=v.steer=v.lean=v.slip=v.pitch=0;active=null;
+            v.speed=v.steer=v.lean=v.slip=v.pitch=v.backPhase=v.backBlend=0;active=null;
             return true;
         }
         return false;
@@ -158,22 +161,32 @@ final class RideSystem {
         return from<to?Math.min(to,from+amount):Math.max(to,from-amount);
     }
     void step(Runner r,float steering,float throttle,boolean brake,float dt){
+        step(r,steering,throttle,false,brake,false,dt);
+    }
+    void step(Runner r,float steering,float stick,boolean driveButton,boolean brake,boolean backButton,float dt){
         Vehicle v=active;
         if(v==null||dt<=0)return;
         Kind k=v.kind;
+        boolean bike=k==Kind.BICYCLE;
+        boolean conflictingButtons=bike&&driveButton&&backButton;
+        boolean backing=bike&&backButton&&!driveButton&&!brake&&stick>=-.04f;
+        float throttle=backing?-1:driveButton?1:stick;
         float old=v.speed,abs=Math.abs(old),ratio=abs/k.topSpeed;
         float steeringLimit=k.maxSteer/(1+2.7f*ratio*ratio);
         v.steer=approach(v.steer,steering*steeringLimit,(k==Kind.CAR?1.75f:2.9f)*dt);
         float drive=Math.abs(throttle);
-        if(brake||old*throttle<-.015f||(throttle<0&&k!=Kind.CAR))
-            v.speed=approach(old,0,(brake?k.brakes:k.brakes*drive)*dt);
+        // A bicycle finishes braking on a separate substep before changing direction.
+        boolean bicycleStop=bike&&(old<0&&!backing||old>0&&backing);
+        if(brake||conflictingButtons||bicycleStop)v.speed=approach(old,0,k.brakes*dt);
+        else if(old*throttle<-.015f||throttle<0&&k!=Kind.CAR&&!backing)
+            v.speed=approach(old,0,k.brakes*drive*dt);
         else if(drive>.04f){
-            float target=throttle>=0?k.topSpeed*drive:-3.3f*drive;
-            v.speed=approach(old,target,k.acceleration*drive*(1-.72f*Math.min(1,ratio))*dt);
+            float target=backing?-BICYCLE_BACK_SPEED:throttle>=0?k.topSpeed*drive:-3.3f*drive;
+            float acceleration=backing?1.45f:k.acceleration;
+            v.speed=approach(old,target,acceleration*drive*(1-.72f*Math.min(1,ratio))*dt);
         }else v.speed=approach(old,0,(k==Kind.CAR?.28f:.37f)*dt+.013f*abs*dt);
         float distance=(old+v.speed)*.5f*dt;
         float turn=distance*(float)Math.tan(v.steer)/k.wheelbase;
-        float mid=v.heading+turn*.5f,goal=v.heading+turn;
         if(k==Kind.CAR){
             // Finite tyre grip lets the velocity direction lag the chassis in a fast bend.
             float targetSlip=Math.max(-.19f,Math.min(.19f,-v.steer*ratio*1.45f));
@@ -181,17 +194,39 @@ final class RideSystem {
             float loadTransfer=Math.max(-.055f,Math.min(.038f,(v.speed-old)/dt*.007f));
             v.pitch+=(loadTransfer-v.pitch)*Math.min(1,dt*6.8f);
         }
-        float bearing=mid+v.slip;
-        float x=v.x+(float)Math.sin(bearing)*distance,z=v.z-(float)Math.cos(bearing)*distance;
-        if(distance!=0&&fits(v,x,z,goal)){
-            v.x=x;v.z=z;v.heading=(float)Math.IEEEremainder(goal,2*Math.PI);v.settle(world);
-            v.spin=(float)Math.IEEEremainder(v.spin-distance/k.wheelRadius,2*Math.PI);
-            if(k==Kind.BICYCLE&&throttle>0&&!brake)v.pedal=(float)Math.IEEEremainder(v.pedal+distance*1.58f,2*Math.PI);
-        }else if(distance!=0)v.speed=0;
+        if(distance!=0){
+            boolean retreat=bike&&distance<0;
+            // Avoid committing a small yaw that would wedge the frame before the rider
+            // can retreat. Keep steering when the straight preview is also obstructed.
+            float preview=-BICYCLE_BACK_LOOKAHEAD;
+            if(retreat&&turn!=0&&travel(v,preview,0,false)
+                    &&!travel(v,preview,turn*(preview/distance),false))turn=0;
+            boolean moved=travel(v,distance,turn,true)||retreat&&turn!=0&&travel(v,distance,0,true);
+            if(!moved)v.speed=0;
+            else if(bike){
+                if(distance<0){
+                    v.backPhase-=distance/BikeRig.PUSH_CYCLE_METRES;
+                    if(v.backPhase>=1)v.backPhase%=1;
+                }else if(throttle>0&&!brake&&!conflictingButtons){
+                    v.pedal=(float)Math.IEEEremainder(v.pedal+distance*1.58f,2*Math.PI);
+                }
+            }
+        }
+        if(bike)v.backBlend=approach(v.backBlend,v.speed<0||backing&&v.speed==0?1:0,5.5f*dt);
         float lateral=v.speed*v.speed*(float)Math.tan(v.steer)/k.wheelbase;
         float bank=k==Kind.CAR?.008f:-.042f;
         v.lean+=(Math.max(-.25f,Math.min(.25f,lateral*bank))-v.lean)*Math.min(1,dt*7);
         follow(r);
+    }
+    private boolean travel(Vehicle v,float distance,float turn,boolean commit){
+        float bearing=v.heading+turn*.5f+v.slip,goal=v.heading+turn;
+        float x=v.x+(float)Math.sin(bearing)*distance,z=v.z-(float)Math.cos(bearing)*distance;
+        if(!fits(v,x,z,goal))return false;
+        if(commit){
+            v.x=x;v.z=z;v.heading=(float)Math.IEEEremainder(goal,2*Math.PI);v.settle(world);
+            v.spin=(float)Math.IEEEremainder(v.spin-distance/v.kind.wheelRadius,2*Math.PI);
+        }
+        return true;
     }
     private void follow(Runner r){
         Vehicle v=active;
@@ -232,23 +267,26 @@ final class RideSystem {
     float[] riderPose(){
         Arrays.fill(pose,0);
         Vehicle v=active;
-        boolean car=v.kind==Kind.CAR,bike=v.kind==Kind.BICYCLE;
-        float hipX=car?-.37f:0,hipY=car?-.32f:bike?-.015f:.12f;
-        float hipZ=car?-.12f:bike?.10f:.04f;
+        if(v.kind==Kind.BICYCLE){
+            BikeRig.pose(v,world,pose);
+            return pose;
+        }
+        boolean car=v.kind==Kind.CAR;
+        float hipX=car?-.37f:0,hipY=car?-.32f:.12f;
+        float hipZ=car?-.12f:.04f;
         pose[8]=hipX;pose[9]=hipY;pose[10]=hipZ;
-        pose[12]=(car?.02f:bike?-.32f:-.07f)+v.grade+v.pitch;
+        pose[12]=(car?.02f:-.07f)+v.grade+v.pitch;
         pose[14]=v.lean+v.crossfall;pose[28]=(v.lean+v.crossfall)*.48f;
         for(int i=0;i<2;i++){
             float side=i==0?1:-1;
             int leg=i*4,arm=16+i*4;
-            pose[leg]=hipX+side*(bike?.155f:.115f);
-            pose[leg+1]=car?.34f:bike?.44f+side*.16f*(float)Math.cos(v.pedal):.262f;
-            pose[leg+2]=car?-.58f:bike?-.09f-side*.16f*(float)Math.sin(v.pedal):-.03f+side*.15f;
-            // Match the photographed avatar's palm length and the moving grip on each side.
+            pose[leg]=hipX+side*.115f;
+            pose[leg+1]=car?.34f:.262f;
+            pose[leg+2]=car?-.58f:-.03f+side*.15f;
             float steerReach=side*(float)Math.sin(v.steer);
-            pose[arm]=(car?.65f:bike?.76f:.58f)-.22f*steerReach;
-            pose[arm+1]=(car?1.48f:bike?.69f:.48f)+.18f*steerReach;
-            pose[arm+2]=side*(car?-.14f:bike?.01f:-.04f);
+            pose[arm]=(car?.65f:.58f)-.22f*steerReach;
+            pose[arm+1]=(car?1.48f:.48f)+.18f*steerReach;
+            pose[arm+2]=side*(car?-.14f:-.04f);
         }
         return pose;
     }

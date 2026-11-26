@@ -38,8 +38,18 @@ final class HeroItemRenderer {
             "}\n";
     private static final String FRAGMENT =
             "precision mediump float;\n" +
+            "uniform float uCoverage;\n" +
             "varying mediump vec3 vColor;\n" +
-            "void main() { gl_FragColor = vec4(vColor, 1.0); }\n";
+            "void main() {\n" +
+            "    if (uCoverage < 1.) {\n" +
+            "        vec2 pixel = floor(mod(gl_FragCoord.xy, 4.));\n" +
+            "        vec2 fine = mod(pixel, 2.), coarse = floor(pixel * .5);\n" +
+            "        float f = 2. * mod(fine.x + fine.y, 2.) + fine.y;\n" +
+            "        float c = 2. * mod(coarse.x + coarse.y, 2.) + coarse.y;\n" +
+            "        if (uCoverage < (4. * f + c + .5) / 16.) discard;\n" +
+            "    }\n" +
+            "    gl_FragColor = vec4(vColor, 1.0);\n" +
+            "}\n";
 
     interface ProgramLinker {
         int link(String vertex, String fragment);
@@ -47,7 +57,7 @@ final class HeroItemRenderer {
 
     private final float[] model = new float[16];
     private int program, buffer, array, vertexCount;
-    private int position, normal, color, vpUniform, modelUniform, daylightUniform;
+    private int position, normal, color, vpUniform, modelUniform, daylightUniform, coverageUniform;
 
     void load(boolean useVao, ProgramLinker linker) {
         program = linker.link(VERTEX, FRAGMENT);
@@ -57,6 +67,7 @@ final class HeroItemRenderer {
         vpUniform = glGetUniformLocation(program, "uVP");
         modelUniform = glGetUniformLocation(program, "uModel");
         daylightUniform = glGetUniformLocation(program, "uDaylight");
+        coverageUniform = glGetUniformLocation(program, "uCoverage");
 
         FloatBuffer vertices = mesh();
         vertexCount = vertices.remaining() / FLOATS_PER_VERTEX;
@@ -88,20 +99,21 @@ final class HeroItemRenderer {
         Matrix.translateM(model, 0, inventory.pickupX, inventory.pickupY + .31f + bob, inventory.pickupZ);
         Matrix.rotateM(model, 0, (timeSeconds % 8f) * 45f, 0, 1, 0);
         Matrix.rotateM(model, 0, 13, 0, 0, 1);
-        draw(vp, daylight);
+        draw(vp, daylight, 1);
     }
 
     void drawHeld(float[] vp, float[] pose, float x, float y, float z,
-                  float heading, float tip, float daylight) {
+                  float heading, float tip, float daylight, float coverage) {
         HeroCombat.heldModel(model, pose, x, y, z, heading, tip);
-        draw(vp, daylight);
+        draw(vp, daylight, coverage);
     }
 
-    private void draw(float[] vp, float daylight) {
+    private void draw(float[] vp, float daylight, float coverage) {
         glUseProgram(program);
         glUniformMatrix4fv(vpUniform, 1, false, vp, 0);
         glUniformMatrix4fv(modelUniform, 1, false, model, 0);
         glUniform1f(daylightUniform, Math.max(0, Math.min(1, daylight)));
+        glUniform1f(coverageUniform, coverage);
         if (array != 0) GLES30.glBindVertexArray(array);
         else {
             glBindBuffer(GL_ARRAY_BUFFER, buffer);

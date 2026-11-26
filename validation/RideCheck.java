@@ -1,5 +1,7 @@
 package ru.pearl.walk;
 
+import static ru.pearl.walk.RideButtons.Button.*;
+
 public final class RideCheck {
     static void check(boolean result,String detail){if(!result)throw new AssertionError(detail);}
     static final float DT=1f/120;
@@ -35,8 +37,12 @@ public final class RideCheck {
         check(v.heading>.2f&&v.x>.20f&&v.steer>0,"steering");
         for(int t=0;t<500;t++)fleet.step(r,0,0,true,DT);
         check(v.speed==0,"stop");
+        if(i!=0){
+            for(int t=0;t<120;t++)fleet.step(r,0,0,false,false,true,DT);
+            check(v.speed==0,"bicycle Back has no effect on "+v.kind);
+        }
         for(int t=0;t<120;t++)fleet.step(r,0,-1,false,DT);
-        check(i==2?v.speed<-.5f:v.speed==0,"reverse only car");
+        check(i==2?v.speed<-.5f:v.speed==0,"rear stick only reverses the car");
         v.heading=0;v.z=8;v.x=0;v.speed=speed;
         for(int t=0;t<600;t++)fleet.step(r,0,1,false,DT);
         check(v.z>v.kind.length*.5f&&v.z<v.kind.length*.5f+1,"thin wall traversal "+v.z);
@@ -47,6 +53,156 @@ public final class RideCheck {
         check(restored.active==restored.vehicles[i]&&restored.active.x==v.x&&restored.active.z==v.z,"lifecycle");
         System.out.printf(java.util.Locale.ROOT,"%s top %.1f km/h, steering / brake / collision / save OK%n",v.kind,speed*3.6f);
     }
+
+    private static void bicycleStep(RideSystem rides,Runner r,float steer,float stick,boolean drive,boolean brake,boolean back){
+        RideSystem.Vehicle bike=rides.active;
+        float x=bike.x,z=bike.z;
+        rides.step(r,steer,stick,drive,brake,back,DT);
+        check(rides.fits(bike,bike.x,bike.z,bike.heading),"bicycle intersects a wall");
+        check(Math.hypot(bike.x-x,bike.z-z)<.09 && r.x==bike.x && r.z==bike.z && r.y==bike.y,
+                "bicycle or rider jumped between steps");
+    }
+
+    private static void bicycleWalls()throws Exception{
+        World w=fixture(String.join(",",box(0,100,8,.08f),box(0,106.6f,8,.08f)));
+        Runner r=new Runner(w);
+        RideSystem rides=new RideSystem(w);
+        RideSystem.Vehicle bike=rides.vehicles[0];
+        bike.x=0;bike.z=104;bike.heading=0;bike.settle(w);
+        atDoor(w,r,bike);
+        check(rides.interact(r)&&rides.active==bike,"bicycle fixture mount");
+        for(int i=0;i<480;i++)bicycleStep(rides,r,0,0,true,false,false);
+        float front=bike.z, crank=bike.pedal, frontSpin=bike.spin;
+        check(bike.speed==0 && front>100.9f && front<101.2f,"reached front wall under power");
+        for(int i=0;i<60;i++){
+            bicycleStep(rides,r,0,0,false,true,true);
+            bicycleStep(rides,r,0,0,true,false,true);
+            bicycleStep(rides,r,0,-1,false,false,false);
+        }
+        check(bike.z==front&&bike.speed==0,"brake, both buttons and negative stick hold the bicycle at rest");
+        float reverseDistance=0, reverseSpin=0;
+        for(int i=0;i<950;i++){
+            float oldZ=bike.z, oldSpin=bike.spin;
+            bicycleStep(rides,r,0,0,false,false,true);
+            check(bike.speed>=-.851f && bike.speed<=0,"slow reverse only");
+            reverseDistance+=bike.z-oldZ;
+            reverseSpin+=(float)Math.IEEEremainder(bike.spin-oldSpin,2*Math.PI);
+        }
+        check(bike.z>105.3f&&bike.z<105.7f&&bike.speed==0,"rear wall holds bicycle at "+bike.z);
+        check(bike.pedal==crank && Math.abs(reverseSpin-reverseDistance/bike.kind.wheelRadius)<.01f
+                && bike.spin!=frontSpin,"reverse rolls wheels without rotating the crank");
+
+        for(int i=0;i<650;i++)bicycleStep(rides,r,0,0,true,false,false);
+        check(bike.z<101.2f&&bike.speed==0 && bike.pedal!=crank,"forward pedals work after backing up");
+        for(int i=0;i<280;i++)bicycleStep(rides,r,1,0,false,false,true);
+        check(bike.z>front+1.0f && bike.heading<-.35f && bike.steer>.55f,"back away and turn while steering is held");
+        check(bike.backBlend>.95f && Math.min(rides.riderPose()[1],rides.riderPose()[5])<.12f,
+                "backing rider keeps a shoe on the ground");
+        float brakeZ=bike.z;
+        for(int i=0;i<80;i++)bicycleStep(rides,r,0,0,false,true,true);
+        check(bike.speed==0&&Math.abs(bike.z-brakeZ)<.10f,"Brake overrides a held Back button");
+        for(int i=0;i<24;i++)bicycleStep(rides,r,0,0,false,false,true);
+        float speed=bike.speed;
+        bicycleStep(rides,r,0,0,false,false,false);
+        check(speed<bike.speed&&bike.speed<0,"releasing Back brakes reverse motion");
+        for(int i=0;i<120;i++)bicycleStep(rides,r,0,0,false,true,false);
+        check(bike.speed==0,"brake brings reverse speed to zero");
+        check(rides.interact(r)&&rides.active==null && w.walkable(r.x,r.z,r.y)
+                && Math.abs(r.y-w.floor(r.x,r.z))<.001 && !rides.overlapsParked(r.x,r.z,.28f),"supported bicycle exit");
+        System.out.printf(java.util.Locale.ROOT,"Bicycle front wall -> back %.2f m -> rear wall, wheel %.2f rad, turn and safe exit OK%n",
+                reverseDistance,reverseSpin);
+    }
+
+    private static void bakedWall(World world){
+        Runner r=new Runner(world);
+        RideSystem rides=new RideSystem(world);
+        RideSystem.Vehicle bike=rides.vehicles[0];
+        bike.x=-26;bike.z=469;bike.heading=0;bike.settle(world);
+        atDoor(world,r,bike);
+        check(rides.interact(r)&&rides.active==bike,"mount beside the real south facade");
+        for(int i=0;i<480;i++)bicycleStep(rides,r,0,0,true,false,false);
+        float hit=bike.z;
+        check(hit>466.2f&&hit<466.5f&&bike.speed==0&&!rides.fits(bike,bike.x,bike.z-.05f,bike.heading),
+                "front wheel reaches the baked south facade");
+        for(int i=0;i<280;i++)bicycleStep(rides,r,1,0,false,false,true);
+        check(bike.z-hit>1.2f&&bike.heading<-.35f,"turn away from the baked facade");
+        for(int i=0;i<120;i++)bicycleStep(rides,r,0,0,false,true,false);
+        check(rides.interact(r)&&rides.active==null&&world.walkable(r.x,r.z,r.y),"safe exit near baked facade");
+        System.out.printf(java.util.Locale.ROOT,"Baked south facade at z=%.3f: bicycle stops, reverses with steering and exits safely%n",hit);
+    }
+
+    private static void bicycleDirectionAndNarrowGap()throws Exception{
+        World w=fixture("");
+        Runner r=new Runner(w);
+        RideSystem rides=new RideSystem(w);
+        RideSystem.Vehicle bike=rides.vehicles[0];
+        bike.x=0;bike.z=100;bike.heading=0;bike.settle(w);rides.active=bike;
+        for(int i=0;i<120;i++)bicycleStep(rides,r,0,0,true,false,false);
+        boolean stopped=false;
+        for(int i=0;i<120;i++){
+            bicycleStep(rides,r,0,0,false,false,true);
+            stopped|=bike.speed==0;
+            check(bike.speed>=0||stopped,"forward to reverse must spend a substep stopped");
+        }
+        check(bike.speed<-.8f,"accelerated backwards after stopping");
+        stopped=false;
+        for(int i=0;i<120;i++){
+            bicycleStep(rides,r,0,0,true,false,false);
+            stopped|=bike.speed==0;
+            check(bike.speed<=0||stopped,"reverse to forward must spend a substep stopped");
+        }
+        check(bike.speed>1,"accelerated forwards after stopping");
+
+        w=fixture(String.join(",",box(0,100,4,.08f),box(-.405f,104,.046f,8),box(.405f,104,.046f,8)));
+        r=new Runner(w);rides=new RideSystem(w);bike=rides.vehicles[0];
+        bike.x=0;bike.z=101.11f;bike.heading=0;bike.settle(w);rides.active=bike;
+        float nearWall=bike.z;
+        for(int i=0;i<220;i++)bicycleStep(rides,r,1,0,false,false,true);
+        check(bike.z>nearWall+1.1f && Math.abs(bike.heading)<.09f,"straight fallback in a tight gap");
+        System.out.println("Bicycle direction changes stop first, and the tight-gap retreat uses the full footprint");
+    }
+
+    private static void bicyclePose()throws Exception{
+        World w=fixture("");
+        RideSystem rides=new RideSystem(w);
+        RideSystem.Vehicle bike=rides.vehicles[0];rides.active=bike;
+        bike.pedal=(float)Math.PI*.5f;
+        for(float steer:new float[]{-.64f,0,.64f}){
+            bike.steer=steer;
+            float[] rig=rides.riderPose();
+            for(int i=0;i<2;i++){
+                float side=i==0?1:-1;
+                double cos=Math.cos(steer),sin=Math.sin(steer),uy=Math.cos(.28),uz=Math.sin(.28);
+                double x=side*.25,y=.366,z=-.04,along=uy*y+uz*z;
+                double gripX=x*cos+(y*uz-z*uy)*sin;
+                double gripY=.65+y*cos-x*uz*sin+uy*along*(1-cos);
+                double gripZ=-.42+z*cos+x*uy*sin+uz*along*(1-cos);
+                int arm=16+i*4,leg=i*4;
+                check(Math.abs(rig[arm]-gripX)<.001 && Math.abs(rig[arm+1]-gripY)<.001
+                        && Math.abs(rig[arm+2]-gripZ)<.001,"palm follows the fixed steering axis");
+                check(Math.abs(rig[leg+1]-FootPlacement.sole(0)-.3365f)<.001
+                        && Math.abs(rig[leg+2]-.06f-(-.09f-side*.16f))<.001,"shoe lies flat on quarter-turn pedal");
+            }
+        }
+        System.out.println("Bicycle palms align with the steered grips, and quarter-turn soles align with level platforms");
+    }
+
+    private static void buttonOwnership(){
+        RideButtons input=new RideButtons();
+        input.press(BACK,5);input.press(BRAKE,9);input.press(DRIVE,12);
+        input.press(BACK,18);
+        check(!input.release(18)&&input.held(BACK),"a second pointer cannot take over Back");
+        check(input.release(9)&&!input.held(BRAKE)&&input.held(BACK)&&input.held(DRIVE),"pointer up releases its own button");
+        check(input.release(5)&&!input.held(BACK)&&input.held(DRIVE),"Back releases with its finger");
+        input.clear();
+        check(!input.held(DRIVE),"up/cancel/pause clears drive");
+        input.press(BACK,21);
+        check(input.sync(1)&&!input.held(BACK)&&!input.release(21),"ride change invalidates old pointers");
+        input.press(BRAKE,22);
+        check(!input.sync(1)&&input.held(BRAKE),"same ride keeps a held button");
+        System.out.println("Ride button pointer ownership, release, cancel/pause reset and vehicle change OK");
+    }
+
     public static void main(String[] args)throws Exception{
         World w=new World(new android.content.Context());
         for(int i=0;i<3;i++){
@@ -75,5 +231,10 @@ public final class RideCheck {
         car.x=0;car.z=100;car.heading=0;car.settle(walls);fleet.active=car;
         check(!fleet.interact(r)&&fleet.active==car,"exit through wall");
         System.out.println("Fully obstructed dismount refused");
+        bicycleWalls();
+        bakedWall(w);
+        bicycleDirectionAndNarrowGap();
+        bicyclePose();
+        buttonOwnership();
     }
 }

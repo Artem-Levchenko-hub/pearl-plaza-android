@@ -10,7 +10,7 @@ import static android.opengl.GLES20.*;
 final class RideRenderer {
     private static final int STRIDE=20;
     private final int[] buffers=new int[3], arrays=new int[3], solid=new int[3], blend=new int[3];
-    private int program,vp,body,motion,wheel,surface,eye;
+    private int program,vp,body,motion,wheel,surface,eye,bikeSteering;
     private boolean vao;
     void load(Scene scene,boolean useVao)throws IOException{
         vao=useVao;
@@ -18,6 +18,7 @@ final class RideRenderer {
         vp=glGetUniformLocation(program,"uVP");body=glGetUniformLocation(program,"uBody");
         motion=glGetUniformLocation(program,"uMotion");wheel=glGetUniformLocation(program,"uWheel");
         surface=glGetUniformLocation(program,"uSurface");
+        bikeSteering=glGetUniformLocation(program,"uBikeSteering");
         eye=glGetUniformLocation(program,"uEye");
         glGenBuffers(3,buffers,0);
         if(vao)GLES30.glGenVertexArrays(3,arrays,0);
@@ -71,6 +72,7 @@ final class RideRenderer {
             glUniform4f(motion,v.spin,v.steer,v.pedal,v.lean);
             glUniform3f(surface,v.grade,v.crossfall,v.pitch);
             glUniform3f(wheel,v.kind.wheelbase*.5f,v.kind.wheelRadius,v.kind==RideSystem.Kind.CAR?.79f:0);
+            glUniform4f(bikeSteering,BikeRig.STEER_Y,BikeRig.STEER_Z,BikeRig.STEER_RAKE,v.kind==RideSystem.Kind.BICYCLE?1:0);
             glDrawArrays(GL_TRIANGLES,0,solid[i]);
             glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(false);
             glDrawArrays(GL_TRIANGLES,solid[i],blend[i]);

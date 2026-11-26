@@ -18,6 +18,7 @@ uniform vec4 uDayCycle; // night, twilight, horizontal sun direction (X, Z)
 #ifdef ACTOR_PASS
 uniform mediump vec2 uWetness; // clothing, hair
 uniform float uInteriorLight;
+uniform float uActorCoverage;
 #endif
 varying mediump vec2 vUv;
 varying mediump vec4 vTile;
@@ -65,6 +66,16 @@ float shadowTap(vec2 uv,float depth){
     return mask.r*smoothstep(-.035,.018,mask.g/max(mask.r,.001)-depth);
 }
 void main(){
+    #ifdef ACTOR_PASS
+    if(uActorCoverage<1.){
+        // Ordered coverage leaves depth untouched where the camera can see through Denis.
+        vec2 pixel=floor(mod(gl_FragCoord.xy,4.));
+        vec2 fine=mod(pixel,2.),coarse=floor(pixel*.5);
+        float f=2.*mod(fine.x+fine.y,2.)+fine.y;
+        float c=2.*mod(coarse.x+coarse.y,2.)+coarse.y;
+        if(uActorCoverage<(4.*f+c+.5)/16.)discard;
+    }
+    #endif
     float material=floor(vMat+.5);
     if(material==32.){gl_FragColor=vec4(vColor,1.);return;}
     float night=uDayCycle.x;
