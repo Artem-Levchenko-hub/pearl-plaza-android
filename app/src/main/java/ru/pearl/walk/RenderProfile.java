@@ -4,10 +4,12 @@ package ru.pearl.walk;
 final class RenderProfile {
     private static final long WINDOW_NS=3_000_000_000L;
     private static final int HEALTHY_WINDOWS=4;
+    private static final int MAX_RETRY_WINDOWS=32;
     private final boolean lowRam;
     private boolean software, warm, hot, probing;
     private int width,height,limit,target;
     private int healthyWindows,slowWindows,retryWindows=HEALTHY_WINDOWS;
+    private int resolutionProbeFrom,resolutionRetryWindows=HEALTHY_WINDOWS;
     private float refreshHz=60;
     private long sampleStart=-1;
     private int initialFrames;
@@ -32,6 +34,7 @@ final class RenderProfile {
     boolean resize(int w,int h){
         if(w<=0||h<=0||(width==w&&height==h))return false;
         width=w;height=h;
+        resetResolutionProbe();
         resetSamples();
         return true;
     }
@@ -58,6 +61,7 @@ final class RenderProfile {
     boolean useSoftwareRenderer(){
         if(software)return false;
         software=true;target=normalTarget();limit=Math.min(limit,maximumLimit());probing=false;
+        resetResolutionProbe();
         resetSamples();
         return true;
     }
@@ -70,7 +74,18 @@ final class RenderProfile {
             target=Math.min(target,30);
             limit=Math.min(limit,1440);
             probing=false;retryWindows=HEALTHY_WINDOWS;
+            resetResolutionProbe();
         }
+    }
+
+    private void resetResolutionProbe(){
+        resolutionProbeFrom=0;
+        resolutionRetryWindows=HEALTHY_WINDOWS;
+    }
+
+    private int recoveryWindows(){
+        if(target<normalTarget())return retryWindows;
+        return resolutionProbeFrom>0?HEALTHY_WINDOWS:resolutionRetryWindows;
     }
 
     boolean record(long now,int frames){
@@ -88,10 +103,15 @@ final class RenderProfile {
                 slowWindows=0;
                 int floor=Math.min(viewport(),software?320:854);
                 if(effectiveLimit()>floor){
-                    limit=Math.max(floor,Math.round(effectiveLimit()*.82f));
+                    if(resolutionProbeFrom>0){
+                        // Go straight back to the size that sustained the current cadence.
+                        limit=Math.max(floor,resolutionProbeFrom);
+                        resolutionProbeFrom=0;
+                        resolutionRetryWindows=Math.min(resolutionRetryWindows*2,MAX_RETRY_WINDOWS);
+                    }else limit=Math.max(floor,Math.round(effectiveLimit()*.82f));
                 }else if(target>30){
                     target=30;
-                    if(probing)retryWindows=Math.min(retryWindows*2,32);
+                    if(probing)retryWindows=Math.min(retryWindows*2,MAX_RETRY_WINDOWS);
                     probing=false;
                 }
             }
@@ -99,15 +119,18 @@ final class RenderProfile {
             slowWindows=0;
             if(warm||hot||fps<expected*.95f){
                 healthyWindows=0;
-            }else if(++healthyWindows>=(target<normalTarget()?retryWindows:HEALTHY_WINDOWS)){
+            }else if(++healthyWindows>=recoveryWindows()){
                 healthyWindows=0;
                 if(target<normalTarget()){
                     // Try the faster cadence first, with the current pixel cost.
                     target=normalTarget();probing=true;
                 }else{
                     probing=false;retryWindows=HEALTHY_WINDOWS;
-                    if(effectiveLimit()<Math.min(viewport(),maximumLimit()))
-                        limit=Math.min(maximumLimit(),effectiveLimit()+160);
+                    if(resolutionProbeFrom>0)resetResolutionProbe();
+                    if(effectiveLimit()<Math.min(viewport(),maximumLimit())){
+                        resolutionProbeFrom=effectiveLimit();
+                        limit=Math.min(maximumLimit(),resolutionProbeFrom+160);
+                    }
                 }
             }
         }
