@@ -172,7 +172,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         input.setSaveEnabled(false);
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Реплики DeepSeek через AITunnel")
-            .setMessage("По умолчанию персонажи говорят офлайн. AITunnel получает игровое событие и вымышленное имя при включении.")
+            .setMessage("По умолчанию персонажи говорят офлайн. AITunnel получает игровое событие и вымышленное имя при включении.\n\n"
+                    + "Оставьте поле пустым, чтобы включить реплики с сохранённым ключом.")
             .setView(input)
             .setPositiveButton("Сохранить и включить",null)
             .setNeutralButton("Удалить ключ",(d,id)->{
@@ -187,22 +188,22 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String key=input.getText().toString();
-            if(key.trim().isEmpty()){input.setError("Введите ключ");return;}
+            boolean useSaved=key.trim().isEmpty();
             setNpcRemote(false);
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
             dialog.setCancelable(false);
             keyWork.execute(()->{
-                boolean saved=scene.npcKeys.save(key);
+                boolean usable=useSaved?scene.npcKeys.load()!=null:scene.npcKeys.save(key);
                 runOnUiThread(()->{
                     if(isDestroyed()||!dialog.isShowing())return;
-                    if(saved){input.getText().clear();setNpcRemote(true);dialog.dismiss();return;}
+                    if(usable){input.getText().clear();setNpcRemote(true);dialog.dismiss();return;}
                     dialog.setCancelable(true);
                     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
                     dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);
                     dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
-                    input.setError("Ключ не сохранён. Проверьте формат.");
+                    input.setError(useSaved?"Сохранённого ключа нет. Введите ключ.":"Ключ не сохранён. Проверьте формат.");
                 });
             });
         });
