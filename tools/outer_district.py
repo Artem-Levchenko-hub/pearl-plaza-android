@@ -274,8 +274,19 @@ def _terrain(m,areas,roads,outer,water,decks):
             layers[style].append(p)
     footlines = [l for t,l,_,_ in roads if t['highway'] in FOOTWAYS]
     footindex = STRtree(footlines)
-    for t,l,w,_ in roads:
-        layers[_road_style(t)].append(_corridor(l,w))
+    for t,l,w,key in roads:
+        style = _road_style(t)
+        corridor = _corridor(l,w)
+        if key == '242538972' and style == 'walk_asphalt':
+            # Paving in the 2026 panorama reaches 59.8569580 N.
+            # The outer terrain clip already removes the bridge deck.
+            end_z = -440.96078
+            x0, _, x1, z1 = corridor.bounds
+            if z1 > end_z:
+                paving = corridor.intersection(box(x0, end_z, x1, z1))
+                layers['brick'].append(paving)
+                corridor = corridor.difference(paving)
+        layers[style].append(corridor)
         if t['highway'] not in MAJOR or t.get('sidewalk') in ('no','separate'):
             continue
         # Use surveyed paths when they exist. Supplement an arterial's unmapped
