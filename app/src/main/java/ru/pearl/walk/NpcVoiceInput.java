@@ -196,8 +196,11 @@ final class NpcVoiceInput implements AutoCloseable {
             if (!session.startMicrophone(microphone)) return;
             postStatus(session, Status.LISTENING);
 
+            int filled = 0;
             while (current == session) {
-                int count = microphone.read(samples, 0, samples.length, AudioRecord.READ_BLOCKING);
+                // A silent or stalled driver must not keep the capture worker inside read().
+                int count = microphone.read(samples, filled, samples.length - filled,
+                        AudioRecord.READ_NON_BLOCKING);
                 if (current != session) break;
                 if (count == AudioRecord.ERROR_DEAD_OBJECT) {
                     onAudioDeviceLost(session);
@@ -205,8 +208,14 @@ final class NpcVoiceInput implements AutoCloseable {
                 }
                 if (count < 0) throw new IOException("Microphone read failed: " + count);
                 if (count == 0) {
-                    SystemClock.sleep(10);
-                } else if (recognizer.acceptWaveForm(samples, count) && current == session) {
+                    SystemClock.sleep(16);
+                    continue;
+                }
+
+                filled += count;
+                if (filled < samples.length) continue;
+                filled = 0;
+                if (recognizer.acceptWaveForm(samples, samples.length) && current == session) {
                     String phrase = finalPhrase(recognizer.getResult());
                     if (!phrase.isEmpty()) postPhrase(session, phrase);
                 }
