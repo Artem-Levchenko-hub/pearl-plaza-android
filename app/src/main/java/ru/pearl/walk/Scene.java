@@ -1,0 +1,203 @@
+package ru.pearl.walk;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.opengl.*;
+import android.util.Log;
+import java.io.InputStream;
+import java.nio.*;
+import javax.microedition.khronos.egl.EGLConfig;
+import javax.microedition.khronos.opengles.GL10;
+import static android.opengl.GLES20.*;
+
+final class Scene implements GLSurfaceView.Renderer {
+    final Context context;
+    final World world;
+    final Runner runner;
+    final DistrictMap map;
+    final Footfalls footfalls;
+    final float[] proj=new float[16],view=new float[16],vp=new float[16],planes=new float[24];
+    final FloatBuffer skyVertices=ByteBuffer.allocateDirect(24).order(ByteOrder.nativeOrder()).asFloatBuffer();
+    private Mesh[] city,hero;
+    private int textureLimit;
+    int program,sky,p,uv,col,matrix,actor,gait,pose,balance,soles,shadow,clock,eye,skyPos,skyAim;
+    float yaw,pitch=.035f,lookX,lookY,stickX,stickY,cameraDistance=3.9f,cameraY=1.05f;
+    volatile float desiredDistance=3.85f;
+    boolean jumpRequested;
+    volatile boolean ready;
+    volatile boolean softwareGpu;
+    volatile float hudX,hudZ,hudYaw;
+    volatile float hudHeading;
+    private float leadX,leadZ,turnWeight,driveWeight;
+    volatile boolean atEdge;
+    long previous;
+    volatile int frames;
+    Scene(Context c,World w)throws java.io.IOException {
+        context=c;world=w;runner=new Runner(w);yaw=w.spawnYaw;
+        map=new DistrictMap(c);footfalls=new Footfalls(c);
+        skyVertices.put(new float[]{-1,-1,3,-1,-1,3}).position(0);
+    }
+    synchronized void stick(float x,float y){stickX=x;stickY=y;}
+    synchronized void look(float x,float y){lookX+=x;lookY+=y;}
+    void zoom(float ratio){
+        if(ratio>.3f&&ratio<3)desiredDistance=Math.max(.88f,Math.min(5.65f,desiredDistance/ratio));
+    }
+    synchronized void jump(){jumpRequested=true;}
+    synchronized void release(){stickX=stickY=lookX=lookY=0;jumpRequested=false;previous=0;}
+    int shader(int kind,String source){
+        int s=glCreateShader(kind);glShaderSource(s,source);glCompileShader(s);
+        int[] ok=new int[1];glGetShaderiv(s,GL_COMPILE_STATUS,ok,0);
+        if(ok[0]==0)throw new IllegalStateException(glGetShaderInfoLog(s));
+        return s;
+    }
+    int link(String vs,String fs){
+        int v=shader(GL_VERTEX_SHADER,vs),f=shader(GL_FRAGMENT_SHADER,fs),id=glCreateProgram();
+        glAttachShader(id,v);glAttachShader(id,f);glLinkProgram(id);
+        int[] ok=new int[1];glGetProgramiv(id,GL_LINK_STATUS,ok,0);
+        if(ok[0]==0)throw new IllegalStateException(glGetProgramInfoLog(id));
+        glDeleteShader(v);glDeleteShader(f);
+        return id;
+    }
+    int texture(String name,int unit,boolean repeat)throws Exception{
+        int[] id=new int[1];glGenTextures(1,id,0);glActiveTexture(GL_TEXTURE0+unit);glBindTexture(GL_TEXTURE_2D,id[0]);
+        BitmapFactory.Options opts=new BitmapFactory.Options();
+        opts.inScaled=false;opts.inPremultiplied=name.equals("foliage.png");
+        if(textureLimit<4096){
+            opts.inJustDecodeBounds=true;
+            try(InputStream in=context.getAssets().open(name)){BitmapFactory.decodeStream(in,null,opts);}
+            opts.inJustDecodeBounds=false;
+            opts.inSampleSize=1;
+            while(Math.max(opts.outWidth,opts.outHeight)/opts.inSampleSize>textureLimit)opts.inSampleSize*=2;
+        }
+        Bitmap bmp;
+        try(InputStream in=context.getAssets().open(name)){bmp=BitmapFactory.decodeStream(in,null,opts);}
+        if(bmp==null)throw new IllegalStateException(name);
+        boolean pot=(bmp.getWidth()&(bmp.getWidth()-1))==0&&(bmp.getHeight()&(bmp.getHeight()-1))==0;
+        GLUtils.texImage2D(GL_TEXTURE_2D,0,bmp,0);bmp.recycle();
+        if(pot)glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,pot?GL_LINEAR_MIPMAP_LINEAR:GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,repeat?GL_REPEAT:GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        return id[0];
+    }
+    @Override public void onSurfaceCreated(GL10 unused,EGLConfig config){
+        ready=false;
+        try{
+            softwareGpu=glGetString(GL_RENDERER).toLowerCase(java.util.Locale.ROOT).contains("swiftshader");
+            int[] limit=new int[1];glGetIntegerv(GL_MAX_TEXTURE_SIZE,limit,0);
+            textureLimit=Math.max(64,limit[0]);
+            program=link(World.text(context,"world.vert"),World.text(context,"world.frag"));
+            sky=link("attribute vec2 a;varying mediump vec2 pos;void main(){pos=a;gl_Position=vec4(a,1.,1.);}",World.text(context,"sky.frag"));
+            skyPos=glGetAttribLocation(sky,"a");skyAim=glGetUniformLocation(sky,"aim");
+            glUseProgram(sky);glUniform1i(glGetUniformLocation(sky,"clouds"),4);
+            glUseProgram(program);
+            p=glGetAttribLocation(program,"aPos");uv=glGetAttribLocation(program,"aUv");col=glGetAttribLocation(program,"aColor");
+            matrix=glGetUniformLocation(program,"uVP");actor=glGetUniformLocation(program,"uActor");
+            gait=glGetUniformLocation(program,"uGait");pose=glGetUniformLocation(program,"uPose");
+            balance=glGetUniformLocation(program,"uBalance");
+            soles=glGetUniformLocation(program,"uSoles");
+            shadow=glGetUniformLocation(program,"uShadow");
+            clock=glGetUniformLocation(program,"uTime");
+            eye=glGetUniformLocation(program,"uEye");
+            String[] uniforms={"uGround","uSign","uFace","uCladding","uDaylight","uElevation","uGrain","uFoliage"};
+            String[] textures={"ground.webp","sign.png","human.jpg","cladding.jpg","daylight.jpg","south-facade.jpg","surfaces.jpg","foliage.png"};
+            for(int i=0;i<textures.length;i++){
+                texture(textures[i],i,i==3||i==4);
+                if(uniforms[i]!=null)glUniform1i(glGetUniformLocation(program,uniforms[i]),i);
+            }
+            city=Mesh.load(context,"world.bin");hero=Mesh.load(context,"hero.bin");
+            glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glClearColor(.77f,.82f,.85f,1);
+            int error=glGetError();
+            if(error!=GL_NO_ERROR)throw new IllegalStateException("GL initialization "+error);
+            previous=0;ready=true;
+            Log.i("PearlWalk","scene ready, batches="+city.length);
+        }catch(Exception e){throw new RuntimeException("Scene load",e);}
+    }
+    float aspect=1;
+    @Override public void onSurfaceChanged(GL10 unused,int width,int height){
+        glViewport(0,0,width,height);aspect=(float)width/Math.max(height,1);
+        Matrix.perspectiveM(proj,0,56,aspect,.075f,350);
+    }
+    void frustum(){
+        for(int axis=0;axis<3;axis++)for(int side=0;side<2;side++){
+            int at=(axis*2+side)*4,sign=side==0?1:-1;
+            for(int k=0;k<4;k++)planes[at+k]=vp[k*4+3]+sign*vp[k*4+axis];
+        }
+    }
+    boolean visible(Mesh b){
+        for(int i=0;i<24;i+=4){
+            float a=planes[i],c=planes[i+1],e=planes[i+2];
+            if(a*(a>=0?b.maxX:b.minX)+c*(c>=0?b.maxY:b.minY)+e*(e>=0?b.maxZ:b.minZ)+planes[i+3]<0)return false;
+        }
+        return true;
+    }
+    @Override public void onDrawFrame(GL10 gl){
+        long now=System.nanoTime();float dt=previous==0?0:Math.min(.10f,(now-previous)*1e-9f);previous=now;
+        float sx,sy;
+        synchronized(this){
+            yaw+=lookX;pitch=Math.min(1.08f,Math.max(-.36f,pitch+lookY));
+            lookX=lookY=0;sx=stickX;sy=stickY;
+            if(jumpRequested)runner.jump();jumpRequested=false;
+        }
+        float sn=(float)Math.sin(yaw),cs=(float)Math.cos(yaw);
+        float dx=sx*cs+sy*sn,dz=sx*sn-sy*cs;
+        float priorSpeed=runner.speed;
+        int steps=Math.max(1,(int)Math.ceil(dt*120));
+        for(int i=0;i<steps;i++)runner.step(dx,dz,dt/steps);
+        float response=(float)-Math.expm1(-11f*dt);
+        float turn=Math.max(-1,Math.min(1,runner.turnRate/5f))*Math.min(1,runner.speed/5.8f);
+        float drive=Math.max(-1,Math.min(1,(runner.speed-priorSpeed)/Math.max(.0001f,8f*dt)));
+        turnWeight+=(turn-turnWeight)*response;driveWeight+=(drive-driveWeight)*response;
+        footfalls.update(runner,map);
+        float horizontal=(float)Math.cos(pitch),vertical=(float)Math.sin(pitch);
+        float leadResponse=(float)-Math.expm1(-5.8f*dt);
+        float glance=desiredDistance<2.1f?0:.112f;
+        leadX+=(runner.vx*glance-leadX)*leadResponse;
+        leadZ+=(runner.vz*glance-leadZ)*leadResponse;
+        float pivotX=runner.x+leadX,pivotZ=runner.z+leadZ;
+        if(world.solid(pivotX,pivotZ,.20f)){pivotX=runner.x;pivotZ=runner.z;}
+        float distance=desiredDistance;
+        for(float d=.24f;d<=distance+.15f;d+=.15f){
+            float test=Math.min(d,distance);
+            if(world.solid(pivotX-sn*test*horizontal,pivotZ+cs*test*horizontal,.17f)){distance=Math.max(.12f,test-.17f);break;}
+        }
+        cameraDistance=distance<cameraDistance?distance:cameraDistance+(distance-cameraDistance)*(float)-Math.expm1(-6.2f*dt);
+        float portrait=Math.max(0,Math.min(1,(2.6f-desiredDistance)/1.72f));
+        float floor=world.floor(runner.x,runner.z);
+        float target=1.1f+.53f*portrait+floor+(runner.y-floor)*.78f+runner.stepOffset-runner.tip*.32f;
+        cameraY+=(target-cameraY)*(float)-Math.expm1(-8.4f*dt);
+        float eyeX=pivotX-sn*cameraDistance*horizontal,eyeZ=pivotZ+cs*cameraDistance*horizontal;
+        float eyeY=Math.max(GroundRelief.height(eyeX,eyeZ)+.25f,cameraY+vertical*cameraDistance);
+        Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,pivotX,cameraY,pivotZ,0,1,0);
+        Matrix.multiplyMM(vp,0,proj,0,view,0);frustum();
+        glClear(GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
+        glDisable(GL_DEPTH_TEST);glUseProgram(sky);glBindBuffer(GL_ARRAY_BUFFER,0);
+        glEnableVertexAttribArray(skyPos);glVertexAttribPointer(skyPos,2,GL_FLOAT,false,0,skyVertices);
+        float eyePitch=(float)Math.atan2(eyeY-cameraY,cameraDistance*horizontal);
+        glUniform3f(skyAim,yaw,eyePitch,aspect);glDrawArrays(GL_TRIANGLES,0,3);glDisableVertexAttribArray(skyPos);
+        glEnable(GL_DEPTH_TEST);glUseProgram(program);
+        glUniformMatrix4fv(matrix,1,false,vp,0);
+        glUniform3f(eye,eyeX,eyeY,eyeZ);
+        glUniform1f(clock,(now%128_000_000_000L)*1e-9f);
+        glUniform4f(actor,runner.x,runner.z,runner.heading,runner.y);
+        glUniform4f(gait,runner.phase,runner.stride,runner.runBlend,runner.grounded?0:1);
+        glUniform2f(balance,turnWeight,driveWeight);
+        glUniform2f(soles,FootPlacement.offset(world,runner,true,floor),FootPlacement.offset(world,runner,false,floor));
+        float crouch=runner.compression+(runner.grounded?0:.48f)+runner.tip*.13f;
+        glUniform3f(pose,runner.tip,crouch,floor);
+        glEnableVertexAttribArray(p);glEnableVertexAttribArray(uv);glEnableVertexAttribArray(col);
+        for(Mesh m:city)if(visible(m))m.draw(p,uv,col);
+        glUniform1f(shadow,1);
+        for(Mesh m:hero)m.draw(p,uv,col);
+        glUniform1f(shadow,0);
+        glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+        for(Mesh m:hero)m.draw(p,uv,col);
+        glDisable(GL_BLEND);
+        glDisableVertexAttribArray(p);glDisableVertexAttribArray(uv);glDisableVertexAttribArray(col);
+        hudX=runner.x;hudZ=runner.z;hudYaw=yaw;hudHeading=runner.heading;
+        atEdge=!World.inside(world.boundary,runner.x+dx*1.4f,runner.z+dz*1.4f);
+        if(++frames==2)Log.i("PearlWalk","first frames, GL error="+glGetError());
+    }
+}

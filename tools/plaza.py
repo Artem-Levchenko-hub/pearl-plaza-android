@@ -1,0 +1,240 @@
+"""South Pearl Plaza skin registered to OSM way 168301122.
+
+Plan and entrances use OSM. Heights are photo estimates, not a survey.
+Florstein's 2014 Commons photographs supply the central glazing and east
+wing. Only unlettered cassette patterns are reused for the west extension;
+its ribbon layout was checked against the manufacturer's reference gallery.
+"""
+import math
+import numpy as np
+from PIL import Image
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import linemerge
+
+ATLAS_HEIGHT=26.
+GLASS_BASE=4.6
+BODY_HEIGHT=16.4
+# Exact south vertices rounded to millimetres, for standalone atlas generation.
+_SOUTH_PATH=[(-154.126,394.068),(-154.020,443.468),(-153.981,461.694),(-152.939,464.257),
+ (-150.218,465.259),(-63.622,465.237),(-59.780,463.956),(-56.813,460.212),
+ (-56.656,456.725),(-48.089,456.770),(-40.098,456.814),(-40.165,460.290),
+ (-37.869,463.588),(-34.476,465.282),(-20.724,465.326),(22.056,465.382),
+ (30.097,465.404),(37.237,465.304),(40.613,465.393),(44.337,464.970),
+ (48.525,464.491),(51.515,463.020),(53.374,459.845),(54.214,455.890),
+ (54.192,452.670),(54.287,447.835),(54.276,445.785),(54.198,428.026),
+ (54.293,413.443),(54.399,397.756)]
+_PHOTO_X=[0,132,155,278,351,415.5,479,551,681,706,831]
+_WORLD_X=[-93.25,-78.65,-76.18,-63.622,-56.656,-48.089,-40.098,-34.476,-20.48,-17.79,-4.3]
+_ROOF_X=[0,65,115,170,212,255,300,350,390,416,445,482,529,574,621,677,724,775,831]
+_ROOF_Y=[158,162,161,157,150,140,132,125,122,122,123,126,134,144,154,161,162,162,157]
+
+
+def replaces_wall(a,b):
+    """The complete south contour, including both rounded lateral returns."""
+    return (min(a[1],b[1])>443.3
+            or min(a[0],b[0])>54.19 and min(a[1],b[1])>397.7
+            or max(a[0],b[0])<-153.8 and min(a[1],b[1])>394.)
+
+
+def collision_footprint(footprint):
+    """Keep the mapped entrance recess with its solid 4 cm behind the skin.
+
+    Photo geometry and blocking formerly used different plan outlines.
+    They now share OSM; the clearance is smaller than the projecting frames.
+    """
+    return footprint.buffer(-.04,join_style='mitre')
+
+
+def _path(footprint=None):
+    if footprint is None:return LineString(_SOUTH_PATH)
+    ring=list(footprint.exterior.coords)
+    line=linemerge([LineString([a,b]) for a,b in zip(ring,ring[1:]) if replaces_wall(a,b)])
+    if line.geom_type!='LineString':raise ValueError('South skin needs one continuous OSM path')
+    return LineString(list(line.coords)[::-1]) if line.coords[0][0]>line.coords[-1][0] else line
+
+
+def _smooth(lo,hi,value):
+    t=np.clip((value-lo)/(hi-lo),0.,1.)
+    return t*t*(3.-2.*t)
+
+
+def _registration(path):
+    return path.project(Point(-76.18,465.25)),path.project(Point(-20.724,465.326))
+
+
+def _profile(path,s):
+    p=path.interpolate(float(s));x,z=p.x,p.y
+    left,right=_registration(path);west=s<left
+    q=max(0.,left-s if west else s-right)
+    # These two measured stations retain the frontal calibration when the
+    # strip continues north along the side. The full side meets the body roof.
+    scale=91./(97.9303889 if west else 90.4629046)
+    q*=scale
+    qend=(left if west else path.length-right)*scale
+    wing_px=float(np.interp(q,[0,12,28,46,65,72,82,91,115,140],
+                              [337,366,412,481,588,624,655,685,726,755]))
+    if q<=74:wing_h=20.4+4.5*math.sin(q/74.*math.pi*.5)
+    elif q<=91:wing_h=24.9-4.4*_smooth(74.,91.,q)
+    else:wing_h=20.5-(20.5-BODY_HEIGHT)*_smooth(91.,qend,q)
+    main_px=float(np.interp(x,_WORLD_X,_PHOTO_X));main_top=float(np.interp(main_px,_ROOF_X,_ROOF_Y))
+    main_h=(354.-main_top)*.106
+    wing_mix=float(_smooth(-76.,-94.,x) if west else _smooth(-22.,-4.,x))
+    h=main_h*(1.-wing_mix)+wing_h*wing_mix
+    return x,z,float(h),main_px,main_top,wing_px,wing_mix,west
+
+
+def south_front(m,footprint=None,block=None):
+    """Build one mapped facade and return shallow entrance floor supports."""
+    path=_path(footprint)
+    distances={0.,path.length,*(path.project(Point(p)) for p in path.coords)}
+    for a,b in zip(sorted(distances),sorted(distances)[1:]):
+        distances.update(np.linspace(a,b,max(2,math.ceil((b-a)/.72)+1)))
+    for x in _WORLD_X:distances.add(path.project(Point(x,465.3)))
+    samples=sorted(distances)
+    def uv(s,y):return float(s/path.length),float(1.-y/ATLAS_HEIGHT)
+    def outer_z(x,z):
+        return float(np.interp(x,[-63.622,-34.476],[465.237,465.282])) if -63.623<=x<=-34.475 else z
+    def photo(a,b,lo_a,lo_b,hi_a,hi_b,front=False):
+        xa,za,*_=_profile(path,a);xb,zb,*_=_profile(path,b)
+        if front:za,zb=outer_z(xa,za),outer_z(xb,zb)
+        m.quad((xa,lo_a,za),(xb,lo_b,zb),(xb,hi_b,zb),(xa,hi_a,za),(255,255,255),9,
+               [uv(a,lo_a),uv(b,lo_b),uv(b,hi_b),uv(a,hi_a)])
+    def skin(s,y,offset=.025):
+        p=path.interpolate(float(s));a=path.interpolate(max(0.,float(s)-.05));b=path.interpolate(min(path.length,float(s)+.05))
+        dx,dz=b.x-a.x,b.y-a.y;ln=max(.001,math.hypot(dx,dz))
+        return p.x-dz/ln*offset,y,p.y+dx/ln*offset
+    for a,b in zip(samples,samples[1:]):
+        xa,za,ha,pxa,*_=_profile(path,a);xb,zb,hb,pxb,*_=_profile(path,b);mid=(xa+xb)*.5
+        if -63.6221<mid<-34.4759:
+            # Real glass reveal: crown in front, glazing at the mapped recess.
+            def inner(px):return float(np.interp(px,[278,315,351,415.5,479,515,551],[162,157,168,168,165,155,161]))
+            def gold(px):return float(np.interp(px,[278,351,415.5,479,551],[158,143,142,145,157]))
+            gla,glb=(354-inner(pxa))*.106,(354-inner(pxb))*.106
+            fra,frb=(354-gold(pxa))*.106,(354-gold(pxb))*.106
+            photo(a,b,GLASS_BASE,GLASS_BASE,gla,glb);photo(a,b,fra,frb,ha,hb,True)
+            m.quad((xa,gla,za),(xb,glb,zb),(xb,frb,outer_z(xb,zb)),(xa,fra,outer_z(xa,za)),(100,96,78))
+        else:photo(a,b,GLASS_BASE,GLASS_BASE,ha,hb)
+        # Cars, people, doors and shop signs in the source first floor are
+        # replaced by clean native glazing. Gold piers continue to pavement.
+        pier=-78.65<mid<-76.18 or -20.48<mid<-17.79
+        # Closed shop glazing uses restrained native reflection bands. The
+        # panorama includes this mall, so sampling it here would paint a second
+        # gold facade and duplicate windows onto the doors at close range.
+        if pier:
+            m.quad(skin(a,.08),skin(b,.08),skin(b,GLASS_BASE),skin(a,GLASS_BASE),(220,184,91),12,
+                   [(a,.08),(b,.08),(b,GLASS_BASE),(a,GLASS_BASE)])
+        else:
+            lo=.08
+            for hi,color in ((1.12,(59,77,77)),(2.93,(73,94,96)),(4.6,(91,117,122))):
+                m.quad(skin(a,lo),skin(b,lo),skin(b,hi),skin(a,hi),color)
+                lo=hi
+        m.quad(skin(a,.08,.04),skin(b,.08,.04),skin(b,.20,.04),skin(a,.20,.04),(98,100,92))
+        if not pier:
+            for y in (2.93,4.43):
+                m.quad(skin(a,y,.052),skin(b,y,.052),skin(b,y+.055,.052),skin(a,y+.055,.052),(174,181,174))
+        # The raised photographic crown joins the lower body with a roof,
+        # avoiding the former thin floating facade strip at an oblique angle.
+        pa,pb=(xa,ha,outer_z(xa,za)),(xb,hb,outer_z(xb,zb))
+        m.quad(pa,pb,skin(b,BODY_HEIGHT,-8.),skin(a,BODY_HEIGHT,-8.),(155,153,137))
+        m.quad((pa[0],ha-.12,pa[2]+.015),(pb[0],hb-.12,pb[2]+.015),pb,pa,(203,176,112))
+    for s in (0.,path.length):
+        x,z,h,*_=_profile(path,s)
+        if h>BODY_HEIGHT+.01:
+            m.tri((x,BODY_HEIGHT,z),(x,h,z),skin(s,BODY_HEIGHT,-8.),(172,170,154))
+    for s in np.arange(.4,path.length,1.42):
+        x,_,_=skin(s,0)
+        if -78.65<x<-76.18 or -20.48<x<-17.79:continue
+        m.quad(skin(s-.026,.20,.07),skin(s+.026,.20,.07),skin(s+.026,4.43,.07),skin(s-.026,4.43,.07),(171,179,174))
+    supports=[];metal=(174,182,177)
+    def threshold(x,z,width):
+        for w,d,h in ((width+.35,1.04,.035),(width,.57,.07)):
+            m.box(x,0,z+d*.5,w,h,d,(189,187,174));supports.append([x-w*.5,z,x+w*.5,z+d,h])
+    # Main entrance node 2445335527. Closing doors sit on the mapped back line.
+    x,z=-48.089,456.770;threshold(x,z+.08,15.7)
+    m.box(x,.08,z+.052,15.8,3.13,.075,(43,58,62));span=15.8/8
+    for j in range(8):
+        cx=x-7.9+(j+.5)*span
+        for lo,hi,color in ((.16,1.1,(60,79,79)),(1.1,2.45,(76,98,101)),(2.45,3.04,(101,126,132))):
+            m.quad((cx-span*.5+.06,lo,z+.10),(cx+span*.5-.06,lo,z+.10),
+                   (cx+span*.5-.06,hi,z+.10),(cx-span*.5+.06,hi,z+.10),color)
+        m.box(cx-span*.5+.025,.09,z+.145,.055,3.10,.07,metal);m.box(cx,2.45,z+.145,span-.06,.055,.07,metal)
+        hx=cx+span*.5-.17 if j%2==0 else cx-span*.5+.17
+        m.box(hx,.92,z+.22,.035,.61,.06,(207,206,188))
+    m.box(x+7.88,.09,z+.145,.055,3.10,.07,metal)
+    canopy=Polygon([(x-9.3,z-.05),(x+9.3,z-.05)]+[(x+9.3*math.cos(t),z+3.88+.34*math.sin(t)) for t in np.linspace(0,math.pi,33)])
+    m.slab(canopy,4.18,(108,109,101));m.slab(canopy,4.39,(216,213,195));m.walls(canopy,4.18,4.39,(193,194,181))
+    for px in (x-8.55,x+8.55):
+        m.box(px,.02,z+3.58,.13,4.17,.13,(147,157,151))
+        if block is not None:block(Point(px,z+3.58).buffer(.09,quad_segs=3))
+    # Revolving entrance node 2525414446: one cylinder and a short rain cover.
+    x,z=37.237,465.304;threshold(x,z+.08,5.1)
+    m.rings([(x,.08,z-.75,1.18,1.18),(x,1.1,z-.75,1.18,1.18)],(61,82,84),n=20)
+    m.rings([(x,1.1,z-.75,1.18,1.18),(x,3.14,z-.75,1.18,1.18)],(89,116,122),n=20)
+    m.rings([(x,3.14,z-.75,1.23,1.23),(x,3.27,z-.75,1.23,1.23)],metal,n=20)
+    for angle in (math.pi*.12,math.pi*.5,math.pi*.88):
+        px=x+1.18*math.cos(angle);pz=z-.75+1.18*math.sin(angle);m.box(px,.10,pz,.055,3.08,.055,metal)
+    m.box(x,3.74,z+.27,8.2,.18,1.36,(182,185,172));m.box(x,3.67,z+.27,7.92,.07,1.17,(71,80,78))
+    return supports
+
+
+def _sample(pixels,x,y):
+    """Bilinear sampling in the 831-pixel reference coordinate frame."""
+    scale=pixels.shape[1]/831.;x,y=np.broadcast_arrays(np.asarray(x)*scale,np.asarray(y)*scale)
+    x=np.clip(x,0,pixels.shape[1]-1.001);y=np.clip(y,0,pixels.shape[0]-1.001)
+    ix,iy=x.astype(int),y.astype(int);fx=(x-ix)[...,None];fy=(y-iy)[...,None]
+    return (1-fy)*((1-fx)*pixels[iy,ix]+fx*pixels[iy,ix+1])+fy*((1-fx)*pixels[iy+1,ix]+fx*pixels[iy+1,ix+1])
+
+
+def facade_texture(source,oblique,out):
+    """One continuous metric atlas, with perspective stations around the bend.
+
+    The two credited originals remain the only incorporated photographic
+    sources. Below 4.6 m native glazing intentionally replaces the photos.
+    """
+    main=np.asarray(Image.open(source).convert('RGB'),dtype=float)
+    side=np.asarray(Image.open(oblique).convert('RGB'),dtype=float);scale=side.shape[1]/831.
+    for lamp_x,head_y,half_width in [(362,297,2.6),(397.2,267,4.9),(479,303,2.5),
+                                    (560.5,283,3.7),(589,312,2.),(748.2,252.,5.1)]:
+        x0,x1=round((lamp_x-half_width)*scale),round((lamp_x+half_width)*scale);y0,y1=round(head_y*scale),round(335*scale)
+        for xx in range(x0,x1+1):
+            t=(xx-x0+1)/(x1-x0+2);side[y0:y1,xx]=(1-t)*side[y0:y1,x0-1]+t*side[y0:y1,x1+1]
+    path=_path();width,height=4096,1024;stations=np.linspace(0,path.length,width)
+    profiles=np.array([_profile(path,s)[:-1] for s in stations])
+    xs,zs,hs,main_px,main_top,wing_px,mixes=profiles.T
+    def gold_top(px):
+        col=side[round(170*scale):round(267*scale),round(px*scale)]
+        ids=np.flatnonzero((col[:,0]>col[:,2]*1.10)&(col[:,1]>col[:,2]*1.04)&(col[:,0]>65))
+        return (170+ids[0]/scale+1.1) if len(ids) else 224.
+    wing_top=np.array([gold_top(px) for px in wing_px])
+    wing_top=np.convolve(np.pad(wing_top,4,mode='edge'),np.ones(9)/9,mode='valid')
+    wing_bottom=314+(wing_px-337)*.012;ys=np.linspace(ATLAS_HEIGHT,0,height)[:,None]
+    t=np.clip((hs[None,:]-ys)/(hs[None,:]-GLASS_BASE),0,1)
+    my=main_top[None,:]+(310.6-main_top)[None,:]*t;wy=wing_top[None,:]+(wing_bottom-wing_top)[None,:]*t
+    a=_sample(main,main_px[None,:],my);b=_sample(side,wing_px[None,:],wy)
+    # The west wing must not carry a second or mirrored shopping-centre name.
+    # Remove only the dark lettering, keeping the photographed white cassette
+    # grid and horizontal window courses instead of painting a broad flat band.
+    west=stations<_registration(path)[0]
+    unlettered=side.copy()
+    for xx in range(round(360*scale),round(530*scale)):
+        top=gold_top(xx/scale)
+        y0,y1=round((top+10)*scale),round((top+36)*scale)
+        patch=side[y0:y1,max(0,xx-8):xx+9]
+        bright=patch[np.mean(patch,axis=2)>215]
+        if not len(bright):continue
+        white=np.median(bright,axis=0)
+        column=side[y0:y1,xx]
+        mask=np.mean(column,axis=1)<215
+        unlettered[y0:y1,xx][mask]=white
+    clean=_sample(unlettered,wing_px[None,:],wy)
+    # The actual west return is unlettered. The plain photographed front
+    # cassettes continue around it; east tenant signs stay only on the east.
+    plain_top=gold_top(590.)
+    plain_y=plain_top+(314+(590-337)*.012-plain_top)*t
+    plain=_sample(unlettered,590.,plain_y)
+    wrap=_smooth(592.,635.,wing_px)[None,:,None]
+    clean=clean*(1-wrap)+plain*wrap
+    b=np.where(west[None,:,None],clean,b)
+    b=b*np.array([1.025,1.012,.993]);blend=mixes[None,:,None]
+    atlas=np.clip(a*(1-blend)+b*blend,0,255).astype('uint8')
+    Image.fromarray(atlas).save(out,quality=94,subsampling=0)

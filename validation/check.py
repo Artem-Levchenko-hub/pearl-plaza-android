@@ -1,0 +1,28 @@
+"""Verify the packaged map and production character simulation with JDK 17."""
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+root=Path(__file__).resolve().parents[1]
+sources=sorted((root/'validation').rglob('*.java'))
+sources.extend(root/'app/src/main/java/ru/pearl/walk'/name for name in ('GroundRelief.java','World.java','Runner.java','FootPlacement.java'))
+def jdk(tool):
+    if os.environ.get('JAVA_HOME'):
+        return str(Path(os.environ['JAVA_HOME'])/'bin'/(tool+'.exe' if os.name=='nt' else tool))
+    return shutil.which(tool) or tool
+
+with tempfile.TemporaryDirectory() as tmp:
+    tmp=Path(tmp)
+    jar=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else tmp/'json.jar'
+    if len(sys.argv)==1:
+        urllib.request.urlretrieve('https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar',jar)
+    if hashlib.sha256(jar.read_bytes()).hexdigest()!='3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed':
+        raise ValueError('Expected org.json:json:20240303')
+    subprocess.run([jdk('javac'),'-encoding','UTF-8','-cp',str(jar),'-d',str(tmp),*map(str,sources)],cwd=root,check=True)
+    for test in ('Check','MotionCheck','MotionMetrics','FootCheck'):
+        subprocess.run([jdk('java'),'-cp',str(tmp)+os.pathsep+str(jar),'ru.pearl.walk.'+test],cwd=root,check=True)

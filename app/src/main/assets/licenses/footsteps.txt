@@ -1,0 +1,14 @@
+Footsteps on different surfaces, assembled by congusbongus for C-Dogs SDL.
+https://opengameart.org/content/footsteps-on-different-surfaces
+Selected original OGG files, played with gain and pitch variation.
+
+boots
+Derived from footstep-concrete.wav by swuing
+http://www.freesound.org/people/swuing/sounds/38873/
+
+http://creativecommons.org/licenses/by/3.0/
+grass
+Derived from footstep-grass.wav by swuing
+https://freesound.org/people/swuing/sounds/38874/
+
+http://creativecommons.org/licenses/by/3.0/

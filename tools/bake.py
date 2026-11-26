@@ -1,0 +1,408 @@
+"""Build the bundled scene from OSM XML. Usage: python tools/bake.py region.osm[.gz]."""
+import gzip
+import json
+import math
+import random
+import numpy as np
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from shapely import affinity
+from shapely.geometry import Point, Polygon, LineString, box
+from shapely.ops import polygonize, unary_union
+from geometry import Mesh
+from photohuman import build_avatar
+from plaza import south_front, collision_footprint, replaces_wall as south_replaces_wall
+import east_trib
+import avenue
+import north_walk
+import west_water
+import south_parking
+import southeast_corner
+import east_housing
+from pearl_centre import build_centre
+import embankment
+import district_map
+import street_light
+import canal_housing
+
+assets=Path(__file__).resolve().parents[1]/'app/src/main/assets'
+assets.mkdir(exist_ok=True,parents=True)
+source=Path(sys.argv[1])
+with (gzip.open if source.suffix=='.gz' else open)(source,'rb') as stream:
+    xml=ET.parse(stream)
+rng=random.Random(168301122)
+def local(lon,lat):
+    return ((lon-30.145)*55995.,(59.853-lat)*111410.)
+deltas=[(30.137427,59.856071),(.016010,.003742),(.005850,-.003358),(.000300,-.009275),(-.026848,.000633),(-.000671,.004348),(.005286,.002321),(-.000033,.001375)]
+lon=lat=0
+outline=[]
+for dx,dy in deltas:
+    lon+=dx;lat+=dy
+    outline.append(local(lon,lat))
+test=box(-187,340,85,526).intersection(Polygon(outline))
+scene=box(-340,170,220,650)
+skyline=scene.buffer(155,join_style='mitre')
+tags=lambda el:{v.get('k'):v.get('v') for v in el.findall('tag')}
+nodes={e.get('id'):local(float(e.get('lon')),float(e.get('lat'))) for e in xml.findall('node')}
+ways={e.get('id'):(tags(e),[nodes[n.get('ref')] for n in e.findall('nd') if n.get('ref') in nodes]) for e in xml.findall('way')}
+areas=[]
+lines=[]
+used=set()
+def polys(g):
+    if g.is_empty: return []
+    if g.geom_type=='Polygon': return [g]
+    return [p for child in getattr(g,'geoms',[]) for p in polys(child)]
+for rel in xml.findall('relation'):
+    t=tags(rel)
+    if t.get('type')!='multipolygon' or not set(t)&{'building','natural','landuse','leisure','amenity'}: continue
+    def collect(role):
+        ids=[m.get('ref') for m in rel.findall('member') if m.get('type')=='way' and (m.get('role') or 'outer')==role]
+        pieces=[LineString(ways[i][1]) for i in ids if i in ways and len(ways[i][1])>1]
+        return unary_union(list(polygonize(pieces))),ids
+    ext,ids=collect('outer')
+    holes,_=collect('inner')
+    geom=ext.difference(holes)
+    for p in polys(geom if t.get('building') and geom.intersects(skyline) else geom.intersection(scene)):
+        areas.append((t,p,'r'+rel.get('id')))
+    if not ext.is_empty: used.update(ids)
+for key,(t,pts) in ways.items():
+    if len(pts)<2: continue
+    line=LineString(pts)
+    if not line.intersects(skyline if t.get('building') else scene): continue
+    if len(pts)>3 and pts[0]==pts[-1] and key not in used:
+        footprint=Polygon(pts).buffer(0)
+        for p in polys(footprint if t.get('building') else footprint.intersection(scene)):
+            areas.append((t,p,key))
+    if t.get('highway') and t.get('area')!='yes' and t.get('tunnel')!='yes':
+        lines.append((t,line.intersection(scene),key))
+
+m=Mesh()
+m.drape=embankment.drape
+ground=Image.new('RGB',(2048,2048),(157,166,127))
+draw=ImageDraw.Draw(ground)
+sx0,sz0,sx1,sz1=scene.bounds
+def pix(x,z):return (round((x-sx0)/(sx1-sx0)*2047),round((z-sz0)/(sz1-sz0)*2047))
+def paint(g,col):
+    for p in polys(g):
+        if not p.interiors:
+            draw.polygon([pix(*v) for v in p.exterior.coords],fill=col)
+        else:
+            mask=Image.new('1',ground.size)
+            pencil=ImageDraw.Draw(mask)
+            for j,r in enumerate([p.exterior,*p.interiors]):
+                pencil.polygon([pix(*v) for v in r.coords],fill=j==0)
+            ground.paste(col,(0,0,*ground.size),mask)
+def stroke(a,b,w,color):
+    draw.line([pix(*a),pix(*b)],fill=color,width=max(1,round(w*3.9)))
+roads=[]
+def clean_num(s,default):
+    try: return float(str(s).split(';')[0].split(' ')[0])
+    except (ValueError,TypeError): return default
+for t,l,key in lines:
+    typ=t['highway']
+    if typ in ['construction','proposed','platform']:continue
+    foot=typ in ['footway','path','pedestrian','steps','cycleway','track']
+    width=clean_num(t.get('width'),(2.1 if foot else 4.6 if typ=='service' else 6.4 if typ=='residential' else max(6.8,clean_num(t.get('lanes'),2)*3.25)))
+    roads.append((foot,t,l,l.buffer(width/2,cap_style=1),width))
+for t,p,key in areas:
+    if t.get('landuse') in ['residential','retail','commercial','industrial'] or 'building' in t:paint(p,(192,190,178))
+    if t.get('natural')=='water':paint(p,(96,153,155))
+for t,p,key in areas:
+    if t.get('parking')=='surface':paint(p,(122,126,125))
+    if 'area:highway' in t or t.get('highway')=='pedestrian':paint(p,(170,125,108) if t.get('surface')=='paving_stones' else (183,179,165))
+for foot,t,l,p,w in sorted(roads,key=lambda r:r[0]):
+    color=(191,184,167) if foot else (106,110,112)
+    paint(p.buffer(.22),(171,170,156))
+    paint(p,color)
+    if not foot and w>=6.3 and l.geom_type=='LineString':
+        for d in range(2,int(l.length)-3,10):
+            stroke(l.interpolate(d).coords[0],l.interpolate(d+3).coords[0],.16,(206,204,184))
+for t,p,key in areas:
+    if t.get('area:highway')=='footway' and t.get('surface')=='paving_stones':paint(p,(168,119,106))
+grass=[]
+for t,p,key in areas:
+    if t.get('landuse') in ('grass','meadow') or t.get('leisure') in ('garden','park') or t.get('natural') in ('wood','scrub','grassland'):
+        paint(p,(131,151,92));grass.append(p)
+    if t.get('footway')=='crossing' or t.get('crossing:markings')=='zebra':pass
+for foot,t,l,p,w in roads:
+    if t.get('footway')=='crossing' and l.geom_type=='LineString':
+        for dist in range(1,int(l.length)):
+            a=l.interpolate(dist-.25);b=l.interpolate(dist+.25)
+            dx=b.x-a.x;dz=b.y-a.y;norm=max(.01,math.hypot(dx,dz))
+            stroke((a.x-dz/norm*1.6,a.y+dx/norm*1.6),(a.x+dz/norm*1.6,a.y-dx/norm*1.6),.45,(226,222,201))
+
+obstacles=[]
+supports=[]
+shadow=Image.new('L',ground.size);sd=ImageDraw.Draw(shadow)
+def shade(g,amount):
+    for p in polys(g):
+        sd.polygon([pix(*v) for v in p.exterior.coords],fill=amount)
+def block(poly):
+    for p in polys(poly.intersection(test.buffer(8))):
+        obstacles.append([[list(v) for v in r.coords] for r in [p.exterior,*p.interiors]])
+bridges = unary_union([p for _, t, _, p, _ in roads if t.get('bridge') not in (None, 'no')])
+for t, p, key in areas:
+    if t.get('natural') == 'water' and p.intersects(test):
+        block(p.difference(bridges))
+        for pond in polys(p.intersection(scene).difference(bridges)):
+            m.slab(pond, .016, (72, 112, 113), 11)
+buildings=[]
+mall_footprint=None
+for t,p,key in areas:
+    if not t.get('building') or t.get('building') in ('roof','no') or t.get('location')=='underground': continue
+    h=clean_num(t.get('height'),clean_num(t.get('building:levels'),8 if t.get('building')=='apartments' else 1)*3.05+.6)
+    mall=key=='168301122'
+    h=16.4 if mall else h
+    buildings.append((p,h))
+    block(collision_footprint(p) if mall else p)
+    shade(affinity.translate(p,xoff=h*.31,yoff=-h*.32),54)
+    color=rng.choice([(216,196,170),(191,168,148),(217,211,192),(205,173,148)])
+    name=t.get('building:colour','').lower()
+    if name.startswith('#') and len(name)==7:
+        try:color=tuple(int(name[i:i+2],16) for i in (1,3,5))
+        except ValueError:pass
+    elif name in ('white','grey','beige','brown','orange','red'):
+        color={'white':(225,222,211),'grey':(173,177,175),'beige':(218,198,171),'brown':(166,133,115),'orange':(193,145,111),'red':(171,116,96)}[name]
+    if key=='76132436':
+        build_centre(m,p)
+        shade(affinity.translate(p,xoff=6.,yoff=-6.),68)
+        continue
+    if mall:
+        mall_footprint=p
+        for a,b in zip(p.exterior.coords,list(p.exterior.coords)[1:]):
+            if north_walk.replaces_wall(a,b):continue
+            if south_replaces_wall(a,b):continue
+            length=math.dist(a,b)
+            m.quad((a[0],.02,a[1]),(b[0],.02,b[1]),(b[0],h,b[1]),(a[0],h,a[1]),(242,243,239),3,[(0,0),(length,0),(length,h),(0,h)])
+    else:
+        mat=13 if t.get('building')=='apartments' and h>5 else 2 if h>5 else 7
+        if key in canal_housing.BLOCKS:mat=19
+        if t.get('name') in ('Coffee SOS','Веломарка'):mat=15
+        m.walls(p,.02,h,color,mat)
+    m.slab(p,h,(144,150,148))
+    if mall:
+        # The south photo skin already includes the parapet. A second OSM
+        # strip on the same plane would cross its panels and entrance glass.
+        for a,b in zip(p.exterior.coords,list(p.exterior.coords)[1:]):
+            if south_replaces_wall(a,b):continue
+            m.quad((a[0],h,a[1]),(b[0],h,b[1]),(b[0],h+.33,b[1]),(a[0],h+.33,a[1]),(208,210,204))
+    else:
+        m.walls(p,h,h+.33,(208,210,204))
+    if h>15 and not mall:
+        for porch in polys(p.buffer(-.55)):
+            m.walls(porch,h+.32,h+.88,(151,156,153))
+
+supports.extend(south_front(m,mall_footprint,block))
+# Text sits on the roofline above the main entrance.
+font_directory=Path('C:/Windows/Fonts')
+font_path=font_directory/'arialbd.ttf'
+font=ImageFont.truetype(str(font_path) if font_path.exists() else 'DejaVuSans-Bold.ttf',84)
+sign=Image.new('RGBA',(512,512))
+sign_draw=ImageDraw.Draw(sign)
+for row,(name,bg,fg) in enumerate([('P   →',(44,92,129),(246,246,232)),('COFFEE SOS',(54,62,52),(233,224,195)),('ВЕЛОМАРКА',(61,68,70),(227,216,174)),('ВХОД',(87,83,69),(241,235,214))]):
+    size=[94,63,59,78][row]
+    face=ImageFont.truetype(str(font_path) if font_path.exists() else 'DejaVuSans-Bold.ttf',size)
+    sign_draw.rectangle((0,row*128,511,row*128+127),fill=bg+(255,))
+    sign_draw.text((256,row*128+64),name,anchor='mm',font=face,fill=fg+(255,))
+canal_housing.add_to_signs(sign).save(assets/'sign.png')
+def plaque(x,y,z,width,height,row):
+    lo=row*.25+.004;hi=(row+1)*.25-.004
+    m.quad((x-width/2,y,z),(x+width/2,y,z),(x+width/2,y+height,z),(x-width/2,y+height,z),(255,255,255),6,[(0,hi),(1,hi),(1,lo),(0,lo)])
+for t,p,key in areas:
+    if t.get('name') not in ('Coffee SOS','Веломарка') or not t.get('building'):continue
+    a,b,c,d=p.bounds;mid=(a+c)*.5
+    y=clean_num(t.get('height'),3.15)
+    m.box(mid,y-.56,d+.11,min(c-a,6.9),.63,.36,(64,66,57))
+    plaque(mid,y-.49,d+.302,min(c-a,6.65),.47,1 if t['name']=='Coffee SOS' else 2)
+    m.box(mid,1.02,d+.16,min(3.2,c-a),.11,.49,(159,139,103))
+for xx in (-65.3,-27.9):
+    m.box(xx,0,467.4,1.22,.12,.65,(121,124,119))
+    m.box(xx,.12,467.4,1.08,2.30,.18,(82,86,82))
+    plaque(xx,1.72,467.51,.99,.52,3)
+    m.box(xx,.57,467.52,.87,1.07,.03,(205,192,159))
+    for n in range(4):m.box(xx,1.46-.16*n,467.548,.62-.06*n,.032,.015,(111,116,106))
+    block(box(xx-.55,467.22,xx+.55,467.58))
+# Bicycle stands are visible on the east side of the recessed entrance.
+for xx in np.arange(-35.8,-30.7,.8):
+    for zz in (466.8,467.55):m.box(xx,0,zz,.065,.78,.065,(157,163,158))
+    m.box(xx,.76,467.175,.065,.065,.80,(180,183,172))
+    block(box(xx-.065,466.76,xx+.065,467.59))
+def cycle_tube(a,b,width,color):
+    start=np.asarray(a);end=np.asarray(b);direction=end-start
+    direction=direction/max(.001,np.linalg.norm(direction))
+    side=np.cross(direction,[0.,1.,0.])
+    if np.linalg.norm(side)<.001:side=np.cross(direction,[1.,0.,0.])
+    side=side/np.linalg.norm(side)*width;other=np.cross(direction,side)
+    for i in range(5):
+        angle=i*math.tau/5;after=(i+1)*math.tau/5
+        v=side*math.cos(angle)+other*math.sin(angle);w=side*math.cos(after)+other*math.sin(after)
+        m.quad(start+v,start+w,end+w,end+v,color)
+def bicycle(x,z,paint):
+    wheels=[(x-.55,.35,z),(x+.55,.35,z)]
+    for xx,yy,zz in wheels:
+        for i in range(16):
+            a=i*math.tau/16;b=(i+1)*math.tau/16
+            def point(r,ang):return (xx+r*math.cos(ang),yy+r*math.sin(ang),zz)
+            m.quad(point(.35,a),point(.35,b),point(.298,b),point(.298,a),(40,44,44))
+            if i%2==0:cycle_tube((xx,yy,zz),point(.302,a),.006,(154,163,159))
+    crank=(x-.06,.31,z);seat=(x-.19,.82,z);head=(x+.34,.78,z)
+    for a,b in [(wheels[0],crank),(wheels[0],seat),(seat,crank),(seat,head),(crank,head),(head,wheels[1])]:cycle_tube(a,b,.025,paint)
+    m.box(x-.19,.82,z,.23,.065,.14,(49,48,45));cycle_tube(head,(x+.32,.94,z),.02,(127,134,132))
+    m.box(x+.32,.931,z,.045,.04,.38,(69,75,71))
+for j,(xx,zz) in enumerate([(-34.5,467.8),(-33.4,468.1),(-30.4,467.9)]):bicycle(xx,zz,[(68,99,108),(149,66,52),(114,126,75)][j])
+# Pale concrete hemispheres divide the drop-off lane from the red pedestrian square.
+for xx in np.arange(-86,-7,3.2):
+    if abs(xx+48)<3.6:continue
+    zz=480.65
+    tiers=[]
+    for j in range(6):
+        a=(j/5)*math.pi*.5;r=max(.012,.38*math.cos(a))
+        tiers.append((xx,.022+.33*math.sin(a),zz,r,r))
+    m.rings(tiers,(223,219,201),n=12)
+    shade(Point(xx+.16,zz-.11).buffer(.405),71)
+    block(Point(xx,zz).buffer(.335,quad_segs=5))
+for xx,zz in [(-81,485),(17,486)]:
+    m.box(xx,0,zz,.105,2.3,.105,(116,123,121))
+    m.box(xx,1.73,zz,1.01,.56,.07,(97,102,97));plaque(xx,1.75,zz+.045,.96,.52,0)
+
+# Low-poly street furniture and cars, with baked contact shadows.
+canopies=street_light.CanopyShadows(assets/'foliage.png')
+def lamp(x,z):
+    street_light.lamp(m,x,z,x>85 or z>525,block,shade)
+def bench(x,z):
+    for offset in (-.20,0,.20):m.box(x,.44,z+offset,1.85,.09,.15,(156,114,77))
+    for offset in (-.64,.64):m.box(x+offset,0,z,.095,.48,.48,(72,78,74))
+    m.box(x,.77,z+.25,1.85,.13,.09,(156,114,77))
+    supports.append([x-.94,z-.29,x+.94,z+.31,.53])
+def foliage(x,z,size,radius,low=0,shrub=False):
+    angle=rng.random()*math.pi
+    # Cutout planes have baked directional light, individual leaves and open sky holes.
+    for offset in (0,math.pi/3,2*math.pi/3):
+        dx=math.cos(angle+offset)*radius;dz=math.sin(angle+offset)*radius
+        u0,u1=(.502,.998) if shrub else (.002,.498)
+        m.quad((x-dx,low,z-dz),(x+dx,low,z+dz),(x+dx,low+size,z+dz),(x-dx,low+size,z-dz),
+               (242,246,226),10,[(u0,.997),(u1,.997),(u1,.003),(u0,.003)])
+def tree(x,z,size):
+    m.rings([(x,0,z,.12,.12),(x,size*.27,z,.085,.085)],(99,88,67),n=6)
+    foliage(x,z,size,size*.39)
+    canopies.draw(shadow,pix,x,z,size)
+    block(Point(x,z).buffer(.13,quad_segs=4))
+def car(x,z,col):
+    def shell(levels,color):
+        shape=[(-.76,-1),(.76,-1),(1,-.82),(1,.80),(.79,1),(-.79,1),(-1,.8),(-1,-.82)]
+        def ring(l):
+            y,rx,rz,shift=l
+            return [(x+a*rx,y,z+b*rz+shift) for a,b in shape]
+        for low,high in zip(levels,levels[1:]):
+            p,q=ring(low),ring(high)
+            for i in range(8):
+                j=(i+1)%8;m.quad(p[i],p[j],q[j],q[i],color)
+        top=ring(levels[-1])
+        for i in range(1,7):m.tri(top[0],top[i],top[i+1],color)
+    shell([(.25,.82,1.98,0),(.40,.91,2.13,0),(.66,.94,2.14,0),(.85,.91,2.02,0),(.93,.83,1.36,.09)],col)
+    shell([(.91,.85,1.39,.08),(1.34,.70,.85,.06),(1.40,.65,.73,.08)],(75,103,116))
+    shell([(1.35,.70,.85,.06),(1.43,.63,.73,.08)],col)
+    for s in (-1,1):
+        for t in (-1,1):
+            zz=z+t*1.29
+            for k in range(12):
+                a=k*math.tau/12;b=(k+1)*math.tau/12
+                def disk(rad,ang,offset):return (x+s*offset,.365+rad*math.cos(ang),zz+rad*math.sin(ang))
+                m.quad(disk(.328,a,.905),disk(.328,b,.905),disk(.328,b,.965),disk(.328,a,.965),(36,38,36))
+                m.quad(disk(.328,a,.965),disk(.328,b,.965),disk(.215,b,.968),disk(.215,a,.968),(42,43,41))
+                m.tri(disk(0,a,.97),disk(.21,a,.97),disk(.21,b,.97),(159,163,160) if k%2 else (105,113,114))
+        m.box(x+s*.60,.65,z+2.105,.46,.145,.10,(171,48,42))
+        m.box(x+s*.62,.63,z-2.095,.45,.16,.10,(209,218,209))
+        m.box(x+s*.79,.92,z+.04,.075,.41,.08,(50,59,60))
+        m.box(x+s*.92,.79,z+.45,.038,.036,.18,(193,191,174))
+        m.box(x+s*.94,1.00,z-.57,.205,.12,.21,col)
+    m.box(x,.50,z+2.153,.47,.13,.025,(213,214,200))
+    m.box(x,.45,z-2.147,.68,.18,.035,(52,58,57))
+    shade(box(x-1.00,z-2.2,x+1.55,z+2.12),81)
+    block(box(x-.95,z-2.05,x+.95,z+2.05))
+for e in xml.findall('node'):
+    x,z=nodes[e.get('id')]
+    if not scene.contains(Point(x,z)):continue
+    t=tags(e)
+    if t.get('amenity')=='bench':bench(x,z)
+    if t.get('highway')=='street_lamp':lamp(x,z)
+    if t.get('natural')=='tree':tree(x,z,rng.uniform(4,6.5))
+greens=unary_union(grass)
+road_surface=unary_union([p for _,_,_,p,_ in roads])
+for p in grass:
+    if p.area<10:continue
+    for i in range(min(22,int(p.area/80))):
+        x=rng.uniform(p.bounds[0],p.bounds[2]);z=rng.uniform(p.bounds[1],p.bounds[3])
+        pt=Point(x,z)
+        if p.contains(pt) and not road_surface.contains(pt) and all(not g.contains(pt) for g,_ in buildings):
+            if -108<x<5 and 482<z<555:foliage(x,z,rng.uniform(.5,1.05),rng.uniform(.50,.88),0,True)
+            # Photos show open grass banks along the canal and lawns around
+            # the landmark office. Keep mapped trees, leave those sightlines open.
+            elif not (-83<x<-16 and z<364 or 102<x<205 and 466<z<530):
+                tree(x,z,rng.uniform(3.7,6.8))
+    if p.intersects(box(-108,480,4,555)):
+        for dist in np.arange(1,p.exterior.length,1.25):
+            pt=p.exterior.interpolate(dist)
+            if 483<pt.y<552 and -105<pt.x<3:
+                inner=p.representative_point();vec=np.array([inner.x-pt.x,inner.y-pt.y]);vec=vec/max(1,np.linalg.norm(vec))
+                xx,zz=np.array([pt.x,pt.y])+vec*.62
+                if p.contains(Point(xx,zz)):
+                    foliage(xx,zz,rng.uniform(.38,.69),rng.uniform(.30,.54),0,True)
+                    shade(Point(xx+.17,zz-.11).buffer(.41),68)
+        m.walls(p,0,.13,(188,183,164))
+        for edge in polys(p.difference(p.buffer(-.18))):m.slab(edge,.13,(194,190,177))
+for x,z in [(-111,474),(-79,475),(-21,474),(13,474),(63,449),(63,422),(-166,441)]: lamp(x,z)
+# Flowering shrubs and low round concrete planters from the pedestrian walk reference.
+for x,z in [(-66.4,474),(-30.2,474),(-15.4,473),(27.6,474),(41.7,487.3),(46.7,490.7)]:
+    m.rings([(x,.02,z,.59,.59),(x,.11,z,.65,.65),(x,.34,z,.73,.73),(x,.41,z,.72,.72),(x,.41,z,.56,.56),(x,.33,z,.53,.53)],(200,193,176),n=18)
+    foliage(x,z,.85,.62,.32,True)
+    for j in range(14):
+        angle=rng.uniform(0,math.tau);r=rng.uniform(.03,.40)
+        xx=x+math.cos(angle)*r;zz=z+math.sin(angle)*r;yy=.76+rng.uniform(0,.15)
+        m.rings([(xx,yy,zz,.025,.026),(xx,yy+.035,zz,.060,.049),(xx,yy+.084,zz,.030,.026)],(232,227,191),n=5)
+    block(Point(x,z).buffer(.68,quad_segs=5))
+for x,z in [(-61,493),(-41,493),(-64,508),(-37,508),(-67,522),(-33,522),(-59.7,484.5),(-43,484.5)]:
+    m.rings([(x,0,z,.15,.15),(x,.50,z,.145,.145),(x,.61,z,.145,.145),(x,.67,z,.125,.125)],(81,88,88),n=10)
+    m.rings([(x,.53,z,.149,.149),(x,.568,z,.149,.149)],(202,199,182),n=10)
+    shade(Point(x+.17,z-.12).buffer(.18),57)
+    block(Point(x,z).buffer(.145,quad_segs=4))
+for t,p,key in areas:
+    if t.get('parking')!='surface':continue
+    for z in range(int(p.bounds[1])+4,int(p.bounds[3])-3,14):
+        for x in range(int(p.bounds[0])+3,int(p.bounds[2])-2,3):
+            stall=box(x-1.37,z-2.45,x+1.37,z+2.45)
+            if not p.contains(stall) or road_surface.intersects(stall) or greens.intersects(stall):continue
+            stroke((x-1.39,z-2.45),(x-1.39,z+2.45),.13,(213,212,190))
+            if rng.random()<.58:car(x,z,rng.choice([(151,65,52),(204,205,196),(62,82,96),(66,77,76),(155,160,155),(60,101,143)]))
+east_trib.decorate(m,areas,roads,block,shade,plaque)
+avenue.decorate(m,areas,roads,block,shade,plaque)
+supports.extend(north_walk.decorate(m,areas,roads,block,shade,plaque) or [])
+west_water.decorate(m,areas,roads,block,shade,plaque)
+south_parking.decorate(m,areas,roads,block,shade,plaque)
+southeast_corner.decorate(m,areas,roads,block,shade,plaque)
+east_housing.decorate(m,areas,roads,block,shade,plaque)
+soft_shadow=Image.blend(shadow.filter(ImageFilter.GaussianBlur(3.1)),shadow,.64)
+base_rgb=np.asarray(ground,dtype=np.int16)
+red,green,blue=base_rgb.transpose(2,0,1)
+# Keep surface identity independent of baked illumination. Alpha carries
+# the mipmapped material index in the existing ground texture fetch.
+surface=np.select([red-green>19,green-blue>27,red>153],[32,96,160],default=224).astype(np.uint8)
+ground=Image.composite(Image.new('RGB',ground.size,(37,51,64)),ground,soft_shadow.point(lambda v:min(255,round(v*1.54))))
+ground.putalpha(Image.fromarray(surface))
+ground.save(assets/'ground.webp',quality=92,method=4)
+m.drape=None
+district_map.render(assets,areas,roads,test)
+canal=next(poly for _,poly,key in areas if key=='72064245')
+embankment.terrain(m,scene,canal)
+embankment.distant_canal(m,Polygon(ways['72064245'][1]),scene.bounds[1])
+for support in supports:
+    x0,z0,x1,z1,y=support
+    support[4]=y+embankment.height((x0+x1)*.5,(z0+z1)*.5)
+m.write(assets/'world.bin')
+build_avatar(assets/'hero.bin')
+meta={'play':list(test.exterior.coords),'obstacles':obstacles,'supports':supports,'spawn':[-53,518],'yaw':.115,'mall':list(next(p for t,p,key in areas if key=='168301122').exterior.coords)}
+(assets/'world.json').write_text(json.dumps(meta,separators=(',',':')),encoding='utf8')
+print('Play area',test.bounds,'square metres',test.area,'world triangles',sum(len(b)//72 for b in m.parts.values()),'batches',len(m.parts),'obstacles',len(obstacles))

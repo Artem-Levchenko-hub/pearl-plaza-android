@@ -1,0 +1,251 @@
+package ru.pearl.walk;
+
+/**
+ * Metre/second character simulation. Velocity damping, contact-normal projection,
+ * depenetration and collision substeps are adapted from three.js games_fps:
+ * Copyright (c) 2010-2025 three.js authors, MIT. See assets/licenses/threejs.txt.
+ * https://github.com/mrdoob/three.js/blob/
+ * f265b19cceb299184bcc26653ad53452c4349e70/examples/games_fps.html
+ * The analogue gait, stair snap, input buffer and stumble model are local work.
+ */
+final class Runner {
+    private static final float RADIUS=.28f,STEP_UP=.17f,SNAP_DOWN=.18f;
+    private static final float GRAVITY=9.81f,JUMP_SPEED=4.8f,MAX_DT=1f/120;
+    private static final float COYOTE_TIME=.10f,JUMP_BUFFER=.14f,JUMP_DEBOUNCE=.16f;
+    // Conservative overlapping torso/head spheres, measured from the foot pivot.
+    private static final float[] BODY_HEIGHT={.80f,1.10f,1.40f,1.67f};
+    private static final float[] BODY_RADIUS={.20f,.23f,.24f,.18f};
+    final World world;
+    float x,z,y,vx,vz,vy,heading,phase,stride,compression,tip,tipSpeed,downTime,guard;
+    float speed,runBlend,turnRate,stepOffset,travel,landingImpact;
+    boolean grounded=true,fallen=false;
+    int jumps,impacts;
+    private float coyote=COYOTE_TIME,jumpBuffer,jumpDebounce;
+    private float fallHeading,fallSeverity,restTime,fallCrouch,bodyNX,bodyNZ;
+    private boolean recovering;
+    private final World.Contact contact=new World.Contact();
+    private final World.Contact bodyContact=new World.Contact();
+
+    Runner(World w){world=w;x=w.spawnX;z=w.spawnZ;y=w.floor(x,z);heading=w.spawnYaw;}
+
+    /** One press event, not a held-button state. Duplicate touch events debounce. */
+    void jump(){
+        if(fallen||jumpDebounce>0)return;
+        jumpDebounce=JUMP_DEBOUNCE;jumpBuffer=JUMP_BUFFER;
+        if(grounded||coyote>0)launchJump();
+    }
+
+    private void launchJump(){
+        vy=JUMP_SPEED;grounded=false;coyote=0;jumpBuffer=0;jumps++;
+    }
+
+    void step(float dx,float dz,float dt){
+        if(Float.isNaN(dt)||Float.isInfinite(dt)||dt<=0)return;
+        if(Float.isNaN(dx)||Float.isInfinite(dx)||Float.isNaN(dz)||Float.isInfinite(dz)){dx=0;dz=0;}
+        float raw=(float)Math.hypot(dx,dz),amount=Math.min(1,raw);
+        float desiredSpeed=0;
+        if(amount>.045f){
+            amount=(amount-.045f)/.955f;
+            desiredSpeed=amount<=.68f?1.75f*amount/.68f:
+                1.75f+4.05f*smooth((amount-.68f)/.32f);
+            dx=dx/raw*desiredSpeed;dz=dz/raw*desiredSpeed;
+        }else {dx=0;dz=0;}
+        // Like the upstream example, substeps prevent crossing a thin wall in a
+        // slow frame. A time-based ceiling gives identical 60 and 120 Hz steps.
+        dt=Math.min(.1f,dt);
+        int count=Math.max(1,(int)Math.ceil(dt/MAX_DT-1e-5f));
+        float sub=dt/count;
+        for(int i=0;i<count;i++)integrate(dx,dz,sub);
+    }
+
+    private void integrate(float desiredX,float desiredZ,float dt){
+        guard=Math.max(0,guard-dt);jumpDebounce=Math.max(0,jumpDebounce-dt);
+        jumpBuffer=Math.max(0,jumpBuffer-dt);
+        if(grounded)coyote=COYOTE_TIME;else coyote=Math.max(0,coyote-dt);
+        if(!fallen&&jumpBuffer>0&&(grounded||coyote>0))launchJump();
+
+        float oldX=x,oldZ=z,oldY=y,oldSpeed=(float)Math.hypot(vx,vz);
+        boolean wasGrounded=grounded;
+        float wishSpeed=(float)Math.hypot(desiredX,desiredZ);
+        float run=smooth((oldSpeed-1.9f)/2.4f);
+        float response;
+        if(fallen){desiredX=0;desiredZ=0;response=11;}
+        else if(grounded){
+            if(wishSpeed<.001f)response=10-3.2f*run;
+            else {
+                float alignment=oldSpeed>.05f?(vx*desiredX+vz*desiredZ)/(oldSpeed*wishSpeed):1;
+                // A sprint carries weight through a reversal; a walk can turn
+                // promptly. This is velocity inertia, not just a slower pose.
+                response=7.5f-3.8f*run*Math.max(0,(1-alignment)*.5f);
+            }
+        }else {
+            response=wishSpeed>.001f?1.65f:.20f;
+            if(wishSpeed<.001f){desiredX=0;desiredZ=0;}
+        }
+        // Upstream: damping = exp(-k*dt)-1; v += v*damping.
+        // Shift that solution to the desired velocity, and integrate the same
+        // curve analytically so stopping distance does not depend on frame rate.
+        float damping=(float)Math.exp(-response*dt),integral=(1-damping)/response;
+        float moveX=desiredX*dt+(vx-desiredX)*integral;
+        float moveZ=desiredZ*dt+(vz-desiredZ)*integral;
+        vx=desiredX+(vx-desiredX)*damping;vz=desiredZ+(vz-desiredZ)*damping;
+        if(grounded&&wishSpeed<.001f&&vx*vx+vz*vz<.0004f){vx=0;vz=0;}
+        x+=moveX;z+=moveZ;
+
+        float maxFloor=y+(grounded?STEP_UP:.035f),hit=0,hitNX=0,hitNZ=0;
+        for(int i=0;i<8&&world.contact(x,z,RADIUS,maxFloor,contact);i++){
+            x+=contact.nx*(contact.depth+.00012f);
+            z+=contact.nz*(contact.depth+.00012f);
+            float inward=vx*contact.nx+vz*contact.nz;
+            if(inward<0){
+                if(contact.obstacle&&-inward>hit){hit=-inward;hitNX=contact.nx;hitNZ=contact.nz;}
+                // Port of playerVelocity.addScaledVector(n,-n.dot(v)). Only
+                // cancel inward motion: tangential sliding and separation stay.
+                vx-=contact.nx*inward;vz-=contact.nz*inward;
+            }
+        }
+        if(fallen&&!bodyFits(tip,heading,0)){
+            // The foot circle alone cannot protect an already inclined torso.
+            // Keep the last clear root and remove only motion into its contact;
+            // a remaining tangent can still slide on the following substep.
+            x=oldX;z=oldZ;
+            float inward=vx*bodyNX+vz*bodyNZ;
+            if(inward<0){vx-=bodyNX*inward;vz-=bodyNZ*inward;}
+            if(bodyNX*bodyNX+bodyNZ*bodyNZ<.5f){vx*=.25f;vz*=.25f;}
+        }
+        if(hit>4.75f&&grounded&&!fallen&&guard<=0){
+            startStumble(hit,hitNX,hitNZ);
+            vx+=hitNX*hit*.17f;vz+=hitNZ*hit*.17f;
+        }
+
+        float floor=world.floor(x,z);
+        if(grounded){
+            float difference=floor-y;
+            if(difference>=-.001f&&difference<=STEP_UP+.001f||difference<0&&difference>=-SNAP_DOWN){
+                y=floor;vy=0;
+                if(Math.abs(y-oldY)>.006f)stepOffset=Math.max(-.22f,Math.min(.22f,stepOffset+oldY-y));
+            }else grounded=false;
+        }
+        if(!grounded){
+            y+=vy*dt-.5f*GRAVITY*dt*dt;vy-=GRAVITY*dt;
+            if(y<=floor&&vy<=0){
+                float landingSpeed=-vy;
+                compression=Math.max(compression,Math.min(1,landingSpeed*.16f));
+                landingImpact=Math.min(1,Math.max(0,(landingSpeed-3)/5));
+                float retain=1-.22f*landingImpact;vx*=retain;vz*=retain;
+                y=floor;grounded=true;vy=0;coyote=COYOTE_TIME;
+                if(!fallen&&jumpBuffer>0)launchJump();
+            }
+        }
+        compression=Math.max(0,compression-dt*2.9f);
+        landingImpact*=(float)Math.exp(-5*dt);stepOffset*=(float)Math.exp(-14*dt);
+        updateStumble(dt);
+
+        speed=(float)Math.hypot(vx,vz);
+        float envelope=grounded&&!fallen?smooth(speed/.85f):0;
+        stride+=(envelope-stride)*(1-(float)Math.exp(-12*dt));
+        float running=smooth((speed-1.9f)/2.4f);
+        runBlend+=(running-runBlend)*(1-(float)Math.exp(-8*dt));
+        float distance=(float)Math.hypot(x-oldX,z-oldZ);
+        if(wasGrounded&&grounded&&!fallen&&distance>.00001f){
+            travel+=distance;
+            float reach=(.40f+.12f*runBlend)*Math.max(.12f,stride);
+            float duty=.62f-.31f*runBlend;
+            phase+=Math.min(16*dt,distance*(float)Math.PI*duty/reach);
+        }
+        turnRate=0;
+        if(speed>.12f&&!fallen){
+            float desired=(float)Math.atan2(vx,-vz);
+            float difference=(float)Math.atan2(Math.sin(desired-heading),Math.cos(desired-heading));
+            float angle=difference*(1-(float)Math.exp(-12*dt));
+            float limit=(8-3.8f*run)*dt;
+            angle=Math.max(-limit,Math.min(limit,angle));heading+=angle;turnRate=angle/dt;
+        }
+    }
+
+    private void startStumble(float hit,float nx,float nz){
+        fallen=true;recovering=false;impacts++;downTime=0;restTime=0;fallCrouch=0;
+        // Per unit mass, the contact impulse is (1+restitution)*normal speed.
+        // A .46 effective lever/inertia ratio turns it into angular velocity.
+        tipSpeed=Math.min(4.4f,hit*1.17f*.46f);
+        fallSeverity=Math.min(1,hit*hit/64);
+        // Most rotation follows the separating normal. The preserved tangent
+        // adds a small roll-away component instead of reversing the whole body.
+        float dx=nx+vx*.075f,dz=nz+vz*.075f;
+        float desired=(float)Math.atan2(-dx,dz);
+        fallHeading=heading+(float)Math.atan2(Math.sin(desired-heading),Math.cos(desired-heading));
+    }
+
+    /** Tests the inclined torso against walls, the play edge and raised floors. */
+    private boolean bodyFits(float angle,float yaw,float skin){
+        float sine=(float)Math.sin(angle),cosine=(float)Math.cos(angle);
+        float backX=-(float)Math.sin(yaw),backZ=(float)Math.cos(yaw);
+        float brace=smooth((angle-.12f)/.98f);
+        float lift=Math.max(0,.13f*sine-.10f)+.065f*sine*(1-brace);
+        for(int i=0;i<BODY_HEIGHT.length;i++){
+            float h=BODY_HEIGHT[i]-.12f*compression-.05f*brace;
+            float px=x+backX*h*sine,pz=z+backZ*h*sine;
+            float radius=BODY_RADIUS[i]+skin,bottom=y+h*cosine+lift-radius;
+            if(world.contact(px,pz,radius,bottom,bodyContact)){
+                bodyNX=bodyContact.nx;bodyNZ=bodyContact.nz;return false;
+            }
+            if(world.floor(px,pz)>bottom+.002f){
+                float gx=world.floor(px+.05f,pz)-world.floor(px-.05f,pz);
+                float gz=world.floor(px,pz+.05f)-world.floor(px,pz-.05f);
+                float length=(float)Math.hypot(gx,gz);
+                bodyNX=length>.0001f?-gx/length:0;bodyNZ=length>.0001f?-gz/length:0;
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private float clearFallAngle(){
+        float clear=0;
+        // Sweep the whole arc, rather than testing only its end: a thin wall or
+        // a low platform must not be skipped on the way to a clear end pose.
+        for(float angle=.08f;angle<1.5401f;angle+=.08f){
+            float test=Math.min(1.46f,angle);
+            if(!bodyFits(test,heading,.025f)){
+                float low=clear,high=test;
+                for(int i=0;i<6;i++){
+                    float middle=(low+high)*.5f;
+                    if(bodyFits(middle,heading,.025f))low=middle;else high=middle;
+                }
+                return Math.max(0,low-.025f);
+            }
+            clear=test;if(test==1.46f)break;
+        }
+        return clear;
+    }
+
+    private void updateStumble(float dt){
+        if(!fallen)return;
+        downTime+=dt;
+        float difference=(float)Math.atan2(Math.sin(fallHeading-heading),Math.cos(fallHeading-heading));
+        float rotation=Math.max(-7*dt,Math.min(7*dt,difference*(1-(float)Math.exp(-16*dt))));
+        if(bodyFits(tip,heading+rotation,0))heading+=rotation;
+        float limit=clearFallAngle();
+        float constrained=1-Math.min(1,limit/1.30f);
+        float crouch=recovering?0:.13f+.63f*constrained;
+        fallCrouch+=(crouch-fallCrouch)*(1-(float)Math.exp(-10*dt));
+        compression=Math.max(compression,fallCrouch);
+        if(!recovering){
+            tipSpeed+=(6.2f*(float)Math.sin(tip+.12f)-tipSpeed*.90f)*dt;
+            // Contact damping brakes the angular motion before the swept pose
+            // reaches a rear obstacle. The pose approaches its limit smoothly.
+            tipSpeed=Math.min(tipSpeed,12*(limit-tip));
+            tip=Math.max(0,tip+tipSpeed*dt);
+            boolean resting=grounded&&vx*vx+vz*vz<.0196f&&Math.abs(tipSpeed)<.12f&&Math.abs(limit-tip)<.025f;
+            restTime=resting?restTime+dt:0;
+            if(restTime>.15f+.18f*fallSeverity)recovering=true;
+        }else {
+            tipSpeed+=(-29*tip-10.4f*tipSpeed)*dt;tip=Math.max(0,tip+tipSpeed*dt);
+            if(tip<.03f&&Math.abs(tipSpeed)<.16f&&grounded&&vx*vx+vz*vz<.0324f){
+                tip=0;tipSpeed=0;fallen=false;fallCrouch=0;guard=.75f+.20f*fallSeverity;
+            }
+        }
+    }
+
+    private static float smooth(float t){t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);}
+}
