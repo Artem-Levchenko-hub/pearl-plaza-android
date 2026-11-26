@@ -164,6 +164,13 @@ def south_front(m,footprint=None,block=None):
             m.box(x,0,z+d*.5,w,h,d,(189,187,174));supports.append([x-w*.5,z,x+w*.5,z+d,h])
     # Main entrance node 2445335527. Closing doors sit on the mapped back line.
     x,z=-48.089,456.770;threshold(x,z+.08,15.7)
+    # Stainless threshold, dark entrance runners and the weather seal between bays.
+    m.box(x,.070,z+.629,15.68,.008,.056,(179,183,174))
+    for side in (-1,1):
+        xx=x+side*3.8
+        m.box(xx,.004,z+2.38,3.10,.008,.39,(81,87,82))
+        for j in range(5):
+            m.box(xx,.012,z+2.242+j*.068,3.08,.003,.009,(111,117,108))
     m.box(x,.08,z+.052,15.8,3.13,.075,(43,58,62));span=15.8/8
     for j in range(8):
         cx=x-7.9+(j+.5)*span
@@ -196,10 +203,21 @@ def south_front(m,footprint=None,block=None):
     m.slab(canopy,4.18,(171,164,151),28);m.slab(canopy,4.64,(214,212,203))
     m.walls(canopy,4.18,4.29,(214,209,197));m.walls(canopy,4.29,4.34,(111,112,106))
     m.walls(canopy,4.34,4.64,(230,225,210))
+    # Recessed fittings are visible while approaching the doors under the soffit.
+    for xx in (x-7.2,x-3.6,x,x+3.6,x+7.2):
+        for depth in (1.55,3.68,4.85):
+            m.box(xx,4.150,z+depth,.24,.031,.24,(132,137,132))
+            m.box(xx,4.144,z+depth,.174,.010,.174,(220,222,209))
     for px in (x-6.7,x+6.7):
         for side in (-1,1):
             m.rings([(px,.05,z+4.2,.105,.105),(px+side*.79,4.18,z+4.05,.14,.14)],(173,179,179),n=12)
         m.rings([(px,.02,z+4.2,.32,.28),(px,.095,z+4.2,.27,.22)],(122,127,124),n=12)
+        cap=Polygon([(px+.27*math.cos(j*math.tau/12),z+4.2+.22*math.sin(j*math.tau/12))
+                     for j in range(12)])
+        m.slab(cap,.095,(153,158,152))
+        for dx in (-.16,.16):
+            for dz in (-.105,.105):
+                m.box(px+dx,.095,z+4.2+dz,.041,.019,.041,(115,123,119))
         if block:block(Point(px,z+4.2).buffer(.30,quad_segs=5))
     for px in (x-16.3,x+15.8):
         for bx in (px-.91,px+.91):m.box(bx,.015,465.92,.29,.42,.52,(123,100,92))

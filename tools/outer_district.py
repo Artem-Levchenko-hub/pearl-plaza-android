@@ -686,6 +686,128 @@ def _oriented_box(m,x,y,z,w,h,d,angle,color,mat=0):
         m.quad(ring[i],ring[j],top[j],top[i],color,mat)
 
 
+def _tactile_paving(m,points,roads,drive,dry):
+    crossings=[(l,w) for t,l,w,_ in roads if t.get('footway')=='crossing' and w>=1.2]
+    if not crossings:
+        return 0
+    index=STRtree([line for line,_ in crossings])
+    count=0
+    seen=set()
+    for tags,pos,_ in points:
+        if tags.get('highway')!='crossing' or tags.get('tactile_paving')!='yes':
+            continue
+        q=Point(pos)
+        ident=int(index.nearest(q))
+        path,width=crossings[ident]
+        if ident in seen or path.distance(q)>.8:
+            continue
+        segments=list(_components(path.intersection(drive),'LineString'))
+        if not segments:
+            continue
+        crossing=min(segments,key=q.distance)
+        if q.distance(crossing)>.8:
+            continue
+        seen.add(ident)
+        low,high=sorted(path.project(Point(end)) for end in (crossing.coords[0],crossing.coords[-1]))
+        for s in (low-.33,high+.33):
+            if not .27<=s<=path.length-.27:
+                continue
+            a,p,b=(path.interpolate(s+delta) for delta in (-.23,0.,.23))
+            angle=math.atan2(b.y-a.y,b.x-a.x)-math.pi/2
+            w=min(1.45,width-.12)
+            pad=affinity.rotate(box(p.x-w/2,p.y-.25,p.x+w/2,p.y+.25),angle,
+                                origin=(p.x,p.y),use_radians=True)
+            if not dry.covers(pad) or drive.intersects(pad):
+                continue
+            y=_bank_height(p.x,p.y)
+            m.slab(pad,y+.009,(190,157,82))
+            c,d=math.cos(angle),math.sin(angle)
+            for off in np.linspace(-w*.40,w*.40,9):
+                for row in (-.146,0.,.146):
+                    x,z=p.x+c*off-d*row,p.y+d*off+c*row
+                    m.quad((x-.021,y+.013,z),(x,y+.013,z-.021),
+                           (x+.021,y+.013,z),(x,y+.013,z+.021),(205,172,94))
+            count+=1
+    return count
+
+
+def _bench(m,x,z,angle,tags):
+    height=_bank_height(x,z)
+    nx,nz=-math.sin(angle),math.cos(angle)
+    wood=((146,122,87),(151,129,94),(141,117,83))
+    metal=(82,92,87)
+    for offset,color in zip((-.17,0.,.17),wood):
+        _oriented_box(m,x+nx*offset,height+.418,z+nz*offset,1.74,.055,.156,angle,color)
+    for side in (-.61,.61):
+        xx,zz=x+math.cos(angle)*side,z+math.sin(angle)*side
+        _oriented_box(m,xx,height,zz,.065,.435,.37,angle,metal)
+        if tags.get('backrest')!='no':
+            _oriented_box(m,xx+nx*.21,height+.39,zz+nz*.21,.052,.49,.052,angle,metal)
+    if tags.get('backrest')!='no':
+        for y,color in zip((.558,.67,.782),wood):
+            _oriented_box(m,x+nx*.228,height+y,z+nz*.228,1.74,.097,.042,angle,color)
+
+
+def _bus_shelter(m,q,road,clear,block):
+    """Place a mapped shelter behind the walkway, facing the carriageway."""
+    s=road.project(q)
+    a,b=road.interpolate(max(0.,s-1.2)),road.interpolate(min(road.length,s+1.2))
+    angle=math.atan2(b.y-a.y,b.x-a.x)
+    nx,nz=-math.sin(angle),math.cos(angle)
+    edge=road.interpolate(s)
+    if (q.x-edge.x)*nx+(q.y-edge.y)*nz<0.:
+        angle+=math.pi
+        nx,nz=-nx,-nz
+    dx,dz=math.cos(angle),math.sin(angle)
+    def footprint(along,depth,width,length):
+        shape=box(along-width/2,depth-length/2,along+width/2,depth+length/2)
+        return affinity.translate(affinity.rotate(shape,angle,origin=(0,0),use_radians=True),x,z)
+
+    for offset in (1.55,2.75,3.95):
+        x,z=q.x+nx*offset,q.y+nz*offset
+        site=footprint(0.,0.,4.48,1.54)
+        if clear.covers(site):
+            break
+    else:
+        return None
+
+    base=_bank_height(x,z)
+    frame=(78,94,91)
+    # The open canopy clears the standing jump, including the raised bench.
+    roof=3.62
+
+    def part(along,y,depth,w,height,d,color):
+        _oriented_box(m,x+dx*along+nx*depth,base+y,z+dz*along+nz*depth,w,height,d,angle,color)
+
+    part(0.,.006,0.,4.40,.022,1.48,(162,165,151))
+    part(0.,roof,0.,4.48,.095,1.54,(151,162,155))
+    part(0.,roof,-.738,4.48,.064,.06,frame)
+    for side in (-2.06,2.06):
+        for depth in (-.59,.62):
+            part(side,.028,depth,.078,roof-.028,.078,frame)
+            block(footprint(side,depth,.078,.078))
+    for y in (.14,.49,2.27):
+        part(0.,y,.62,4.12,.038,.059,frame)
+    part(0.,.176,.62,4.10,.34,.032,(127,142,136))
+    part(0.,.526,.62,.047,1.76,.053,frame)
+    def glass(along,y):
+        return (x+dx*along+nx*.62,base+y,z+dz*along+nz*.62)
+    reflection=[(math.atan2(nz,nx),0.)]*4
+    for start,end in ((-2.02,-.024),(.024,2.02)):
+        m.quad(glass(start,.525),glass(end,.525),glass(end,2.269),glass(start,2.269),
+               (255,255,255),27,reflection)
+    part(1.42,.98,.58,.56,.72,.028,(62,89,108))
+    part(1.42,1.009,.56,.5,.62,.015,(213,218,201))
+    for row in range(5):
+        part(1.42,1.14+row*.083,.55,.39,.009,.009,(109,122,116))
+    part(-.45,.435,.39,2.2,.062,.37,(130,114,87))
+    for side in (-1.27,.37):
+        part(side,.028,.42,.056,.44,.10,frame)
+    block(footprint(0.,.62,4.17,.066))
+    block(footprint(-.45,.39,2.2,.37),.5)
+    return site
+
+
 def _tree(m,x,z,height,angle,block,shrub=False):
     y=_bank_height(x,z)
     if not shrub:
@@ -701,13 +823,22 @@ def _tree(m,x,z,height,angle,block,shrub=False):
                (229,235,211),10,[(u0,.997),(u1,.997),(u1,.003),(u0,.003)])
 
 
-def _street_furniture(m,points,roads,areas,outer,blocked,water,block,stats):
-    paths=[l for t,l,_,_ in roads if t['highway'] in FOOTWAYS]
+def _street_furniture(m,points,roads,outer,blocked,water,drive,sidewalks,block,stats):
+    footways=[(l,w) for t,l,w,_ in roads if t['highway'] in FOOTWAYS]
+    paths=[l for l,_ in footways]
     path_index=STRtree(paths)
+    streets=[l for t,l,_,_ in roads if t['highway'] in MAJOR or t['highway']=='residential']
+    street_index=STRtree(streets)
     blocked=blocked.buffer(.10)
+    # Preserve the full walkable width and room for the runner around the edge.
+    clearance=[_corridor(l,w+1.40) for l,w in footways]
+    clearance.extend(Point(pos).buffer(1.,quad_segs=3) for t,pos,_ in points
+                     if t.get('natural')=='tree' or t.get('amenity')=='bench' or t.get('highway')=='street_lamp')
+    shelter_sites=outer.difference(unary_union([blocked,water,drive.buffer(.22),sidewalks.buffer(.7),*clearance]))
     no_shade=lambda *args:None
     import street_light
     mapped_trees=[]
+    shelters=[]
     for t,pos,key in points:
         q=Point(pos)
         if not outer.covers(q) or blocked.covers(q) or water.covers(q):
@@ -720,6 +851,9 @@ def _street_furniture(m,points,roads,areas,outer,blocked,water,block,stats):
             d=path.project(q)
             a,b=path.interpolate(max(0.,d-.7)),path.interpolate(min(path.length,d+.7))
             angle=math.atan2(b.y-a.y,b.x-a.x)
+            facing=path.interpolate(d)
+            if (facing.x-x)*-math.sin(angle)+(facing.y-z)*math.cos(angle)>0.:
+                angle+=math.pi
         if t.get('direction'):
             angle=math.radians(_number(t.get('direction'),0.))
         if t.get('natural')=='tree':
@@ -731,12 +865,7 @@ def _street_furniture(m,points,roads,areas,outer,blocked,water,block,stats):
             street_light.lamp(m,x,z,False,block,no_shade)
             stats['lamps']+=1
         elif t.get('amenity')=='bench':
-            _oriented_box(m,x,.41,z,1.75,.09,.53,angle,(132,117,87))
-            _oriented_box(m,x-math.sin(angle)*.20,.55,z+math.cos(angle)*.20,
-                          1.75,.35,.075,angle,(143,127,94))
-            for dx in (-.61,.61):
-                xx,zz=x+math.cos(angle)*dx,z+math.sin(angle)*dx
-                _oriented_box(m,xx,0,zz,.07,.44,.43,angle,(81,96,94))
+            _bench(m,x,z,angle,t)
             block(affinity.rotate(box(x-.88,z-.27,x+.88,z+.27),math.degrees(angle),origin=(x,z)))
             stats['benches']+=1
         elif t.get('amenity') in ('waste_basket','waste_disposal','recycling'):
@@ -746,11 +875,20 @@ def _street_furniture(m,points,roads,areas,outer,blocked,water,block,stats):
             block(q.buffer(w*.55,quad_segs=2))
             stats['bins']+=1
         elif t.get('highway')=='bus_stop' or t.get('public_transport')=='platform' and t.get('bus')=='yes':
+            if key==katernikov_street.STOP_NODE:
+                continue  # The address-specific platform includes this sign.
             m.box(x,0,z,.065,2.85,.065,(124,139,137))
             _oriented_box(m,x,2.13,z,.43,.53,.05,angle,(47,97,137))
             _oriented_box(m,x,2.26,z,.28,.23,.057,angle,(224,226,209))
             block(q.buffer(.065,quad_segs=2))
             stats['bus_stops']+=1
+            if t.get('shelter')=='yes' and streets:
+                street=streets[int(street_index.nearest(q))]
+                site=_bus_shelter(m,q,street,shelter_sites,block)
+                if site is not None:
+                    shelters.append(site)
+                    shelter_sites=shelter_sites.difference(site.buffer(.25))
+                    stats['bus_shelters']+=1
         elif t.get('amenity')=='bicycle_parking':
             for off in (-.8,0.,.8):
                 xx,zz=x+math.cos(angle)*off,z+math.sin(angle)*off
@@ -767,7 +905,7 @@ def _street_furniture(m,points,roads,areas,outer,blocked,water,block,stats):
                 m.box(xx,.63,zz,.15,.08,.15,(211,205,171))
                 block(Point(xx,zz).buffer(.08,quad_segs=2))
             stats['access_posts']+=len(offsets)
-    return unary_union(mapped_trees)
+    return unary_union(mapped_trees),unary_union(shelters)
 
 
 def _planting(m,areas,outer,occupied,mapped_trees,block,stats):
@@ -839,7 +977,8 @@ def build(m,xml,local,core,old_skyline,boundary,block,*,facade=None,features=Non
     """
     stats={key:0 for key in ('buildings','building_parts','facades','passages','canopies','bridges',
                              'lane_dashes','zebra_bars','trees_mapped','trees_planted','shrubs','lamps',
-                             'benches','bins','bus_stops','cycle_stands','access_posts','sports_courts','playgrounds')}
+                             'benches','bins','bus_stops','bus_shelters','cycle_stands','access_posts',
+                             'sports_courts','playgrounds')}
     before=sum(len(buf)//72 for buf in m.parts.values())
     areas,roads,points=features if features is not None else read_features(xml,local,boundary)
     outer=boundary.difference(core)
@@ -860,12 +999,14 @@ def build(m,xml,local,core,old_skyline,boundary,block,*,facade=None,features=Non
         stats['bridges']+=1
     else:
         bridge=None
-    _terrain(m,areas,roads,ground,water,decks)
+    terrain=_terrain(m,areas,roads,ground,water,decks)
     _waterfront(m,water,decks,outer,boundary,block,stats,bridge)
     drive=_street_edges(m,roads,street_ground,water,decks,block,stats)
-    mapped=_street_furniture(m,points,roads,areas,outer,all_buildings,water,block,stats)
+    stats['tactile_pads']=_tactile_paving(m,points,roads,drive,ground.difference(water.difference(decks)))
+    mapped,shelters=_street_furniture(m,points,roads,outer,all_buildings,water,drive,
+                                     terrain.get('walk',Polygon()),block,stats)
     pavement=unary_union([_corridor(l,w+1.25) for _,l,w,_ in roads])
-    occupied=all_buildings.buffer(1.2).union(pavement).union(water.buffer(1.1))
+    occupied=all_buildings.buffer(1.2).union(pavement).union(water.buffer(1.1)).union(shelters.buffer(.6))
     _planting(m,areas,outer,occupied,mapped,block,stats)
     _playgrounds(m,areas,outer,all_buildings.union(pavement),block,stats)
     import outer_parking

@@ -1,59 +1,62 @@
-"""Street exterior, Admirala Konovalova 6k1, kindergarten No. 89, Brigantina.
+"""Exterior of kindergarten No. 89, Brigantina, Admirala Konovalova 6k1.
 
-Building way 176817698 lies wholly in amenity way 172139374. The parcel is
-never a mesh input. Footprint 72.49 x 29.31 m (east/south extents), 1516.32 m².
-OSM and the 2013–14 construction catalogue give three floors; OSM says flat
-roof. The catalogue photograph and a second exterior photograph show pale
-render, sand-coloured corner bays, dark transomed windows, a charcoal tiled
-plinth, broad intermediate bands and stepped parapets. Source images:
-https://minstroy.gov-murman.ru/files/Katalog_SZFO_2013-2014.pdf#page=37
-https://spb.ros-spravka.ru/upload/iblock/c83/%D0%B7%D0%B4%D0%B0%D0%BD%D0%B8%D0%B5.jpg
+The local OSM footprint is 72.49 × 29.31 m and 1516.32 m². The building
+has three storeys and flat roofs. The photos and aerial view show the warm
+glazed bays, cream string courses, dark tiled base, stepped parapets and
+covered approaches around the southern court. The kindergarten documents
+ramps, yellow stair edges and call buttons. References used for observation:
 https://www.openstreetmap.org/way/176817698
+https://www.openstreetmap.org/way/530097453
+https://gsomurman.ru/files/news/2015-10-08/%D0%9F%D0%B5%D1%80%D0%B2%D0%BE%D0%B5%20%D0%B8%D0%B7%D0%B4%D0%B0%D0%BD%D0%B8%D0%B5%20%D0%9A%D0%B0%D1%82%D0%B0%D0%BB%D0%BE%D0%B3%D0%B0%20%D0%BE%D0%B1%D1%8A%D0%B5%D0%BA%D1%82%D0%BE%D0%B2%202013-2014.pdf#page=37
+https://spb.ros-spravka.ru/upload/iblock/c83/%D0%B7%D0%B4%D0%B0%D0%BD%D0%B8%D0%B5.jpg
+https://www.arcgis.com/apps/mapviewer/index.html?basemap=satellite&center=30.1528,59.8505&level=19
+https://brigantina89.spb.ru/материально-техническое-обеспечение/
 
-Model estimates, metres above local ground: 0.52 plinth, 7.38 low roof,
-11.02 upper roof. Wing divisions, roof steps, bay count, trim, colours and
-materials are photographic approximations. The single flush ground-floor
-motif is illustrative. Thresholds, slopes, internal rooms and real entry
-locations are not encoded. All detail stays inside the OSM outline.
-
-Address-only bake on this snapshot: 2,596 triangles (30 roof triangles),
-7,788 packed vertices or 186,912 bytes before indexing, materials 0/16/39.
-Both roof levels cover their cut polygons within 0.1 mm after float32
-packing. Minimum triangle area is 0.0496 m². The original collision polygon
-is retained. A matched 1.65 m eye-level before/after GLES preview was
-compared with the catalogue exterior to check stepped eaves, ground contact,
-plaster fields, dark window frames and restrained glass reflections. The
-photo viewpoint is approximate. Source photographs are visual references
-only; the game reuses its existing texture atlas.
-
-Outer generator: compose the existing callback, retaining its fallback:
-    def facade(m, p, key, t, base, eave):
-        return (block_e_konovalova.build_facade(m, p, key, t, base, eave)
-                or katernikov.build_facade(m, p, key, t, base, eave))
-Use facade=facade in outer_district.build. On this OSM snapshot the building
-clears the old skyline by 27.24 m. _buildings accepts True before emitting the
-generic parent/parts or roof and registers its original footprint blocker once.
-No changes to the central loop or any parcel, pedestrian route or terrain.
+Portal placement, heights, bay divisions and materials are reconstructions.
+The shallow entrance assemblies are scenery inside the building blocker.
+The yard paving follows the existing map. All surfaces use game materials.
 """
 import math
 
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
+from shapely.ops import unary_union
+
 
 OSM_ID = '176817698'
 PARCEL_ID = '172139374'
 
-STUCCO = (237, 239, 241)
-SAND = (210, 188, 177)
-FASCIA = (205, 205, 203)
-SILL = (166, 155, 146)
-REVEAL = (111, 99, 85)
-COPING = (115, 94, 77)
-PLINTH = (73, 74, 73)
-ROOF = (147, 150, 145)
+# Four glazing wraps on the projecting southern bays, in local east/south metres.
+OCHRE_BAYS = unary_union([
+    box(406.8, 290.10, 412.1, 294.1),
+    box(426.0, 290.25, 431.9, 294.1),
+    box(445.8, 289.80, 451.2, 292.9),
+    box(465.3, 289.65, 470.5, 292.9),
+])
+# Approximate centres of the three south-facing recess walls on this OSM way.
+ENTRY_CENTRES = ((417.62, 289.36), (438.89, 285.97), (458.32, 289.05))
+
+PLASTER = (234, 232, 223)
+OCHRE = (206, 179, 146)
+FASCIA = (208, 199, 182)
+BAND_EDGE = (230, 225, 213)
+SILL = (178, 151, 117)
+SOFFIT = (133, 117, 99)
+FRAME = (66, 48, 39)
+METAL = (101, 80, 63)
+PLINTH = (63, 65, 65)
+STONE = (112, 112, 108)
+ROOF = (123, 124, 117)
+TREAD_MARK = (200, 162, 56)
+
 PLINTH_HEIGHT = .52
+PORTAL_HEAD = 3.25
 LOW_ROOF = 7.38
+UPPER_RIM = 10.77
 HIGH_ROOF = 11.02
+
+LOWER_LEVELS = ((PLINTH_HEIGHT, 1.13, 3.02, 3.34), (4.09, 4.15, 6.46, 7.21))
+UPPER_LEVELS = ((LOW_ROOF, 7.93, 9.97, 10.60),)
 
 
 def _pieces(shape):
@@ -65,14 +68,15 @@ def _pieces(shape):
 
 
 def _roof_zones(p):
-    # Align the photographic massing to the long, near-east/west OSM edge.
-    # This keeps the exact footprint, including the recesses between wings.
+    # Use the long north edge as a datum for the two high wings. A single cut
+    # supplies both roof levels, preserving the wall and roof joint exactly.
     ring = list(p.exterior.coords)
     a, b = max(zip(ring, ring[1:]), key=lambda pair: math.dist(*pair))
     if b[0] < a[0]:
         a, b = b, a
     length = math.dist(a, b)
     ux, uz = (b[0] - a[0]) / length, (b[1] - a[1]) / length
+
     def pt(u, v):
         return a[0] + u * ux - v * uz, a[1] + u * uz + v * ux
 
@@ -80,107 +84,245 @@ def _roof_zones(p):
         return Polygon([pt(start, 9.9), pt(end, 9.9), pt(end, 60), pt(start, 60)])
 
     mask = strip(-60, 14.05).union(strip(28.90, 100))
-    # Cut both levels with the same lines. Subtracting the already-clipped
-    # wings would re-intersect coincident OSM edges and create needle faces.
     return p.intersection(mask), p.difference(mask)
 
 
-def _elevation(m, a, b, lower, upper, base, scale, ground_motif=False):
-    # Exterior clockwise in the map's east/south plane. Positive inset points
-    # towards the solid. Reveals are built from the aperture edge inwards.
-    length = math.dist(a, b)
-    if length < .03:
-        return
-    ux, uz = (b[0] - a[0]) / length, (b[1] - a[1]) / length
+def _roof(mesh, piece, base, scale, upper):
+    rim_height = base + (UPPER_RIM if upper else LOW_ROOF) * scale
+    mesh.slab(piece, rim_height, ROOF)
+    if upper:
+        for p in _pieces(piece.intersection(OCHRE_BAYS)):
+            cap = base + HIGH_ROOF * scale
+            flashing = cap - .06 * scale
+            p = orient(p, sign=-1)
+            mesh.walls(p, rim_height, flashing, OCHRE)
+            mesh.walls(p, flashing, cap, METAL)
+            mesh.slab(p, cap, METAL)
 
-    def vertex(s, height, inset=0):
-        return (a[0] + ux*s + uz*inset, base + height*scale,
-                a[1] + uz*s - ux*inset)
 
-    def panel(x0, x1, lo, hi, color, mat=0, inset=0, uv=None):
-        m.quad(vertex(x0,lo,inset), vertex(x1,lo,inset),
-               vertex(x1,hi,inset), vertex(x0,hi,inset), color, mat,
-               uv or [(x0,lo), (x1,lo), (x1,hi), (x0,hi)])
+class _Elevation:
+    def __init__(self, mesh, a, b, base, scale):
+        self.mesh = mesh
+        self.a = a
+        self.length = math.dist(a, b)
+        self.ux = (b[0] - a[0]) / self.length
+        self.uz = (b[1] - a[1]) / self.length
+        self.base = base
+        self.scale = scale
 
-    levels = ((PLINTH_HEIGHT,1.13,3.03,3.33), (4.09,4.39,6.43,7.21)) if lower else (
-        (LOW_ROOF,7.87,9.92,10.85),)
-    count = max(1, round(length / 4.35))
-    pitch = length / count
-    if lower:
-        panel(0, length, 0, PLINTH_HEIGHT, PLINTH, 16)
-        panel(0, length, 3.33, 3.43, STUCCO)
-        panel(0, length, 3.43, 4.0, FASCIA)
-        panel(0, length, 4.0, 4.09, STUCCO)
+    def vertex(self, s, height, inset=0.):
+        x, z = self.a
+        return (x + self.ux * s + self.uz * inset, self.base + height * self.scale,
+                z + self.uz * s - self.ux * inset)
 
-    for index in range(count):
-        start, end = pitch*index, pitch*(index+1)
-        # The catalogue shows isolated warm bays separated by long plaster
-        # fields. Align the estimated bands vertically across the roof cuts.
-        bay_x = a[0] + ux * (start + end) * .5
-        is_corner = 410.0 < bay_x < 416.0 or 452.0 < bay_x < 459.0
-        color = SAND if is_corner else STUCCO
-        for bottom, sill, head, ceiling in levels:
-            if pitch < 2.15:
-                panel(start, end, bottom, ceiling, color)
+    def panel(self, left, right, lo, hi, color, mat=0, inset=0., uv=None):
+        self.mesh.quad(self.vertex(left, lo, inset), self.vertex(right, lo, inset),
+                       self.vertex(right, hi, inset), self.vertex(left, hi, inset),
+                       color, mat, uv or ((left, lo), (right, lo), (right, hi), (left, hi)))
+
+    def tread(self, left, right, near, far, height, color, mat=0):
+        self.mesh.quad(self.vertex(left, height, near), self.vertex(right, height, near),
+                       self.vertex(right, height, far), self.vertex(left, height, far),
+                       color, mat, ((left, 0), (right, 0), (right, 1), (left, 1)))
+
+    def prism(self, left, right, profile, color, joined_edge=None):
+        # Extrude a four-point section in (inset, height) coordinates.
+        # An edge meeting another surface needs no cap at their junction.
+        lo = [self.vertex(left, y, d) for d, y in profile]
+        hi = [self.vertex(right, y, d) for d, y in profile]
+        self.mesh.quad(*reversed(lo), color)
+        self.mesh.quad(*hi, color)
+        for i in range(4):
+            if i != joined_edge:
+                j = (i + 1) % 4
+                self.mesh.quad(lo[i], lo[j], hi[j], hi[i], color)
+
+    def trim(self, left, right, near, far, lo, hi, color, joined_edge):
+        self.prism(left, right, ((near, lo), (far, lo), (far, hi), (near, hi)),
+                   color, joined_edge)
+
+    def bays(self, b, portal):
+        line = LineString((self.a, b))
+        warm = line.intersection(OCHRE_BAYS)
+        spans = warm.geoms if warm.geom_type == 'MultiLineString' else (warm,)
+        ends = {0., self.length}
+        for span in spans:
+            if span.geom_type == 'LineString' and span.length > .03:
+                ends.update(sorted(line.project(Point(p)) for p in (span.coords[0], span.coords[-1])))
+        ends = sorted(ends)
+        for start, end in zip(ends, ends[1:]):
+            width = end - start
+            if width < .000001:
                 continue
-            ground = lower and bottom == PLINTH_HEIGHT
-            motif = ground and ground_motif and index == count//2
-            margin = pitch * (.16 if is_corner else .23)
+            ochre = OCHRE_BAYS.covers(line.interpolate((start + end) / 2))
+            count = max(1, round(width / 4.35))
+            if portal:
+                count = 1 if width < 6. else 3
+            for index in range(count):
+                yield (start + width * index / count, start + width * (index + 1) / count,
+                       ochre, portal and index == count // 2)
+
+    def window(self, left, right, sill, head, ochre, variant, recessed):
+        sample = (6, 5, 7, 6, 1, 7)[variant % 6]
+
+        def glaze(x0, x1, lo, hi, depth, u0=.008, u1=.992):
+            uv = ((sample + u0, .006), (sample + u1, .006),
+                  (sample + u1, .994), (sample + u0, .994))
+            self.panel(x0, x1, lo, hi, (255, 255, 255), 39, depth, uv)
+
+        if not recessed:
+            glaze(left, right, sill, head, 0.)
+            return
+        depth = .10 if ochre else .17
+        x0, x1 = left + .053, right - .053
+        y0, y1 = sill + .036, head - .047
+        outside = (self.vertex(left, sill), self.vertex(right, sill),
+                   self.vertex(right, head), self.vertex(left, head))
+        inside = (self.vertex(x0, y0, depth), self.vertex(x1, y0, depth),
+                  self.vertex(x1, y1, depth), self.vertex(x0, y1, depth))
+        jamb = FRAME if ochre else FASCIA
+        for i, color in enumerate((SILL, jamb, SOFFIT, jamb)):
+            j = (i + 1) % 4
+            self.mesh.quad(outside[i], outside[j], inside[j], inside[i], color)
+        if ochre:
+            # A wider walnut-coloured meeting stile around the glazing wraps.
+            mid = x0 + .53 * (x1 - x0)
+            half = .043
+            sample_half = .984 * half / (x1 - x0)
+            glaze(x0, mid - half, y0, y1, depth, u1=.53 - sample_half)
+            self.panel(mid - half, mid + half, y0, y1, FRAME, inset=depth)
+            glaze(mid + half, x1, y0, y1, depth, u0=.53 + sample_half)
+        else:
+            glaze(x0, x1, y0, y1, depth)
+
+    def canopy(self, left, right):
+        # A rounded, shallow canopy with a visible shell thickness and end caps.
+        roof = ((.04, 2.76), (.24, 2.96), (.50, 3.07), (.85, 3.11))
+        skin = .035
+        for (near, lo), (far, hi) in zip(roof, roof[1:]):
+            p = (self.vertex(left, lo, near), self.vertex(right, lo, near),
+                 self.vertex(right, hi, far), self.vertex(left, hi, far))
+            q = (self.vertex(left, lo - skin, near), self.vertex(right, lo - skin, near),
+                 self.vertex(right, hi - skin, far), self.vertex(left, hi - skin, far))
+            self.mesh.quad(*p, (155, 153, 140))
+            self.mesh.quad(*reversed(q), (115, 112, 104))
+            self.mesh.quad(p[0], p[3], q[3], q[0], METAL)
+            self.mesh.quad(p[2], p[1], q[1], q[2], METAL)
+        front, bottom = roof[0]
+        self.panel(left, right, bottom - skin, bottom, METAL, inset=front)
+
+    def portal(self, left, right):
+        threshold, ceiling, depth = .30, PORTAL_HEAD, .85
+        # The wall faces stop at the opening edges, so there are no decals or
+        # coincident doorway backing planes. Steps are wholly inside the shell.
+        for side, color in ((left, SOFFIT), (right, SILL)):
+            side_quad = (self.vertex(side, 0.), self.vertex(side, 0., depth),
+                         self.vertex(side, ceiling, depth), self.vertex(side, ceiling))
+            if side == right:
+                side_quad = tuple(reversed(side_quad))
+            self.mesh.quad(*side_quad, color)
+        ceiling_quad = (self.vertex(left, ceiling), self.vertex(right, ceiling),
+                        self.vertex(right, ceiling, depth), self.vertex(left, ceiling, depth))
+        self.mesh.quad(*reversed(ceiling_quad), SOFFIT)
+
+        for near, far, bottom, top in ((0., .25, 0., .15), (.25, depth, .15, threshold)):
+            self.panel(left, right, bottom, top - .032, STONE, 23, near,
+                       ((left, 0.), (right, 0.), (right, .78), (left, .78)))
+            self.panel(left, right, top - .032, top, TREAD_MARK, inset=near)
+            self.tread(left, right, near, far, top, STONE, 24)
+
+        mid = (left + right) * .5
+        self.panel(left, right, threshold, .79, FRAME, inset=depth)
+        self.panel(left, right, 2.31, 2.54, FRAME, inset=depth)
+        self.panel(left, right, 2.54, ceiling, SOFFIT, inset=depth)
+        for s0, s1 in ((left, left + .09), (mid - .043, mid + .043), (right - .09, right)):
+            self.panel(s0, s1, .79, 2.31, FRAME, inset=depth)
+        # The environment-glass shader expects its horizontal normal in UV.x.
+        angle = math.atan2(self.ux, -self.uz)
+        for s0, s1 in ((left + .09, mid - .043), (mid + .043, right - .09)):
+            self.panel(s0, s1, .79, 2.31, (255, 255, 255), 27, depth, ((angle, 0.),) * 4)
+        for s in (mid - .125, mid + .092):
+            self.trim(s, s + .033, .79, depth, 1.01, 1.22, METAL, joined_edge=1)
+        self.trim(right - .19, right - .098, .78, depth, 1.42, 1.58,
+                  (173, 174, 163), joined_edge=1)
+        self.trim(right - .16, right - .125, .755, .78, 1.48, 1.522, FRAME, joined_edge=1)
+
+        self.canopy(left + .025, right - .025)
+        for s in (left + .084, right - .122):
+            self.trim(s + .005, s + .033, .11, .15, .15, .91, METAL, joined_edge=0)
+            self.trim(s + .005, s + .033, .62, .66, threshold, 1.04, METAL, joined_edge=0)
+            self.prism(s, s + .038, ((.05, .883), (.71, 1.015),
+                                     (.71, 1.055), (.05, .923)), METAL)
+
+
+def _elevation(mesh, a, b, lower, base, scale):
+    if math.dist(a, b) < .03:
+        return
+    face = _Elevation(mesh, a, b, base, scale)
+    mid = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+    entry = lower and any(math.dist(mid, centre) < .025 for centre in ENTRY_CENTRES)
+    length = face.length
+    levels = LOWER_LEVELS if lower else UPPER_LEVELS
+    if lower:
+        if not entry:
+            face.panel(0, length, 0., PLINTH_HEIGHT, PLINTH, 16)
+        face.panel(0, length, 3.34, 3.43, BAND_EDGE)
+        face.panel(0, length, 3.43, 3.98, FASCIA)
+        face.panel(0, length, 3.98, 4.09, BAND_EDGE)
+    for index, (start, end, ochre, door) in enumerate(face.bays(b, entry)):
+        width = end - start
+        tone = ((int(a[0] + a[1]) + index * 3) % 5 - 2) * 2
+        color = tuple(c + tone for c in (OCHRE if ochre else PLASTER))
+        if door:
+            margin = max(.20, (width - 2.45) * .5)
             left, right = start + margin, end - margin
-            lo = bottom + .04 if motif else sill
-            panel(start, end, bottom, lo, color)
-            panel(start, left, lo, head, color)
-            panel(right, end, lo, head, color)
-            pane_depth = .105 if ground else 0.
-            if pane_depth:
-                # Taper the four opaque reveals to the dark frame visible
-                # around the lower panes, reusing their existing triangles.
-                front = [vertex(left,lo),vertex(right,lo),
-                         vertex(right,head),vertex(left,head)]
-                frame = .065
-                glass_l, glass_r = left + frame, right - frame
-                glass_lo, glass_hi = lo + frame, head - frame
-                back = [vertex(glass_l,glass_lo,pane_depth),vertex(glass_r,glass_lo,pane_depth),
-                        vertex(glass_r,glass_hi,pane_depth),vertex(glass_l,glass_hi,pane_depth)]
-                for j in range(4):
-                    k = (j+1)%4
-                    m.quad(front[j],front[k],back[k],back[j],REVEAL)
-            else:
-                glass_l, glass_r, glass_lo, glass_hi = left, right, lo, head
-            # Material 39 supplies a dark outer frame and transom with subdued
-            # daylight reflection. Select from the existing facade atlas.
-            sample = (1, 6, 4, 7, 2)[(index + int(bottom) + round(a[0])) % 5]
-            window_uv = ((sample+.002,.004), (sample+.998,.004),
-                         (sample+.998,.996), (sample+.002,.996))
-            panel(glass_l, glass_r, glass_lo, glass_hi, (255,255,255), 39, pane_depth, window_uv)
-            if is_corner:
-                panel(start, end, head, ceiling, color)
-            else:
-                panel(start, end, head, head+.12, SILL)
-                panel(start, end, head+.12, ceiling, color)
-    panel(0, length, 7.21 if lower else 10.85, upper, COPING)
+            face.panel(start, left, 0., PLINTH_HEIGHT, PLINTH, 16)
+            face.panel(right, end, 0., PLINTH_HEIGHT, PLINTH, 16)
+            face.panel(start, left, PLINTH_HEIGHT, PORTAL_HEAD, color)
+            face.panel(right, end, PLINTH_HEIGHT, PORTAL_HEAD, color)
+            face.panel(start, end, PORTAL_HEAD, 3.34, color)
+            face.portal(left, right)
+        elif entry:
+            face.panel(start, end, 0., PLINTH_HEIGHT, PLINTH, 16)
+        for floor, (bottom, sill, head, top) in enumerate(levels):
+            if door and floor == 0:
+                continue
+            if width < 1.85:
+                face.panel(start, end, bottom, top, color)
+                continue
+            margin = .16 if ochre else .20 + .027 * (index % 3)
+            left, right = start + width * margin, end - width * margin
+            lintel = head if ochre else head + .11
+            face.panel(start, end, bottom, sill, color)
+            face.panel(start, left, sill, lintel, color)
+            face.panel(right, end, sill, lintel, color)
+            if not ochre:
+                face.panel(left, right, head, lintel, SILL)
+            face.panel(start, end, lintel, top, color)
+            face.window(left, right, sill, head, ochre, index + 2 * floor + int(a[0]),
+                        recessed=lower or ochre)
+    rim = LOW_ROOF if lower else UPPER_RIM
+    flashing = rim - .044 if lower else rim - .06
+    face.panel(0, length, levels[-1][-1], flashing, BAND_EDGE)
+    face.panel(0, length, flashing, rim, METAL)
 
 
-def build_facade(m, p, key, t, base, eave):
-    """Append one whole building with its roof; leave collision to the caller."""
+def build_facade(mesh, p, key, t, base, eave):
+    """Append the complete exterior. The district owns the footprint blocker."""
     if str(key) != OSM_ID or p.is_empty:
         return False
     p = orient(p, sign=-1)
-    # Preserve any future surveyed height while using the photographic height
-    # for the current OSM way, whose eave input is a generic floor conversion.
-    scale = (eave-base)/HIGH_ROOF if t.get('height') and eave > base else 1.
+    scale = (eave - base) / HIGH_ROOF if t.get('height') and eave > base else 1.
     high, low = _roof_zones(p)
-    edges = [(a,b) for ring in (p.exterior,*p.interiors)
-             for a,b in zip(ring.coords,list(ring.coords)[1:])]
-    broadest = max(edges, key=lambda pair: math.dist(*pair))
-    for a,b in edges:
-        _elevation(m, a, b, True, LOW_ROOF, base, scale, (a,b) == broadest)
+    for ring in (p.exterior, *p.interiors):
+        for a, b in zip(ring.coords, list(ring.coords)[1:]):
+            _elevation(mesh, a, b, True, base, scale)
     for piece in _pieces(low):
-        m.slab(piece, base+LOW_ROOF*scale, ROOF)
+        _roof(mesh, piece, base, scale, upper=False)
     for wing in _pieces(high):
         wing = orient(wing, sign=-1)
-        for ring in (wing.exterior,*wing.interiors):
-            for a,b in zip(ring.coords,list(ring.coords)[1:]):
-                _elevation(m, a, b, False, HIGH_ROOF, base, scale)
-        m.slab(wing, base+HIGH_ROOF*scale, ROOF)
+        for ring in (wing.exterior, *wing.interiors):
+            for a, b in zip(ring.coords, list(ring.coords)[1:]):
+                _elevation(mesh, a, b, False, base, scale)
+        _roof(mesh, wing, base, scale, upper=True)
     return True

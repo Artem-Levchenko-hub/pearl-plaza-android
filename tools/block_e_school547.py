@@ -1,178 +1,319 @@
 """Street exterior of school No. 547, Admirala Konovalova 6k2.
 
-Parcel way 172136324 contains the footprint relation 4100384 (key r4100384).
-Its two outer ways 307078731 + 995914616 and inner way 307078729 form one
-88.65 x 108.06 m footprint with an open courtyard (world-axis extents).
+OSM relation 4100384 (outer 307078731 and 995914616, inner 307078729)
+defines the shell and open courtyard. Way 995914617 joins the west service
+drive and the courtyard. outer_district owns its collision cut and floor.
+https://www.openstreetmap.org/relation/4100384
+https://www.openstreetmap.org/way/995914617
 
-The street photograph on p. 38 of the 2013–2014 Northwestern Federal District
-construction catalogue (publisher АВОК Северо-Запад) shows grey stone, muted
-beige walls, dark red facing and alternating wide and narrow glazing.
-The printed page gives no individual photographer credit. Reference only.
-https://minstroy.gov-murman.ru/files/Katalog_SZFO_2013-2014.pdf#page=38
-The developer's 2 September 2014 opening report confirms three storeys. OSM
-tags four levels. The parapet height (12.55 m), raised bay (14.1 m), bay
-spacing and finishes are estimates based on visible proportions.
+The opening report describes a three-storey school, while OSM tags four
+levels. The Northwestern Federal District construction catalogue, p. 38,
+and 78.ru's 2022 exterior photograph show warm light walls, terracotta
+cladding, divided grey glazing and a canopy with yellow lettering.
 https://bpearl.net/press-centr/novosti/baltiyskaya-zhemchuzhina-pozdravila-uchenikov-novoy-shkoly-547-s-1-sentyabrya/
+https://gsomurman.ru/files/news/2015-10-08/Первое%20издание%20Каталога%20объектов%202013-2014.pdf#page=38
+https://static.78.ru/images/uploads/1657635020324.jpg
+Esri World Imagery shows the stepped roof and the southeast glass skylight.
+https://www.arcgis.com/apps/mapviewer/index.html?basemap=satellite&center=30.15275,59.85151&level=19
 
-Isolated address bake: 2,540 triangles / 7,620 emitted vertices, replacing
-116 triangles. No duplicate or degenerate triangles. The collision footprint
-matched the original, and all geometry tested inside the parcel. Fixed-camera
-GLES renders at pedestrian height were compared before and after the palette
-change. The beige wall and the dark red facing read separately, with three
-rows of glazing and the raised bay visible. Daylight and camera perspective
-differ from the catalogue photograph.
-
-Integration (existing outer_district._buildings; no central bake branch):
-  * Add build_facade(m, p, key, tags, base, eave) to the upper/full facade
-    dispatcher. It owns walls, roof and, for a raised shell, the soffit.
-  * In volume() before the generic lower _building_mesh call, use:
-        if not block_e_school547.build_facade(
-                m, lower, key, t, base, clearance, whole=piece):
-            _building_mesh(m, lower, key, t, base, clearance, doors, None)
-    The keyword whole distinguishes the clipped base; it never gets a roof.
-    Leave the existing passage subtraction and collision call in place.
-The base starts at the game's ground plane. No surveyed ground levels were
-available. All detail stays inside the shell; no terrain or atlas changes.
+The entrance is placed by the east approach (OSM 530097424). Roof heights,
+window spacing, entrance dimensions and passage finishes are estimates.
+Photographs informed the geometry and palette. The mesh uses project materials.
 """
+from itertools import groupby
 import math
 
-from shapely.geometry import Point, box
+from shapely.geometry import LineString, Point, box
 from shapely.geometry.polygon import orient
+from shapely.ops import unary_union
 
 
 OSM_ID = 'r4100384'
 PARCEL_ID = '172136324'
 PARAPET = 12.55
 TOWER_TOP = 14.10
-SAND = (187, 177, 169)
-STONE = (130, 132, 126)
-RUSSET = (139, 88, 81)
-CAP = (170, 173, 165)
-ROOF = (130, 138, 136)
-GLASS = (255, 255, 255)
-BAY = 7.8
+
+SAND = (202, 187, 164)
+COURT_SAND = (186, 176, 158)
+STONE = (122, 124, 119)
+RUSSET = (146, 91, 75)
+TERRACOTTA = (156, 106, 89)
+PALE_BAND = (180, 143, 115)
+SILL = (162, 160, 145)
+CAP = (177, 180, 172)
+ROOF = (112, 119, 116)
+FRAME = (121, 121, 113)
+WHITE = (255, 255, 255)
+ENTRY_GLAZING = 4
+WINDOW_GLAZING = 39
+WINDOW_SWATCHES = (0, 1, 4, 5, 6)
+GRANITE = 16
+PANELS = 28
+
+BAY = 7.45
+TOWER = (38.2, 43.9)
+ENTRY = (68.15, 76.55)
+PASSAGE = (54.10, 59.55)
+STOREY_WINDOWS = ((1.54, 3.11), (5.09, 7.50), (9.06, 11.31))
+
+# A compact sign on the canopy fascia. Each row partitions that face.
+NUMBER = (
+    '111 101 111',
+    '100 101 001',
+    '111 111 010',
+    '001 001 010',
+    '111 001 010',
+)
 
 
-def _faces(mesh, a, b, lo, hi, footprint, facade):
-    """Tile one wall face. Each pane replaces the masonry in its own opening."""
+def _passage_wall(quad, left, right, length, top):
+    quad(left, right, 0, .46, STONE, GRANITE)
+    quad(left, right, .46, 1.33, (147, 112, 98), PANELS)
+    quad(left, right, 1.33, 2.66, (162, 157, 142))
+    quad(left, right, 2.80, 2.96, (162, 157, 142))
+    quad(left, right, 2.96, top, (130, 128, 117))
+    # Flush fixtures occupy small apertures between continuous concrete bands.
+    count = max(1, round(length / 4.6))
+    cursor = left
+    for n in range(count):
+        center = left + (right - left) * (n + .5) / count
+        half = min(.31, (right - left) / (count * 4))
+        quad(cursor, center - half, 2.66, 2.80, (162, 157, 142))
+        quad(center - half, center + half, 2.66, 2.80, (201, 196, 168), recess=.03)
+        cursor = center + half
+    quad(cursor, right, 2.66, 2.80, (162, 157, 142))
+
+
+def _wall(mesh, a, b, low, high, bounds, east, courtyard, parent_edge, is_reveal):
+    """Emit one oriented wall and replace its openings with inset panes."""
     length = math.dist(a, b)
     if length < .006:
         return
-    ux, uz = (b[0] - a[0]) / length, (b[1] - a[1]) / length
-    # Project onto the dominant coordinate. This keeps window UVs and pier
-    # positions continuous where the passage splits an OSM edge at its foot.
+    ux, uz = (b[0]-a[0])/length, (b[1]-a[1])/length
     axis = 0 if abs(ux) > abs(uz) else 1
+    origin = bounds[axis]
     direction = (ux, uz)[axis]
-    x0, z0, x1, z1 = footprint.bounds
-    start = (x0, z0)[axis]
-    u0, u1 = a[axis] - start, b[axis] - start
+    u0, u1 = a[axis]-origin, b[axis]-origin
     umin, umax = sorted((u0, u1))
-    west = axis == 1 and abs((a[0] + b[0]) * .5 - x0) < .25
-    tower_center = (z1 - z0) * .38
-    tower_edges = (tower_center - 2.8, tower_center + 2.8)
-    north_face = axis == 0 and abs((a[1] + b[1]) * .5 - z0) < .25
-    portal_left = math.floor((x1 - x0) * .43 / BAY) * BAY + .83
-    portal_edges = (portal_left, portal_left + 4.02)
 
-    def quad(left, right, bottom, top, color, mat=0, pane=None):
-        left, right = max(umin, left), min(umax, right)
-        y0, y1 = max(lo, bottom), min(hi, top)
-        if right - left < 1e-6 or y1 <= y0 + 1e-6:
+    def position(u, y, inset):
+        distance = (u-u0)/direction
+        return (a[0] + ux*distance + uz*inset, y,
+                a[1] + uz*distance - ux*inset)
+
+    def quad(left, right, bottom, top, color, material=0, *, recess=0., texture=None):
+        l, r = max(umin, left), min(umax, right)
+        lo, hi = max(low, bottom), min(high, top)
+        if r-l <= .00002 or hi-lo <= .00002:
             return
-        u, v = (left, right) if direction > 0 else (right, left)
-        def pos(s, y):
-            d = (s - u0) / direction
-            return (a[0] + ux * d, y, a[1] + uz * d)
-        xy = ((u, y0), (v, y0), (v, y1), (u, y1))
-        if pane is None:
-            uv = xy
-        else:
-            origin, width, sample = pane
-            uv = [(sample + .005 + .99 * (s - origin) / width,
-                   (y - bottom) / (top - bottom)) for s, y in xy]
-        mesh.quad(*(pos(s, y) for s, y in xy), color, mat, uv)
+        u, v = (l, r) if direction > 0 else (r, l)
+        corners = ((u, lo), (v, lo), (v, hi), (u, hi))
+        inset = tuple(position(s, y, recess) for s, y in corners)
+        uv = corners
+        if texture is not None:
+            sample, width, height = texture
+            uv = [(sample + width*(s-left)/(right-left),
+                   height*(y-bottom)/(top-bottom)) for s, y in corners]
+        mesh.quad(*inset, color, material, uv)
+        if recess:
+            face = tuple(position(s, y, 0.) for s, y in corners)
+            limits = (lo == bottom, v in (left, right), hi == top, u in (left, right))
+            for i, visible in enumerate(limits):
+                if visible:
+                    j = (i+1) % 4
+                    mesh.quad(face[i], face[j], inset[j], inset[i], SILL if i == 0 else FRAME)
 
-    if not facade:
-        quad(umin, umax, lo, hi, STONE, 16)
+    if is_reveal:
+        _passage_wall(quad, umin, umax, length, high)
         return
 
-    # Treat the little projecting shaft as one vertical strip at each height.
-    # All surrounding surfaces share its edges; nothing floats over the facade.
-    breaks = [umin, umax]
-    if west:
-        breaks.extend(s for s in tower_edges if umin < s < umax)
-    if north_face:
-        breaks.extend(s for s in portal_edges if umin < s < umax)
-    breaks.sort()
+    x0, z0, _, _ = bounds
+    x, z = (a[0]+b[0])*.5, (a[1]+b[1])*.5
+    west_wall = not courtyard and axis == 1 and abs(x-x0) < .05
+    east_wall = not courtyard and axis == 1 and abs(x-east) < .05
+    north_wall = not courtyard and axis == 0 and abs(z-z0) < .05
+    courtyard_mouth = courtyard and axis == 1 and uz < -.9
+    zones = []
+    if west_wall or east_wall:
+        zones.append((*TOWER, 'tower'))
+    if west_wall or courtyard_mouth:
+        zones.append((*PASSAGE, 'passage'))
+    if east_wall:
+        zones.append((*ENTRY, 'entry'))
+
+    # Use the original OSM edge to lay out complete windows. The clipped
+    # ground floor and raised shell then agree where they meet.
+    edge_lo, edge_hi = sorted(v[axis]-origin for v in parent_edge)
+    breaks = sorted((edge_lo, edge_hi, *(v for l, r, _ in zones for v in (l, r)
+                                         if edge_lo < v < edge_hi)))
+    field = COURT_SAND if courtyard else SAND
     for left, right in zip(breaks, breaks[1:]):
-        mid = (left + right) / 2
-        is_shaft = west and tower_edges[0] < mid < tower_edges[1]
-        is_portal = north_face and portal_edges[0] < mid < portal_edges[1]
-        field = RUSSET if is_shaft else SAND
-        if is_portal:
-            # A nonfunctional framed motif takes one bay in the game's shell.
-            quad(left, right, 0, .12, STONE, 16)
-            quad(left, right, .12, 3.13, GLASS, 39, (portal_left, 4.02, 8))
-            quad(left, right, 3.13, 3.67, RUSSET)
+        if right <= umin or left >= umax:
+            continue
+        midpoint = (left+right)*.5
+        zone = next((name for l, r, name in zones if l < midpoint < r), '')
+        color = TERRACOTTA if zone == 'tower' else field
+        material = PANELS if zone == 'tower' else 0
+        quad(left, right, PARAPET-.12, PARAPET, CAP)
+
+        if zone == 'entry':
+            door_left, door_right = left+1.15, right-1.15
+            for l, r in ((left, door_left), (door_right, right)):
+                quad(l, r, 0, .45, STONE, GRANITE)
+                quad(l, r, .45, 3.20, RUSSET, PANELS)
+            quad(door_left, door_right, 0, .12, STONE, GRANITE)
+            quad(door_left, door_right, .12, 3.13, WHITE, ENTRY_GLAZING, recess=.16,
+                 texture=(0., 5*1.56, 2*1.82))
+            quad(door_left, door_right, 3.13, 3.20, RUSSET, PANELS)
+            band_top = 3.20
         else:
-            quad(left, right, 0, .55, STONE, 16)
-            quad(left, right, .55, 1.53, RUSSET, 28)
-        quad(left, right, 3.67, 5.02, field)
-        quad(left, right, 7.31, 8.95, field)
-        quad(left, right, 11.24, PARAPET - .12, field)
-        quad(left, right, PARAPET - .12, PARAPET, CAP)
-        for row, (bottom, top) in enumerate(((1.53, 3.67), (5.02, 7.31), (8.95, 11.24))):
-            if bottom >= hi or top <= lo or (is_portal and row == 0):
-                continue
-            intervals = []
-            if is_shaft:
-                intervals.append((tower_center - .78, tower_center + .78, 2))
+            quad(left, right, 0, .45, STONE, GRANITE)
+            if zone == 'passage':
+                quad(left, right, .45, 3.53, RUSSET, PANELS)
+                band_top = 3.53
             else:
-                for bay in range(math.floor(left / BAY), math.ceil(right / BAY)):
-                    x = bay * BAY
-                    broad = (x + .83, x + 4.85, 2 + (bay % 2))
-                    narrow = (x + 5.70, x + 6.87, 2)
-                    intervals.extend((broad, narrow))
+                quad(left, right, .45, 1.34, RUSSET, PANELS)
+                quad(left, right, 1.34, 1.54, PALE_BAND, PANELS)
+                band_top = STOREY_WINDOWS[0][1]
+        quad(left, right, band_top, 5.09, color, material)
+        quad(left, right, 7.50, 9.06, color, material)
+        quad(left, right, 11.31, PARAPET-.12, color, material)
+
+        for level, (bottom, top) in enumerate(STOREY_WINDOWS):
+            if not low < top or not high > bottom:
+                continue
+            if level == 0 and zone in ('entry', 'passage'):
+                continue
+            openings = []
+            if zone == 'tower':
+                center = (TOWER[0]+TOWER[1])*.5
+                openings.append((center-.60, center+.60, 6))
+            else:
+                if level == 2 and (east_wall or north_wall):
+                    layout = ((.94, 1.72), (2.02, 2.81), (4.73, 5.53))
+                elif north_wall and level == 0:
+                    layout = ((.80, 4.73),)
+                else:
+                    layout = ((.80, 4.40), (5.17, 6.20))
+                for bay in range(math.floor(left/BAY), math.ceil(right/BAY)):
+                    offset = bay*BAY
+                    sample = WINDOW_SWATCHES[(bay+level) % len(WINDOW_SWATCHES)]
+                    openings.extend((offset+l, offset+r, sample) for l, r in layout)
             cursor = left
-            for opening, end, sample in intervals:
-                l, r = max(opening, left), min(end, right)
-                if r <= l:
+            for l, r, sample in openings:
+                if l < left+.18 or r > right-.18:
                     continue
-                quad(cursor, l, bottom, top, field)
-                quad(l, r, bottom, top, GLASS, 39, (opening, end - opening, sample))
+                quad(cursor, l, bottom, top, color, material)
+                depth = .155 if level == 0 and not north_wall else 0.
+                quad(l, r, bottom, top, WHITE, WINDOW_GLAZING, recess=depth,
+                     texture=(sample+.006, .988, 1.))
                 cursor = r
-            quad(cursor, right, bottom, top, field)
+            quad(cursor, right, bottom, top, color, material)
+
+
+def _entrance_fascia(mesh, x, z0):
+    """The shallow canopy has a free underside and no posts in the approach."""
+    left, right = (z0+offset for offset in ENTRY)
+    front = x + 2.30
+    bottom, top = 3.26, 3.84
+    mesh.quad((x, bottom, left), (front, bottom, left),
+              (front, bottom, right), (x, bottom, right), (122, 116, 102))
+    mesh.quad((x, top, right), (front, top, right),
+              (front, top, left), (x, top, left), ROOF)
+    mesh.quad((x, bottom, left), (x, top, left),
+              (front, top, left), (front, bottom, left), SAND)
+    mesh.quad((front, bottom, right), (front, top, right),
+              (x, top, right), (x, bottom, right), SAND)
+
+    def face(l, r, lo, hi, color):
+        mesh.quad((front, lo, r), (front, lo, l),
+                  (front, hi, l), (front, hi, r), color)
+
+    step = .071
+    sign_left = (left+right-len(NUMBER[0])*step)*.5
+    sign_top = top-.080
+    sign_bottom = sign_top-len(NUMBER)*step
+    face(left, right, sign_top, top, SAND)
+    face(left, right, bottom, sign_bottom, SAND)
+    sign_right = sign_left+len(NUMBER[0])*step
+    face(left, sign_left, sign_bottom, sign_top, SAND)
+    face(sign_right, right, sign_bottom, sign_top, SAND)
+    for row, glyphs in enumerate(NUMBER):
+        hi = sign_top-row*step
+        lo = hi-step
+        cursor = sign_left
+        for filled, pixels in groupby(pixel == '1' for pixel in reversed(glyphs)):
+            end = cursor + step*sum(1 for _ in pixels)
+            face(cursor, end, lo, hi, (220, 190, 95) if filled else SAND)
+            cursor = end
+
+
+def _roof(mesh, poly, east):
+    x0, z0, x1, z1 = poly.bounds
+    south = z0+TOWER[1]
+    north = z0+TOWER[0]
+    masses = (
+        (poly.intersection(box(x0-.02, north, x0+7.6, south)), TOWER_TOP, TERRACOTTA),
+        (poly.intersection(box(east-7.6, north, east+.02, south)), TOWER_TOP, TERRACOTTA),
+        (box(x0+17.0, z0+17.8, x0+61.1, z0+35.5), PARAPET+1.22, (164, 158, 143)),
+    )
+    skylight = orient(box(x1-19.2, z1-14.7, x1-9.6, z1-5.9), sign=-1)
+    flat = poly.difference(unary_union([skylight, *(piece for piece, _, _ in masses)]))
+    mesh.slab(flat, PARAPET, ROOF)
+    for piece, top, color in masses:
+        mesh.walls(orient(piece, sign=-1), PARAPET, top-.12, color, PANELS)
+        mesh.walls(orient(piece, sign=-1), top-.12, top, CAP)
+        mesh.slab(piece, top, ROOF)
+    sill = PARAPET+.24
+    mesh.walls(skylight, PARAPET, sill, CAP)
+    center = skylight.centroid
+    corners = list(skylight.exterior.coords)
+    for a, b in zip(corners, corners[1:]):
+        length = math.dist(a, b)
+        nx, nz = (a[1]-b[1])/length, (b[0]-a[0])/length
+        run = abs(nx*(center.x-a[0]) + nz*(center.y-a[1]))
+        # Reflective material takes the direction and vertical component of
+        # the face normal in its UVs.
+        reflection = (math.atan2(nz, nx), run/math.hypot(run, TOWER_TOP-sill))
+        mesh.tri((a[0], sill, a[1]), (b[0], sill, b[1]),
+                 (center.x, TOWER_TOP, center.y), (126, 149, 155), 26, [reflection]*3)
 
 
 def build_facade(m, p, key, tags, base, eave, *, whole=None):
-    """Return True when this range of the school shell has been emitted."""
+    """Handle the shell and its clipped base via the existing passage hook."""
     if key != OSM_ID or p.is_empty or p.geom_type != 'Polygon':
         return False
-    footprint = p if whole is None else whole
-    top = PARAPET if whole is None else min(eave, PARAPET)
-    # For clockwise outer rings, (a,b,b_top) faces out in east/up/south.
     poly = orient(p, sign=-1)
-    for ring in (poly.exterior, *poly.interiors):
-        edges = list(ring.coords)
-        for a, b in zip(edges, edges[1:]):
-            # The generator supplies the uncut building for the base. Walls
-            # created by its subtraction are plain stone reveals.
-            boundary = (whole is None or footprint.boundary.distance(
-                Point((a[0] + b[0]) * .5, (a[1] + b[1]) * .5)) < .005)
-            _faces(m, a, b, base, top, footprint, boundary)
+    footprint = poly if whole is None else orient(whole, sign=-1)
+    bounds = footprint.bounds
+    z0 = bounds[1]
+    east = max(x for x, z in footprint.exterior.coords if abs(z-z0) < .01)
+    top = PARAPET if whole is None else min(eave, PARAPET)
+    original_edges = []
     if whole is not None:
-        return True
-    if base > .01:
-        # The lower segment has no cap. This continuous underside is exposed
-        # only in the generator's clearance and preserves the courtyard hole.
-        m.slab(poly, base, (128, 121, 109))
-    x0, z0, _, z1 = poly.bounds
-    z = z0 + (z1 - z0) * .38
-    tower = poly.intersection(box(x0 - .05, z - 2.8, x0 + 4.1, z + 2.8))
-    roof = poly.difference(tower)
-    m.slab(roof, PARAPET, ROOF)
-    m.walls(orient(tower, sign=-1), PARAPET, TOWER_TOP - .12, RUSSET)
-    m.walls(orient(tower, sign=-1), TOWER_TOP - .12, TOWER_TOP, CAP)
-    m.slab(tower, TOWER_TOP, ROOF)
+        for index, ring in enumerate((footprint.exterior, *footprint.interiors)):
+            coords = list(ring.coords)
+            original_edges.extend((a, b, LineString((a, b)), index > 0)
+                                  for a, b in zip(coords, coords[1:]))
+    for index, ring in enumerate((poly.exterior, *poly.interiors)):
+        points = list(ring.coords)
+        for a, b in zip(points, points[1:]):
+            # The passage opens the original interior ring into the base's
+            # exterior ring, so classify faces by the unclipped ring itself.
+            if whole is None:
+                edge, courtyard = (a, b), index > 0
+            else:
+                mid = Point((a[0]+b[0])*.5, (a[1]+b[1])*.5)
+                original = next((item for item in original_edges
+                                 if item[2].distance(mid) < .005), None)
+                edge, courtyard = (None, False) if original is None else (original[:2], original[3])
+            _wall(m, a, b, base, top, bounds, east, courtyard,
+                  (a, b) if edge is None else edge, edge is None)
+    if whole is None:
+        if base > .01:
+            # This shared soffit closes the raised shell; the terrain owns
+            # the passage floor and the courtyard stays open above it.
+            m.slab(poly, base, (108, 106, 96))
+        _entrance_fascia(m, east, z0)
+        _roof(m, poly, east)
     return True
-

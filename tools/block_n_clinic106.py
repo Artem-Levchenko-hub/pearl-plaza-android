@@ -1,56 +1,81 @@
-"""Street exterior of City Polyclinic 106, Admirala Cherokova 12, building 1.
+"""Exterior of City Polyclinic 106, Admirala Cherokova 12, building 1.
 
-Footprint way 782564081, inside clinic parcel way 559011032. The supplied
-sector.osm has a 95.46 x 76.27 m oriented envelope, area 4060.96 m², three
-levels, a flat roof, and no separate building parts or mapped through-passage.
-The developer reports up to five levels in the complex. The canal-side image
-shows three full window rows and a broken, partly windowed attic. The two
-upper silhouettes, their setbacks and the window spacing are estimates.
-Estimated roof heights are 11.2, 13.8 and 16.2 m. Selected focal windows
-have an estimated 0.11 m recess. The base is flush with outer_district's
-0 m terrain. Local slopes and thresholds have no surveyed heights.
+OSM way 782564081 is the 4,060.96 m² footprint. The parcel is way
+559011032. The two main doors are nodes 14100399297 (east, adult) and
+14100399299 (south, children's). Nodes 14100399294 and 14100399293 mark
+the infection ward and the service door on the two courtyard faces.
+The paired approach ways are 1190810641/1550288579 and 1190810634/1550288578.
+The dated OSM snapshot assigns three levels and no building passage.
 
-Matched 960 x 540 GLES previews compared the generic model and this model
-from the same public path at 1.65 m eye height. The developer's winter
-facade photo and the canal-side photo guided the ivory ground storey under
-the angled ochre corners and the interrupted sand-coloured attic. The
-shared atlas still gives the glazing a cooler cast than the winter photo.
-The final isolated mesh has 3,335 triangles, 6,223 distinct packed vertices
-and 10,005 submitted vertices versus 986 triangles for the generic model
-and 5,221 for the first custom mesh. No repeated or degenerate triangles
-were found. Collision matches the original 4,060.96 m² footprint. Walkable
-surfaces outside it remain controlled by the district terrain generator.
+The developer's winter photo shows the ochre chamfers above the ivory
+ground floor, deep warm window surrounds and a reddish entry fascia.
+Kanoner's canal photo shows a dark broad vestibule and staggered white
+risers in front of the sand-coloured upper wall. The department numbers
+come from the clinic, while the modelled plates, metre dimensions of the
+entry reveals and the roof setbacks are estimates. Estimated roof levels
+are 11.2, 13.8 and 16.2 m.
 
-Sources (photographs inspected, not shipped):
 https://bpearl.net/press-centr/novosti/v-baltiyskoy-zhemchuzhine-otkrylsya-poliklinicheskiy-kompleks/
 https://bpearl.net/upload/medialibrary/a8d/s3jlmsyuufro1lme7s8l4wsschhu3mpe/2022_01_12-11_52_55AL1I7693_sayt1.jpg
-https://kanoner.com/pics/2021/03/ulyca-admyrala-cherokova-dom-12-polyklynyka.jpg
+https://kanoner.com/2021/03/12/167628/
+https://www.p106.org.ru/index.php/about/struktura
 
-Integration: precede the remaining outer facade callbacks with
-    if block_n_clinic106.build_facade(m, p, key, t, base, eave):
-        return True
-outer_district._buildings handles the parent before generic volumes and
-retains its existing block(p). This building lies outside the bake.py
-skyline, so the central loop needs no call. The parcel and POIs do not emit
-meshes. All construction is clipped to the building, with an opaque,
-decorative ground-floor glazing motif. No road, collision or terrain writes.
+outer_district._building_mesh calls build_facade for the original outline.
+The doors sit just behind the collision outline on shallow mounting
+reveals, with the sills at the height of the district paths.
 """
 import math
+from itertools import groupby
 
-from shapely.geometry import box
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 
 OSM_ID = '782564081'
 PARCEL_ID = '559011032'
 
-IVORY = (242, 241, 231)
-OCHRE = (181, 137, 103)
-SAND = (212, 164, 116)
-PLINTH = (119, 84, 73)
-TRIM = (124, 95, 77)
-REVEAL = (150, 136, 116)
-ROOF = (142, 146, 144)
+IVORY = (243, 240, 225)
+COURTYARD = (225, 220, 200)
+OCHRE = (184, 128, 78)
+SAND = (206, 162, 113)
+PLINTH = (117, 86, 70)
+SILL = (186, 173, 150)
+TRIM = (125, 95, 74)
+REVEAL = (150, 133, 106)
+ROOF = (145, 144, 137)
+BRONZE = (83, 67, 53)
+ENTRY_RED = (133, 75, 59)
+ENTRY_CLAY = (163, 102, 68)
+ENTRY_STONE = (155, 144, 130)
 GLASS = (199, 181, 154)
+BRONZE_GLASS = (124, 120, 105)
+
+STONE = 16
+REFLECTIVE_PANE = 4
+TINTED_PANE = 26
+PANEL = 28
+PHOTO_PANE = 39
+WINDOW_SWATCHES = (6, 1, 7, 5, 6, 0, 7)
+
+PLINTH_TOP = .46
+FIRST_STOREY = 3.60
+EAVE = 11.20
+
+# Local metres from the mapped door nodes, followed by along-wall unit
+# direction, width, recess, soffit height, fascia and department plate.
+ENTRANCES = (
+    ((-97.24, -242.44), (0, -1), 7.30, .115, 3.12, ENTRY_RED, '126'),
+    ((-135.07, -195.16), (1, 0), 5.80, .10, 3.02, ENTRY_CLAY, '78'),
+    ((-162.89, -244.07), (-1, 0), 2.05, .10, 2.50, ENTRY_CLAY, ''),
+    ((-118.76, -260.87), (0, 1), 2.25, .10, 2.55, TRIM, ''),
+)
+
+DIGITS = {
+    '1': ('.#.', '##.', '.#.', '.#.', '###'),
+    '2': ('###', '..#', '###', '#..', '###'),
+    '6': ('###', '#..', '###', '#.#', '###'),
+    '7': ('###', '..#', '.#.', '.#.', '.#.'),
+    '8': ('###', '#.#', '###', '#.#', '###'),
+}
 
 
 def _polygons(shape):
@@ -64,7 +89,7 @@ def _polygons(shape):
 
 
 class _Face:
-    """Metre coordinates along a clockwise perimeter and into its facade."""
+    """Metre coordinates along an oriented edge and into the wall."""
     def __init__(self, mesh, a, b):
         self.mesh = mesh
         self.a = a
@@ -76,122 +101,268 @@ class _Face:
         return (self.a[0] + u*self.dx + inset*self.dz, y,
                 self.a[1] + u*self.dz - inset*self.dx)
 
-    def rect(self, u0, u1, lo, hi, color, mat=0, inset=0., sample=0):
+    def rect(self, u0, u1, lo, hi, color, mat=0, inset=0., uv=None):
+        if u1 - u0 < .0001 or hi - lo < .0001:
+            return
         vs = (self.pt(u0, lo, inset), self.pt(u1, lo, inset),
               self.pt(u1, hi, inset), self.pt(u0, hi, inset))
-        if mat == 39:
-            # Material 39 reserves the integer part of U for the atlas swatch.
-            uv = ((sample+.002, .004), (sample+.998, .004),
-                  (sample+.998, .996), (sample+.002, .996))
-        else:
-            uv = ((u0, lo), (u1, lo), (u1, hi), (u0, hi))
-        self.mesh.quad(*vs, color, mat, uv)
+        self.mesh.quad(*vs, color, mat, uv or ((u0, lo), (u1, lo), (u1, hi), (u0, hi)))
 
-    def glass(self, u0, u1, lo, hi, sample, recess):
-        self.rect(u0, u1, lo, hi, GLASS, 39, recess, sample)
-        if recess:
-            corners = ((u0, lo), (u1, lo), (u1, hi), (u0, hi))
-            for a, b in zip(corners, corners[1:]+corners[:1]):
-                self.mesh.quad(self.pt(*a), self.pt(*b), self.pt(*b, recess),
-                               self.pt(*a, recess), REVEAL)
+    def sides(self, u0, u1, lo, hi, depth, color, sill=None):
+        corners = ((u0, lo), (u1, lo), (u1, hi), (u0, hi))
+        for i, (a, b) in enumerate(zip(corners, corners[1:]+corners[:1])):
+            points = (self.pt(*a), self.pt(*b), self.pt(*b, depth), self.pt(*a, depth))
+            self.mesh.quad(*(points if depth > 0 else reversed(points)),
+                           sill if i == 0 and sill else color)
+
+    def window(self, u0, u1, lo, hi, index, depth=0.):
+        # Select a subdued, divided pane from the existing sign atlas.
+        sample = WINDOW_SWATCHES[index % len(WINDOW_SWATCHES)]
+        uv = ((sample+.002, .004), (sample+.998, .004),
+              (sample+.998, .996), (sample+.002, .996))
+        self.rect(u0, u1, lo, hi, GLASS, PHOTO_PANE, depth, uv)
+        if depth:
+            self.sides(u0, u1, lo, hi, depth, REVEAL, SILL)
+
+    def bronze_pane(self, u0, u1, lo, hi):
+        # Material 26 takes the outward normal as azimuth and elevation.
+        normal = (math.atan2(self.dx, -self.dz), 0.)
+        self.rect(u0, u1, lo, hi, BRONZE_GLASS, TINTED_PANE, uv=(normal,)*4)
 
 
-def _street_face(face, corner, warm, glazed_portal):
+def _number_plate(face, label, bottom, top):
+    """Build a shallow enamel plate with an original numeral stencil."""
     length = face.length
-    face.rect(0, length, 0., .47, PLINTH, 16)
-    face.rect(0, length, 11.04, 11.2, TRIM)
-    field = OCHRE if corner else IVORY
-    if length < 1.75:
-        face.rect(0, length, .47, 11.04, field)
-        return
-    face.rect(0, length, 9.94, 11.04, field)
-    count = max(1, round(length / (2.10 if corner else 3.5)))
-    pitch = length / count
-    previous_right = 0.
-    for i in range(count):
+    px = .038
+    width = px*(4*len(label)+1)
+    left = (length-width)*.5
+    low = (bottom+top-7*px)*.5
+    depth = -.028
+    margin = '.'*(4*len(label)+1)
+    face.sides(left, left+width, low, low+7*px, depth, BRONZE)
+    for row in range(7):
+        lo, hi = low + row*px, low + (row+1)*px
+        cells = margin
+        if 0 < row < 6:
+            cells = '.' + '.'.join(DIGITS[digit][5-row] for digit in label) + '.'
+        u = left
+        for mark, run in groupby(cells):
+            upper = u + px*sum(1 for _ in run)
+            face.rect(u, upper, lo, hi, (239, 234, 218) if mark == '#' else (57, 82, 89),
+                      inset=depth)
+            u = upper
+
+
+def _portal_back(face, height, label):
+    length = face.length
+    leaf_top = 2.42 if label else 2.26
+    panes = 4 if label else 2
+    pitch = length / panes
+    face.rect(0, length, 0., .11, BRONZE)
+    face.rect(0, length, .98, 1.05, BRONZE)
+    face.rect(0, length, leaf_top, height, BRONZE)
+    if label:
+        _number_plate(face, label, leaf_top, height)
+
+    # The existing reflective material contributes the daylight, while the
+    # thick bronze stiles and horizontal door rails occupy their own quads.
+    pane_uv = ((.021, .03), (1.539, .03), (1.539, 1.79), (.021, 1.79))
+    for i in range(panes):
         a, b = i*pitch, (i+1)*pitch
-        width = pitch * (.65 if corner else .54 if i % 3 == 0 else .60)
-        left, right = (a+b-width)*.5, (a+b+width)*.5
-        # Three rows of punched windows. Adjacent quads tile the elevation.
-        if corner:
-            # The angled ochre panel starts above an ivory ground storey.
-            face.rect(previous_right, left, .47, 3.74, IVORY)
-            face.rect(previous_right, left, 3.74, 9.94, field)
-        else:
-            face.rect(previous_right, left, .47, 9.94, field)
-        portal = glazed_portal and i == count//2
-        ground_color = SAND if i%3 != 1 or corner else field
-        sill = .51 if portal else 1.08
-        face.rect(left, right, .47, sill, ground_color)
-        # Reserve deep reveals for focal windows at eye level.
-        face.glass(left, right, sill, 3.06, (i+2)%4, .11 if portal or (corner and i%3 == 1) else 0.)
-        face.rect(left, right, 3.06, 4.34, field)
-        face.glass(left, right, 4.34, 6.55, i%4, 0.)
-        face.rect(left, right, 6.55, 7.71, SAND if i%3 == 0 else field)
-        face.glass(left, right, 7.71, 9.94, (i+1)%4, 0.)
-        previous_right = right
-    if corner:
-        face.rect(previous_right, length, .47, 3.74, IVORY)
-        face.rect(previous_right, length, 3.74, 9.94, field)
+        for lo, hi in ((.11, .98), (1.05, leaf_top)):
+            face.rect(a, a+.058, lo, hi, BRONZE)
+            if i in (0, panes-1):
+                face.bronze_pane(a+.058, b-.058, lo, hi)
+            else:
+                face.rect(a+.058, b-.058, lo, hi, GLASS, REFLECTIVE_PANE, uv=pane_uv)
+            face.rect(b-.058, b, lo, hi, BRONZE)
+    for u in (length*.5-.18, length*.5+.18):
+        face.rect(u-.021, u+.021, .91, 1.27, SILL, inset=-.044)
+        face.sides(u-.021, u+.021, .91, 1.27, -.044, REVEAL)
+
+
+def _recesses(mesh, footprint):
+    boundary = footprint.exterior
+    for anchor, direction, width, depth, height, fascia, label in ENTRANCES:
+        point = Point(anchor)
+        if boundary.distance(point) > .08:
+            continue
+        x, z = boundary.interpolate(boundary.project(point)).coords[0]
+        dx, dz = direction
+        half = width*.5
+        front = _Face(mesh, (x-half*dx, z-half*dz), (x+half*dx, z+half*dz))
+
+        def route(u, inset):
+            xx, _, zz = front.pt(u, 0., inset)
+            return xx, zz
+
+        rear = LineString((route(0, depth), route(width, depth)))
+        cut = Polygon((route(0, -.14), route(width, -.14), *reversed(rear.coords)))
+        cavity = footprint.intersection(cut)
+        if cavity.geom_type != 'Polygon' or cavity.area < width*depth*.9:
+            continue
+        # Match the terrain shader's granite choice at the flush threshold.
+        mesh.slab(cavity, 0., ENTRY_STONE, 38, lambda x, z: (2., 0.))
+        mesh.slab(cavity, height, BRONZE)
+        ring = list(orient(cavity, sign=1).exterior.coords)
+        for a, b in zip(ring, ring[1:]):
+            if math.dist(a, b) < .005:
+                continue
+            mid = Point((a[0]+b[0])*.5, (a[1]+b[1])*.5)
+            if boundary.distance(mid) < .001:
+                continue
+            face = _Face(mesh, a, b)
+            if rear.distance(mid) < .001:
+                _portal_back(face, height, label)
+            else:
+                face.rect(0, face.length, 0., PLINTH_TOP, PLINTH, STONE)
+                face.rect(0, face.length, PLINTH_TOP, height, fascia, PANEL)
+        yield cut, height, fascia
+
+
+def _street_face(face, corner, canal, courtyard, recess_top=0., fascia=None):
+    length = face.length
+    ground = COURTYARD if courtyard else IVORY
+    upper = OCHRE if corner else ground
+    ground_top = FIRST_STOREY
+    if recess_top:
+        face.rect(0, length, recess_top, FIRST_STOREY, fascia, PANEL)
     else:
-        face.rect(previous_right, length, .47, 9.94, field)
+        face.rect(0, length, 0., PLINTH_TOP, PLINTH, STONE)
+        if fascia:
+            ground_top = 3.12
+            face.rect(0, length, ground_top, FIRST_STOREY, fascia, PANEL)
+        elif corner:
+            ground_top = 3.49
+            face.rect(0, length, ground_top, FIRST_STOREY, SILL)
+
+    # Full-height piers on straight, unbroken walls need only one surface.
+    continuous = not recess_top and ground_top == FIRST_STOREY
+    pier_base = PLINTH_TOP if continuous else FIRST_STOREY
+    face.rect(0, length, EAVE-.16, EAVE, TRIM)
+    if length < 1.85:
+        if not recess_top and not continuous:
+            face.rect(0, length, PLINTH_TOP, ground_top, ground)
+        face.rect(0, length, pier_base, EAVE-.16, upper)
+        return
+
+    bay_width = 2.14 if corner else 3.30 if canal else 3.65
+    bays = max(1, round(length / bay_width))
+    pitch = length / bays
+    face.rect(0, length, 9.73, EAVE-.16, upper)
+    sill, head = (1.06, 2.95) if canal else (1.19, 2.93)
+    swatch_offset = round(face.a[0] + 2*face.a[1])
+    previous = 0.
+    for i in range(bays):
+        center = (i+.5)*pitch
+        width = pitch*(.65 if corner else .53 if i%3 == 1 else .60)
+        left, right = center-width*.5, center+width*.5
+        if not recess_top:
+            highlight = corner or i%4 == 1 or (canal and i%2 == 0)
+            if not continuous:
+                face.rect(previous, left, PLINTH_TOP, ground_top, ground)
+            reveal = .15 if highlight and width > 1.08 else 0.
+            under = SAND if highlight else ground
+            face.rect(left, right, PLINTH_TOP, sill, under, PANEL if highlight else 0)
+            face.rect(left, left+reveal, sill, head, SAND, PANEL)
+            face.rect(right-reveal, right, sill, head, SAND, PANEL)
+            face.window(left+reveal, right-reveal, sill, head, swatch_offset+i,
+                        .115 if highlight and (canal or (i+1)%3 == 0) else 0.)
+            if not continuous:
+                face.rect(left, right, head, ground_top, ground)
+
+        face.rect(previous, left, pier_base, 9.73, upper)
+        face.rect(left, right, head if continuous else FIRST_STOREY, 4.12, upper)
+        face.window(left, right, 4.12, 6.12, swatch_offset+i+2)
+        spandrel = (141, 139, 128) if corner else SAND if i%3 == 1 else upper
+        face.rect(left, right, 6.12, 7.55, spandrel, PANEL if corner else 0)
+        face.window(left, right, 7.55, 9.73, swatch_offset+i+4)
+        previous = right
+    if not recess_top and not continuous:
+        face.rect(previous, length, PLINTH_TOP, ground_top, ground)
+    face.rect(previous, length, pier_base, 9.73, upper)
+
+
+def _perimeter(mesh, footprint, recesses):
+    x0, z0, x1, z1 = footprint.bounds
+    for ring in (footprint.exterior, *footprint.interiors):
+        coords = list(ring.coords)
+        for a, b in zip(coords, coords[1:]):
+            length = math.dist(a, b)
+            if length < .005:
+                continue
+            edge = LineString((a, b))
+            x, z = (a[0]+b[0])*.5, (a[1]+b[1])*.5
+            canal = x > x1-5.
+            courtyard = x0+12. < x < x1-18. and z0+12. < z < z1-13.
+            corner = (not courtyard and abs(a[0]-b[0]) > length*.30
+                      and abs(a[1]-b[1]) > length*.30)
+            previous = 0.
+            segments = []
+            for cut, height, fascia in recesses:
+                match = edge.intersection(cut)
+                if match.length > .005:
+                    u0, u1 = sorted(edge.project(Point(q)) for q in (match.coords[0], match.coords[-1]))
+                    segments.append((u0, u1, height, fascia))
+            entry_fascia = next((fascia for _, _, height, fascia in segments if height >= 3.), None)
+            for u0, u1, height, fascia in sorted(segments) + [(length, length, 0., None)]:
+                if u0-previous > .005:
+                    free = _Face(mesh, edge.interpolate(previous).coords[0], edge.interpolate(u0).coords[0])
+                    _street_face(free, corner, canal, courtyard, fascia=entry_fascia)
+                if height:
+                    hood = _Face(mesh, edge.interpolate(u0).coords[0], edge.interpolate(u1).coords[0])
+                    _street_face(hood, corner, canal, courtyard, height, fascia)
+                previous = u1
 
 
 def _attic(mesh, volume, bottom, top):
     for part in _polygons(volume):
-        for ring in (orient(part, sign=-1).exterior, *orient(part, sign=-1).interiors):
-            for a, b in zip(ring.coords, list(ring.coords)[1:]):
+        part = orient(part, sign=-1)
+        for ring in (part.exterior, *part.interiors):
+            coords = list(ring.coords)
+            for a, b in zip(coords, coords[1:]):
                 if math.dist(a, b) < .005:
                     continue
                 face = _Face(mesh, a, b)
                 length = face.length
-                # Long white risers interrupt the low sand-coloured roof screen.
-                color = IVORY if length > 15. or top > 14. else SAND
+                # White risers interrupt the low sand-coloured roof screen.
+                color = IVORY if 6. < length < 17. or top > 14. else SAND
                 face.rect(0, length, top-.14, top, TRIM)
                 if length < 8.:
                     face.rect(0, length, bottom, top-.14, color)
                     continue
-                count = max(1, round(length/8.))
-                pitch = length/count
+                bays = max(1, round(length/8.))
+                pitch = length/bays
                 face.rect(0, length, bottom, bottom+.66, color)
                 face.rect(0, length, bottom+1.38, top-.14, color)
-                previous_right = 0.
-                for i in range(count):
+                previous = 0.
+                for i in range(bays):
                     left, right = (i+.28)*pitch, (i+.63)*pitch
-                    face.rect(previous_right, left, bottom+.66, bottom+1.38, color)
-                    face.glass(left, right, bottom+.66, bottom+1.38, i%4, 0.)
-                    previous_right = right
-                face.rect(previous_right, length, bottom+.66, bottom+1.38, color)
+                    face.rect(previous, left, bottom+.66, bottom+1.38, color)
+                    face.window(left, right, bottom+.66, bottom+1.38, i)
+                    previous = right
+                face.rect(previous, length, bottom+.66, bottom+1.38, color)
 
 
 def build_facade(m, p, key, t, base, eave):
-    """Replace the single, whole ground-level parent in the outer builder."""
+    """Replace the whole ground-level parent in the outer builder."""
     if str(key) != OSM_ID or base != 0 or p.is_empty:
         return False
     p = orient(p, sign=-1)
-    x0, z0, x1, z1 = p.bounds
-    for ring in (p.exterior, *p.interiors):
-        for a, b in zip(ring.coords, list(ring.coords)[1:]):
-            length = math.dist(a, b)
-            if length < .005:
-                continue
-            x, z = (a[0]+b[0])/2, (a[1]+b[1])/2
-            corner = abs(a[0]-b[0]) > length*.30 and abs(a[1]-b[1]) > length*.30
-            warm = corner or (x > x1-3.5 and (z < z0+18. or z > z1-17.))
-            portal = length > 21. and not warm
-            _street_face(_Face(m, a, b), corner, warm, portal)
+    _perimeter(m, p, tuple(_recesses(m, p)))
 
-    # Setbacks keep the three street storeys legible beneath the roof screens.
-    # Clip all guesses to the mapped perimeter, including its deep courtyard.
+    # The white centre rises from the terraces above the canal entrance.
+    # Setbacks and roof slabs stay within the mapped outer wall and courtyard.
+    x0, z0, x1, z1 = p.bounds
     spine = box(x1-24., z0, x1, z1)
     wing = box(x0, z1-20., x1, z1)
     attic = p.buffer(-.75, join_style='mitre').intersection(spine.union(wing))
-    crown = attic.intersection(box(x1-18., z0+33., x1-3.6, z0+59.))
-    for shell, upper, height in ((p, attic, 11.2), (attic, crown, 13.8)):
+    crown = attic.intersection(box(x1-18., z0+38., x1-3.6, z0+58.))
+    for shell, upper, height in ((p, attic, EAVE), (attic, crown, 13.8)):
         for part in _polygons(shell.difference(upper)):
             m.slab(part, height, ROOF)
-    for top in _polygons(crown):
-        m.slab(top, 16.2, ROOF)
-    _attic(m, attic, 11.2, 13.8)
+    for part in _polygons(crown):
+        m.slab(part, 16.2, ROOF)
+    _attic(m, attic, EAVE, 13.8)
     _attic(m, crown, 13.8, 16.2)
     return True

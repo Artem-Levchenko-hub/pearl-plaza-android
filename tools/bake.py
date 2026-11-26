@@ -20,6 +20,7 @@ import avenue
 import north_walk
 import west_water
 import south_parking
+import forecourt
 import plaza_roof
 import southeast_corner
 import block_w_grishchenko
@@ -435,6 +436,7 @@ avenue.decorate(m,areas,roads,block,shade,plaque)
 supports.extend(north_walk.decorate(m,areas,roads,block,shade,plaque) or [])
 west_water.decorate(m,areas,roads,block,shade,plaque)
 south_parking.decorate(m,areas,roads,block,shade,plaque)
+forecourt.drainage(m,areas)
 southeast_corner.decorate(m,areas,roads,block,shade,plaque)
 print('Geometric road paint:',road_markings.decorate(m,areas,roads,parking_stalls),flush=True)
 soft_shadow=Image.blend(shadow.filter(ImageFilter.GaussianBlur(3.1)),shadow,.64)

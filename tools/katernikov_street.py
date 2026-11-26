@@ -1,14 +1,36 @@
-"""The public crossing and kerbside by the stop 'ulitsa Katernikov, 8'."""
-from shapely.geometry import LineString, Point, box, GeometryCollection
+"""The crossing and open bus stop at 8 Katernikov Street.
+
+Positions and carriageway widths follow the OSM extract. The 2026 street
+panoramas show the brick boarding strip, sign assemblies and two rubber bumps.
+Furniture sizes, kerb finish and surface wear are estimates from those views.
+"""
+import math
+
+from shapely.geometry import GeometryCollection, LineString, Point, Polygon, box
+from shapely.ops import unary_union
+
 import outer_parking
 import street_light
 import valaam_bridge
 
 CROSSING = '1185663429'
+STOP_NODE = '11013618876'
+APPROACHES = ('1185663427', '1185663428')
+DRIVEWAY_CROSSINGS = ('965943199', '965943204', '965943208')
+BUMPS = ('11013618877', '11013618878')
+EAST_SIDEWALK = '965943200'
 KERB_SURVEYS = (('782564094', {'1185663419'}),
                 (CROSSING, {'1185663420', '1192121587'}),
                 ('782564089', {'1192121588', '1192121585', '1192121586'}),
                 ('782564083', {'95495620'}))
+STREET_SEGMENTS = KERB_SURVEYS[0][1] | KERB_SURVEYS[1][1]
+KERB_HEIGHT = .105
+PLATFORM_HEIGHT = .116
+GRAIN = 38
+METAL = (117, 127, 128)
+BLUE = (40, 83, 149)
+INK = (52, 57, 59)
+WHITE = (225, 226, 214)
 
 
 def measured_widths(roads):
@@ -28,115 +50,386 @@ def measured_widths(roads):
     # The north approach continues the same two lanes over the abutment.
     # The residential fallback otherwise halves the road at that joint.
     widths.update(dict.fromkeys((valaam_bridge.ROAD_ID, '154804584'), valaam_bridge.ROAD_WIDTH))
-    return [(tags,line,widths.get(key,original),key) for tags,line,original,key in roads]
+    surveyed_roads = []
+    for tags,line,original,key in roads:
+        # The three driveway crossings are tagged unmarked on their centre
+        # nodes. Carry that information to the ways used by the paint pass.
+        if key in DRIVEWAY_CROSSINGS and 'crossing:markings' not in tags:
+            tags = {**tags, 'crossing:markings':'no'}
+        surveyed_roads.append((tags,line,widths.get(key,original),key))
+    return surveyed_roads
 
 
-def road_paint(m,x0,z0,x1,z1,height,color):
-    m.quad((x0,height,z0),(x1,height,z0),(x1,height,z1),(x0,height,z1),color)
+def _paint(m, shape, color):
+    # Match the asphalt grain already below the marking. The offset is only
+    # for depth precision, and the paint contributes no floor or collision.
+    m.slab(shape, .025, color, GRAIN, lambda *_: (3., 0.))
 
 
-def crossing_sign(m,x,z,face,block):
-    metal=(112,123,129)
-    m.box(x,0,z,.07,3.04,.07,metal)
-    m.box(x,2.16,z,.78,.78,.07,(183,210,68))
-    def panel(coords,offset,color):
-        pts=[(x+u,y,z+face*offset) for u,y in coords]
-        if len(pts)==3:m.tri(*pts,color)
-        else:m.quad(*pts,color)
-    panel([(-.302,2.25),(.302,2.25),(.302,2.85),(-.302,2.85)],.039,(38,80,148))
-    panel([(-.258,2.31),(.258,2.31),(0,2.79)],.042,(236,237,224))
-    ink=(54,62,63)
-    panel([(-.035,2.60),(.023,2.61),(.056,2.50),(-.014,2.47)],.045,ink)
-    panel([(-.014,2.50),(.037,2.49),(.12,2.34),(.072,2.34)],.046,ink)
-    panel([(-.015,2.50),(.021,2.47),(-.091,2.34),(-.142,2.34)],.046,ink)
-    panel([(-.060,2.62),(-.012,2.62),(-.012,2.67),(-.06,2.67)],.045,ink)
-    for i in range(3):
-        u=-.21+i*.145
-        panel([(u,2.318),(u+.07,2.318),(u+.09,2.344),(u+.02,2.344)],.048,ink)
-    # Inclined solar collector above each fluorescent-backed sign.
-    m.quad((x-.23,3.04,z-.12),(x+.23,3.04,z-.12),(x+.23,3.55,z+.13),(x-.23,3.55,z+.13),
-           (57,75,95))
-    block(Point(x,z).buffer(.065,quad_segs=3))
+def _rect(left, bottom, right, top):
+    return ((left, bottom), (right, bottom), (right, top), (left, top))
 
 
-def speed_table(m,x,z,half_width,block):
-    rubber=(63,66,65)
+def _panel(m, x, z, face, *, along_street=False):
+    def draw(points, depth, color):
+        vertices = [(x + face*depth, y, z+u) if along_street else (x+u, y, z+face*depth)
+                    for u, y in points]
+        for i in range(1, len(vertices)-1):
+            m.tri(vertices[0], vertices[i], vertices[i+1], color)
+    return draw
+
+
+def _post(m, x, z, base, top, block):
+    m.box(x, base, z, .066, top-base, .066, METAL)
+    block(Point(x, z).buffer(.044, quad_segs=2))
+
+
+def _solar_panel(m, x, z):
+    lower = [(x-.25, 3.08, z+.21), (x+.25, 3.08, z+.21),
+             (x+.25, 3.71, z-.11), (x-.25, 3.71, z-.11)]
+    upper = [(a, h, b+.045) for a, h, b in lower]
+    frame = (94, 104, 108)
+    m.quad(*lower, frame)
+    m.quad(*upper, frame)
+    for i in range(4):
+        j = (i+1) % 4
+        m.quad(lower[i], lower[j], upper[j], upper[i], frame)
     for i in range(2):
-        z0,z1=((z-.24,z),(z,z+.24))[i]
-        a,b=((.019,.085),(.085,.019))[i]
-        m.quad((x-half_width,a,z0),(x+half_width,a,z0),(x+half_width,b,z1),(x-half_width,b,z1),rubber)
-        for k in range(-8,9):
-            xx=x+k*.62
-            m.quad((xx-.13,a+.003,z0),(xx+.13,a+.003,z0),(xx+.13,b+.003,z1),(xx-.13,b+.003,z1),
-                   (198,167,74))
-        for k in range(6):
-            start=z0+(z1-z0)*k/6
-            end=z0+(z1-z0)*(k+1)/6
-            block(box(x-half_width,start,x+half_width,end),a+(b-a)*(k+.5)/6)
+        left = x-.234+i*.236
+        for j in range(3):
+            lo, hi = .024+j*.204, .216+j*.204
+            a, b = z+.258-lo*.32/.63, z+.258-hi*.32/.63
+            tint = (57+4*j, 77+2*i, 103+4*j)
+            m.quad((left,3.08+lo,a), (left+.226,3.08+lo,a),
+                   (left+.226,3.08+hi,b), (left,3.08+hi,b), tint)
 
 
-def dropped_approach(m,line,kerb,block):
-    """Build the two surveyed asphalt links between street and sidewalk."""
-    pts=list(line.coords)
-    if Point(pts[-1]).distance(kerb)<Point(pts[0]).distance(kerb):pts.reverse()
-    path=LineString(pts)
-    # The two approaches here are straight and 6.7/7.6 m long. Taper back
-    # into the existing sidewalk at its actual, mapped junction.
-    dx=(pts[-1][0]-pts[0][0])/path.length
-    dz=(pts[-1][1]-pts[0][1])/path.length
-    def point(s,h,side):
-        return (pts[0][0]+dx*s-dz*side,h,pts[0][1]+dz*s+dx*side)
-    def height(s):
-        return max(.012,min(.112,.012+s*.065,.012+(path.length-s)*.065))
-    stations=(0.,1.54,path.length-1.54,path.length)
-    for s,t in zip(stations,stations[1:]):
-        top=[point(s,height(s),-1.05),point(t,height(t),-1.05),
-             point(t,height(t),1.05),point(s,height(s),1.05)]
-        m.quad(*top,(110,112,107),38,[(3,0)]*4)
-        for side in (-1.05,1.05):
-            m.quad(point(s,0,side),point(t,0,side),point(t,height(t),side),point(s,height(s),side),(119,124,118))
-        slices=1 if abs(height(t)-height(s))<.001 else 10
+def crossing_sign(m, x, z, face, block):
+    _post(m, x, z, 0., 3.43, block)
+    m.box(x, 2.16, z, .76, .76, .064, (181,205,72))
+    m.box(x, 2.19, z-face*.048, .30, .70, .046, (86,97,99))
+    panel = _panel(m, x, z, face)
+    panel(_rect(-.31, 2.23, .31, 2.85), .035, BLUE)
+    panel(((-.258,2.31),(.258,2.31),(0,2.79)), .038, WHITE)
+    panel(((-.035,2.60),(.023,2.61),(.056,2.50),(-.014,2.47)), .041, INK)
+    panel(((-.014,2.50),(.037,2.49),(.12,2.34),(.072,2.34)), .043, INK)
+    panel(((-.015,2.50),(.021,2.47),(-.091,2.34),(-.142,2.34)), .043, INK)
+    panel(_rect(-.060,2.62,-.012,2.67), .041, INK)
+    for i in range(3):
+        u = -.21+i*.145
+        panel(((u,2.318),(u+.07,2.318),(u+.09,2.344),(u+.02,2.344)), .043, INK)
+    m.box(x, 2.97, z+.07, .16, .19, .14, (76,87,89))
+    _solar_panel(m, x, z)
+
+
+def _digits(panel, text, width, bottom, depth):
+    segments = ((.15,.88,.85,1.), (.78,.56,.98,.88), (.78,.13,.98,.44),
+                (.15,0.,.85,.13), (.02,.13,.22,.44), (.02,.56,.22,.88),
+                (.15,.44,.85,.56))
+    glyphs = {'0': (0,1,2,3,4,5), '2': (0,1,3,4,6), '3': (0,1,2,3,6),
+              '4': (1,2,5,6), '9': (0,1,2,3,5,6)}
+    start = -(len(text)*1.18-.18)*width*.5
+    for i, digit in enumerate(text):
+        x = start+i*width*1.18
+        for j in glyphs[digit]:
+            a, b, c, d = segments[j]
+            panel(_rect(x+a*width,bottom+b*width*1.52,x+c*width,bottom+d*width*1.52), depth, INK)
+
+
+def _hump_sign(m, x, z, face, block, speed_limit=False, base=0.):
+    _post(m, x, z, base, 2.80, block)
+    m.box(x, 2.28, z, .54, .54, .048, BLUE)
+    panel = _panel(m, x, z, face)
+    panel(((-.22,2.33),(.22,2.33),(0,2.75)), .027, WHITE)
+    panel(((-.156,2.35),(.156,2.35),(.072,2.404),(0.,2.414),(-.072,2.404)), .030, INK)
+    if not speed_limit:
+        return
+    center = 1.98
+    def ring(radius, offset):
+        return [(x+radius*math.cos(i*math.tau/16),center+radius*math.sin(i*math.tau/16),z+offset)
+                for i in range(16)]
+    rim = ring(.242, face*.026)
+    back = ring(.242, -face*.024)
+    disk = ring(.200, face*.026)
+    for i in range(len(rim)):
+        j = (i+1) % len(rim)
+        m.quad(rim[i], rim[j], disk[j], disk[i], (172, 56, 53))
+        m.quad(rim[i], back[i], back[j], rim[j], (114, 122, 122))
+        m.tri((x,center,z+face*.026), disk[i], disk[j], WHITE)
+        m.tri((x,center,z-face*.024), back[j], back[i], (109, 119, 119))
+    _digits(panel, '40', .101, 1.905, .029)
+    m.box(x, 1.55, z, .435, .137, .047, WHITE)
+    for u in (-.147,.147):
+        panel(((u-.025,1.615),(u+.025,1.615),(u,1.655)), .026, INK)
+        panel(_rect(u-.008,1.58,u+.008,1.615), .026, INK)
+
+
+def _stop_signs(m, x, z, road_x, end_z, block):
+    _post(m, x, z, PLATFORM_HEIGHT, 2.37, block)
+    m.box(x, 1.82, z, .059, .54, .60, (206,211,206))
+    schedule = _panel(m, x, z, -1, along_street=True)
+    schedule(_rect(-.275,1.848,.275,2.337), .033, WHITE)
+    schedule(_rect(-.259,1.99,.259,2.174), .036, (213,167,67))
+    schedule(_rect(.005,2.255,.244,2.278), .036, (112,126,132))
+    _digits(schedule, '239', .060, 2.221, .036)
+    for y in (1.875,1.908,1.941):
+        schedule(_rect(-.235,y,.198,y+.012), .036, (124,135,133))
+
+    bx, bz = road_x(end_z-.68)+.67, end_z-.68
+    _post(m, bx, bz, PLATFORM_HEIGHT, 2.70, block)
+    m.box(bx, 2.09, bz, .47, .64, .058, (45, 105, 164))
+    for face in (-1,1):
+        panel = _panel(m, bx, bz, face)
+        panel(_rect(-.18,2.27,.18,2.66), .032, WHITE)
+        panel(((-.142,2.366),(.146,2.366),(.146,2.49),(.106,2.525),(-.142,2.525)), .035, INK)
+        for u in (-.109,-.030,.049):
+            panel(_rect(u,2.451,u+.058,2.5), .038, (192,204,203))
+        for u in (-.098,.067):
+            panel(_rect(u-.022,2.342,u+.022,2.386), .038, INK)
+
+
+def _ramp(m, start, end, stations, block):
+    """Emit a tapered walkable solid and match its slope with small floor steps."""
+    length = math.dist(start, end)
+    dx, dz = (end[0]-start[0])/length, (end[1]-start[1])/length
+
+    def pt(s, y, edge):
+        return (start[0]+dx*s-dz*edge, y, start[1]+dz*s+dx*edge)
+
+    for (s,h,w,color,grain), (t,k,v,_,_) in zip(stations,stations[1:]):
+        a,b,c,d = pt(s,h,-w),pt(t,k,-v),pt(t,k,v),pt(s,h,w)
+        m.quad(a,b,c,d,color,GRAIN,[(grain,0.)]*4)
+        for p,q in ((a,b),(c,d)):
+            m.quad((p[0],0.,p[2]),(q[0],0.,q[2]),q,p,(104,110,105))
+        slices = max(1, math.ceil(abs(h-k)/.010))
         for i in range(slices):
-            start=s+(t-s)*i/slices;end=s+(t-s)*(i+1)/slices
-            a,b=path.interpolate(start),path.interpolate(end)
-            footprint=LineString([a,b]).buffer(1.05,cap_style='flat')
-            block(footprint,height((start+end)*.5))
+            u, j = i/slices, (i+1)/slices
+            start_s, end_s = s+(t-s)*u, s+(t-s)*j
+            start_w, end_w = w+(v-w)*u, w+(v-w)*j
+            plan = (pt(start_s,0.,-start_w), pt(end_s,0.,-end_w),
+                    pt(end_s,0.,end_w), pt(start_s,0.,start_w))
+            block(Polygon([(x,z) for x,_,z in plan]), h+(k-h)*(u+j)*.5)
+
+
+def dropped_approach(m, line, kerb, width, block):
+    """A concrete lip and compact asphalt flare at the OSM lowered kerb."""
+    start, end = line.coords[0], line.coords[-1]
+    if Point(end).distance(kerb) < Point(start).distance(kerb):
+        start, end = end, start
+    length = math.dist(start, end)
+    taper = min(1.54, length*.27)
+    half = width*.5
+    stations = ((-.10,.009,half+.18,(151,153,143),2.),
+                (.15,.022,half+.17,(105,109,106),3.),
+                (taper,.112,half,(116,118,110),3.),
+                (length-taper,.112,half,(111,115,109),3.),
+                (length,.012,half,None,None))
+    _ramp(m, start, end, stations, block)
+
+
+def _driveway_approach(m, line, width, block):
+    if line.length < 2.:
+        return
+    for index in (0,-1):
+        start = line.coords[index]
+        next_point = line.coords[1 if index==0 else -2]
+        half = width*.5
+        stations = ((-.33,.006,half,(120,123,116),3.),
+                    (-.13,.028,half,(149,150,141),2.),
+                    (.06,.024,half,(110,114,110),3.),
+                    (.55,.006,half,None,None))
+        _ramp(m, start, next_point, stations, block)
+
+
+def _platform(m, road_x, crossing_z, stop_z, sidewalk, block):
+    end_z = stop_z+21.78
+    start_z = crossing_z+1.26
+    plot = [(road_x(s)+offset,s) for s,offset in ((start_z,.150),(end_z,.150),(end_z,1.78),(start_z,1.78))]
+    footprint = Polygon(plot)
+    if sidewalk is not None:
+        tie = end_z-2.0
+        along = sidewalk.project(Point(road_x(tie), tie))
+        walk_x = sidewalk.interpolate(along).x
+        ramp_x = walk_x-1.78
+        if ramp_x > road_x(tie)+1.8:
+            z0, z1 = tie-.69, tie+.69
+            connector = Polygon([(road_x(z0)+1.75,z0),(ramp_x,z0),
+                                 (ramp_x,z1),(road_x(z1)+1.75,z1)])
+            footprint = footprint.union(connector)
+            _ramp(m, (ramp_x,tie), (walk_x,tie),
+                  ((0., PLATFORM_HEIGHT,.69,(161,116,100),0.),(1.12,.009,.69,None,None)), block)
+
+    brick = ((157,112,96),(162,117,100),(151,108,93),(158,112,96))
+    for i, color in enumerate(brick):
+        begin = start_z+(end_z-start_z)*i/len(brick)
+        finish = start_z+(end_z-start_z)*(i+1)/len(brick)
+        tile = footprint.intersection(box(footprint.bounds[0]-1,begin,footprint.bounds[2]+1,finish))
+        m.slab(tile, PLATFORM_HEIGHT, color, GRAIN, lambda *_: (0.,0.))
+    m.walls(footprint, 0., PLATFORM_HEIGHT, (122,106,96))
+    block(footprint, PLATFORM_HEIGHT)
+    return end_z
+
+
+def _concrete_ball(m, x, z, base, color, block):
+    radii = ((0.,.267),(.10,.249),(.20,.157),(.255,.033))
+    m.rings([(x,base+h,z,r,r) for h,r in radii], color, n=9)
+    h, r = radii[-1]
+    cap = Polygon([(x+r*math.cos(i*math.tau/9),z+r*math.sin(i*math.tau/9)) for i in range(9)])
+    m.slab(cap,base+h,color)
+    block(Point(x,z).buffer(.25,quad_segs=3), base+.255, step=False)
+
+
+def _kerb_returns(m, edges, z, block):
+    # Join the lowered asphalt opening to the retained OSM kerb. The ends
+    # stop inside the generic 3.8 m crossing cutout so their tops never overlap.
+    for edge, outside in ((0,-1),(1,1)):
+        for side in (-1,1):
+            a, b = z+side*1.23, z+side*1.87
+            x0, x1 = edges(a)[edge], edges(b)[edge]
+            lo, hi = .018, KERB_HEIGHT
+            end0, end1 = x0+outside*.15, x1+outside*.15
+            m.quad((x0,lo,a),(x1,hi,b),(end1,hi,b),(end0,lo,a),(174,172,158))
+            m.quad((x0,0.,a),(x1,0.,b),(x1,hi,b),(x0,lo,a),(133,137,129))
+            for i in range(5):
+                u, v = i/5, (i+1)/5
+                s, t = a+(b-a)*u, a+(b-a)*v
+                left, right = x0+(x1-x0)*u, x0+(x1-x0)*v
+                footprint = Polygon([(left,s),(right,t),(right+outside*.15,t),(left+outside*.15,s)])
+                block(footprint,lo+(hi-lo)*(u+v)*.5)
+
+
+def _painted_kerb(m, road_x, start, end, block):
+    # The coloured face abuts the existing kerb at the surveyed asphalt edge.
+    # Its 4 cm bevel leaves the generic concrete body and its floor in place.
+    segments = math.ceil((end-start)/1.12)
+    for i in range(segments):
+        a, b = start+(end-start)*i/segments, start+(end-start)*(i+1)/segments
+        x0, x1 = road_x(a), road_x(b)
+        front_a, front_b = (x0-.040,.094,a), (x1-.040,.094,b)
+        color = (164,166,155) if i%2==0 else (87,91,89)
+        m.quad(front_a,front_b,(x1,KERB_HEIGHT,b),(x0,KERB_HEIGHT,a),color)
+        m.quad((x0-.040,0.,a),(x1-.040,0.,b),front_b,front_a,color)
+        block(Polygon([(x0-.04,a),(x1-.04,b),(x1,b),(x0,a)]), .098)
+
+
+def _speed_bump(m, left, right, z, block):
+    if right <= left:
+        return
+    count = max(1, round((right-left)/.59))
+    module = (right-left)/count
+    for i in range(count):
+        x = left+i*module
+        rubber = ((61,65,63),(68,70,66),(57,61,60))[i%3]
+        insert = (157+i%3*9,133+i%3*7,70)
+        bands = ((.015,1.,rubber),) if i%2 else ((.015,.31,rubber),(.31,.69,insert),(.69,1.,rubber))
+        for a,b,color in ((0.,.015,(45,49,49)),*bands):
+            x0, x1 = x+a*module, x+b*module
+            for dz0,h0,dz1,h1 in ((-.24,.019,0.,.085),(0.,.085,.24,.019)):
+                m.quad((x0,h0,z+dz0),(x1,h0,z+dz0),(x1,h1,z+dz1),(x0,h1,z+dz1),color)
+        for row in (-1,1):
+            uz = z+row*(.46 if i%2==0 else .77)
+            _paint(m,box(x+.035,uz-.125,x+module-.035,uz+.125), (193,195,184) if i%3 else (174,177,165))
+    for s in (-.24,.24):
+        m.quad((left,0.,z+s),(right,0.,z+s),(right,.019,z+s),(left,.019,z+s),(68,71,67))
+    for x in (left,right):
+        m.quad((x,0.,z-.24),(x,.019,z-.24),(x,.085,z),(x,0.,z),(61,64,62))
+        m.quad((x,0.,z),(x,.085,z),(x,.019,z+.24),(x,0.,z+.24),(61,64,62))
+    for z0,z1,a,b in ((z-.24,z,.019,.085),(z,z+.24,.085,.019)):
+        for i in range(6):
+            start, end = z0+(z1-z0)*i/6, z0+(z1-z0)*(i+1)/6
+            block(box(left,start,right,end),a+(b-a)*(i+.5)/6)
+
+
+def _yellow_zebra(m, crossing, street):
+    # outer_district paints 45 cm white bars at .6 m, 1.6 m and so on,
+    # starting at the clipped crossing endpoint. Place yellow in those gaps.
+    line = crossing.intersection(street)
+    if line.geom_type != 'LineString':
+        return
+    for i in range(int(line.length-.4)):
+        center = 1.10+i
+        if center >= line.length-.57:
+            break
+        a, b = line.interpolate(center-.19), line.interpolate(center+.19)
+        dx, dz = b.x-a.x, b.y-a.y
+        scale = math.hypot(dx, dz)
+        nx, nz = -dz/scale, dx/scale
+        band = Polygon([(a.x-1.51*nx,a.y-1.51*nz),(b.x-(1.43+i%3*.04)*nx,b.y-(1.43+i%3*.04)*nz),
+                        (b.x+1.52*nx,b.y+1.52*nz),(a.x+1.47*nx,a.y+1.47*nz)])
+        _paint(m,band,(205+i%3*6,172+i%3*5,87+i%3*3))
 
 
 def decorate(m,features,block):
-    _,roads,points=features
-    crossing=next((l for _,l,_,key in roads if key==CROSSING),None)
-    if crossing is None:return
-    points_by_id={key:pos for _,pos,key in points}
-    left,right=sorted((crossing.coords[0],crossing.coords[-1]))
-    x,z=(left[0]+right[0])*.5,(left[1]+right[1])*.5
-    half=(right[0]-left[0])*.5
-    for _,line,_,key in roads:
-        if key in ('1185663427','1185663428'):
-            dropped_approach(m,line,crossing,block)
-    def centre(s):return x-.0054*(s-z)
+    _, roads, points = features
+    by_road = {key:(line,width) for _,line,width,key in roads}
+    if CROSSING not in by_road:
+        return
+    crossing, _ = by_road[CROSSING]
+    by_point = {key:pos for _,pos,key in points}
+    west, east = sorted((crossing.coords[0],crossing.coords[-1]))
+    z = crossing.interpolate(.5, normalized=True).y
+    street = unary_union([line.buffer(w*.5, quad_segs=2, join_style='mitre', mitre_limit=2.)
+                          for key,(line,w) in by_road.items() if key in STREET_SEGMENTS])
+
+    def edges(s):
+        segment = LineString([(west[0]-10.,s),(east[0]+10.,s)])
+        section = segment.intersection(street)
+        if section.is_empty:
+            return west[0], east[0]
+        return section.bounds[0], section.bounds[2]
+
+    def road_east(s):
+        return edges(s)[1]
+
+    for key in APPROACHES:
+        if key in by_road:
+            line,width = by_road[key]
+            dropped_approach(m,line,crossing,width,block)
+    for key in DRIVEWAY_CROSSINGS:
+        if key in by_road:
+            _driveway_approach(m,*by_road[key],block)
+
+    crossing_sign(m,west[0]-.48,z-2.1,-1,block)
+    crossing_sign(m,east[0]+.48,z+2.1,1,block)
+    _yellow_zebra(m,crossing,street)
+    _kerb_returns(m,edges,z,block)
+    _painted_kerb(m,road_east,z-11.1,z-1.95,block)
+    _painted_kerb(m,road_east,z+1.95,z+17.4,block)
+    _concrete_ball(m,east[0]+.42,z-1.61,.01,(158,98,87),block)
+
+    if STOP_NODE in by_point:
+        bx,bz = by_point[STOP_NODE]
+        sidewalk, _ = by_road.get(EAST_SIDEWALK,(None,None))
+        end_z = _platform(m,road_east,z,bz,sidewalk,block)
+        _concrete_ball(m,east[0]+.43,z+1.61,PLATFORM_HEIGHT,(154,153,133),block)
+        # The platform node locates the stop. On the 2026 view the timetable
+        # pole stands a few metres farther along the same brick strip.
+        timetable_z = bz+5.2
+        timetable_x = road_east(timetable_z)+(bx-road_east(bz))
+        _stop_signs(m,timetable_x,timetable_z,road_east,end_z,block)
+        begin = bz+9.65
+        corners = [(road_east(begin)-.11,begin)]
+        for i in range(7):
+            s = begin+i*1.87
+            corners.append((road_east(s)-(1.60 if i%2==0 else .12),s))
+        corners.append((road_east(s)-.11,s))
+        marking = LineString(corners).buffer(.052,cap_style='flat',join_style='mitre',mitre_limit=2.)
+        _paint(m,marking,(202,169,76))
+
+    for i,key in enumerate(BUMPS):
+        if key not in by_point:
+            continue
+        _,s = by_point[key]
+        left,right = edges(s)
+        _speed_bump(m,left+.34,right-.34,s,block)
+        sign_z = s+.68
+        _hump_sign(m,road_east(sign_z)+.74,sign_z,1,block,speed_limit=i==1,
+                   base=PLATFORM_HEIGHT if i==1 and STOP_NODE in by_point else 0.)
+
     for s in (38.,72.7,108.8,145.5,181.6,218.4,255.0,291.):
-        street_light.lamp(m,centre(s)-half-.52,s,True,block,lambda *_:None,direction=1)
-    for key in ('11013618877','11013618878'):
-        if key in points_by_id:
-            xx,zz=points_by_id[key]
-            speed_table(m,xx,zz,half-.33,block)
-    crossing_sign(m,left[0]-.48,z-2.1,-1,block)
-    crossing_sign(m,right[0]+.48,z+2.1,1,block)
-    # Yellow inserts share the original crossing footprint with the white bars.
-    for i in range(int((right[0]-left[0])//1.0)-1):
-        xx=left[0]+1.10+i
-        road_paint(m,xx-.21,z-1.54,xx+.21,z+1.54,.031,(213,184,103))
-    if '11013618876' in points_by_id:
-        bx,bz=points_by_id['11013618876']
-        road_paint(m,bx-.40,bz+2.5,bx+1.28,bz+17.5,.020,(165,117,99))
-        for i in range(3):
-            top=bz+3.8+4.3*i
-            xx=centre(top)+half-.18
-            for a,b in [((xx,top),(xx-1.65,top+1.9)),((xx-1.65,top+1.9),(xx,top+4.3))]:
-                m.slab(LineString([a,b]).buffer(.060,cap_style='flat'),.034,(207,175,75))
+        street_light.lamp(m,edges(s)[0]-.52,s,True,block,lambda *_:None,direction=1)
     # Parallel spaces visible on the western kerb in the street panorama.
     for i,s in enumerate((88.8,95.5,102.3,109.2,116.8)):
-        xx=centre(s)-half+1.27
-        bay=box(xx-1.22,s-3.05,xx+1.22,s+3.05)
+        xx = edges(s)[0]+1.27
+        bay = box(xx-1.22,s-3.05,xx+1.22,s+3.05)
         outer_parking.place_car(m,bay,xx,s,0.,f'katernikov-kerb-{i}',GeometryCollection(),block,False)

@@ -23,5 +23,31 @@ def apply_paving(photo, atlas):
     out.save(atlas,quality=95)
 
 
+def drainage(m,areas):
+    """Transverse grille seen on the south approach, fitted between mapped beds."""
+    from shapely.geometry import LineString
+
+    z=506.0  # Station estimated from the frontal reference, in district metres.
+    section=LineString([(-72.,z),(-30.,z)])
+    west,east='346263472','346259640'
+    banks={key:poly.intersection(section) for _,poly,key in areas if key in (west,east)}
+    if any(key not in banks or banks[key].is_empty for key in (west,east)):
+        return
+    start=banks[west].bounds[2]+.035
+    end=banks[east].bounds[0]-.035
+    width=end-start
+    if width<=0.:
+        return
+    def strip(x0,x1,z0,z1,y,color):
+        m.quad((x0,y,z0),(x1,y,z0),(x1,y,z1),(x0,y,z1),color)
+
+    # A shallow frame remains visible against the paving on 16-bit depth buffers.
+    m.box((start+end)*.5,0.,z,width,.025,.19,(62,68,66))
+    strip(start,end,z-.096,z-.073,.040,(139,141,130))
+    strip(start,end,z+.073,z+.096,.040,(139,141,130))
+    for xx in np.arange(start+.07,end-.03,.115):
+        strip(xx-.013,xx+.013,z-.073,z+.073,.040,(111,118,112))
+
+
 if __name__=='__main__':
     apply_paving(Path(sys.argv[1]),Path(sys.argv[2]))

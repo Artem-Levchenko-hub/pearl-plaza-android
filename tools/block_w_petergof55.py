@@ -1,23 +1,16 @@
 """Zhemchuzhinka, Peterhof Highway 55k2, first building (2010).
 
-Only way 95495625 owns a mesh. Way 137033230 is the surrounding parcel.
-The local OSM ring measures 70.3 x 28.0 m in its own axes, area 1,387.1 m².
-The mapped three storeys and flat roof agree with the developer's account.
-Street photograph (used as reference only) and address identification:
+OSM way 95495625 fixes the 1,387.1 m² outline, three floors and flat roof.
+Way 137033230 is the grounds; way 137036003 is the walk south of the entrance.
+The kindergarten's photograph shows the dark brick, buff bands, white window
+frames, plinth openings and three-bay stone loggia with an arched upper light:
 https://ds78spb.ru/gallery/istoria_obr_org_2.jpg
 https://ds78spb.ru/_istoriya_obrazovatelnoy_organizatsii.html
-https://ds78spb.ru/gallery/istoria_obr_org_3.jpg
+https://ds78.krsl.gov.spb.ru/about.html
 
-The photo shows the stepped brick wings, buff spandrels, white-framed windows,
-three-bay stone loggia and raised threshold. The roof elevations (8.05, 11.55
-and 13.05 m), window sizes, roof plan above ground, thresholds, treads and
-unphotographed elevations are artistic estimates. The model uses existing
-cladding/window and ceramic materials. There are no address-specific textures.
-
-Central bake.py integration, after the existing block(p) and before generic
-walls AND roofs: elif block_w_petergof55.build_facade(m, p, key, t, 0, h): continue
-outer_district skips this old_skyline polygon. All porch surfaces and steps are
-inside the same blocked footprint. The surrounding paths need no new supports.
+The roof elevations, opening sizes, depth of the balcony, stair dimensions
+and unphotographed elevations are estimates. The original OSM obstruction
+covers the shell, including the exterior-only stair and balcony relief.
 """
 
 import math
@@ -30,16 +23,24 @@ from shapely.ops import unary_union
 
 OSM_ID = '95495625'
 PARCEL_ID = '137033230'
-BRICK = (125, 94, 81)
-BUFF = (194, 153, 121)
-STONE = (202, 184, 163)
-PLINTH = (138, 111, 105)
-COPING = (78, 69, 68)
-ROOF = (107, 105, 101)
-WHITE = (230, 227, 212)
-GLASS = (83, 102, 108)
+# Keep the brown brick distinct from the warmer buff bands.
+BRICK = (142, 108, 97)
+BRICK_VARIANTS = (BRICK, (146, 112, 100), (139, 104, 94))
+BUFF = (189, 147, 110)
+STONE = (200, 184, 160)
+PLINTH = (145, 119, 103)
+PORCH_WALL = (111, 86, 77)
+PORCH_FRAME = (165, 159, 146)
+COPING = (77, 67, 63)
+ROOF = (104, 102, 98)
+WHITE = (230, 224, 208)
+GLASS = (67, 83, 86)
+GUARD = (185, 175, 154)
 LOW_ROOF, HIGH_ROOF, CROWN = 8.05, 11.55, 13.05
 PORCH_HALF = 4.65
+BALCONY_DEPTH = 1.32
+PORCH_BACK = 1.86
+GROUND, STOOP, SECOND_DECK = .02, .62, 4.35
 
 
 class _Facade:
@@ -56,131 +57,322 @@ class _Facade:
         return (self.a[0] + self.dx*u + self.dz*depth, y,
                 self.a[1] + self.dz*u - self.dx*depth)
 
+    def panel(self, coords, color, mat=0, uv=None):
+        if uv is None:
+            if mat == 16:
+                # Scale the atlas courses to .284 x .080 m brick.
+                uv = [(u*3.95, y*1.68) for u, y, _ in coords]
+                # Keep shaded faces above the baked red-channel threshold
+                # that switches these courses to large granite joints.
+                light = .80+.12*(.50*self.dz+.85*self.dx)
+                scale = max(1.,112./(color[0]*light))
+                color = tuple(round(c*scale) for c in color)
+            elif mat == 26:
+                # Reflect using the outward wall normal encoded as yaw.
+                uv = [(math.atan2(self.dx,-self.dz),0.)]*4
+            else:
+                uv = [(u+d, y) for u, y, d in coords]
+        self.mesh.quad(*(self.pt(*p) for p in coords), color, mat, uv)
+
     def face(self, u0, u1, y0, y1, color, mat=16, depth=0., uv=None):
         if u1-u0 < .002 or y1-y0 < .002:
             return
-        vertices = (self.pt(u0,y0,depth), self.pt(u1,y0,depth),
-                    self.pt(u1,y1,depth), self.pt(u0,y1,depth))
-        # Material 16 supplies ceramic grain and staggered joints. Convert its
-        # nominal courses to brick scale with local UVs to retain GLES precision.
-        uv = uv or [(u*3.95, y*1.68) for u,y in ((u0,y0),(u1,y0),(u1,y1),(u0,y1))]
-        self.mesh.quad(*vertices, color, mat, uv)
+        self.panel(((u0,y0,depth), (u1,y0,depth),
+                    (u1,y1,depth), (u0,y1,depth)), color, mat, uv)
 
-    def ledge(self, u0, u1, y, front, back, color):
-        self.mesh.quad(self.pt(u0,y,front), self.pt(u0,y,back),
-                       self.pt(u1,y,back), self.pt(u1,y,front), color)
+    def side(self, u, y0, y1, front, back, color, *, left, mat=0):
+        points = ((u,y0,front), (u,y1,front), (u,y1,back), (u,y0,back))
+        self.panel(points if left else points[::-1], color, mat)
+
+    def ledge(self, u0, u1, y, front, back, color, mat=0, *, underside=False):
+        points = ((u0,y,front), (u1,y,front), (u1,y,back), (u0,y,back))
+        points = points[::-1] if underside else points
+        self.panel(points, color, mat, [(u,d) for u, _, d in points])
+
+    def solid(self, u0, u1, y0, y1, front, back, color, mat=0, *,
+              caps=True, ends=(True,True), back_face=True):
+        self.face(u0,u1,y0,y1,color,mat,front)
+        if back_face:
+            self.panel(((u1,y0,back), (u0,y0,back),
+                        (u0,y1,back), (u1,y1,back)), color, mat)
+        if ends[0]:
+            self.side(u0,y0,y1,front,back,color,left=True,mat=mat)
+        if ends[1]:
+            self.side(u1,y0,y1,front,back,color,left=False,mat=mat)
+        if caps:
+            self.ledge(u0,u1,y1,front,back,color,mat)
+            self.ledge(u0,u1,y0,front,back,color,mat,underside=True)
 
 
-def _window(f, u0, u1, sill, lintel, alternate, depth=0.):
-    # Two actual pane crops of the packed cladding atlas, both with pale reveals.
+def _window(f, u0, u1, sill, lintel, alternate, depth=0., frame=WHITE):
+    """Two cladding atlas pane crops and a pale transom."""
     top = 396 if alternate else 332
     left, right = 1043.5 / 2048, 1089.5 / 2048
-    high, low = top / 2048, (top+36) / 2048
-    # Split the pane tile at the transom so nothing is pasted over another face.
-    transom = lintel-.44
-    middle = high + (low-high)*.22
-    f.face(u0,u1,sill,transom,WHITE,34,depth,uv=[(left,low),(right,low),(right,middle),(left,middle)])
-    f.face(u0,u1,transom,transom+.07,WHITE,0,depth)
-    f.face(u0,u1,transom+.07,lintel,WHITE,34,depth,
-           uv=[(left,middle),(right,middle),(right,high),(left,high)])
-
-
-def _windows(f, start, end, upper):
-    """Tile a complete brick elevation; each window replaces its own aperture."""
-    length = end-start
-    y0, y1 = (LOW_ROOF, HIGH_ROOF) if upper else (.02, LOW_ROOF)
-    top_band = y1-(.73 if upper else .84)
-    sill = y0+(.38 if upper else 1.24)
-    if not upper:
-        f.face(start,end,y0,.67,PLINTH)
-        f.face(start,end,.67,sill,BRICK)
-    else:
-        f.face(start,end,y0,sill,BUFF)
-    f.face(start,end,top_band,top_band+.32,BUFF)
-    f.face(start,end,top_band+.32,y1-.13,BRICK)
-    f.face(start,end,y1-.13,y1,COPING,0)
-    if length < 2.85:
-        f.face(start,end,sill,top_band,BRICK)
+    high, low = top / 2048, (top + 36) / 2048
+    if depth == 0.:
+        f.face(u0,u1,sill,lintel,frame,34,depth,
+               [(left,low),(right,low),(right,high),(left,high)])
         return
-    count = max(1, round(length / (2.76 if upper else 3.55)))
+    middle = high + (low-high)*.22
+    transom = lintel-.44
+    f.face(u0,u1,sill,transom,frame,34,depth,
+           [(left,low),(right,low),(right,middle),(left,middle)])
+    f.face(u0,u1,transom,transom+.075,frame,0,depth)
+    f.face(u0,u1,transom+.075,lintel,frame,34,depth,
+           [(left,middle),(right,middle),(right,high),(left,high)])
+
+
+def _recess(f, left, right, sill, head, depth):
+    jamb = (137, 101, 84)
+    f.side(left,sill,head,0.,depth,jamb,left=False,mat=20)
+    f.side(right,sill,head,0.,depth,jamb,left=True,mat=20)
+    f.ledge(left,right,head,0.,depth,jamb,20,underside=True)
+    f.ledge(left,right,sill,0.,depth,STONE,20)
+
+
+def _plinth(f, start, end, detailed):
+    """The low window groups have rounded stone heads on the garden side."""
+    if not detailed or end-start < 6.5:
+        f.face(start,end,GROUND,.67,PLINTH,20)
+        return
+    count = max(1, round((end-start)/6.8))
+    pitch, last = (end-start)/count, start
+    for i in range(count):
+        mid = start+(i+.5)*pitch
+        left, right = mid-1.07, mid+1.07
+        sill = .15
+        f.face(last,left,GROUND,.67,PLINTH,20)
+        f.face(left,right,GROUND,sill,PLINTH,20)
+        stops = ((left,.40), (left+.18,.49), (right-.18,.49), (right,.40))
+        depth = .16
+        f.side(left,sill,stops[0][1],0.,depth,STONE,left=False,mat=20)
+        f.side(right,sill,stops[-1][1],0.,depth,STONE,left=True,mat=20)
+        f.ledge(left,right,sill,0.,depth,STONE,20)
+        for (a,ha),(b,hb) in zip(stops,stops[1:]):
+            f.panel(((a,ha,0.), (b,hb,0.), (b,hb+.095,0.), (a,ha+.095,0.)),STONE,20)
+            f.panel(((a,ha+.095,0.), (b,hb+.095,0.), (b,.67,0.), (a,.67,0.)),PLINTH,20)
+            f.panel(((a,ha,depth), (b,hb,depth), (b,hb,0.), (a,ha,0.)),STONE,20)
+            f.panel(((a,sill,depth), (b,sill,depth), (b,hb,depth), (a,ha,depth)),GLASS,26)
+        last = right
+    f.face(last,end,GROUND,.67,PLINTH,20)
+
+
+def _windows(f, start, end, upper, garden):
+    """Tile the elevation; every pane occupies an opening in the masonry."""
+    length = end-start
+    base, top = (LOW_ROOF,HIGH_ROOF) if upper else (GROUND,LOW_ROOF)
+    sill = base+(.49 if upper else 1.22)
+    belt = top-(.94 if upper else .88)
+    if upper:
+        f.face(start,end,base,sill,BUFF)
+    else:
+        _plinth(f,start,end,garden)
+        f.face(start,end,.67,sill,BRICK)
+    f.face(start,end,belt,belt+.36,BUFF)
+    f.face(start,end,belt+.36,top-.13,BRICK)
+    f.face(start,end,top-.13,top,COPING,20)
+    if length < 2.6:
+        f.face(start,end,sill,belt,BRICK)
+        return
+    pitch, max_width = (3.36,2.18)
+    if upper:
+        pitch, max_width = (2.18,1.20) if garden else (2.68,1.65)
+    count = max(1, round(length/pitch))
     pitch = length/count
-    width = min(pitch*.68, 1.65 if upper else 2.20)
-    rows = [(sill, sill+1.72)] if upper else [(sill,sill+1.79),(4.80,6.62)]
+    width = min(pitch*.64,max_width)
+    rows = [(sill,sill+1.62)] if upper else [(sill,sill+1.81),(4.78,6.58)]
+    last = start
     for i in range(count):
         center = start+(i+.5)*pitch
         left, right = center-width/2, center+width/2
-        # Wide dark-brick piers group the buff panels and the two occupied floors.
-        f.face(start+i*pitch,left,sill,top_band,BRICK)
-        f.face(right,start+(i+1)*pitch,sill,top_band,BRICK)
-        last = sill
+        brick = BRICK_VARIANTS[i%len(BRICK_VARIANTS)]
+        f.face(last,left,sill,belt,brick)
+        bottom = sill
         for j,(lo,hi) in enumerate(rows):
-            f.face(left,right,last,lo,BUFF if i%3!=2 else BRICK)
-            _window(f,left,right,lo,hi,(i+j)%2)
-            last = hi
-        f.face(left,right,last,top_band,BRICK)
+            f.face(left,right,bottom,lo,BUFF)
+            inset = .17 if garden else 0.
+            if inset:
+                _recess(f,left,right,lo,hi,inset)
+            _window(f,left,right,lo,hi,(i+j)%2,inset)
+            bottom = hi
+        f.face(left,right,bottom,belt,brick)
+        last = right
+    f.face(last,end,sill,belt,BRICK)
 
 
-def _porch(f, start, end, upper):
-    """Short, blind loggia within the shell; all treads terminate inside it."""
-    back = 1.30
-    floor = LOW_ROOF if upper else .02
-    top = HIGH_ROOF if upper else LOW_ROOF
-    for u in (start,end):
-        f.mesh.quad(f.pt(u,floor),f.pt(u,top),f.pt(u,top,back),f.pt(u,floor,back),STONE)
+def _guard(f, left, right, y):
+    """Real profiles with their end faces hidden by the stone piers."""
+    front, back = .34, .385
+    f.solid(left,right,y+.88,y+.93,front,back,GUARD,ends=(False,False))
+    f.solid(left,right,y+.105,y+.14,front,back,GUARD,ends=(False,False))
+    count = round((right-left)/.36)
+    for i in range(1,count):
+        u = left+(right-left)*i/count
+        f.solid(u-.017,u+.017,y+.14,y+.88,front,back,WHITE,caps=False)
+
+
+def _stairs(f, left, right):
+    """All four risers, their landing and the rails sit within the shell."""
+    last = GROUND
+    for i in range(4):
+        front = i*.28
+        y = GROUND+(i+1)*.15
+        back = front+.28 if i < 3 else PORCH_BACK
+        f.face(left,right,last,y,PLINTH,23,front,
+               [(left,0.),(right,0.),(right,1.),(left,1.)])
+        f.ledge(left,right,y,front,back,STONE,24)
+        if i < 3:
+            f.side(left,y,STOOP,front,back,PLINTH,left=False,mat=20)
+            f.side(right,y,STOOP,front,back,PLINTH,left=True,mat=20)
+        last = y
+    for u in (left+.085, right-.085):
+        front, back = .04, .95
+        low = 1.015
+        gradient = .15/.28
+        for i in range(4):
+            d = .07+i*.28
+            y = GROUND+(i+1)*.15
+            top = low+(d-front)*gradient
+            f.solid(u-.021,u+.021,y,top-.038,d-.021,d+.021,WHITE,caps=False)
+        high = low+(back-front)*gradient
+        rail = ((u-.027,low,front),(u+.027,low,front),
+                (u+.027,high,back),(u-.027,high,back))
+        f.panel(rail,GUARD)
+        bottom = tuple((x,y-.055,d) for x,y,d in rail)
+        f.panel(bottom[::-1],GUARD)
+        for i in range(4):
+            j = (i+1)%4
+            f.panel((bottom[i],bottom[j],rail[j],rail[i]),GUARD)
+
+
+def _door(f, left, right, top):
+    """The double door and its top light fill the central back opening."""
+    a, b = left+.27, right-.27
+    mid, head = (a+b)*.5, STOOP+2.43
+    depth = PORCH_BACK
+    f.face(left,a,STOOP,head,PORCH_WALL,20,depth)
+    f.face(b,right,STOOP,head,PORCH_WALL,20,depth)
+    f.face(left,right,head,top,PORCH_WALL,20,depth)
+    f.face(a,a+.082,STOOP,head,WHITE,0,depth)
+    f.face(b-.082,b,STOOP,head,WHITE,0,depth)
+    f.face(a+.082,b-.082,STOOP,STOOP+.23,GUARD,0,depth)
+    f.face(a+.082,b-.082,head-.42,head-.34,WHITE,0,depth)
+    f.face(a+.082,b-.082,head-.34,head-.06,GLASS,26,depth)
+    f.face(a+.082,b-.082,head-.06,head,WHITE,0,depth)
+    f.face(a+.082,mid-.048,STOOP+.23,head-.42,GLASS,26,depth)
+    f.face(mid-.048,mid+.048,STOOP+.23,head-.42,WHITE,0,depth)
+    f.face(mid+.048,b-.082,STOOP+.23,head-.42,GLASS,26,depth)
+    for u in (mid-.12,mid+.12):
+        f.solid(u-.013,u+.013,1.48,1.73,depth-.048,depth,
+                (117,111,98),back_face=False)
+
+
+def _globe(f, u, y):
+    """Wall-mounted glass globe and short metal arm from the garden photo."""
+    f.solid(u-.038,u+.038,y-.16,y-.09,.14,.30,(101,96,81),back_face=False)
+    color = (231,229,212)
+    profile = ((-.112,.057),(-.064,.108),(.046,.118),(.112,.057))
+    rings = [
+        [f.pt(u+r*math.cos(i*math.tau/8),y+dy,.145+r*math.sin(i*math.tau/8))
+         for i in range(8)]
+        for dy,r in profile
+    ]
+    for i in range(8):
+        j = (i+1)%8
+        for a,b in zip(rings,rings[1:]):
+            f.mesh.quad(a[i],a[j],b[j],b[i],color)
+        f.mesh.tri(f.pt(u,y+profile[0][0],.145),rings[0][j],rings[0][i],color)
+        f.mesh.tri(f.pt(u,y+profile[-1][0],.145),rings[-1][i],rings[-1][j],color)
+
+
+def _porch(f, start, end):
+    """Three stone bays and the recessed garden entrance."""
     span = (end-start)/3
-    def arch(u):
-        t = (u-start)/(end-start)*2-1
-        return top-.69-.70*t*t
-    for bay in range(3):
-        left, right = start+bay*span, start+(bay+1)*span
-        a, b = left+.22, right-.22
-        for u,v in ((left,a),(b,right)):
-            f.mesh.quad(f.pt(u,floor),f.pt(v,floor),
-                        f.pt(v,arch(v) if upper else top),
-                        f.pt(u,arch(u) if upper else top),STONE)
-        f.face(left,a,floor,top,BRICK,0,back)
-        f.face(b,right,floor,top,BRICK,0,back)
-        rows = [(LOW_ROOF,top)] if upper else [(.02,4.35),(4.35,LOW_ROOF)]
-        for lo,hi in rows:
-            sill = lo+(.54 if lo<1 else .35)
-            f.face(a,b,lo,sill,PLINTH,0,back)
-            # White-framed glazing sits behind the deep stone arcade. The
-            # darker, wider ground-floor threshold remains visible between piers.
-            f.face(a,a+.11,sill,hi-.36,STONE,0,back)
-            f.face(b-.11,b,sill,hi-.36,STONE,0,back)
-            if lo < 1 and bay==1:
-                mid=(a+b)*.5
-                f.face(a+.11,mid-.045,sill,hi-.36,GLASS,27,back)
-                f.face(mid-.045,mid+.045,sill,hi-.36,WHITE,0,back)
-                f.face(mid+.045,b-.11,sill,hi-.36,GLASS,27,back)
-            else:
-                _window(f,a+.11,b-.11,sill,hi-.36,bay%2,back)
-            f.face(a,b,hi-.36,hi,STONE,0,back)
-            f.face(a,b,lo,min(lo+.27,hi),STONE,0)
-            f.ledge(a,b,lo+.27,0.,back,STONE)
-            if lo > 1 or bay != 1:
-                # Uprights lie between the bottom curb and handrail, inset
-                # enough to reveal a shadow line against the glazing.
-                f.face(a,b,lo+.95,lo+1.03,STONE,0,.10)
-                for bar in range(1,7):
-                    x = a+(b-a)*bar/7
-                    f.face(x-.025,x+.025,lo+.27,lo+.95,STONE,0,.10)
-            else:
-                # A stylised threshold based on the visible short flight.
-                for tread in range(1,4):
-                    d0, d1 = (tread-1)*.31+.13, tread*.31+.13
-                    rise = lo+.27+.11*tread
-                    f.face(a,b,rise-.11,rise,PLINTH,0,d0)
-                    f.ledge(a,b,rise,d0,d1,STONE)
-    if upper:
-        # A low segmental arch, visible above the three rectilinear balconies.
-        for bay in range(3):
-            left, right = start+span*bay, start+span*(bay+1)
-            stops = (left,left+.22,(left+right)/2,right-.22,right)
-            for a,b in zip(stops,stops[1:]):
-                va,vb = arch(a),arch(b)
-                f.mesh.quad(f.pt(a,va),f.pt(b,vb),f.pt(b,vb+.22),f.pt(a,va+.22),STONE)
-                f.mesh.quad(f.pt(a,va+.22),f.pt(b,vb+.22),f.pt(b,top),f.pt(a,top),BRICK)
+    posts = [(start,start+.47), (start+span-.23,start+span+.23),
+             (end-span-.23,end-span+.23), (end-.47,end)]
+    bays = [(a[1],b[0]) for a,b in zip(posts,posts[1:])]
+    f.side(start,GROUND,LOW_ROOF,0.,PORCH_BACK,STONE,left=False,mat=20)
+    f.side(end,GROUND,LOW_ROOF,0.,PORCH_BACK,STONE,left=True,mat=20)
+    for i,(a,b) in enumerate(posts):
+        f.face(a,b,GROUND,STOOP,PLINTH,20)
+        f.ledge(a,b,STOOP,0.,PORCH_BACK,STONE,24)
+        f.face(a,b,GROUND,LOW_ROOF,PORCH_WALL,20,PORCH_BACK)
+        ends = (i > 0, i < len(posts)-1)
+        for low,high in ((STOOP,SECOND_DECK-.29),(SECOND_DECK,LOW_ROOF-.29)):
+            f.solid(a,b,low,high,.30,.74,STONE,20,caps=False,ends=ends)
+        f.solid(a,b,LOW_ROOF,LOW_ROOF+1.01,.30,.74,STONE,20,caps=False,ends=ends)
+        f.ledge(a,b,LOW_ROOF+1.01,.30,.74,STONE,20)
+    for y in (SECOND_DECK,LOW_ROOF):
+        front = .14 if y == SECOND_DECK else 0.
+        f.face(start,end,y-.29,y,STONE,20,front)
+        f.ledge(start,end,y-.29,front,PORCH_BACK,STONE,20,underside=True)
+    f.ledge(start,end,SECOND_DECK,.14,PORCH_BACK,STONE,24)
+    # The roof slab spans the third deck through to the arched gallery.
+    for i,(a,b) in enumerate(bays):
+        f.face(a,b,GROUND,STOOP,PLINTH,20,PORCH_BACK)
+        if i == 1:
+            _stairs(f,a,b)
+            _door(f,a,b,SECOND_DECK-.29)
+        else:
+            f.face(a,b,GROUND,STOOP,PLINTH,20)
+            f.ledge(a,b,STOOP,0.,PORCH_BACK,STONE,24)
+        for y, top in ((STOOP,SECOND_DECK),(SECOND_DECK,LOW_ROOF)):
+            if y == STOOP and i == 1:
+                f.face(a,b,top-.29,top,STONE,20,PORCH_BACK)
+                continue
+            lo, hi = y+.59, min(y+2.58,top-.45)
+            f.face(a,b,y,lo,PORCH_WALL,20,PORCH_BACK)
+            f.face(a,a+.15,lo,hi,PORCH_FRAME,20,PORCH_BACK)
+            f.face(b-.15,b,lo,hi,PORCH_FRAME,20,PORCH_BACK)
+            _window(f,a+.15,b-.15,lo,hi,i%2,PORCH_BACK,PORCH_FRAME)
+            f.face(a,b,hi,top,PORCH_WALL,20,PORCH_BACK)
+            _guard(f,a,b,y)
+        _guard(f,a,b,LOW_ROOF)
+    for a,b in posts[1:-1]:
+        _globe(f,(a+b)*.5,3.21)
+
+
+def _arched_gallery(f):
+    """One broad segmental window behind the top terrace."""
+    left, right, depth = .51, f.length-.51, .28
+    sill, transom = LOW_ROOF+.38, 9.44
+    stone_rim = .19
+    spring = 9.81
+    peak = 10.91
+
+    def head(u):
+        t = (u-left)/(right-left)*2.-1.
+        return peak-(peak-spring)*t*t
+
+    for a,b in ((0.,left-stone_rim),(right+stone_rim,f.length)):
+        f.face(a,b,LOW_ROOF,HIGH_ROOF-.13,BRICK)
+    for a,b in ((left-stone_rim,left),(right,right+stone_rim)):
+        f.face(a,b,LOW_ROOF,spring+stone_rim,STONE,20)
+        f.face(a,b,spring+stone_rim,HIGH_ROOF-.13,BRICK)
+    f.face(0.,f.length,HIGH_ROOF-.13,HIGH_ROOF,COPING,20)
+    f.face(left,right,LOW_ROOF,sill,STONE,20)
+    f.ledge(left,right,sill,0.,depth,STONE,20)
+    f.side(left,sill,spring,0.,depth,STONE,left=False,mat=20)
+    f.side(right,sill,spring,0.,depth,STONE,left=True,mat=20)
+    f.face(left,right,transom,transom+.074,WHITE,0,depth)
+    pitch = (right-left)/10
+    for i in range(10):
+        a = left+i*pitch
+        b = a+pitch
+        va, vb = head(a), head(b)
+        f.panel(((a,va,0.),(b,vb,0.),(b,vb+stone_rim,0.),(a,va+stone_rim,0.)),STONE,20)
+        f.panel(((a,va+stone_rim,0.),(b,vb+stone_rim,0.),
+                 (b,HIGH_ROOF-.13,0.),(a,HIGH_ROOF-.13,0.)),BRICK,16)
+        f.panel(((a,va,depth),(b,vb,depth),(b,vb,0.),(a,va,0.)),STONE,20)
+        stop = b-.060 if i < 9 else b
+        vs = va + (vb-va)*(stop-a)/pitch
+        f.face(a,stop,sill,transom,GLASS,26,depth)
+        f.panel(((a,transom+.074,depth),(stop,transom+.074,depth),
+                 (stop,vs,depth),(a,va,depth)),GLASS,26)
+        if i < 9:
+            f.face(stop,b,sill,transom,WHITE,0,depth)
+            f.panel(((stop,transom+.074,depth),(b,transom+.074,depth),
+                     (b,vb,depth),(stop,vs,depth)),WHITE)
 
 
 def build_facade(m, p, key, t, base, h):
@@ -198,44 +390,50 @@ def build_facade(m, p, key, t, base, h):
     to_world = (cs,-sn,sn,cs,cx,cz)
     to_local = (cs,sn,-sn,cs,-cs*cx-sn*cz,sn*cx-cs*cz)
     plan = affinity.affine_transform(p,to_local)
-    # A small actual coping setback keeps the cast-to-float mesh clear of
-    # sub-millimetre roof slivers at the upper storey's junction with the wings.
-    upper_front = -.08
-    upper = plan.intersection(box(-23.,-17.,23.,upper_front))
+    upper = plan.intersection(box(-23.,-17.,23.,-.08))
+    upper = upper.difference(box(-PORCH_HALF,-BALCONY_DEPTH,PORCH_HALF,.08))
     crown = box(-12.6,-9.9,12.2,-2.9)
     flues = [box(x,-7.2,x+1.55,-5.92) for x in (-8.1,6.35)]
 
+    def world(pt):
+        x,z = pt
+        return cx+cs*x-sn*z, cz+sn*x+cs*z
+
     def slab(shape, y, color):
-        parts = shape.geoms if shape.geom_type=='MultiPolygon' else [shape]
+        parts = shape.geoms if shape.geom_type == 'MultiPolygon' else [shape]
         for part in parts:
             if part.area > .001:
-                m.slab(affinity.affine_transform(part,to_world), y, color)
+                m.slab(affinity.affine_transform(part,to_world),y,color,20)
 
     for shape, is_upper in ((plan,False),(upper,True)):
         outline = list(orient(shape,sign=-1).exterior.coords)
         for a,b in zip(outline,outline[1:]):
-            if math.dist(a,b) < .01:
+            length = math.dist(a,b)
+            if length < .01:
                 continue
-            def world(pt):
-                x,z = pt
-                return (cx+cs*x-sn*z, cz+sn*x+cs*z)
             wall = _Facade(m,world(a),world(b))
-            front = upper_front if is_upper else 0.
-            if (abs(a[1]-front) < .001 and abs(b[1]-front) < .001
-                    and a[0] < -PORCH_HALF and b[0] > PORCH_HALF):
-                start,end = -PORCH_HALF-a[0], PORCH_HALF-a[0]
-                _windows(wall,0.,start,is_upper)
-                _porch(wall,start,end,is_upper)
-                _windows(wall,end,wall.length,is_upper)
+            garden = b[0]-a[0] > .94*length and max(a[1],b[1]) >= -.32
+            if (is_upper and abs(a[1]+BALCONY_DEPTH) < .001
+                    and abs(b[1]+BALCONY_DEPTH) < .001 and b[0] > a[0]):
+                _arched_gallery(wall)
+            elif (not is_upper and abs(a[1]) < .001 and abs(b[1]) < .001
+                  and a[0] < -PORCH_HALF and b[0] > PORCH_HALF):
+                start, end = -PORCH_HALF-a[0], PORCH_HALF-a[0]
+                _windows(wall,0.,start,False,True)
+                _porch(wall,start,end)
+                _windows(wall,end,wall.length,False,True)
             else:
-                _windows(wall,0.,wall.length,is_upper)
+                _windows(wall,0.,wall.length,is_upper,garden)
     slab(plan.difference(upper),LOW_ROOF,ROOF)
     slab(upper.difference(crown),HIGH_ROOF,ROOF)
     slab(crown.difference(unary_union(flues)),CROWN,ROOF)
     for shape,lo,hi in [(crown,HIGH_ROOF,CROWN),*((flue,CROWN,CROWN+.62) for flue in flues)]:
         cap = orient(affinity.affine_transform(shape,to_world),sign=-1)
-        m.walls(cap,lo,hi-.16,BRICK,16)
-        m.walls(cap,hi-.16,hi,COPING)
-        if lo==CROWN:
-            m.slab(cap,hi,COPING)
+        outline = list(cap.exterior.coords)
+        for a,b in zip(outline,outline[1:]):
+            wall = _Facade(m,a,b)
+            wall.face(0.,wall.length,lo,hi-.16,BRICK)
+            wall.face(0.,wall.length,hi-.16,hi,COPING,20)
+        if lo == CROWN:
+            m.slab(cap,hi,COPING,20)
     return True
