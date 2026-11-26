@@ -120,7 +120,7 @@ float galleryIntensity(float alpha){
 vec3 galleryLight(vec2 position,float floorIndex,float night){
     vec3 legacy=mix(vec3(.99,.95,.88),vec3(.96,.89,.77),night);
     if(any(lessThan(position,vec2(0.)))||any(greaterThan(position,vec2(1.))))return legacy;
-    vec2 slot=vec2(8.+128.*floorIndex,8.);
+    vec2 slot=vec2(8.+120.*floorIndex,8.);
     float lampAlpha=gallerySample(slot+vec2(0.,124.),position);
     // An older bake has full opacity in these unused shadow texels.
     if(lampAlpha>.94)return legacy;
@@ -522,7 +522,7 @@ void main(){
         vec2 uv=(vTile.zw*vec2(560.,480.)+vec2(460.,970.))/1664.;
         float shade=0.;
         bool insideAtlas=all(greaterThanEqual(uv,vec2(0.)))&&all(lessThan(uv,vec2(1.)));
-        if(insideAtlas&&(uv.x>=392./1664.||uv.y>=248./1664.))
+        if(insideAtlas&&(uv.x>=364./1664.||uv.y>=248./1664.))
             shade=1.-texture2D(uDaylight,uv).a;
         color*=vec3(1.)-vec3(.91,.82,.69)*shade*strength*(1.-.70*night);
     }

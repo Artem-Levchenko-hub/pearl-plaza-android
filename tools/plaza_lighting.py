@@ -11,8 +11,8 @@ BOUNDS = (-170., 366., 60., 476.)
 FIELD_SIZE = (112, 106)
 ATLAS_EXTENT = 1664.
 ATLAS_ORIGIN = (8, 8)
-ATLAS_STRIDE = (128, 124)
-ATLAS_GUARD = (392, 248)
+ATLAS_STRIDE = (120, 124)
+ATLAS_GUARD = (364, 248)
 ATLAS_WORLD_ORIGIN = -800.
 VERTEX = np.dtype([('xyz', '<f4', 3), ('uv', '<f4', 2), ('color', 'u1', 4)])
 
