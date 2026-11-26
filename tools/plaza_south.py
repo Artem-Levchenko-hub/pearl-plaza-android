@@ -102,25 +102,31 @@ def approach(mesh, footprint, sill, center_z):
         bounds = box(*APRON_BOUNDS)
         walk = bounds.difference(footprint).difference(unary_union((sill, *mats)))
         x0, z0, x1, z1 = APRON_BOUNDS
-        width, depth, gap = .92, .64, .008
+        widths = (.89, 1.04, .83, .98, .93, 1.07)
+        row_depths = (.62, .67, .60, .65)
+        tints = ((172, 169, 159), (165, 164, 156), (171, 168, 162),
+                 (169, 166, 156), (161, 162, 155), (169, 166, 160), (173, 170, 161))
         stones = []
 
         def material_uv(x, z):
             return (2., 0.)
 
-        for row in range(math.ceil((z1 - z0) / depth)):
-            z = z0 + row * depth
-            shift = width * .5 if row % 2 else 0.
-            for col in range(math.ceil((x1 - x0) / width) + 1):
-                x = x0 + col * width - shift
-                tile = walk.intersection(box(x + gap, z + gap, x + width, z + depth))
+        z, row = z0, 0
+        while z < z1:
+            depth = row_depths[row % len(row_depths)]
+            x, col = x0 - ((.31 * row) % .79), 0
+            while x < x1:
+                width = widths[(col + 5 * row) % len(widths)]
+                joint = (.007, .011, .008, .013)[(col + 3 * row) % 4]
+                tile = walk.intersection(box(x + joint, z + .009, x + width, z + depth))
                 for stone in _polygons(tile):
-                    shade = (3 * col + 2 * row) % 5 - 2
-                    color = (165 + shade, 165 + shade, 159 + shade)
+                    color = tints[(col * 3 + row * 2) % len(tints)]
                     mesh.slab(stone, APRON_Y, color, 38, uv_project=material_uv)
                     stones.append(stone)
+                x, col = x + width, col + 1
+            z, row = z + depth, row + 1
         for joint in _polygons(walk.difference(unary_union(stones))):
-            mesh.slab(joint, APRON_Y, (113, 117, 115), 38, uv_project=material_uv)
+            mesh.slab(joint, APRON_Y, (123, 124, 117), 38, uv_project=material_uv)
     for mat in mats:
         _grate(mesh, mat.bounds, APRON_Y, along_x=False, pitch=.053, frame=.025)
 
@@ -144,8 +150,11 @@ def glazing_post(mesh, skin, s, low, high):
     """A front face and two visible returns, following the curved curtain wall."""
     inner, front = .036, .081
     a, b = s - .028, s + .028
-    mesh.quad(skin(a, low, front), skin(b, low, front),
-              skin(b, high, front), skin(a, high, front), METAL)
+    seals = (a, s - .019, s + .019, b)
+    for index, (left, right) in enumerate(zip(seals, seals[1:])):
+        color = METAL if index == 1 else (68, 81, 83)
+        mesh.quad(skin(left, low, front), skin(right, low, front),
+                  skin(right, high, front), skin(left, high, front), color)
     mesh.quad(skin(a, low, inner), skin(a, low, front),
               skin(a, high, front), skin(a, high, inner), (120, 130, 132))
     mesh.quad(skin(b, low, front), skin(b, low, inner),

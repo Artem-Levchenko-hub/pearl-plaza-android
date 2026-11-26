@@ -8,7 +8,7 @@ import math
 
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
-from shapely.ops import unary_union
+from shapely.ops import linemerge, unary_union
 
 from plaza import collision_footprint
 from plaza_floor import add_floor
@@ -31,6 +31,32 @@ PLASTER = (225, 225, 216)
 GRAPHITE = (57, 65, 67)
 METAL = (176, 188, 190)
 LAMP = (255, 250, 227)
+
+# Recess centre lines by level, registered to the public decks in world metres.
+# Endpoints describe the aperture. The diffuser starts .042 m inside each end.
+GALLERY_CHANNEL_HALF_WIDTH = .24
+GALLERY_DIFFUSER_HALF_WIDTH = .058
+GALLERY_DIFFUSER_INSET = .042
+GALLERY_DIFFUSER_RISE = .092
+GALLERY_LIGHT_CHANNELS = (
+    (
+        ('S_MAIN_W', (-54.9, 432.4), (-54.9, 454.85)),
+        ('S_MAIN_E', (-41.28, 432.4), (-41.28, 454.85)),
+        ('F1_GALLERY_W', (-78., 423.45), (-64., 423.45)),
+        ('F1_GALLERY_E', (-28., 423.45), (-14., 423.45)),
+    ),
+    (
+        ('F2_GALLERY_W_N', (-113.7, 411.52), (-84.6, 411.52)),
+        ('F2_GALLERY_W_S', (-113.7, 423.06), (-84.6, 423.06)),
+        ('F2_GALLERY_E_N', (-22.6, 411.52), (10.7, 411.52)),
+        ('F2_GALLERY_E_S', (-22.6, 423.06), (10.7, 423.06)),
+    ),
+    (
+        ('F3_GALLERY_W', (-83.1, 423.79), (-63.8, 423.79)),
+        ('F3_GALLERY_E', (-33.7, 412.14), (-16.3, 412.14)),
+        ('F3_DINING_EDGE', (-78.4, 410.5), (-62.4, 410.5)),
+    ),
+)
 
 # The actual roof openings are cut by the exterior baker. These insets keep
 # the white reveals inside the three glazed lanterns (OSM 875286175–177).
@@ -222,39 +248,84 @@ def _sign(mesh, span, y, ceiling, word):
         mesh.box(x, y + .64, z, .038, ceiling - y - .64, .038, METAL)
 
 
+def _display_shelf(mesh, span, left, right, y, depth, lamp_y, color, objects):
+    """Divide the shelf into lit and occluded faces under the overhead strip."""
+    front, near, rear = .42, .68, 1.01
+    shade = tuple(round(value * .77) for value in color)
+    cursor = left
+    for x, height in objects:
+        start, end = x - .175, x + .175
+        # Project the top rear edge away from the light onto the shelf.
+        shadow_end = min(depth, rear + (rear - .305) * height / (lamp_y - y - height))
+        for a, b, d0, d1, tint in (
+            (cursor, start, front, depth, color),
+            (start, end, front, near, color),
+            (start, end, near, shadow_end, shade),
+            (start, end, shadow_end, depth, color),
+        ):
+            if d1 > d0:
+                _slab(mesh, span.rectangle(a, b, d0, d1), y, tint)
+        cursor = end
+    _slab(mesh, span.rectangle(cursor, right, front, depth), y, color)
+
+
 def _showcase(mesh, span, a, b, floor, color, food, back):
     center = (a + b) * .5
     left, right = a + .14, b - .14
-    span.panel(mesh, left, right, floor + .12, floor + 3.6, color, back)
+    warm = food or color[0] > color[2]
+    metal = (163, 151, 129) if warm else (154, 167, 170)
+    shelf = (221, 207, 175) if warm else (204, 207, 195)
+    soffit = (209, 191, 157) if warm else (192, 197, 191)
+    lamp_y = floor + 3.562
+    span.panel(mesh, left, right, floor + .12, floor + 3.28, color, back)
+    span.panel(mesh, left, right, floor + 3.28, floor + 3.6,
+               tuple(round(value * .82) for value in color), back)
     for s, d in ((left, .015), (right, -.015)):
         mesh.quad(span.point(s, floor + .08), span.point(s, floor + .08, back),
                   span.point(s + d, floor + 3.56, back), span.point(s + d, floor + 3.56),
-                  (171, 164, 143))
-    _slab(mesh, span.rectangle(left, right, .0, back), floor + .025, (159, 151, 134))
-    _slab(mesh, span.rectangle(left, right, .0, back), floor + 3.57, (228, 214, 182))
-    _slab(mesh, span.rectangle(left + .18, right - .18, .27, .34),
-          floor + 3.562, LAMP, EMISSIVE)
+                  (171, 164, 143) if warm else (153, 161, 158), INTERIOR)
+    _slab(mesh, span.rectangle(left, right, 0., back), floor + .025, (159, 151, 134))
+    _slab(mesh, span.rectangle(left, right, 0., back), floor + 3.57, soffit)
+    _slab(mesh, span.rectangle(left + .18, right - .18, .27, .34), lamp_y, LAMP, EMISSIVE)
     for s in (left, right, center):
-        span.panel(mesh, s - .023, s + .023, floor + .06, floor + 3.57, METAL, -.017)
-    for y, h in ((.08, .07), (2.82, .035), (3.5, .07)):
-        span.panel(mesh, a, b, floor + y, floor + y + h, GRAPHITE, -.02)
-    for y in ((.84, 1.24) if food else (.47, 1.17, 1.86)):
-        _slab(mesh, span.rectangle(left + .16, right - .16, .42, back - .10),
-              floor + y, (221, 207, 175))
-        span.panel(mesh, left + .16, right - .16, floor + y - .067, floor + y,
-                   GRAPHITE if not food else (177, 155, 115), .42)
-    for j in range(3):
-        s = left + (j + 1) * (right - left) / 4.
-        display = floor + (1.24 if food else 1.17)
-        height = .31 + j * .09
+        p, q = s - .023, s + .023
+        lo, hi = floor + .06, floor + 3.57
+        span.panel(mesh, p, q, lo, hi, metal, -.017)
+        for x, first, last in ((p, .049, -.017), (q, -.017, .049)):
+            mesh.quad(span.point(x, lo, first), span.point(x, lo, last),
+                      span.point(x, hi, last), span.point(x, hi, first),
+                      (91, 99, 98), INTERIOR)
+
+    span.panel(mesh, a, b, floor + .08, floor + .148, GRAPHITE, -.028)
+    mesh.quad(span.point(a, floor + .148, -.028), span.point(b, floor + .148, -.028),
+              span.point(b, floor + .174, .079), span.point(a, floor + .174, .079),
+              (180, 177, 162), INTERIOR)
+    span.panel(mesh, a, b, floor + 2.82, floor + 2.855, GRAPHITE, -.02)
+    span.panel(mesh, a, b, floor + 3.56, floor + 4.3, GRAPHITE, -.035)
+    mesh.quad(span.point(b, floor + 3.56, -.035), span.point(a, floor + 3.56, -.035),
+              span.point(a, floor + 3.52, .127), span.point(b, floor + 3.52, .127),
+              (101, 105, 100), INTERIOR)
+    span.panel(mesh, a + .10, b - .10, floor + 4.29, floor + 4.33, LAMP, -.039, EMISSIVE)
+
+    display = floor + (1.24 if food else 1.17)
+    objects = [(left + (j + 1) * (right - left) / 4., .31 + j * .09) for j in range(3)]
+    for h in ((.84, 1.24) if food else (.47, 1.17, 1.86)):
+        y = floor + h
+        if y == display:
+            _display_shelf(mesh, span, left + .16, right - .16, y, back - .10, lamp_y,
+                           shelf, objects)
+        else:
+            _slab(mesh, span.rectangle(left + .16, right - .16, .42, back - .10), y, shelf)
+        span.panel(mesh, left + .16, right - .16, y - .067, y,
+                   (177, 155, 115) if food else GRAPHITE, .42)
+    for j, (s, height) in enumerate(objects):
         tint = ((196, 182, 154), (87, 106, 113), (177, 130, 111))[j]
         span.panel(mesh, s - .175, s + .175, display, display + height, tint, .68)
         _slab(mesh, span.rectangle(s - .175, s + .175, .68, 1.01), display + height, tint)
         side = s + (.175 if j == 2 else -.175)
         mesh.quad(span.point(side, display, .68), span.point(side, display, 1.01),
-                  span.point(side, display + height, 1.01), span.point(side, display + height, .68), tint)
-    span.panel(mesh, a, b, floor + 3.56, floor + 4.3, GRAPHITE, -.022)
-    span.panel(mesh, a + .10, b - .10, floor + 4.29, floor + 4.33, LAMP, -.029, EMISSIVE)
+                  span.point(side, display + height, 1.01), span.point(side, display + height, .68),
+                  tint, INTERIOR)
 
 
 def _storefronts(mesh, walls, outline, footprint, floor, ceiling, number, openings, mouths):
@@ -326,7 +397,7 @@ def _railing(mesh, walls, line, floor):
         if math.dist(start, end) < .015:
             continue
         span = _Span(start, end)
-        span.panel(mesh, 0., span.length, floor - .32, floor + .018, WHITE)
+        span.panel(mesh, 0., span.length, floor - .292, floor + .018, WHITE)
         span.panel(mesh, 0., span.length, floor + .115, floor + .164, METAL)
     # A continuous tabletop profile avoids seams in the visible handrail.
     rail = line.buffer(.042, cap_style='flat', join_style='mitre')
@@ -337,6 +408,16 @@ def _railing(mesh, walls, line, floor):
     for i in range(qty):
         p = line.interpolate(i * line.length / qty)
         mesh.box(p.x, floor + .13, p.y, .046, .94, .046, METAL)
+
+
+def _rail_edging(mesh, rails, floor):
+    # Rejoin the outline's starting seam before extruding the profile.
+    # Ramp gates remain open at the ends of the merged lines.
+    path = linemerge(rails) if rails.geom_type == 'MultiLineString' else rails
+    edging = path.buffer(.033, cap_style='flat', join_style='mitre')
+    for section in _polygons(edging):
+        mesh.walls(section, floor - .354, floor - .292, (85, 94, 94), INTERIOR)
+        mesh.slab(section, floor - .354, (143, 151, 147), INTERIOR)
 
 
 def _ramp(mesh, walls, ramp):
@@ -388,15 +469,55 @@ def _disk(mesh, x, y, z, r, housing=GRAPHITE):
     mesh.slab(Point(x, z).buffer(r * .95, quad_segs=sides // 4), y - .007, LAMP, EMISSIVE)
 
 
+def _ceiling_channel(mesh, span, y, number):
+    # The splayed mouth narrows into a dark metal return. The luminous strip
+    # sits on the back of the recess so it disappears at grazing angles.
+    mouth = GALLERY_CHANNEL_HALF_WIDTH
+    inset = GALLERY_DIFFUSER_INSET
+    lip = mouth - inset
+    rise = GALLERY_DIFFUSER_RISE
+    bevel = ((140, 164, 151), (165, 168, 161), (179, 183, 179))[number]
+
+    sections = []
+    for offset, width, height in ((0., mouth, y), (inset, lip, y + .026),
+                                  (inset, lip, y + rise)):
+        sections.append([span.point(s, height, d) for s, d in
+                         ((offset, -width), (offset, width),
+                          (span.length - offset, width), (span.length - offset, -width))])
+    for lower, upper, tint in ((sections[0], sections[1], bevel),
+                               (sections[1], sections[2], (82, 92, 90))):
+        for i in range(4):
+            j = (i + 1) % 4
+            mesh.quad(lower[i], lower[j], upper[j], upper[i], tint, INTERIOR)
+
+    diffuser = GALLERY_DIFFUSER_HALF_WIDTH
+    for near, far, tint, material in ((-lip, -diffuser, (113, 121, 112), INTERIOR),
+                                       (-diffuser, diffuser, LAMP, EMISSIVE),
+                                       (diffuser, lip, (113, 121, 112), INTERIOR)):
+        p, q = inset, span.length - inset
+        h = y + rise
+        mesh.quad(span.point(p, h, near), span.point(p, h, far),
+                  span.point(q, h, far), span.point(q, h, near), tint, material)
+
+
 def _ceiling(mesh, walls, footprint, outline, openings, y, number):
     surface = outline.intersection(footprint).difference(unary_union(openings))
-    _slab(mesh, surface, y, PLASTER)
     if number == 2:
         _wall(walls, surface, y, ROOF)
+    mouths = []
+    for _, start, end in GALLERY_LIGHT_CHANNELS[number]:
+        span = _Span(start, end)
+        width = GALLERY_CHANNEL_HALF_WIDTH
+        mouth = span.rectangle(0., span.length, -width, width)
+        if surface.covers(mouth.buffer(.015, join_style='mitre')):
+            mouths.append(mouth)
+            _ceiling_channel(mesh, span, y, number)
+    finish = surface.difference(unary_union(mouths))
+    _slab(mesh, finish, y, PLASTER)
     trim_colors = ((135, 169, 151), (141, 159, 183), (203, 201, 189))
     for x in (-135, -119, -103, -87, -71, -30, -14, 2, 18, 34):
         trim = _rounded(x - 4.4, 411.35, x + 4.4, 414.03, 1.15)
-        if not surface.covers(trim):
+        if not finish.covers(trim):
             continue
         _slab(mesh, trim, y - .044, trim_colors[number])
         inset = trim.buffer(-.075)
@@ -405,7 +526,7 @@ def _ceiling(mesh, walls, footprint, outline, openings, y, number):
             _disk(mesh, x + s, y - .18, 412.68, .53)
     for x in (-56.0, -40.3):
         for z in range(386, 454, 8):
-            if surface.covers(Point(x, z).buffer(.35)):
+            if finish.covers(Point(x, z).buffer(.35)):
                 _disk(mesh, x, y - .10, z, .29)
     if number == 2:
         for x in (-74., -65., -57.5):
@@ -526,6 +647,7 @@ def build(mesh, footprint):
             rails = LineString(well.coords).difference(gates)
             for line in (rails,) if rails.geom_type == 'LineString' else rails.geoms:
                 _railing(mesh, walls, line, y)
+            _rail_edging(mesh, rails, y)
     for ramp in ramps:
         _ramp(mesh, walls, ramp)
     _roof_structure(mesh)

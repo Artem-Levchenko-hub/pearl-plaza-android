@@ -110,6 +110,43 @@ vec3 reliefTile(float column,float row,float normalsRow,vec2 cell,vec2 direction
     }
     return grainTile(column,row,cell+offset)*(1.+strength*sunlight*.48);
 }
+float gallerySample(vec2 slot,vec2 position){
+    vec2 texel=slot+vec2(2.)+position*vec2(108.,102.);
+    return texture2D(uDaylight,texel/1664.).a;
+}
+float galleryIntensity(float alpha){
+    return clamp((alpha*255.-32.)/192.,0.,1.);
+}
+vec3 galleryLight(vec2 position,float floorIndex,float night){
+    vec3 legacy=mix(vec3(.99,.95,.88),vec3(.96,.89,.77),night);
+    if(any(lessThan(position,vec2(0.)))||any(greaterThan(position,vec2(1.))))return legacy;
+    vec2 slot=vec2(8.+120.*floorIndex,8.);
+    float lampAlpha=gallerySample(slot+vec2(0.,124.),position);
+    // An older bake has full opacity in these unused shadow texels.
+    if(lampAlpha>.94)return legacy;
+    float daylight=0.;
+    if(night<.999)daylight=galleryIntensity(gallerySample(slot,position))*(1.-night);
+    float lamps=galleryIntensity(lampAlpha);
+    vec3 ambient=mix(vec3(.81,.82,.84),vec3(.71,.72,.75),night);
+    return min(vec3(1.13),ambient+daylight*vec3(.30,.32,.37)+lamps*vec3(.35,.26,.16));
+}
+#if defined(GL_OES_standard_derivatives) && !defined(ACTOR_PASS)
+vec3 facadeLight(float night,float twilight){
+    // The world-position derivatives recover the direction of the drawn plane.
+    vec3 dx=dFdx(vFoot.xzy),dy=dFdy(vFoot.xzy);
+    // Rescale each derivative before crossing so pixel size cannot turn light on or off.
+    float sx=max(abs(dx.x),max(abs(dx.y),abs(dx.z)));
+    float sy=max(abs(dy.x),max(abs(dy.y),abs(dy.z)));
+    vec3 normal=cross(dx/max(sx,.00012),dy/max(sy,.00012));
+    float range=max(abs(normal.x),max(abs(normal.y),abs(normal.z)));
+    if(range<.0005)return vec3(1.);
+    normal=normalize(normal/range);
+    vec3 sun=normalize(vec3(uDayCycle.z,.34+.72*max(0.,uDayCycle.w),.66*uDayCycle.w));
+    float lit=max(0.,dot(normal,sun));
+    vec3 tint=mix(vec3(.78,.85,.94),vec3(1.17,1.12,1.05),lit);
+    return mix(vec3(1.),tint,(1.-night)*(.86+.12*twilight)*(1.-smoothstep(.29,.56,vFog)));
+}
+#endif
 float shadowTap(vec2 uv,float depth){
     vec3 mask=texture2D(uFace,uv).rgb;
     return mask.r*smoothstep(-.035,.018,mask.g/max(mask.r,.001)-depth);
@@ -246,7 +283,21 @@ void main(){
     else if(material==52.&&abs(vUv.x)<10.125&&abs(vUv.y)<8.525){
         color=plazaFloorFinish(vColor);
     }
-    else if(material==28.||material==52.){
+    else if(material==28.){
+        vec2 cell=vUv/vec2(1.25,1.05);
+        #ifdef GL_OES_standard_derivatives
+        vec2 pixel=max(vec2(.004),.55*fwidth(cell));
+        #else
+        vec2 pixel=vec2(.012+.065*vFog);
+        #endif
+        float a=plazaFloorLine(cell.x,pixel.x,.009);
+        float b=plazaFloorLine(cell.y,pixel.y,.009);
+        float joint=a+b-a*b;
+        float edge=max(plazaFloorLine(cell.x,pixel.x,.019),plazaFloorLine(cell.y,pixel.y,.019));
+        float finish=1.-.025*abs(fract(dot(floor(cell),vec2(.29,.17)))-.5);
+        color*=finish*(1.-.24*joint+.055*max(0.,edge-joint));
+    }
+    else if(material==52.){
         vec2 tile=fract(vUv/vec2(1.25,1.05));
         vec2 edge=min(tile,1.-tile);
         color*=mix(.60,1.,smoothstep(.005,.018,min(edge.x,edge.y)));
@@ -469,7 +520,10 @@ void main(){
         float strength=material==38.||(material==37.&&vUv.y>6.)?1.:.58;
     #endif
         vec2 uv=(vTile.zw*vec2(560.,480.)+vec2(460.,970.))/1664.;
-        float shade=1.-texture2D(uDaylight,uv).a;
+        float shade=0.;
+        bool insideAtlas=all(greaterThanEqual(uv,vec2(0.)))&&all(lessThan(uv,vec2(1.)));
+        if(insideAtlas&&(uv.x>=364./1664.||uv.y>=248./1664.))
+            shade=1.-texture2D(uDaylight,uv).a;
         color*=vec3(1.)-vec3(.91,.82,.69)*shade*strength*(1.-.70*night);
     }
     float luminance=dot(color,vec3(.2126,.7152,.0722));
@@ -484,7 +538,29 @@ void main(){
     color+=vec3(.62,.77,.91)*(.13*wetCloth*vReflect.y+.26*wetHair*vReflect.z);
     #endif
     vec3 outdoorLight=mix(vec3(1.),vec3(.31,.38,.54),night)*mix(vec3(1.),vec3(1.16,.92,.83),twilight);
-    vec3 interiorLight=mix(vec3(.99,.95,.88),vec3(.96,.89,.77),night);
+    vec3 interiorLight=vec3(1.);
+    #ifdef ACTOR_PASS
+    if(indoor>0.){
+        vec2 local=(vTile.zw*vec2(560.,480.)-vec2(170.,196.))/vec2(230.,110.);
+        float deck=clamp(vTile.x/5.10,0.,2.);
+        float floorIndex=floor(deck);
+        float transition=smoothstep(.86,1.,deck-floorIndex);
+        interiorLight=galleryLight(local,floorIndex,night);
+        if(transition>0.){
+            vec3 next=galleryLight(local,min(floorIndex+1.,2.),night);
+            interiorLight=mix(interiorLight,next,transition);
+        }
+    }
+    #else
+    if(indoor>0.){
+        float floorIndex=clamp(floor((vTile.z+.075)/5.10),0.,2.);
+        interiorLight=galleryLight(vTile.xy,floorIndex,night);
+    }
+    #ifdef GL_OES_standard_derivatives
+    if(material==3.||material==19.||material==20.||material==28.||material==34.||material==35.||material==36.)
+        color*=facadeLight(night,twilight);
+    #endif
+    #endif
     color*=mix(outdoorLight,interiorLight,indoor);
     vec3 fogColor=mix(mix(vec3(.72,.81,.83),vec3(.090,.123,.185),night),vec3(.56,.32,.33),twilight*.57);
     float fog=vFog*mix(.86,1.08,night)*mix(1.,.28,indoor);

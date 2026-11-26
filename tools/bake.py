@@ -518,7 +518,8 @@ for support in supports:
     x0,z0,x1,z1,y=support
     support[4]=y+embankment.height((x0+x1)*.5,(z0+z1)*.5)
 m.write(assets/'world.bin')
-district_light.bake(m,assets/'daylight.webp')
+skylights=[Polygon(ways[key][1]) for key in plaza_roof.SKYLIGHTS]
+district_light.bake(m,assets/'daylight.webp',gallery=(interior,skylights,boundary))
 if '--world-only' not in sys.argv:build_avatar(assets/'hero.bin')
 meta={'play':list(boundary.exterior.coords),'obstacles':obstacles,'raised':raised,'supports':supports,'spawn':[-53,518],'yaw':.115,'mall':list(mall_footprint.exterior.coords),'interior':interior,'water':water}
 (assets/'world.json').write_text(json.dumps(meta,separators=(',',':')),encoding='utf8')
