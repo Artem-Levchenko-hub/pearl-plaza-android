@@ -12,6 +12,8 @@ CLEAR_HALF = 2.65
 TAPER_LENGTH = 1.20
 CURB_LOW = .014
 CURB_HIGH = .112
+BEVEL_INNER_OFFSET = -.053
+BEVEL_OUTER_OFFSET = -.006
 STONE_LENGTHS = (.90, 1.09, .80, 1.18, .97, 1.03, .85)
 SEAM_WIDTHS = (.011, .007, .012, .009, .014)
 INLET_X = -39.58
@@ -43,14 +45,18 @@ def _stations():
     return sorted(stations)
 
 
+def _bevel_bottom(top):
+    return max(CURB_LOW, top - .026)
+
+
 def _profile(x):
     edge, top = _edge_z(x), curb_height(x)
     return (
         (x, .014, edge - .54),
         (x, .014 + (top - .014) * .72, edge - .23),
         (x, top, edge - .18),
-        (x, top, edge - .053),
-        (x, max(CURB_LOW, top - .026), edge - .006),
+        (x, top, edge + BEVEL_INNER_OFFSET),
+        (x, _bevel_bottom(top), edge + BEVEL_OUTER_OFFSET),
         (x, .010, edge),
     )
 
@@ -142,12 +148,13 @@ def decorate(m, areas, block):
         za, zb = _edge_z(a), _edge_z(b)
         height = curb_height((a + b) * .5)
         ramp = CURB_LOW + (height - CURB_LOW) * .72
-        # Ground supports sample the sculpted tread and rear slope in short,
+        # Ground supports sample the tread, bevel and rear slope in short,
         # walkable zones. The flush centre adds no raised collider.
         strips = ((-.54, -.385, CURB_LOW + (ramp - CURB_LOW) * .25),
                   (-.385, -.23, CURB_LOW + (ramp - CURB_LOW) * .75),
                   (-.23, -.18, (ramp + height) * .5),
-                  (-.18, -.053, height))
+                  (-.18, BEVEL_INNER_OFFSET, height),
+                  (BEVEL_INNER_OFFSET, BEVEL_OUTER_OFFSET, (height + _bevel_bottom(height)) * .5))
         for lo, hi, level in strips:
             band = Polygon([(a, za + lo), (b, zb + lo), (b, zb + hi), (a, za + hi)])
             block(band, level)
