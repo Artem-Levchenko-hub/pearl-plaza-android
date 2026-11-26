@@ -74,17 +74,17 @@ def west_side(m, a, b, top_a, top_b):
     return True
 
 
-def entry_solids():
-    """Support and lintels for the clear south entrance, in indoor metadata format."""
-    def item(start, end, bottom, top):
-        ring = box(ENTRY_LEFT, start, ENTRY_RIGHT, end).exterior
-        return [[list(point) for point in ring.coords]], bottom, top
+def entry_surfaces():
+    """Walkable thresholds and overhead obstacles share the entrance mesh dimensions."""
+    def rings(start, end):
+        outline = box(ENTRY_LEFT, start, ENTRY_RIGHT, end).exterior
+        return [[list(point) for point in outline.coords]]
 
     sill = ENTRY_Z + ENTRY_SILL_OFFSET
-    steps = [item(sill, sill + depth, 0., height) for _, depth, height in ENTRY_STONE_STEPS]
-    lintels = [item(ENTRY_Z + offset - depth*.5, ENTRY_Z + offset + depth*.5,
-                    ENTRY_HEAD, top) for offset, depth, top in ENTRY_LINTELS]
-    return steps + lintels
+    steps = [[rings(sill, sill + depth), height] for _, depth, height in ENTRY_STONE_STEPS]
+    lintels = [[rings(ENTRY_Z + offset - depth*.5, ENTRY_Z + offset + depth*.5), ENTRY_HEAD, top]
+               for offset, depth, top in ENTRY_LINTELS]
+    return steps, lintels
 
 
 def collision_footprint(footprint):
