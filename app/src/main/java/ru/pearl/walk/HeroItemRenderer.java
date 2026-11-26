@@ -122,10 +122,10 @@ final class HeroItemRenderer {
 
     private static void pickupModels(float[] grip, float[] blade, HeroInventory inventory,
                                      float side) {
-        // Lay the blade flats on the floor with a little slack in the chains.
+        // Clear the tiled finish above the collision floor and keep the chain slack.
         Matrix.setIdentityM(grip, 0);
         Matrix.translateM(grip, 0, inventory.pickupX + side * .23f,
-                inventory.pickupY + .047f, inventory.pickupZ + side * .08f);
+                inventory.pickupY + .069f, inventory.pickupZ + side * .08f);
         Matrix.rotateM(grip, 0, 12f + side * 8f, 0, 1, 0);
         Matrix.rotateM(grip, 0, 90f, 1, 0, 0);
         System.arraycopy(grip, 0, blade, 0, blade.length);
