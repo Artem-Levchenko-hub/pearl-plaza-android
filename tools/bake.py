@@ -254,7 +254,7 @@ for t,p,key in areas:
         continue
     elif (block_w_school509.build_facade(m,p,key,t,0,h)
           or block_w_grishchenko.build_facade(m,p,key,t,0,h)
-          or block_w_petergof55.build_facade(m,p,key,t,0,h)):
+          or block_w_petergof55.build_facade(m,p,key,t,0,h,block=block)):
         continue
     elif district_houses_west.build_facade(m,p,key,t,0,h,passage=passage,doors=residential_doors):
         continue

@@ -22,7 +22,7 @@ covers the shell, including the exterior-only stair and balcony relief.
 import math
 
 from shapely import affinity
-from shapely.geometry import box
+from shapely.geometry import Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
@@ -477,7 +477,7 @@ def _entrance_number(f, station, number, casing):
     f.ledge(left,right,low,face,casing,background,underside=True)
 
 
-def _residential_portal(f, number, centre, sashes):
+def _residential_portal(f, number, centre, sashes, block):
     left, right = centre-1.15, centre+1.15
     outer_left, outer_right = centre-1.93, centre+1.93
     head, top = 4.62, 6.13
@@ -489,8 +489,12 @@ def _residential_portal(f, number, centre, sashes):
         f.face(a,b,lo,hi,PORTAL_STONE,28,front,uv)
         for u, is_left in ((a,True),(b,False)):
             f.side(u,lo,hi,front,back,PORTAL_STONE,left=is_left)
-    stone(outer_left,left,.02,head)
-    stone(right,outer_right,.02,head)
+    for start, end in ((outer_left, left), (right, outer_right)):
+        stone(start, end, .02, head)
+        if block is not None:
+            corners = ((start, front), (end, front), (end, back), (start, back))
+            footprint = Polygon([f.pt(u, 0., depth)[::2] for u, depth in corners])
+            block(footprint, top, step=False)
     stone(outer_left,outer_right,head,top)
     f.ledge(outer_left,outer_right,top,front,back,PORTAL_STONE)
     f.ledge(left,right,head,front,back,PORTAL_STONE,underside=True)
@@ -517,7 +521,7 @@ def _residential_portal(f, number, centre, sashes):
     _entrance_glazing(f,centre,top,sashes)
 
 
-def _residential_entrances(m, footprint):
+def _residential_entrances(m, footprint, block):
     ring = list(orient(footprint,sign=-1).exterior.coords)
     frontage = [(a,b) for a,b in zip(ring,ring[1:]) if b[0]-a[0] > 4.]
     if not frontage:
@@ -527,14 +531,14 @@ def _residential_entrances(m, footprint):
     for number, x, sashes in RESIDENTIAL_ENTRANCES:
         station = (x-a[0])/facade.dx
         if 2.0 < station < facade.length-2.0:
-            _residential_portal(facade,number,station,sashes)
+            _residential_portal(facade, number, station, sashes, block)
 
 
-def build_facade(m, p, key, t, base, h):
+def build_facade(m, p, key, t, base, h, *, block=None):
     """Decorate 55k1's portals and return True only for the complete 55k2 mesh."""
     if key == RESIDENTIAL_ID:
-        _residential_entrances(m,p)
-        return False  # Keep the standard facade, wall collision and roof hooks.
+        _residential_entrances(m, p, block)
+        return False  # Preserve the standard facade and roof hooks.
     if key != OSM_ID:
         return False
     # The long recessed edge between the projecting garden wings fixes the
