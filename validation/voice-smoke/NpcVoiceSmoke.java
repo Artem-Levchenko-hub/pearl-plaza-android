@@ -22,49 +22,63 @@ import java.io.EOFException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Run with validation/voice-smoke/run.sh on a disposable API 28 cloud emulator. */
 public final class NpcVoiceSmoke extends Instrumentation {
+    private static final long SNAPSHOT_DELAY_MS = 2_000;
+    private static final long RELEASE_DEADLINE_MS = 2_500;
+    private static final int MAX_WORKER_FRAMES = 10;
+
     private final BlockingQueue<NpcVoiceInput.Status> states = new LinkedBlockingQueue<>();
     private final AtomicInteger phrases = new AtomicInteger();
     private NpcVoiceInput voice;
     private boolean denied;
+    private boolean decodeOnly;
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
-        denied = "denied".equals(args.getString("mode"));
+        String mode = args == null ? null : args.getString("mode");
+        denied = "denied".equals(mode);
+        decodeOnly = "decode".equals(mode);
         start();
     }
 
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
-            runOnMainSync(() -> voice = new NpcVoiceInput(getTargetContext(),
-                    new NpcVoiceInput.Listener() {
-                        @Override public void onStatus(NpcVoiceInput.Status status) {
-                            states.add(status);
-                        }
+            if (!decodeOnly) {
+                runOnMainSync(() -> voice = new NpcVoiceInput(getTargetContext(),
+                        new NpcVoiceInput.Listener() {
+                            @Override public void onStatus(NpcVoiceInput.Status status) {
+                                states.add(status);
+                            }
 
-                        @Override public void onPhrase(String text) {
-                            phrases.incrementAndGet();
-                        }
-                    }));
-            if (denied) {
-                runOnMainSync(() -> voice.setListening(true));
-                expect(NpcVoiceInput.Status.PERMISSION_REQUIRED);
-                require(session() == null, "Denied request created a capture session");
-                runOnMainSync(() -> voice.setListening(false));
-                expect(NpcVoiceInput.Status.IDLE);
-            } else {
-                exerciseCapture(result);
+                            @Override public void onPhrase(String text) {
+                                phrases.incrementAndGet();
+                            }
+                        }));
+                if (denied) {
+                    runOnMainSync(() -> voice.setListening(true));
+                    expect(NpcVoiceInput.Status.PERMISSION_REQUIRED);
+                    require(session() == null, "Denied request created a capture session");
+                    runOnMainSync(() -> voice.setListening(false));
+                    expect(NpcVoiceInput.Status.IDLE);
+                } else {
+                    exerciseCapture(result);
+                }
+            }
+            if (!denied) {
                 decodeSyntheticRussian();
                 result.putString("offline_pcm", "Russian endpoint recognized from packaged model");
             }
@@ -101,8 +115,9 @@ public final class NpcVoiceSmoke extends Instrumentation {
             }
             voice.setListening(false);
         });
+        long gateOff = SystemClock.elapsedRealtime();
         expect(NpcVoiceInput.Status.IDLE);
-        awaitRelease(first);
+        awaitRelease(first, gateOff, "gate_off", result);
         result.putLong("gate_to_release_ms", SystemClock.elapsedRealtime() - stopping);
         waitForIdleSync();
         require(phrases.get() == before, "Stale final result reached the listener");
@@ -120,7 +135,7 @@ public final class NpcVoiceSmoke extends Instrumentation {
         Object last = exerciseDeviceLoss();
         result.putString("device_loss", "Canceled retry stayed idle; live retry opened once");
         runOnMainSync(voice::close);
-        awaitRelease(last);
+        awaitRelease(last, SystemClock.elapsedRealtime(), "close", result);
         waitForIdleSync();
         require(states.isEmpty(), "Unexpected status after cancellation/close: " + states);
         require(session() == null, "Controller retained the closed capture session");
@@ -267,12 +282,63 @@ public final class NpcVoiceSmoke extends Instrumentation {
         }
     }
 
-    private static void awaitRelease(Object session) throws Exception {
-        long end = SystemClock.elapsedRealtime() + 2_500;
-        while (microphone(session) != null && SystemClock.elapsedRealtime() < end) {
-            SystemClock.sleep(5);
+    private static void awaitRelease(Object session, long gateOff, String phase, Bundle result)
+            throws Exception {
+        // The probe may wait for the Session monitor. The instrumentation thread keeps the deadline.
+        FutureTask<Long> release = new FutureTask<>(() -> {
+            while (!Thread.currentThread().isInterrupted() && microphone(session) != null) {
+                Thread.sleep(5);
+            }
+            return SystemClock.elapsedRealtime();
+        });
+        Thread probe = new Thread(release, "voice release probe");
+        probe.setDaemon(true);
+        probe.start();
+        try {
+            long releasedAt;
+            try {
+                releasedAt = release.get(timeUntil(gateOff + SNAPSHOT_DELAY_MS), TimeUnit.MILLISECONDS);
+            } catch (TimeoutException delayed) {
+                snapshotVoiceWorkers(result, phase, SystemClock.elapsedRealtime() - gateOff);
+                try {
+                    releasedAt = release.get(timeUntil(gateOff + RELEASE_DEADLINE_MS), TimeUnit.MILLISECONDS);
+                } catch (TimeoutException deadline) {
+                    throw new AssertionError("AudioRecord was not released within 2.5 s (" + phase + ")");
+                }
+            }
+            require(releasedAt - gateOff <= RELEASE_DEADLINE_MS,
+                    "AudioRecord was not released within 2.5 s (" + phase + ")");
+        } finally {
+            release.cancel(true);
         }
-        require(microphone(session) == null, "AudioRecord was not released within 2.5 s");
+    }
+
+    private static long timeUntil(long elapsedDeadline) {
+        return Math.max(0, elapsedDeadline - SystemClock.elapsedRealtime());
+    }
+
+    private static void snapshotVoiceWorkers(Bundle result, String phase, long elapsedMs) {
+        Map<Thread, StackTraceElement[]> traces = Thread.getAllStackTraces();
+        String prefix = "voice_watchdog_" + phase + "_";
+        result.putLong(prefix + "ms", elapsedMs);
+        result.putString(prefix + "capture", workerTrace(traces, "NPC voice capture"));
+        result.putString(prefix + "stop", workerTrace(traces, "NPC voice stop"));
+    }
+
+    private static String workerTrace(Map<Thread, StackTraceElement[]> traces, String name) {
+        for (Map.Entry<Thread, StackTraceElement[]> entry : traces.entrySet()) {
+            Thread thread = entry.getKey();
+            if (!name.equals(thread.getName())) continue;
+            StringBuilder stack = new StringBuilder(thread.getState().name());
+            StackTraceElement[] frames = entry.getValue();
+            for (int i = 0; i < Math.min(frames.length, MAX_WORKER_FRAMES); i++) {
+                StackTraceElement frame = frames[i];
+                stack.append(" | ").append(frame.getClassName()).append('#')
+                        .append(frame.getMethodName()).append(':').append(frame.getLineNumber());
+            }
+            return stack.toString();
+        }
+        return "MISSING";
     }
 
     private void expect(NpcVoiceInput.Status expected) throws InterruptedException {
