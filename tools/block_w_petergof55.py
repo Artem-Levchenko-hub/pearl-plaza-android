@@ -494,7 +494,8 @@ def _residential_portal(f, number, centre, sashes, block):
         if block is not None:
             corners = ((start, front), (end, front), (end, back), (start, back))
             footprint = Polygon([f.pt(u, 0., depth)[::2] for u, depth in corners])
-            block(footprint, top, step=False)
+            # Outdoor camera collision follows the building footprint.
+            block(footprint)
     stone(outer_left,outer_right,head,top)
     f.ledge(outer_left,outer_right,top,front,back,PORTAL_STONE)
     f.ledge(left,right,head,front,back,PORTAL_STONE,underside=True)
