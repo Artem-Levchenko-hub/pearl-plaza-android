@@ -5,6 +5,7 @@ import android.opengl.GLES30;
 import android.util.JsonReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
@@ -178,7 +179,7 @@ final class WaterRenderer {
             wakeBuffer=ids[1];
             FloatBuffer vertices=buffer(surface.vertexCount()*4);
             for(int i=0;i<surface.positions.length;i+=3)vertices.put(surface.positions,i,3).put(0);
-            vertices.flip();
+            ((Buffer)vertices).flip();
             glBindBuffer(GL_ARRAY_BUFFER,surfaceBuffer);
             glBufferData(GL_ARRAY_BUFFER,vertices.remaining()*Float.BYTES,vertices,GL_STATIC_DRAW);
             // Two ribbons with six vertices per link. Each trail has at most one live link.
@@ -219,10 +220,10 @@ final class WaterRenderer {
             glUniform1f(wakeUniform,0);
             glDrawArrays(GL_TRIANGLES,0,surface.vertexCount());
 
-            wakes.clear();
+            ((Buffer)wakes).clear();
             for(int i=0;i<count;i++)trails[i].write(wakes,surface,now);
             if(wakes.position()>0){
-                wakes.flip();
+                ((Buffer)wakes).flip();
                 surfaceAttribute(wakeBuffer);
                 glBufferSubData(GL_ARRAY_BUFFER,0,wakes.remaining()*Float.BYTES,wakes);
                 glUniform3f(surfaceUniform,surface.centreX,surface.minZ,level+WAKE_BIAS);
