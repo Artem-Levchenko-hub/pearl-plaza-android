@@ -2,6 +2,7 @@
 import math
 from pathlib import Path
 from geometry import Mesh
+from hero_lod import build_lod
 
 PHOTO=1254.
 S=1.82/(1243-16)
@@ -46,8 +47,40 @@ def build_avatar(path):
                 mesh.tri(mid,first,second,(255,255,255),bone,((uv1[0]*.5+uv2[0]*.5,uv1[1]),uv1,uv2))
     from photohead import append_head
     from prepare_human import prepare_hero
+    from portrait_hair import append_strands
     append_head(mesh,S)
-    prepare_hero(Path(path).with_name('human.jpg'))
+    texture=Path(path).with_name('human.jpg')
+    prepare_hero(texture)
+    append_strands(mesh,S,texture)
+    # The side sleeve seam used the photographed silhouette as a UV boundary.
+    # The back-view arm differs a few pixels from that projection, so some
+    # vertices sampled grey studio background. Keep sleeve UVs on cloth with a
+    # filtering margin; the actual sleeve geometry and the body UVs stay intact.
+    import numpy as np
+    from PIL import Image
+    sleeve_photo=np.asarray(Image.open(Path(__file__).resolve().parent/'hero/body-sheet.png')
+                            .convert('RGB').resize((1254,1254),Image.Resampling.LANCZOS))
+    cloth=np.max(sleeve_photo,axis=2)<85
+    cloth=np.minimum.reduce([np.roll(cloth,k,axis=1) for k in range(-6,7)])
+    cloth=np.minimum.reduce([np.roll(cloth,k,axis=0) for k in range(-2,3)])
+    def sleeve_uv(py,tx,bx,front):
+        x=tx if front else bx
+        # The photographed cuff ends above the authored hand attachment. Reuse
+        # its final cloth row rather than jumping across to the trouser island.
+        texture_y=min(py,615.)
+        row=int(max(0,min(1253,round(texture_y))))
+        start,end=(0,627) if front else (627,1254)
+        candidates=np.flatnonzero(cloth[row,start:end])+start
+        if len(candidates):
+            # Below the armpit, sleeves and torso are separate photo islands.
+            # Select the same sleeve throughout a quad, including its inner edge.
+            runs=np.split(candidates,np.flatnonzero(np.diff(candidates)>1)+1)
+            runs=[run for run in runs if len(run)>=7]
+            if runs:
+                right=(tx>356) if front else (tx<356)
+                run=runs[-1] if right else runs[0]
+                x=float(np.clip(x,run[0],run[-1]))
+        return x,texture_y
     def drape(py,px,c):
         return math.cos((px-356)/22+.011*py)*3.0*abs(c)*min(1,max(0,(py-280)/90))
     tube([(192,356,43,39,3),(205,356,78,53,4),(222,356,109,66,4),
@@ -116,7 +149,7 @@ def build_avatar(path):
               (390,154,39,44,4),(433,160,38,43,6),(477,168,35,39,3),
               (524,174,34,37,-2),(555,179,34,35,-6),(581,182,32,33,-8),
               (599,182,26,29,-9),(627,180,24,25,-11),(637,179,22,23,-12)]]
-        tube(rows,arm,32,back_offset=(-6 if sg<0 else -11))
+        tube(rows,arm,32,back_offset=(-6 if sg<0 else -11),uv_map=sleeve_uv)
         palm=[armrow(*r) for r in [(628,179,18,19,-12),(641,178,22,20,-13),
                (657,177,24,20,-15),(674,176,24,18,-16),(687,175,20,14,-18)]]
         tube(palm,arm,28,back_offset=(-5 if sg<0 else -10))
@@ -129,6 +162,7 @@ def build_avatar(path):
         thumb=[armrow(*r) for r in [(654,157,6.7,10,-18),(675,154,6.5,9,-22),(693,151,5.4,8,-23),(700,152,3.2,5,-22)]]
         tube(thumb,arm,12,back_offset=(-5 if sg<0 else -10))
     mesh.write(path)
+    build_lod(path)
 
 
 if __name__ == '__main__':

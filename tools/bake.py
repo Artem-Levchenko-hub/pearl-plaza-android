@@ -20,8 +20,9 @@ import avenue
 import north_walk
 import west_water
 import south_parking
+import plaza_roof
 import southeast_corner
-import east_housing
+import east_housing as house_facades
 from pearl_centre import build_centre
 import embankment
 import district_map
@@ -30,6 +31,7 @@ import urban_trees
 import street_materials
 import parked_cars
 import canal_housing
+import road_markings
 
 assets=Path(__file__).resolve().parents[1]/'app/src/main/assets'
 assets.mkdir(exist_ok=True,parents=True)
@@ -98,8 +100,6 @@ def paint(g,col):
             for j,r in enumerate([p.exterior,*p.interiors]):
                 pencil.polygon([pix(*v) for v in r.coords],fill=j==0)
             ground.paste(col,(0,0,*ground.size),mask)
-def stroke(a,b,w,color):
-    draw.line([pix(*a),pix(*b)],fill=color,width=max(1,round(w*3.9)))
 roads=[]
 def clean_num(s,default):
     try: return float(str(s).split(';')[0].split(' ')[0])
@@ -116,33 +116,31 @@ for t,p,key in areas:
 for t,p,key in areas:
     if t.get('parking')=='surface':paint(p,(122,126,125))
     if 'area:highway' in t or t.get('highway')=='pedestrian':paint(p,(170,125,108) if t.get('surface')=='paving_stones' else (183,179,165))
+driveways=unary_union([surface for foot,_,_,surface,_ in roads if not foot])
 for foot,t,l,p,w in sorted(roads,key=lambda r:r[0]):
     color=(191,184,167) if foot else (106,110,112)
-    paint(p.buffer(.22),(171,170,156))
+    border=p.buffer(.22)
+    # An OSM crossing also describes a pedestrian route across the carriageway.
+    # Preserve its asphalt under the zebra, including at the sidewalk boundary.
+    if foot and t.get('footway')=='crossing' and t.get('surface','asphalt')=='asphalt':
+        border=border.difference(driveways)
+        p=p.difference(driveways)
+    paint(border,(171,170,156))
     paint(p,color)
-    if not foot and w>=6.3 and l.geom_type=='LineString':
-        for d in range(2,int(l.length)-3,10):
-            stroke(l.interpolate(d).coords[0],l.interpolate(d+3).coords[0],.16,(206,204,184))
+    # Road paint is metric material-37 geometry, not pixels in ground.webp.
 for t,p,key in areas:
     if t.get('area:highway')=='footway' and t.get('surface')=='paving_stones':paint(p,(168,119,106))
 grass=[]
 for t,p,key in areas:
     if t.get('landuse') in ('grass','meadow') or t.get('leisure') in ('garden','park') or t.get('natural') in ('wood','scrub','grassland'):
         paint(p,(131,151,92));grass.append(p)
-    if t.get('footway')=='crossing' or t.get('crossing:markings')=='zebra':pass
 # Red brick follows the full storefront up to the drop-off lane in the
 # 2025/26 panoramas. The short landing under the canopy is grey paving.
 south_mall=next(poly for _,poly,key in areas if key=='168301122')
 front_walk=box(-151,456.8,41,476.8).difference(south_mall).difference(unary_union(grass))
-driveways=unary_union([surface for foot,_,_,surface,_ in roads if not foot])
 paint(front_walk.difference(driveways),(163,112,96))
 paint(box(-57.65,456.8,-38.51,461.15).difference(south_mall),(169,167,158))
-for foot,t,l,p,w in roads:
-    if t.get('footway')=='crossing' and l.geom_type=='LineString':
-        for dist in range(1,int(l.length)):
-            a=l.interpolate(dist-.25);b=l.interpolate(dist+.25)
-            dx=b.x-a.x;dz=b.y-a.y;norm=max(.01,math.hypot(dx,dz))
-            stroke((a.x-dz/norm*1.6,a.y+dx/norm*1.6),(a.x+dz/norm*1.6,a.y-dx/norm*1.6),.45,(226,222,201))
+# Crossings are emitted once, clipped to the actual carriageways, below.
 
 obstacles=[]
 supports=[]
@@ -167,6 +165,8 @@ mall_footprint=None
 for t,p,key in areas:
     if not t.get('building') or t.get('building') in ('roof','no') or t.get('location')=='underground': continue
     h=clean_num(t.get('height'),clean_num(t.get('building:levels'),8 if t.get('building')=='apartments' else 1)*3.05+.6)
+    h=house_facades.height(p,key,h)
+    h=canal_housing.height_for(key,p,h)
     mall=key=='168301122'
     h=16.4 if mall else h
     buildings.append((p,h))
@@ -190,11 +190,24 @@ for t,p,key in areas:
             if south_replaces_wall(a,b):continue
             length=math.dist(a,b)
             m.quad((a[0],.02,a[1]),(b[0],.02,b[1]),(b[0],h,b[1]),(a[0],h,a[1]),(242,243,239),3,[(0,0),(length,0),(length,h),(0,h)])
+    elif canal_housing.build_walls(m,p,key,h):
+        pass
+    elif key in house_facades.ADDRESSES:
+        if house_facades.building(m,p,h,key):
+            continue
     else:
         mat=13 if t.get('building')=='apartments' and h>5 else 2 if h>5 else 7
         if key in canal_housing.BLOCKS:mat=19
         if t.get('name') in ('Coffee SOS','Веломарка'):mat=15
         m.walls(p,.02,h,color,mat)
+    if (t.get('roof:shape')=='pyramidal' and not p.interiors
+            and all(p.covers(LineString([p.centroid.coords[0],v])) for v in p.exterior.coords)):
+        x0,z0,x1,z1=p.bounds
+        apex=(p.centroid.x,h+clean_num(t.get('roof:height'),min(x1-x0,z1-z0)*.24),p.centroid.y)
+        for a,b in zip(p.exterior.coords,list(p.exterior.coords)[1:]):
+            first,second=(b,a) if p.exterior.is_ccw else (a,b)
+            m.tri((first[0],h,first[1]),(second[0],h,second[1]),apex,(120,128,125))
+        continue
     m.slab(p,h,(144,150,148))
     if mall:
         # The south photo skin already includes the parapet. A second OSM
@@ -209,6 +222,7 @@ for t,p,key in areas:
             m.walls(porch,h+.32,h+.88,(151,156,153))
 
 supports.extend(south_front(m,mall_footprint,block))
+print('Mapped mall skylights, horizontal area m²:',round(plaza_roof.build(m,ways,mall_footprint,16.4),1))
 # Text sits on the roofline above the main entrance.
 font_directory=Path('C:/Windows/Fonts')
 font_path=font_directory/'arialbd.ttf'
@@ -372,13 +386,14 @@ for x,z in [(-61,493),(-41,493),(-64,508),(-37,508),(-67,522),(-33,522),(-59.7,4
     block(Point(x,z).buffer(.145,quad_segs=4),.67)
 vehicle_rng=random.Random(51023)
 parked={}
+parking_stalls=[]
 for t,p,key in areas:
     if t.get('parking')!='surface':continue
     for z in range(int(p.bounds[1])+4,int(p.bounds[3])-3,14):
         for x in range(int(p.bounds[0])+3,int(p.bounds[2])-2,3):
             stall=box(x-1.37,z-2.45,x+1.37,z+2.45)
             if not p.contains(stall) or road_surface.intersects(stall) or greens.intersects(stall):continue
-            stroke((x-1.39,z-2.45),(x-1.39,z+2.45),.13,(213,212,190))
+            parking_stalls.append((x,z,p))
             if vehicle_rng.random()<.58:
                 name=parked_cars.park(m,x,z,vehicle_rng,block,shade,p,road_surface,greens,test.distance(Point(x,z))<38)
                 if name:parked[name]=parked.get(name,0)+1
@@ -389,7 +404,7 @@ supports.extend(north_walk.decorate(m,areas,roads,block,shade,plaque) or [])
 west_water.decorate(m,areas,roads,block,shade,plaque)
 south_parking.decorate(m,areas,roads,block,shade,plaque)
 southeast_corner.decorate(m,areas,roads,block,shade,plaque)
-east_housing.decorate(m,areas,roads,block,shade,plaque)
+print('Geometric road paint:',road_markings.decorate(m,areas,roads,parking_stalls),flush=True)
 soft_shadow=Image.blend(shadow.filter(ImageFilter.GaussianBlur(3.1)),shadow,.64)
 base_rgb=np.asarray(ground,dtype=np.int16)
 red,green,blue=base_rgb.transpose(2,0,1)

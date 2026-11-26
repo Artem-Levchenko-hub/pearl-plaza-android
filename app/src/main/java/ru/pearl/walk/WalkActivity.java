@@ -5,6 +5,7 @@ import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.*;
+import android.hardware.display.DisplayManager;
 import android.opengl.GLSurfaceView;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -12,20 +13,24 @@ import android.view.*;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
-public final class WalkActivity extends Activity implements Choreographer.FrameCallback {
+public final class WalkActivity extends Activity implements Choreographer.FrameCallback,DisplayManager.DisplayListener {
     private GLSurfaceView surface;
     private Scene scene;
     private Controls controls;
     private AlertDialog panel;
     private boolean active;
     private int longSideLimit,maximumLimit,targetFps,lastCount,fastWindows;
-    private long sampleStart,nextDraw;
+    private int bufferWidth,bufferHeight;
+    private long sampleStart;
+    private final FrameClock frameClock=new FrameClock();
+    private DisplayManager displayManager;
     private void immersive(){
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE|View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION|
             View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|View.SYSTEM_UI_FLAG_HIDE_NAVIGATION|View.SYSTEM_UI_FLAG_FULLSCREEN|View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);immersive();
+        displayManager=(DisplayManager)getSystemService(DISPLAY_SERVICE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         try{scene=new Scene(this,new World(this));}catch(Exception e){throw new IllegalStateException(e);}
         if(state!=null){
@@ -51,8 +56,19 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         root.addView(surface);root.addView(controls);setContentView(root);
     }
     private void fitSurface(int w,int h){
+        if(w<=0||h<=0)return;
         float scale=Math.min(1f,longSideLimit/(float)Math.max(w,h));
-        surface.getHolder().setFixedSize(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));
+        int width=Math.max(1,Math.round(w*scale)),height=Math.max(1,Math.round(h*scale));
+        if(width==bufferWidth&&height==bufferHeight)return;
+        bufferWidth=width;bufferHeight=height;
+        surface.getHolder().setFixedSize(width,height);
+    }
+    private void nextFrame(){
+        Choreographer choreographer=Choreographer.getInstance();
+        // Resume and dialog dismissal can both request the next callback.
+        // Keep exactly one pending callback; GLSurfaceView coalesces draws while busy.
+        choreographer.removeFrameCallback(this);
+        if(active&&panel==null)choreographer.postFrameCallback(this);
     }
     private void openPanel(AlertDialog dialog){
         panel=dialog;
@@ -62,8 +78,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             if(panel!=dialog)return;
             panel=null;
             scene.release();
-            sampleStart=nextDraw=0;
-            if(active)Choreographer.getInstance().postFrameCallback(this);
+            sampleStart=0;frameClock.reset();
+            nextFrame();
             immersive();
         });
         dialog.show();
@@ -95,12 +111,21 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         if(scene.ready){b.putFloat("x",scene.hudX);b.putFloat("z",scene.hudZ);b.putFloat("yaw",scene.hudYaw);}
     }
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)immersive();else if(controls!=null)controls.reset();}
+    @Override public void onDisplayAdded(int id){}
+    @Override public void onDisplayRemoved(int id){}
+    @Override public void onDisplayChanged(int id){
+        Display display=getWindowManager().getDefaultDisplay();
+        if(display.getDisplayId()==id)frameClock.setRefreshRate(display.getRefreshRate());
+    }
     @Override protected void onResume(){
-        super.onResume();surface.onResume();active=true;sampleStart=nextDraw=0;
-        if(panel==null)Choreographer.getInstance().postFrameCallback(this);
+        super.onResume();surface.onResume();active=true;sampleStart=0;frameClock.reset();
+        displayManager.registerDisplayListener(this,null);
+        frameClock.setRefreshRate(getWindowManager().getDefaultDisplay().getRefreshRate());
+        nextFrame();
     }
     @Override protected void onPause(){
-        active=false;Choreographer.getInstance().removeFrameCallback(this);controls.reset();surface.onPause();scene.footfalls.pause();super.onPause();
+        active=false;displayManager.unregisterDisplayListener(this);
+        Choreographer.getInstance().removeFrameCallback(this);controls.reset();surface.onPause();scene.footfalls.pause();super.onPause();
     }
     @Override protected void onDestroy(){if(scene!=null)scene.footfalls.release();super.onDestroy();}
     @Override public void doFrame(long now){
@@ -110,9 +135,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             targetFps=Math.min(targetFps,20);
             fitSurface(surface.getWidth(),surface.getHeight());
         }
-        if(now+600_000L>=nextDraw){
-            long interval=1_000_000_000L/targetFps;
-            nextDraw=Math.max(nextDraw+interval,now+interval/2);surface.requestRender();controls.invalidate();
+        if(frameClock.draw(now,targetFps)){
+            surface.requestRender();controls.invalidate();
         }
         if(scene.ready){
             if(sampleStart==0){sampleStart=now;lastCount=scene.frames;}

@@ -1,151 +1,258 @@
-"""Mapped apartment silhouettes across Admiral Tributsa, in east/up/south metres.
-
-The OSM multipolygons flatten several separately tagged 13/19-storey members
-to their relation's height.  Restore those upper volumes on the supplied full
-footprints, without covering or replacing the existing lower walls.  Balcony
-ledges are a sparse interpretation of the existing material-2 balcony columns;
-their colours and small fittings are not an architectural survey.
-"""
+"""Street-facing apartment elevations, selected by the mapped building, in metres."""
+from pathlib import Path
 import math
+import numpy as np
+from PIL import Image, ImageDraw
+from shapely.geometry import Point,Polygon,box
 
-from shapely import affinity
-from shapely.geometry import Point
 
-
-# Member bounds identify components after bake.py polygonizes each relation.
-# Values are from sector.osm, not approximate replacement building rectangles.
-_MEMBERS = {
-    'r6187474': (
-        ('307078711', 157.161, 95.891, 13),
-        ('307078713', 277.153, 95.478, 19),
-    ),
-    'r20751903': (
-        ('138470238', 289.909, 375.017, 19),
-        ('138470233', 378.011, 371.229, 19),
-    ),
+# Tile, typical metres per six-bay module. Each tile has eight floor strips.
+ADDRESSES = {
+    '176817694':(0,24.), 'r6187474':(2,23.), 'r6479770':(3,22.),
+    'r20751903':(4,23.), '95495626':(6,21.), '95495627':(6,21.),
+    '258783194':(5,23.), '258783195':(7,18.), '258783196':(5,23.),
+    '258783197':(5,23.), '415277760':(7,18.)
 }
+DIR=Path(__file__).resolve().parent
+STOREYS=3.05
 
 
-def _polygons(g):
-    if g.is_empty:
-        return
-    if g.geom_type == 'Polygon':
-        yield g
-    else:
-        for child in getattr(g, 'geoms', ()):
-            yield from _polygons(child)
+def picture_samples(photo, target):
+    """Rectified window and balcony photographs from Florstein's Baltic Pearl Centre SPB 01."""
+    pic=Image.open(photo).convert('RGB')
+    scale=pic.width/1000
+    result=Image.new('RGB',(256,256))
+    for i,(x,y) in enumerate([(919,372),(937,368),(949,383),(934,404),
+                                (954,424),(942,442),(894,383),(883,413)]):
+        # Each rectification keeps the variation between different occupied bays.
+        quad=[(x,y),(x,y+12),(x+10,y+11),(x+10,y-1)]
+        sample=pic.transform((64,128),Image.Transform.QUAD,tuple(a*scale for p in quad for a in p),
+                             resample=Image.Resampling.BICUBIC)
+        result.paste(sample,((i%4)*64,(i//4)*128))
+    result.save(target)
 
 
-def _number(value, default):
-    try:
-        return float(str(value).split(';')[0].split(' ')[0])
-    except (ValueError, TypeError):
-        return default
+# Physical order of recessed windows, glazed loggias and coloured infill
+# across a module. The shades are separated from the lighting baked on walls.
+FAMILIES=[
+    ((221,218,208),(224,201,137),(132,131,125),(103,115,111),'wggywG'),
+    ((180,178,167),(200,192,145),(108,113,111),(97,109,101),'GGGGGG'),
+    ((215,211,195),(220,176,100),(125,123,117),(102,112,110),'GwygGw'),
+    ((197,191,179),(166,104,72),(105,105,103),(101,110,109),'yGwywg'),
+    ((218,218,210),(192,193,186),(102,107,108),(69,85,98),'wwGwgG'),
+    ((192,186,171),(177,121,79),(111,96,85),(94,111,120),'yGwGyw'),
+    ((215,215,207),(185,185,176),(117,119,116),(74,88,99),'GwgwwG'),
+    ((194,185,170),(149,110,86),(112,98,86),(108,120,122),'ywwGgw')
+]
 
 
-def _member(key, p):
-    for member, x, z, levels in _MEMBERS.get(str(key), ()):
-        if abs(p.bounds[0] - x) < .15 and abs(p.bounds[1] - z) < .15:
-            return member, levels
-    return None
+def paint_panel(index, samples):
+    wall,accent,base,glass,sequence=FAMILIES[index]
+    image=Image.new('RGB',(512,512));draw=ImageDraw.Draw(image)
+    rng=np.random.default_rng(283+index)
+    def tone(color,delta):
+        return tuple(int(np.clip(c+delta,0,255)) for c in color)
+    def pane(x,y,w,h,apron):
+        strip=samples[int(rng.integers(len(samples)))].resize((w,h),Image.Resampling.BICUBIC)
+        detail=np.asarray(strip,dtype=float)
+        med=np.median(detail,axis=(0,1))
+        tint=np.array(glass)+rng.uniform(-10,14)
+        if index in (4,6): tint+=np.array([-13,-8,10])
+        window=(detail-med)*.70+tint
+        image.paste(Image.fromarray(window.clip(0,255).astype('uint8')),(x,y))
+        if apron:
+            draw.rectangle((x,y+h-int(h*.32),x+w-1,y+h-1),fill=tone(glass,-8+int(rng.integers(-9,10))))
+            draw.line((x,y+h-int(h*.32),x+w-1,y+h-int(h*.32)),fill=tone(glass,20))
+        for t in np.linspace(0,w-1,max(2,round(w/19)+1)):
+            q=x+int(t)
+            draw.line((q,y,q,y+h-1),fill=(55,65,68))
+            if q<x+w-1:draw.line((q+1,y,q+1,y+h-1),fill=(148,152,145))
+        draw.line((x,y+h-2,x+w-1,y+h-2),fill=(59,68,69))
+    pos=np.rint(np.linspace(0,512,7)).astype(int)
+    for row in range(8):
+        y=row*64
+        for bay,(x,end) in enumerate(zip(pos,pos[1:])):
+            mode=sequence[bay]
+            slim_pier=mode=='y' and index in (0,2) and row in (1,2,3,4)
+            panel=accent if mode=='y' and not slim_pier else wall
+            if row in (5,6):panel=base if mode!='y' else tuple((a+b)//2 for a,b in zip(base,accent))
+            if row==7: panel=tone(base,-8)
+            draw.rectangle((x,y,end-1,y+63),fill=tone(panel,int(rng.integers(-3,4))))
+            if slim_pier:
+                draw.rectangle((x,y,x+19,y+63),fill=accent)
+            for yy in (y+1,y+31):
+                draw.line((x,yy,end-1,yy),fill=tone(panel,-12))
+            for xx in range(x+9+(row%2)*17,end,32):
+                draw.line((xx,y+2,xx,y+29),fill=tone(panel,-9))
+            draw.line((x,y,x,y+63),fill=tone(panel,-17))
+            if row==7:
+                pane(x+7,y+17,end-x-14,43,False)
+                draw.rectangle((x+6,y+8,end-7,y+14),fill=tone(base,14))
+                if mode=='y':
+                    draw.rectangle((x+9,y+2,end-11,y+8),fill=accent)
+                continue
+            if mode in 'gG':
+                margin=1 if mode=='G' or index==1 else 5
+                pane(x+margin,y+2,end-x-2*margin,59,True)
+                draw.rectangle((x,y+61,end-1,y+63),fill=tone(base,-17))
+                if row==0 and index in (0,2,3) and bay in (1,4):
+                    draw.rectangle((x+4,y+1,end-5,y+16),fill=accent)
+                continue
+            wide=mode=='y' and index in (3,5,7)
+            opening=48 if wide else 43
+            left=x+(end-x-opening)//2
+            draw.rectangle((left-3,y+10,left+opening+1,y+49),fill=tone(panel,-50))
+            draw.rectangle((left-1,y+12,left+opening,y+48),fill=(191,192,184))
+            pane(left+2,y+14,opening-4,31,False)
+            draw.line((left-2,y+49,left+opening+2,y+49),fill=tone(panel,18),width=2)
+    rgb=np.asarray(image,dtype=np.float32)+rng.normal(0,.95,(512,512,1))
+    return Image.fromarray(rgb.clip(0,255).astype('uint8'))
 
 
-def _balcony_columns(p, limit):
-    """Choose columns on the actual west/south edges facing the test area.
-
-    The phase matches Mesh.walls/material 2: two 3.25 m balcony bays in each
-    seven-bay cycle.  No panels are placed across footprint recesses or corners.
-    """
-    candidates = []
-    s = 0.
-    points = list(p.exterior.coords)
-    for a, b in zip(points, points[1:]):
-        length = math.dist(a, b)
-        if length < .001:
-            continue
-        dx, dz = (b[0] - a[0]) / length, (b[1] - a[1]) / length
-        nx, nz = -dz, dx
-        cx, cz = (a[0] + b[0]) * .5, (a[1] + b[1]) * .5
-        if p.contains(Point(cx + nx * .08, cz + nz * .08)):
-            nx, nz = -nx, -nz
-        if nx < -.85 or nz > .85:
-            # A full pair of bays, with generous clearance at footprint corners.
-            for cycle in range(math.floor(s / 22.75) - 1,
-                               math.ceil((s + length) / 22.75) + 1):
-                left = cycle * 22.75 + .28 - s
-                right = left + 5.94
-                if left < 1.1 or right > length - 1.1:
-                    continue
-                mid = (left + right) * .5
-                candidates.append((a[0] + dx * mid, a[1] + dz * mid,
-                                   dx, dz, nx, nz, 5.94))
-        s += length
-    # Spread a small fixed number over the perimeter, avoiding a distant dense
-    # comb of rails.  Geometry and floor counts, rather than random props, vary.
-    if len(candidates) <= limit:
-        return candidates
-    return [candidates[round(i * (len(candidates) - 1) / (limit - 1))]
-            for i in range(limit)]
+def pack(target):
+    with Image.open(DIR/'cladding-base.jpg') as original:
+        legacy=original.convert('RGB').crop((0,0,1024,2048))
+    source=Image.open(DIR/'house-window-samples.png').convert('RGB')
+    samples=[source.crop((x,y,x+64,y+128)) for y in (0,128) for x in range(0,256,64)]
+    atlas=Image.new('RGB',(2048,2048))
+    atlas.paste(legacy,(0,0))
+    for i in range(len(FAMILIES)):
+        atlas.paste(paint_panel(i,samples),(1024+512*(i%2),512*(i//2)))
+    atlas.save(target,quality=95,subsampling=0)
 
 
-def _balconies(m, p, levels, limit):
-    for x, z, dx, dz, nx, nz, width in _balcony_columns(p, limit):
-        def pt(u, y, out):
-            return x + dx * u + nx * out, y, z + dz * u + nz * out
+def wall(m,a,b,lo,hi,tile,module,p=None):
+    length=math.dist(a,b)
+    if length<.04:return
+    count=max(1,round(length/module))
+    normal=np.array([a[1]-b[1],b[0]-a[0]])/length
+    centre=(np.array(a)+b)*.5
+    if p is not None and p.contains(Point(centre+normal*.045)):
+        normal=-normal
+    detailed=(p is not None and length>10 and tile in (0,2,4)
+              and centre[0]<375 and (normal[0]<-.55 or normal[1]>.55))
+    parts=max(1,round((hi-lo)/STOREYS))
+    left=1024+512*(tile%2);upper=512*(tile//2)
+    runs=[]
+    for i,mode in enumerate(FAMILIES[tile][4]):
+        depth=.47 if detailed and mode in 'gG' else 0.
+        if runs and runs[-1][2]==depth:runs[-1]=(runs[-1][0],i+1,depth)
+        else:runs.append((i,i+1,depth))
+    def at(t,y,out):
+        return (a[0]+(b[0]-a[0])*t+normal[0]*out,y,
+                a[1]+(b[1]-a[1])*t+normal[1]*out)
+    for floor in range(parts):
+        y1=lo+(hi-lo)*floor/parts
+        y2=lo+(hi-lo)*(floor+1)/parts
+        row=7 if floor==0 and lo<1 else (6 if floor==1 and lo<1 else
+            (5 if floor==2 and lo<1 else (0 if floor==parts-1 else 1+int(floor+round(lo/STOREYS))%4)))
+        v0=(upper+row*64+63.)/2048;v1=(upper+row*64+1.)/2048
+        u0=(left+.6)/2048;u1=(left+511.4)/2048
+        if length<.55*module:u1=u0+(u1-u0)*max(.10,length/module)
+        for j in range(count):
+            for start,end,depth in runs:
+                s,e=(j+start/6)/count,(j+end/6)/count
+                x0,x1=u0+(u1-u0)*start/6,u0+(u1-u0)*end/6
+                depth=depth if row!=7 else 0.
+                m.quad(at(s,y1,depth),at(e,y1,depth),at(e,y2,depth),at(s,y2,depth),
+                       (250,250,248),34,[(x0,v0),(x1,v0),(x1,v1),(x0,v1)])
+                if depth:
+                    for at_end in (s,e):
+                        m.quad(at(at_end,y1,0),at(at_end,y1,depth),at(at_end,y2,depth),
+                               at(at_end,y2,0),(103,115,118))
+                    if row in (0,6):
+                        y=y2 if row==0 else y1
+                        m.quad(at(s,y,0),at(e,y,0),at(e,y,depth),at(s,y,depth),(147,155,154))
 
-        a, b = -width * .5, width * .5
-        # Four quads per level: slab, its leading edge, glass guard and top rail.
-        # All geometry stays at least 4 cm outside the generated building wall.
-        for floor in range(1, levels):
-            y = floor * 3.05 + .11
-            m.quad(pt(a, y + .13, .04), pt(b, y + .13, .04),
-                   pt(b, y + .13, .68), pt(a, y + .13, .68),
-                   (201, 202, 190))
-            m.quad(pt(a, y, .68), pt(b, y, .68),
-                   pt(b, y + .13, .68), pt(a, y + .13, .68),
-                   (166, 174, 165))
-            m.quad(pt(a + .08, y + .15, .64),
-                   pt(b - .08, y + .15, .64),
-                   pt(b - .08, y + .99, .64),
-                   pt(a + .08, y + .99, .64), (116, 141, 144))
-            m.quad(pt(a + .05, y + .99, .61),
-                   pt(b - .05, y + .99, .61),
-                   pt(b - .05, y + .99, .69),
-                   pt(a + .05, y + .99, .69), (205, 208, 195))
+
+def skin(m,p,lo,hi,tile,module):
+    for ring in (p.exterior,*p.interiors):
+        coords=list(ring.coords)
+        for a,b in zip(coords,coords[1:]):
+            wall(m,a,b,lo,hi,tile,module,p)
 
 
-def decorate(m, areas, roads, block, shade, plaque):
-    """Add at most 2,500 triangles; leave all walking furniture untouched."""
-    for t, p, key in areas:
-        member = _member(key, p)
-        nearest = str(key) == '176817694'
-        if member is None and not nearest:
-            continue
-        if member is not None:
-            member_id, levels = member
-            # Exactly the same default and conversion as the base scene bake.
-            base = _number(t.get('height'),
-                           _number(t.get('building:levels'), 8) * 3.05 + .6)
-            top = levels * 3.05 + .6
-            if top > base + .34:
-                color = ((215, 211, 193) if str(key) == 'r6187474'
-                         else (210, 194, 174))
-                # The original .33 m coping becomes a horizontal facade belt;
-                # the extension meets its top, so no coplanar walls are added.
-                m.walls(p, base + .33, top, color, 13)
-                m.slab(p, top, (149, 155, 151))
-                m.walls(p, top, top + .33, (210, 212, 203))
-                for inset in _polygons(p.buffer(-.55, join_style=2)):
-                    m.walls(inset, top + .32, top + .88, (154, 162, 154))
-                shade(affinity.translate(p, xoff=top * .31,
-                                         yoff=-top * .32), 54)
-            # The two nearest nineteen-storey wings are visible due east from
-            # the test's public edge.  The farther 13/19-storey pair only needs
-            # its genuine stepped roofline, not more tiny facade geometry.
-            if member_id in ('138470238', '138470233'):
-                _balconies(m, p, levels, 2)
-        else:
-            # OSM 176817694: the 21-storey double-U Konovalova 2-4 footprint.
-            # Its existing full-height walls and roof remain the primary mass.
-            _balconies(m, p, 21, 8)
-    return []
+def height(p,key,default):
+    if key=='r20751903':return 19*STOREYS+.6
+    if key=='r6187474':return (13 if p.bounds[0]<250 else 19)*STOREYS+.6
+    if key=='r6479770':return (12 if p.bounds[0]<250 else 19)*STOREYS+.6
+    return default
+
+
+def building(m,p,h,key):
+    tile,module=ADDRESSES[key]
+    if key!='176817694':
+        skin(m,p,.02,h,tile,module)
+        return False  # The caller adds the roof and coping.
+    # The photographed south frontage steps down from its 21-storey corner.
+    # Clip the original footprint for each wing; the street line stays fixed.
+    sections=[(box(150,235,181,341),21),(box(181,235,239,341),16),
+              (box(239,235,323,341),11),(box(323,235,365,341),15)]
+    cx,cz,rad=165.6,327.9,7.5
+    arc=[(cx-rad*math.cos(a),cz+rad*math.sin(a)) for a in np.linspace(0,math.pi*.5,14)]
+    removed=Polygon([(149.,cz),*arc,(cx,342.),(149.,342.)])
+    for bounds,levels in sections:
+        cut=p.intersection(bounds)
+        if levels==21:cut=cut.difference(removed)
+        polys=cut.geoms if cut.geom_type=='MultiPolygon' else [cut]
+        cap=levels*STOREYS+.6
+        for part in polys:
+            if part.is_empty or part.geom_type!='Polygon':continue
+            for ring in (part.exterior,*part.interiors):
+                for a,b in zip(ring.coords,list(ring.coords)[1:]):
+                    x,z=(a[0]+b[0])/2,(a[1]+b[1])/2
+                    if levels==21 and x<=cx and z>=cz and abs(math.hypot(x-cx,z-cz)-rad)<.08:
+                        wall(m,a,b,.02,8*STOREYS,0,6.)
+                        continue
+                    if abs(a[0]-b[0])<.002 and any(abs(a[0]-edge)<.002 for edge in (181,239,323)):
+                        neighbour={181:16,239:11,323:11}[round(a[0])]
+                        if levels<=neighbour:continue
+                        wall(m,a,b,neighbour*STOREYS+.60,cap,tile,module)
+                    else:wall(m,a,b,.02,cap,tile,module,part)
+            m.slab(part,cap,(145,146,137))
+            m.walls(part,cap,cap+.22,(208,206,196))
+    # The upper glazed corner faces the intersection. Horizontal spandrels and
+    # curved glazing are visible both in the 2014 street photo and after completion.
+    # Continuous longitude along the curved glazed upper storeys. Do not restart
+    # the frame pattern at every small chord of the rounded corner.
+    for floor in range(8,21):
+        y0=floor*STOREYS;y1=(floor+1)*STOREYS
+        row=1+floor%4
+        for j,(a,b) in enumerate(zip(arc,arc[1:])):
+            u0=(1537+510*j/(len(arc)-1))/2048
+            u1=(1537+510*(j+1)/(len(arc)-1))/2048
+            v0=(row*64+63.)/2048;v1=(row*64+1.)/2048
+            m.quad((a[0],y0,a[1]),(b[0],y0,b[1]),(b[0],y1,b[1]),(a[0],y1,a[1]),
+                   (248,250,250),34,[(u0,v0),(u1,v0),(u1,v1),(u0,v1)])
+    # Lift overruns follow the cores of the occupied wings. The bare roof
+    # remains visible between them and in both open courtyards.
+    cores=[(173,325),(203,326),(231,326),(257,326),(286,326),(317,326),(350,326),
+           (169,272),(169,301),(175,248),(197,248),(222,248),(229,277),
+           (280,278),(287,248),(316,248),(345,248),(353,271),(353,300)]
+    for x,z in cores:
+        levels=next(level for bounds,level in sections if bounds.covers(Point(x,z)))
+        base=levels*STOREYS+.6
+        core=box(x-3.3,z-2.15,x+3.3,z+2.15)
+        if not p.covers(core):continue
+        m.walls(core,base,base+1.95,(171,169,155))
+        m.slab(core,base+1.95,(125,129,118))
+        lip=core.buffer(.14,join_style='mitre')
+        m.walls(lip,base+1.95,base+2.13,(199,195,179))
+        m.slab(lip,base+2.13,(151,151,138))
+    # The tall, open-sided continuations of the piers are visible against sky
+    # on both the southern street front and the west return.
+    for x,level in ((175,21),(225,16),(303,11),(350,15)):
+        y=level*STOREYS+.6
+        for xx in (x-2.25,x+2.25):
+            m.box(xx,y,334.7,.48,3.24,.83,(185,180,158))
+        m.box(x,y+3.02,334.7,4.98,.36,.83,(202,199,183))
+    for z in (258.,287.,314.):
+        y=21*STOREYS+.6
+        for zz in (z-2.10,z+2.10):
+            m.box(158.95,y,zz,.80,3.06,.46,(183,178,158))
+        m.box(158.95,y+2.87,z,.80,.35,4.66,(203,200,185))
+    return True
+
+
+if __name__=='__main__':
+    pack(DIR.parent/'app/src/main/assets/cladding.jpg')

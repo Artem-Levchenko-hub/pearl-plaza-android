@@ -19,7 +19,7 @@ uniform vec3 uEye;
 varying mediump vec3 vReflect;
 varying mediump vec3 vFoot;
 varying mediump vec2 vUv;
-varying mediump vec2 vTile;
+varying mediump vec4 vTile;
 varying lowp vec3 vColor;
 varying mediump float vMat;
 varying mediump float vFog;
@@ -57,7 +57,7 @@ void main(){
     vec3 normal=aColor.rgb*2.-1.;
     float kind=floor(aColor.a*255.+.5);
     vReflect=vec3(0.,1.,0.);
-    if(kind==1.||kind==31.||kind==23.||kind==24.)vReflect=uEye-p;
+    if(kind==1.||kind==31.||kind==23.||kind==24.||kind==37.)vReflect=uEye-p;
     if(kind==26.||kind==27.){
         float horizontal=sqrt(max(0.,1.-aUv.y*aUv.y));
         vec3 carNormal=vec3(cos(aUv.x)*horizontal,aUv.y,sin(aUv.x)*horizontal);
@@ -66,6 +66,7 @@ void main(){
     if(kind==4.||kind==11.||kind==12.||kind==15.||kind==21.||kind==22.){
         vReflect=reflect(p-uEye,normalize(normal));
     }
+    #ifndef ENVIRONMENT_PASS
     if(kind>=40.){
         float side=(kind==41.||kind==45.)?1.:-1.;
         float rest=aPos.y;
@@ -174,24 +175,41 @@ void main(){
             float height=clamp((p.y-uActor.w+.4)/3.,0.,1.);
             gl_Position=vec4((p.xz-uActor.xy+vec2(.59,-.41)*(p.y-uActor.w))/2.5,1.-2.*height,1.);
             vMat=32.;vColor=vec3(1.,height,0.);
-            vFoot=vec3(0.);vFog=0.;vUv=vec2(0.);vTile=vec2(0.);vReflect=vec3(0.,1.,0.);
+            vFoot=vec3(0.);vFog=0.;vUv=vec2(0.);vTile=vec4(0.);vReflect=vec3(0.,1.,0.);
             return;
         }
     }
+    #endif
     if(kind==25.){
         float tip=1.-clamp((aUv.y-.501)/.498,0.,1.);
         p.x+=.018*tip*sin(uTime*1.13+p.x*1.62+p.z*.91);
     }
     gl_Position=uVP*vec4(p,1.);
+    if(kind==37.)gl_Position.z-=.000002*gl_Position.w;
     vFog=smoothstep(65.,290.,gl_Position.w)*.60;
-    vTile=(p.xz-uActor.xy)/2.56+fract(uActor.xy/2.56);
+    vTile=vec4((p.xz-uActor.xy)/2.56+fract(uActor.xy/2.56),
+               (p.xz-vec2(-340.,170.))/vec2(560.,480.));
     vUv=kind==31.?(p.xz-vec2(-340.,170.))/vec2(560.,480.):aUv;
     vColor=aColor.rgb;
+    #ifndef ENVIRONMENT_PASS
     if(kind>=40.){
         vec3 n=normalize(normal);
-        float key=max(0.,dot(n,vec3(-.481,.816,.317)));
+        vec3 light=vec3(-.481,.816,.317);
+        float key=max(0.,dot(n,light));
         vColor=vec3(.90,.93,.97)+key*vec3(.22,.17,.095);
+        if(kind==40.&&aUv.x>.5){
+            float sky=.5+.5*n.y;
+            float fill=max(0.,dot(n,vec3(.34,.44,-.831)));
+            vColor=vec3(.73,.75,.77)+sky*vec3(.12,.13,.15)
+                   +fill*vec3(.112,.111,.105)+key*vec3(.25,.20,.14);
+            vec3 halfway=normalize(normalize(uEye-p)+light);
+            float gloss=max(0.,dot(n,halfway));
+            gloss*=gloss;
+            gloss*=gloss;
+            vReflect.x=gloss*gloss*gloss;
+        }
     }
+    #endif
     vMat=kind;
     vFoot=vec3(p.xz-uActor.xy,p.y-uActor.w);
 }

@@ -20,11 +20,12 @@ final class Scene implements GLSurfaceView.Renderer {
     final GaitPose skeleton;
     final float[] proj=new float[16],view=new float[16],vp=new float[16],planes=new float[24];
     final FloatBuffer skyVertices=ByteBuffer.allocateDirect(24).order(ByteOrder.nativeOrder()).asFloatBuffer();
-    private Mesh[] city,hero,grass;
+    private Mesh[] city,hero,heroShadow,grass;
     private int textureLimit,bodyTexture,shadowMap,shadowTarget,skeletonLocation,width,height;
     private static final int SHADOW_SIZE=256;
     private float anisotropy=1;
-    int program,sky,p,uv,col,matrix,actor,gait,pose,balance,soles,shadow,clock,eye,skyPos,skyAim;
+    private int streetsProgram,streetsVP,streetsEye,streetsActor,streetsTime;
+    int program,sky,p,uv,col,matrix,actor,gait,pose,balance,soles,shadow,eye,skyPos,skyAim;
     float yaw,pitch=.035f,lookX,lookY,stickX,stickY,cameraDistance=3.9f,cameraY=1.05f;
     volatile float desiredDistance=3.85f;
     boolean jumpRequested;
@@ -57,7 +58,9 @@ final class Scene implements GLSurfaceView.Renderer {
     }
     int link(String vs,String fs){
         int v=shader(GL_VERTEX_SHADER,vs),f=shader(GL_FRAGMENT_SHADER,fs),id=glCreateProgram();
-        glAttachShader(id,v);glAttachShader(id,f);glLinkProgram(id);
+        glAttachShader(id,v);glAttachShader(id,f);
+        glBindAttribLocation(id,0,"aPos");glBindAttribLocation(id,1,"aUv");glBindAttribLocation(id,2,"aColor");
+        glLinkProgram(id);
         int[] ok=new int[1];glGetProgramiv(id,GL_LINK_STATUS,ok,0);
         if(ok[0]==0)throw new IllegalStateException(glGetProgramInfoLog(id));
         glDeleteShader(v);glDeleteShader(f);
@@ -118,7 +121,11 @@ final class Scene implements GLSurfaceView.Renderer {
             if(glGetString(GL_EXTENSIONS).contains("GL_EXT_texture_filter_anisotropic")){
                 float[] max=new float[1];glGetFloatv(0x84FF,max,0);anisotropy=Math.min(4,max[0]);
             }else anisotropy=1;
-            program=link(World.text(context,"world.vert"),World.text(context,"world.frag"));
+            String vertex=World.text(context,"world.vert"),fragment=World.text(context,"world.frag");
+            program=link(vertex,"#define ACTOR_PASS\n"+fragment);
+            streetsProgram=link("#define ENVIRONMENT_PASS\n"+vertex,fragment);
+            streetsVP=glGetUniformLocation(streetsProgram,"uVP");streetsEye=glGetUniformLocation(streetsProgram,"uEye");
+            streetsActor=glGetUniformLocation(streetsProgram,"uActor");streetsTime=glGetUniformLocation(streetsProgram,"uTime");
             sky=link("attribute vec2 a;varying mediump vec2 pos;void main(){pos=a;gl_Position=vec4(a,1.,1.);}",World.text(context,"sky.frag"));
             skyPos=glGetAttribLocation(sky,"a");skyAim=glGetUniformLocation(sky,"aim");
             glUseProgram(sky);glUniform1i(glGetUniformLocation(sky,"clouds"),4);
@@ -130,16 +137,18 @@ final class Scene implements GLSurfaceView.Renderer {
             soles=glGetUniformLocation(program,"uSoles");
             shadow=glGetUniformLocation(program,"uShadow");
             skeletonLocation=glGetUniformLocation(program,"uSkeleton[0]");
-            clock=glGetUniformLocation(program,"uTime");
             eye=glGetUniformLocation(program,"uEye");
             String[] uniforms={"uGround","uSign","uFace","uCladding","uDaylight","uElevation","uGrain","uFoliage"};
             String[] textures={"ground.webp","sign.png","human.jpg","cladding.jpg","daylight.jpg","south-facade.jpg","surfaces.jpg","foliage.png"};
             for(int i=0;i<textures.length;i++){
                 int handle=texture(textures[i],i,i==3||i==4);
                 if(i==2)bodyTexture=handle;
-                if(uniforms[i]!=null)glUniform1i(glGetUniformLocation(program,uniforms[i]),i);
             }
+            glUniform1i(glGetUniformLocation(program,"uFace"),2);
+            glUseProgram(streetsProgram);
+            for(int i=0;i<uniforms.length;i++)glUniform1i(glGetUniformLocation(streetsProgram,uniforms[i]),i);
             city=Mesh.load(context,"world.bin");hero=Mesh.load(context,"hero.bin");
+            heroShadow=Mesh.load(context,"hero-lod.bin");
             grass=Mesh.load(context,"grass.bin");
             createShadowTarget();
             glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glClearColor(.77f,.82f,.85f,1);
@@ -211,15 +220,9 @@ final class Scene implements GLSurfaceView.Renderer {
         float eyeY=Math.max(GroundRelief.height(eyeX,eyeZ)+.25f,cameraY+vertical*cameraDistance);
         Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,pivotX,cameraY,pivotZ,0,1,0);
         Matrix.multiplyMM(vp,0,proj,0,view,0);frustum();
-        glClear(GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
-        glDisable(GL_DEPTH_TEST);glUseProgram(sky);glBindBuffer(GL_ARRAY_BUFFER,0);
-        glEnableVertexAttribArray(skyPos);glVertexAttribPointer(skyPos,2,GL_FLOAT,false,0,skyVertices);
-        float eyePitch=(float)Math.atan2(eyeY-cameraY,cameraDistance*horizontal);
-        glUniform3f(skyAim,yaw,eyePitch,aspect);glDrawArrays(GL_TRIANGLES,0,3);glDisableVertexAttribArray(skyPos);
         glEnable(GL_DEPTH_TEST);glUseProgram(program);
         glUniformMatrix4fv(matrix,1,false,vp,0);
         glUniform3f(eye,eyeX,eyeY,eyeZ);
-        glUniform1f(clock,(now%128_000_000_000L)*1e-9f);
         glUniform4f(actor,runner.x,runner.z,runner.heading,runner.y);
         glUniform4f(gait,runner.phase,runner.stride,runner.runBlend,runner.grounded?0:1);
         glUniform2f(balance,turnWeight,driveWeight);
@@ -231,10 +234,21 @@ final class Scene implements GLSurfaceView.Renderer {
         glBindFramebuffer(GL_FRAMEBUFFER,shadowTarget);glViewport(0,0,SHADOW_SIZE,SHADOW_SIZE);
         glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
         glUniform1f(shadow,1);
-        for(Mesh m:hero)m.draw(p,uv,col);
+        for(Mesh m:heroShadow)m.draw(p,uv,col);
         glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,width,height);
         glClearColor(.77f,.82f,.85f,1);
-        glUniform1f(shadow,0);
+        // Keep sky, streets and character in a single pass over the display tiles.
+        glClear(GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
+        glDisable(GL_DEPTH_TEST);glUseProgram(sky);glBindBuffer(GL_ARRAY_BUFFER,0);
+        glEnableVertexAttribArray(skyPos);glVertexAttribPointer(skyPos,2,GL_FLOAT,false,0,skyVertices);
+        float eyePitch=(float)Math.atan2(eyeY-cameraY,cameraDistance*horizontal);
+        glUniform3f(skyAim,yaw,eyePitch,aspect);glDrawArrays(GL_TRIANGLES,0,3);
+        glDisableVertexAttribArray(skyPos);
+        glEnable(GL_DEPTH_TEST);glUseProgram(streetsProgram);
+        glUniformMatrix4fv(streetsVP,1,false,vp,0);glUniform3f(streetsEye,eyeX,eyeY,eyeZ);
+        glUniform4f(streetsActor,runner.x,runner.z,runner.heading,runner.y);
+        glUniform1f(streetsTime,(now%128_000_000_000L)*1e-9f);
+        glEnableVertexAttribArray(p);glEnableVertexAttribArray(uv);glEnableVertexAttribArray(col);
         glBindTexture(GL_TEXTURE_2D,shadowMap);
         for(Mesh m:city)if(visible(m))m.draw(p,uv,col);
         for(Mesh m:grass){
@@ -242,7 +256,7 @@ final class Scene implements GLSurfaceView.Renderer {
             float gz=Math.max(0,Math.max(m.minZ-eyeZ,eyeZ-m.maxZ));
             if(gx*gx+gz*gz<32*32&&visible(m))m.draw(p,uv,col);
         }
-        glBindTexture(GL_TEXTURE_2D,bodyTexture);
+        glUseProgram(program);glUniform1f(shadow,0);glBindTexture(GL_TEXTURE_2D,bodyTexture);
         glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
         for(Mesh m:hero)m.draw(p,uv,col);
         glDisable(GL_BLEND);

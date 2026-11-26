@@ -205,8 +205,8 @@ def decorate(m, areas, roads, block, shade, plaque):
     # rendered as a ground-level barrier across entrance node 4310013958.
     _ramp_cheek(m, (-159.80, 509.48), (-112.62, 509.37), block, shade)
     _ramp_cheek(m, (-159.80, 517.40), (-112.61, 517.31), block, shade)
-    _arrow(m, -128.0, 512.57, -1.0, 0.0)
-    _arrow(m, -151.0, 512.48, -1.0, 0.0)
+    # The two existing westbound arrows are emitted once by road_markings in
+    # the final material-37 paint pass, above the repairs and retaining details.
 
     # Small shoulder fittings, separated from all generated car rows. No
     # accessible-bay symbol is invented: sector.osm maps no individual bays.

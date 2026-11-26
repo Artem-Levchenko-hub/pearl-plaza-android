@@ -45,3 +45,10 @@ The data used in this project was obtained from mocap.cs.cmu.edu. The database w
 
 Ясень и осина адаптированы из открытых моделей EZ-Tree, Daniel Greenheck (MIT). Кора ambientCG Bark001/Bark002, CC0. Тексты лицензий и адреса источников приведены в licenses/ez-tree.txt и tools/trees.
 https://github.com/dgreenheck/ez-tree
+
+Для геометрии лица адаптирована canonical_face_model.obj проекта MediaPipe, The MediaPipe Authors, Apache License 2.0. Вершины подогнаны под фотографию героя. Текст лицензии находится в licenses/mediapipe.txt.
+https://github.com/google-ai-edge/mediapipe/blob/master/mediapipe/modules/face_geometry/data/canonical_face_model.obj
+
+Фрагменты восьми окон из Baltic Pearl Centre SPB 01.jpg выправлены по перспективе для house-window-samples.png и встроены в cladding.jpg. Автор исходного снимка — Алексей Фёдоров (Florstein). Производные фототекстуры — CC BY-SA 4.0.
+https://commons.wikimedia.org/wiki/File:Baltic_Pearl_Centre_SPB_01.jpg
+https://creativecommons.org/licenses/by-sa/4.0/

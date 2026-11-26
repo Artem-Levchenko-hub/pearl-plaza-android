@@ -29,13 +29,15 @@ for x in range(0,w,32):
     d.line([(x+1,404),(x+1,506)],fill=(155,161,157),width=2)
     d.line([(x,456),(x+32,456)],fill=(64,82,84),width=3)
 d.rectangle((0,504,w,512),fill=(101,104,99))
-cladding=assets/'cladding.jpg'
+cladding=Path(__file__).with_name('cladding-base.jpg')
 if cladding.exists() and Image.open(cladding).size==(1024,2048):
     composite=Image.open(cladding).copy()
     composite.paste(img,(0,0))
     composite.save(cladding,quality=93,subsampling=0)
 else:
     img.save(cladding,quality=92)
+from east_housing import pack
+pack(assets/'cladding.jpg')
 # Opaque launcher artwork with the mall's rising entrance arch.
 icon=Image.new('RGB',(192,192),(37,66,72)); q=ImageDraw.Draw(icon)
 q.rounded_rectangle((17,17,175,175),radius=36,fill=(45,84,89))

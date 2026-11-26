@@ -5,31 +5,7 @@ import math
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-def registered_front(turnaround, original):
-    """Keep the original eyes, mouth and expression, with fine photographic detail."""
-    src=np.array([[190.,101.],[242.,98.],[220.,148.]])
-    dst=np.array([[250.,598.],[443.,594.],[344.,800.]])
-    inverse=np.linalg.solve(np.column_stack([dst,np.ones(3)]),src).T
-    region=(120,386,575,1048)
-    mapped=original.transform(turnaround.size,Image.Transform.AFFINE,inverse.flatten(),
-                              resample=Image.Resampling.BICUBIC).crop(region)
-    original_rgb=np.asarray(mapped,dtype=float)
-    donor=turnaround.crop(region)
-    donor_rgb=np.asarray(donor,dtype=float)
-    skin=(slice(158,368),slice(88,357))
-    a,b=original_rgb[skin],donor_rgb[skin]
-    gain=np.clip(b.std(axis=(0,1))/np.maximum(1.,a.std(axis=(0,1))),.72,1.28)
-    corrected=(original_rgb-a.mean(axis=(0,1)))*gain+b.mean(axis=(0,1))
-    # The broad tonal pattern comes from the real subject. Transfer fine pores,
-    # eyelid edges and beard hairs at a scale below the source's pixel footprint.
-    donor_blur=np.asarray(donor.filter(ImageFilter.GaussianBlur(4.7)),dtype=float)
-    corrected+=.88*(donor_rgb-donor_blur)
-    yy,xx=np.mgrid[region[1]:region[3],region[0]:region[2]]
-    radius=((xx-345)/212)**2+((yy-711)/326)**2
-    t=np.clip((1.03-radius)/.39,0,1)
-    mask=Image.fromarray(np.uint8(226*t*t*(3-2*t)))
-    turnaround.paste(Image.fromarray(np.uint8(np.clip(corrected,0,255))),region[:2],mask)
-    return turnaround
+from portrait_texture import registered_front
 
 
 def portrait_sampler(source, left, right, view):
@@ -79,7 +55,12 @@ def prepare_hero(target):
     back=portrait_sampler(portraits,1380,2048,'back')
     size=(2048,STRIP_WIDTH)
     pixels=np.empty((*size,3),dtype='uint8')
-    ang=np.linspace(-math.pi,math.pi,STRIP_WIDTH-2*GUTTER)[None,:]
+    # The UV strip reserves more texels for the eyes and mouth. Invert the
+    # monotone longitude stored by the head mesh to project each texel.
+    longitude=np.linspace(-math.pi,math.pi,STRIP_WIDTH-2*GUTTER)[None,:]
+    ang=longitude.copy()
+    for _ in range(6):
+        ang-=(ang+.58*np.sin(ang)-longitude)/(1+.58*np.cos(ang))
     ys=Y_MIN+(np.arange(size[0])+.5)/size[0]*(Y_MAX-Y_MIN)
     absa=np.abs(ang)
     def transition(value,lo,hi):

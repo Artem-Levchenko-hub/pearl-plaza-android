@@ -1,12 +1,25 @@
 plugins { id 'com.android.application' version '8.11.1' }
+def meshNames = ['world.bin', 'grass.bin', 'hero.bin', 'hero-lod.bin']
+def packedDir = layout.buildDirectory.dir('generated/gameMeshes')
+def meshSource = rootProject.file('tools/PackMeshes.java')
+def packGameMeshes = tasks.register('packGameMeshes', Exec) {
+    inputs.file(meshSource)
+    inputs.files(fileTree('src/main/assets') { include(meshNames) })
+    outputs.dir(packedDir)
+    commandLine(new File(System.getProperty('java.home'), 'bin/java'), meshSource,
+                file('src/main/assets'), packedDir.get().asFile)
+}
 android {
     namespace 'ru.pearl.walk'
     compileSdk 36
+    sourceSets.main.assets.srcDir(packedDir)
+    androidResources.ignoreAssetsPatterns.addAll(meshNames)
     defaultConfig {
         applicationId 'ru.pearl.walk'
         minSdk 23
         targetSdk 35
-        versionCode 3
-        versionName '0.3'
+        versionCode 4
+        versionName '0.3.1'
     }
 }
+tasks.named('preBuild').configure { dependsOn(packGameMeshes) }
