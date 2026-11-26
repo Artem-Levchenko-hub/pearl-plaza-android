@@ -328,6 +328,97 @@ def _showcase(mesh, span, a, b, floor, color, food, back):
                   tint, INTERIOR)
 
 
+def _entry_showcase(mesh, span, a, b, floor, back, west):
+    """The first two F1 bays, seen on approach from the south entrance."""
+    frame, edge, backboard, accent = (
+        ((109, 82, 60), (181, 153, 111), (116, 100, 82), (160, 128, 96)) if west else
+        ((64, 77, 75), (164, 174, 162), (91, 108, 104), (137, 151, 137))
+    )
+    dark = (58, 53, 47) if west else (46, 57, 56)
+    inside_floor = (148, 130, 105) if west else (136, 146, 137)
+    left, right = a + .28, b - .28
+
+    def casework(start, end, near, far, low, high, color, shadow=None):
+        profile = span.rectangle(start, end, near, far)
+        mesh.walls(profile, floor + low, floor + high, color, INTERIOR)
+        if shadow is None:
+            mesh.slab(profile, floor + high, color, INTERIOR)
+        else:
+            _slab(mesh, profile.difference(shadow), floor + high, color)
+            _slab(mesh, shadow, floor + high, dark)
+
+    def north_station(distance):
+        return b - distance if west else a + distance
+
+    # Recessed toe kick, visible sill, opaque jamb returns and a deep lintel.
+    span.panel(mesh, a + .04, b - .04, floor + .025, floor + .146, dark, .11)
+    casework(a + .02, b - .02, .02, .29, .146, .195, edge)
+    _slab(mesh, span.rectangle(left, right, .43, back), floor + .040, inside_floor)
+    _slab(mesh, span.rectangle(left, right, .29, .43), floor + .040, dark)
+    for start, end in ((a + .02, left), (right, b - .02)):
+        casework(start, end, .069, back, .195, 3.53, frame)
+        span.panel(mesh, start + .028, end - .028, floor + .21, floor + 3.51, edge, .027)
+    casework(a + .02, b - .02, .069, .39, 3.53, 4.30, frame)
+    span.panel(mesh, left, right, floor + 3.60, floor + 3.675, dark, .027)
+    span.panel(mesh, left, right, floor + 4.12, floor + 4.19, edge, .027)
+    _slab(mesh, span.rectangle(left, right, .39, back), floor + 3.52, accent)
+    span.panel(mesh, left, right, floor + .041, floor + 3.52, backboard, back)
+    # Tall matte finish panels stand proud of the rear lining.
+    panels = ((.62, 2.58), (3.40, 6.94)) if west else ((.66, 3.62), (4.09, 7.77))
+    for lo, hi in panels:
+        q, r = sorted((north_station(lo), north_station(hi)))
+        span.panel(mesh, q, r, floor + .20, floor + 3.42, accent, back - .055)
+    lintel_base = span.rectangle(left, right, .069, .39)
+    light_slot = span.rectangle(left + .10, right - .10, .229, .257)
+    _slab(mesh, lintel_base.difference(light_slot), floor + 3.53, dark)
+    _slab(mesh, light_slot, floor + 3.53, (224, 210, 178) if west else (210, 220, 211), EMISSIVE)
+
+    if west:
+        # Two staggered plinths, with a necked bottle and a wide open bowl.
+        for station, width, top, tint, ceramic, profile in (
+            (1.20, 1.48, 1.03, (177, 141, 99), (223, 216, 192),
+             ((0., .24), (.08, .35), (.48, .39), (.73, .14), (.84, .14),
+              (.84, .105), (.77, .105))),
+            (3.65, 1.90, .62, (164, 127, 92), (104, 132, 112),
+             ((0., .25), (.07, .33), (.22, .48), (.28, .50), (.28, .43), (.10, .25))),
+        ):
+            s = north_station(station)
+            lo, hi = s - width / 2, s + width / 2
+            x, _, z = span.point(s, floor, .71)
+            base_shadow = Point(x, z).buffer(profile[0][1] + .065, quad_segs=2)
+            casework(lo + .055, hi - .055, .39, 1.04, .041, .116, dark)
+            casework(lo, hi, .34, 1.09, .116, top, tint, shadow=base_shadow)
+            mesh.rings([(x, floor + top + y, z, rx, rx * .90) for y, rx in profile],
+                       ceramic, INTERIOR, n=8)
+        s = north_station(6.38)
+        casework(s - .92, s + .92, .34, 1.10, .04, .80, (136, 107, 77))
+        casework(s - .39, s + .27, .49, .92, .80, .875, (189, 178, 151))
+        casework(s - .22, s + .39, .53, .87, .875, .93, (101, 114, 111))
+    else:
+        # Open bookcase with different shelf spans and blocks of upright books.
+        start, end = north_station(.57), north_station(4.64)
+        casework(start, end, .49, 1.14, .041, .303, dark)
+        for s in (start, end - .13):
+            casework(s, s + .13, .43, 1.17, .303, 3.04, frame)
+        for top in (1.13, 2.07, 3.04):
+            casework(start + .13, end - .13, .43, 1.14, top - .088, top, edge)
+        for station, width, shelf, height, tint in (
+            (.94, .38, .303, .61, (187, 174, 143)),
+            (1.42, .48, .303, .49, (139, 154, 143)),
+            (2.30, .62, .303, .34, (149, 104, 82)),
+            (1.14, .72, 1.13, .62, (221, 211, 182)),
+            (2.02, .48, 1.13, .46, (93, 117, 120)),
+            (3.26, .58, 1.13, .18, (171, 151, 114)),
+            (2.64, .41, 2.07, .49, (183, 195, 175)),
+        ):
+            s = north_station(station)
+            casework(s - width / 2, s + width / 2, .48, .93, shelf, shelf + height, tint)
+        s = north_station(6.44)
+        casework(s - 1.02, s + 1.02, .35, 1.13, .04, .86, (95, 119, 111))
+        casework(s - .64, s + .38, .53, .98, .86, .956, (202, 187, 153))
+        casework(s - .49, s + .43, .57, .91, .956, 1.036, (117, 141, 142))
+
+
 def _storefronts(mesh, walls, outline, footprint, floor, ceiling, number, openings, mouths):
     ring = list(orient(outline, sign=1.).exterior.coords)
     facade_room = footprint.buffer(-.09)
@@ -368,7 +459,13 @@ def _storefronts(mesh, walls, outline, footprint, floor, ceiling, number, openin
                     inset = span.rectangle(a + .02, b - .02, .02, back + .035)
                     if not facade_room.covers(deep) or outline.intersection(inset).area >= .001:
                         back = 1.28
-                _showcase(mesh, span, a, b, floor, palette[variant % len(palette)], food, back)
+                bx, _, bz = span.point((a + b) * .5, floor)
+                south_entry = (number == 0 and 444.883 < bz < 453.8
+                               and (abs(bx + 57.4) < .01 or abs(bx + 38.75) < .01))
+                if south_entry:
+                    _entry_showcase(mesh, span, a, b, floor, back, west=bx < -48.)
+                else:
+                    _showcase(mesh, span, a, b, floor, palette[variant % len(palette)], food, back)
                 span.panel(mesh, a, b, floor + 4.3, ceiling, WHITE)
             else:
                 span.panel(mesh, a, b, floor, ceiling, PLASTER)
