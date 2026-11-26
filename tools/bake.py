@@ -21,7 +21,9 @@ import avenue
 import north_walk
 import west_water
 import south_parking
-import forecourt
+import plaza_south
+import plaza_north_portals
+import plaza_portals
 import plaza_roof
 import plaza_interior
 import plaza_water
@@ -281,7 +283,7 @@ for t,p,key in areas:
         for porch in polys(p.buffer(-.55)):
             m.walls(porch,h+.32,h+.88,(151,156,153))
 
-supports.extend(south_front(m,mall_footprint,block,open_entry=True))
+supports.extend(south_front(m,mall_footprint,block,open_entry=True,open_drums=True))
 print('Mapped mall skylights, horizontal area m²:',round(plaza_roof.build(m,ways,mall_footprint,16.4),1))
 # Text sits on the roofline above the main entrance.
 font_directory=Path('C:/Windows/Fonts')
@@ -468,10 +470,10 @@ for t,p,key in areas:
 print('Parked vehicles:',parked,flush=True)
 east_trib.decorate(m,areas,roads,block,shade,plaque)
 avenue.decorate(m,areas,roads,block,shade,plaque)
-supports.extend(north_walk.decorate(m,areas,roads,block,shade,plaque,paint=paint) or [])
+supports.extend(north_walk.decorate(m,areas,roads,block,shade,plaque,paint=paint,open_portals=True) or [])
 west_water.decorate(m,areas,roads,block,shade,plaque)
 south_parking.decorate(m,areas,roads,block,shade,plaque)
-forecourt.drainage(m,areas)
+plaza_south.drainage(m,areas)
 southeast_corner.decorate(m,areas,roads,block,shade,plaque)
 print('Geometric road paint:',road_markings.decorate(m,areas,roads,parking_stalls),flush=True)
 soft_shadow=Image.blend(shadow.filter(ImageFilter.GaussianBlur(3.1)),shadow,.64)
@@ -492,11 +494,14 @@ district_features=katernikov.garden(m,district_features,block,grass_mesh)
 katernikov_street.decorate(m,district_features,block)
 grass_mesh.write(assets/'grass.bin')
 interior=plaza_interior.build(m,mall_footprint)
-entry_steps,entry_lintels=entry_surfaces()
+entry_steps,entry_lintels=entry_surfaces(open_drums=True)
 interior['decks'].extend(entry_steps)
 interior['walls'].extend(entry_lintels)
+plaza_north_portals.append_surfaces(interior)
+interior['portals']=plaza_portals.metadata()
 shell,*holes=interior['region']
-block(collision_footprint(mall_footprint).difference(Polygon(shell,holes)))
+passable=Polygon(shell,holes).union(plaza_north_portals.openings())
+block(collision_footprint(mall_footprint).difference(passable))
 print('Outer district:',outer_district.build(m,xml,local,scene,skyline,boundary,block,
                                               features=district_features,facade=katernikov.build_facade),flush=True)
 print('Outside the walking boundary:',outer_surroundings.build(m,xml,local,boundary,skyline,core=scene),flush=True)

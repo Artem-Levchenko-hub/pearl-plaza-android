@@ -194,7 +194,14 @@ def build(m, obstacles):
     # Two-toned interlocking paving lies between the door and existing
     # asphalt footway. Keep the original through route completely clear.
     paving = strip(-2.56,2.56,0,4.03,.024)
-    m.slab(paving,.024,(162,153,141),38,lambda x,z:(0.,0.))
+    # The border and field share the same walked surface and support.
+    strips = (
+        (-2.56, 2.28, 0., 3.86, (162, 153, 141)),
+        (-2.56, 2.28, 3.86, 4.03, (139, 139, 130)),
+        (2.28, 2.56, 0., 4.03, (139, 139, 130)),
+    )
+    for left, right, back, front, tint in strips:
+        m.slab(strip(left,right,back,front,.024),.024,tint,38,lambda x,z:(0.,0.))
     obstacles(paving,.024)
     # A short stair on the west half, beside the flush eastern doorway.
     # Use one polygon per terrace for both its visible top and walk support.

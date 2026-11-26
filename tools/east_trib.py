@@ -27,16 +27,38 @@ def plaza_wall(mesh, path, a, b, top_a, top_b):
     """Continuous cassette joints on both existing wall generators."""
     start, end = path.project(Point(a)), path.project(Point(b))
     origin = 1.25 * math.floor(min(start, end) / 1.25)
-    u, v = start - origin, end - origin
 
-    def panel(lo, hi_a, hi_b, color, material=0):
-        mesh.quad((a[0], lo, a[1]), (b[0], lo, b[1]),
-                  (b[0], hi_b, b[1]), (a[0], hi_a, a[1]), color, material,
+    def point(t, y):
+        return (a[0] + (b[0]-a[0])*t, y, a[1] + (b[1]-a[1])*t)
+
+    def panel(lo, hi_a, hi_b, color, material=0, left=0., right=1.):
+        u = start + (end-start)*left - origin
+        v = start + (end-start)*right - origin
+        mesh.quad(point(left, lo), point(right, lo), point(right, hi_b),
+                  point(left, hi_a), color, material,
                   ((u, lo), (v, lo), (v, hi_b), (u, hi_a)))
 
-    # Profile heights are visual estimates from the service-side reference.
-    panel(.02, .46, .46, (153, 157, 151))
-    panel(.46, 3.68, 3.68, (214, 216, 211), 28)
+    # Closed service bays read as two dark bands between the mapped retaining
+    # edges. The divider and loading-door heights are photo estimates.
+    bays = ((413.47, 429.13), (430.06, 445.74))
+    dz = b[1] - a[1]
+    cuts = [0., 1.]
+    if abs(dz) > .001:
+        for edge in (edge for bay in bays for edge in bay):
+            t = (edge-a[1])/dz
+            if .00001 < t < .99999:
+                cuts.append(t)
+    cuts.sort()
+    for left, right in zip(cuts, cuts[1:]):
+        z = a[1] + dz*(left+right)*.5
+        service = any(lo < z < hi for lo, hi in bays)
+        if service:
+            panel(.02, .20, .20, (70, 76, 73), left=left, right=right)
+            panel(.20, 3.12, 3.12, (54, 62, 61), 28, left, right)
+            panel(3.12, 3.68, 3.68, (116, 122, 118), left=left, right=right)
+        else:
+            panel(.02, .46, .46, (153, 157, 151), left=left, right=right)
+            panel(.46, 3.68, 3.68, (214, 216, 211), 28, left, right)
     panel(3.68, 3.82, 3.82, (128, 135, 133))
     panel(3.82, top_a, top_b, (234, 235, 230), 28)
 
@@ -47,11 +69,15 @@ def decorate(m, areas, roads, block, shade, plaque):
     steel = (104, 113, 110)
     dark = (48, 59, 59)
 
-    def curb(points, width=.19, height=.12, collision=False):
-        """A narrow real edge, rather than a second coplanar ground surface."""
-        p = LineString(points).buffer(width / 2, cap_style=2, join_style=2)
+    def curb(points, width=.19, height=.12, retaining=False):
+        edge = LineString(points)
+        p = edge.buffer(width / 2, cap_style=2, join_style=2)
         m.walls(p, .007, height, concrete)
-        m.slab(p, height, cap)
+        if len(points) == 2 and not retaining:
+            m.slab(p, height, cap, 28, lambda x,z: (edge.project(Point(x,z)), .525))
+            shade(p.buffer(.055, quad_segs=2), 29)
+        else:
+            m.slab(p, height, cap)
         block(p,height)
         return p
 
@@ -107,29 +133,20 @@ def decorate(m, areas, roads, block, shade, plaque):
             return 71.43 + (z - 395.77) * .12 / 16.16
 
         m.box(71.54, .01, 403.85, .20, .22, 16.00, (125, 133, 128))
-        door_z = 399.85
-        face = east_face(door_z) + .055
-        m.box(face, .08, door_z, .13, 2.59, 2.35, (79, 88, 86))
-        for offset in (-.575, .575):
-            panel_x(face + .083, .19, door_z + offset, 2.35, 1.08,
-                    (125, 134, 128))
-        m.box(face + .091, .20, door_z, .04, 2.31, .034, dark)
-        for offset in (-.11, .11):
-            m.box(face + .12, 1.18, door_z + offset, .045, .19, .025,
-                  (186, 188, 175))
-        # A small warning plate has no invented lettering or shop branding.
-        panel_x(face + .100, 1.79, door_z - .57, .21, .26,
-                (211, 184, 87))
-        for vent_z in (405.25, 408.85):
-            face = east_face(vent_z) + .052
-            m.box(face, .81, vent_z, .14, 1.68, 2.65, dark)
-            # Project the hood past the slats to make the drip edge readable.
-            m.box(face + .06, 2.475, vent_z, .24, .065, 2.75, cap)
-            m.box(face + .075, .823, vent_z, .04, .051, 2.59, steel)
-            for n in range(8):
-                color = (132, 142, 135) if n <= 1 else (142, 151, 144)
-                m.box(face + .082, .89 + n * .195, vent_z,
-                      .065, .066, 2.49, color)
+        # The street view shows four pale cabinet bays with high and low louvers.
+        for i, z in enumerate((397.95, 401.70, 405.48, 409.22)):
+            face = east_face(z) + .055
+            m.box(face, .16, z, .14, 2.91, 2.45, (198, 201, 196))
+            m.box(face + .071, 3.055, z, .16, .061, 2.59, cap)
+            for side in (-1, 1):
+                m.box(face + .079, .56, z + side*.53, .04, 1.83, 1.026,
+                      (218, 221, 215) if i % 2 == 0 else (207, 212, 207))
+                m.box(face + .109, 1.26, z + side*.095, .034, .16, .025, steel)
+            for y in (.235, 2.63):
+                m.box(face + .077, y, z, .046, .193, 2.05, (91, 102, 99))
+                for n in range(3):
+                    m.box(face + .104, y + .036 + n*.056, z, .026, .023, 1.99,
+                          (142, 151, 144))
         shade(box(71.50, 395.9, 72.05, 411.9), 43)
 
     # OSM way 1002818262 is explicitly "2 emergency generators of the mall".

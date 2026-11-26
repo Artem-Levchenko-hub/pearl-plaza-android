@@ -245,6 +245,83 @@ public final class RideCheck {
         System.out.println("All vehicles: stop at both ends of parked traffic and drive away without overlap");
     }
 
+    private static void legacyRestore()throws Exception{
+        World w=fixture("");
+        RideSystem rides=new RideSystem(w);
+        Runner r=new Runner(w);
+        // 0.5.1 permitted this parallel 1.20 m gap. The new car mirror clearance is 1.215 m.
+        float[] legacy={2,12,104,.25f,1.20f,100,0,0,100,0};
+        rides.restore(legacy,r);
+        RideSystem.Vehicle bike=rides.vehicles[0],scooter=rides.vehicles[1],car=rides.vehicles[2];
+        check(rides.active==car && car.x==0 && car.z==100 && r.x==car.x && r.z==car.z,
+                "legacy side clearance keeps the saved driver in the car");
+        check(bike.x==12 && bike.z==104 && bike.heading==.25f,"unrelated parked bicycle keeps its saved pose");
+        check(scooter.x>1.20f && scooter.x<1.27f && scooter.z==100 && scooter.heading==0,
+                "only the conflicting scooter gets a small sideways shift");
+        for(RideSystem.Vehicle v:rides.vehicles)
+            check(rides.fits(v,v.x,v.z,v.heading),"restored fleet clearance "+v.kind);
+        float[] migrated=rides.snapshot();
+        RideSystem reload=new RideSystem(w);
+        reload.restore(migrated,new Runner(w));
+        check(java.util.Arrays.equals(reload.snapshot(),migrated),"valid migrated positions round-trip exactly");
+        check(rides.interact(r)&&rides.active==null&&w.walkable(r.x,r.z,r.y)&&!rides.overlapsParked(r.x,r.z,.28f),
+                "legacy driver can leave the restored car");
+        System.out.println("0.5.1 side clearance: active seat and unrelated parking preserved, exact new round-trip and safe exit");
+    }
+
+    private static void restoreOnFoot()throws Exception{
+        World w=fixture(box(0,100,3,7));
+        RideSystem rides=new RideSystem(w);
+        Runner r=new Runner(w);
+        float[] blocked={2,12,104,.25f,8,100,0,0,100,0};
+        rides.restore(blocked,r);
+        RideSystem.Vehicle bike=rides.vehicles[0],scooter=rides.vehicles[1],car=rides.vehicles[2];
+        check(rides.active==null&&w.walkable(r.x,r.z,r.y)&&!rides.overlapsParked(r.x,r.z,.28f),
+                "unrestorable seat leaves the walker outside the obstruction");
+        check(bike.x==12 && bike.z==104 && scooter.x==8 && scooter.z==100,
+                "only the vehicle in the obstruction needs a new position");
+        check(rides.fits(car,car.x,car.z,car.heading),"obstructed car returns to clear parking");
+
+        RideSystem parked=new RideSystem(w);
+        Runner walking=new Runner(w);
+        RideSystem.Vehicle defaultCar=parked.vehicles[2];
+        walking.x=defaultCar.x;walking.z=defaultCar.z;walking.y=defaultCar.y;
+        parked.restore(null,walking);
+        check(w.walkable(walking.x,walking.z,walking.y)&&!parked.overlapsParked(walking.x,walking.z,.28f),
+                "missing ride state cannot strand the restored walker in a parked car");
+        System.out.println("Unavailable saved seat and missing ride state recover safely on foot");
+    }
+
+    private static void bakedRestore(World w){
+        Runner original=new Runner(w);
+        RideSystem before=new RideSystem(w);
+        RideSystem.Vehicle car=before.vehicles[2];
+        atDoor(w,original,car);
+        check(before.interact(original)&&before.active==car,"mount before saving on the baked map");
+        float[] saved=before.snapshot();
+
+        Runner restored=new Runner(w);
+        RideSystem rides=new RideSystem(w);
+        rides.restore(saved,restored);
+        RideSystem.Vehicle mounted=rides.vehicles[2];
+        check(rides.active==mounted&&java.util.Arrays.equals(saved,rides.snapshot()),"exact baked-map save restoration");
+        float startZ=mounted.z;
+        for(int i=0;i<36;i++)safeStep(rides,restored,0,0,true,false,false);
+        check(mounted.z<startZ-.10f,"restored car drives on the baked map");
+        for(int i=0;i<80;i++)safeStep(rides,restored,0,0,false,true,false);
+        check(rides.interact(restored)&&rides.active==null&&w.walkable(restored.x,restored.z,restored.y),
+                "restored car exits safely on the baked map");
+        float x=restored.x,z=restored.z,away=x<mounted.x?-1:1;
+        for(int i=0;i<36;i++){
+            float oldX=restored.x,oldZ=restored.z;
+            restored.step(away,0,DT);
+            rides.guardWalker(restored,oldX,oldZ);
+            check(!rides.overlapsParked(restored.x,restored.z,.28f),"restored walker stays clear of the fleet");
+        }
+        check(Math.hypot(restored.x-x,restored.z-z)>.06f,"walking resumes after the restored car exit");
+        System.out.println("Baked map: restore -> drive -> brake -> safe exit -> walk OK");
+    }
+
     private static void scooterPose()throws Exception{
         World w=fixture("");
         Runner r=new Runner(w);
@@ -364,6 +441,9 @@ public final class RideCheck {
         constrainedRetreat(RideSystem.Kind.SCOOTER);
         constrainedRetreat(RideSystem.Kind.CAR);
         parkedFleet();
+        legacyRestore();
+        restoreOnFoot();
+        bakedRestore(w);
         scooterPose();
         bicyclePose();
         buttonOwnership();

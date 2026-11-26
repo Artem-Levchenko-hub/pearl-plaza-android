@@ -52,6 +52,8 @@ def paint_panel(index, samples):
     wall,accent,base,glass,sequence=FAMILIES[index]
     image=Image.new('RGB',(512,512));draw=ImageDraw.Draw(image)
     rng=np.random.default_rng(283+index)
+    # Keep a fixed pattern for each street family, within the same frame grid.
+    balcony_seed = {0: 3, 2: 8, 3: 12, 6: 0}.get(index)
     def tone(color,delta):
         return tuple(int(np.clip(c+delta,0,255)) for c in color)
     def pane(x,y,w,h,apron,state=None):
@@ -102,7 +104,8 @@ def paint_panel(index, samples):
                 continue
             if mode in 'gG':
                 margin=1 if mode=='G' or index==1 else 5
-                state = (row*7+bay*3)%17 if index == 6 and 1 <= row <= 4 else None
+                state = ((balcony_seed + row*7 + bay*3) % 17
+                         if balcony_seed is not None and 1 <= row <= 4 else None)
                 pane(x+margin,y+2,end-x-2*margin,59,True,state)
                 draw.rectangle((x,y+61,end-1,y+63),fill=tone(base,-17))
                 if row==0 and index in (0,2,3) and bay in (1,4):

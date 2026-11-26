@@ -26,6 +26,11 @@ TERRA = (145, 99, 71)
 SLATE = (103, 111, 112)
 GLASS = (115, 142, 153)
 TRIM = (188, 189, 177)
+DOOR_METAL = {
+    '258783194': (74, 82, 82),
+    '258783196': (95, 90, 83),
+    '258783197': (69, 77, 80),
+}
 PASSAGE_TOP = 3.20  # Existing district fallback for a passage without maxheight.
 
 
@@ -75,8 +80,9 @@ def _quad(m, a, b, lo, hi, color, mat=0, offset=0., u0=0.):
     nx, nz = (b[1] - a[1]) / length, (a[0] - b[0]) / length
     ax, az = a[0] + nx * offset, a[1] + nz * offset
     bx, bz = b[0] + nx * offset, b[1] + nz * offset
-    m.quad((ax, lo, az), (bx, lo, bz), (bx, hi, bz), (ax, hi, az), color, mat,
-           ((u0, lo), (u0 + length, lo), (u0 + length, hi), (u0, hi)))
+    uv = ((math.atan2(nz,nx),0.),)*4 if mat == 26 else (
+        (u0,lo),(u0+length,lo),(u0+length,hi),(u0,hi))
+    m.quad((ax, lo, az), (bx, lo, bz), (bx, hi, bz), (ax, hi, az), color, mat, uv)
 
 
 def _span(a, b, start, end):
@@ -117,18 +123,28 @@ def _wall(m, a, b, lo, hi, color, mat=0, offset=0., u0=0., *, passage):
 def _glazing(m, a, b, lo, hi, seed):
     # Shift by whole panes to vary reflection without moving the mullions.
     phase = 1.56 * (seed % 13)
-    row = math.ceil((lo + .35) / 1.82) + seed % 3
-    y0, y1 = row * 1.82 + .20, row * 1.82 + 1.48
-    if seed % 5 or y1 >= hi:
+    if seed % 4:
         _quad(m, a, b, lo, hi, GLASS, 4, .26, phase)
         return
-    _quad(m, a, b, lo, y0, GLASS, 4, .26, phase)
-    _quad(m, a, b, y1, hi, GLASS, 4, .26, phase)
-    for start, end in ((0., .22), (.79, math.dist(a, b))):
-        _quad(m, *_span(a, b, start, end), y0, y1, GLASS, 4, .26, phase + start)
-    tones = ((121, 117, 106), (131, 124, 108)) if seed % 2 else ((94, 105, 109), (107, 116, 117))
-    for start, end, color in ((.22, .47, tones[0]), (.47, .79, tones[1])):
-        _quad(m, *_span(a, b, start, end), y0, y1, color, offset=.26)
+    length = math.dist(a, b)
+    row = math.ceil((lo + .35) / 1.82) + (seed//4)%4
+    rows = (row, row+5+(seed//8)%3) if seed % 12 == 0 else (row,)
+    cursor = lo
+    for index, row in enumerate(rows):
+        y0, y1 = row*1.82+.20, row*1.82+1.48
+        if y1 >= hi:
+            break
+        pane = 1.56 * ((seed//4+index)%2)
+        left, split, right = pane+.19, pane+.46, pane+.81
+        _quad(m, a, b, cursor, y0, GLASS, 4, .26, phase)
+        for start, end in ((0.,left),(right,length)):
+            _quad(m, *_span(a,b,start,end), y0,y1, GLASS,4,.26,phase+start)
+        tones = ((153,135,109),(135,121,105)) if (seed//4+index)%3 == 0 else (
+                 (101,113,116),(123,129,124))
+        for start, end, color in ((left,split,tones[0]),(split,right,tones[1])):
+            _quad(m, *_span(a,b,start,end), y0,y1, color,26,.26)
+        cursor = y1
+    _quad(m, a, b, cursor, hi, GLASS, 4, .26, phase)
 
 
 def _loggia(m, a, b, lo, top, levels, framed, seed):
@@ -153,16 +169,44 @@ def _loggia(m, a, b, lo, top, levels, framed, seed):
             _quad(m, a, b, y, y + .34, OCHRE, offset=.36)
 
 
-def _entrance(m, a, b, centre, base):
-    door = _span(a, b, centre - .76, centre + .76)
-    _quad(m, *door, base + .04, base + 2.38, SLATE, offset=.045)
-    _quad(m, *_span(a, b, centre - .60, centre + .60), base + .22, base + 2.22,
-          GLASS, 4, .052)
-    _quad(m, *_span(a, b, centre - .035, centre + .035), base + .04, base + 2.38,
-          TRIM, offset=.075)
+def _entrance(m, a, b, base, frame):
+    length = math.dist(a,b)
+    dx, dz = (b[0]-a[0])/length, (b[1]-a[1])/length
+
+    def point(s, y, depth):
+        return a[0]+dx*s+dz*depth, base+y, a[1]+dz*s-dx*depth
+
+    def panel(left, right, lo, hi, color, mat=0, depth=.084):
+        uv = ((math.atan2(-dx,dz),0.),)*4 if mat == 26 else None
+        m.quad(point(left,lo,depth), point(right,lo,depth),
+               point(right,hi,depth), point(left,hi,depth), color, mat, uv)
+
+    mid = length*.5
+    left, right = .087, length-.087
+    # Solid jamb and lintel returns frame the inset glazing on the closed leaf.
+    for u0, u1, y0, y1 in ((0.,left,.045,2.40),(right,length,.045,2.40),
+                          (left,right,2.32,2.40),(left,right,.045,.12)):
+        panel(u0,u1,y0,y1,frame)
+    for station in (left,right):
+        m.quad(point(station,.12,.084),point(station,.12,.044),
+               point(station,2.32,.044),point(station,2.32,.084),frame)
+    for y in (.12,2.32):
+        m.quad(point(left,y,.044),point(right,y,.044),
+               point(right,y,.084),point(left,y,.084),frame)
+    panel(left,right,.12,.34,frame,depth=.044)
+    panel(left,right,1.95,2.01,frame,depth=.044)
+    panel(left,right,2.01,2.32,GLASS,26,.044)
+    panel(left,mid-.033,.34,1.95,GLASS,26,.044)
+    panel(mid+.033,right,.34,1.95,(99,122,134),26,.044)
+    panel(mid-.033,mid+.033,.34,1.95,frame,depth=.044)
+    for station in (mid-.121,mid+.121):
+        panel(station-.012,station+.012,1.06,1.31,TRIM,depth=.100)
+        for height in (1.06,1.31):
+            m.quad(point(station-.012,height,.044),point(station+.012,height,.044),
+                   point(station+.012,height,.10),point(station-.012,height,.10),TRIM)
 
 
-def _mapped_doors(m, p, doors, base, passage):
+def _mapped_doors(m, p, doors, base, passage, frame_color):
     wall = p.boundary.buffer(.025)
     edges = [LineString((a, b)) for ring in (p.exterior, *p.interiors)
              for a, b in zip(ring.coords, list(ring.coords)[1:]) if math.dist(a, b) > .025]
@@ -177,7 +221,7 @@ def _mapped_doors(m, p, doors, base, passage):
             span = _span(a, b, station - .76, station + .76)
             frame = LineString(span)
             if wall.covers(frame) and (passage is None or not passage.intersects(frame)):
-                _entrance(m, *span, .76, base)
+                _entrance(m, *span, base, frame_color)
                 break
 
 
@@ -188,7 +232,7 @@ def _elevation(m, a, b, base, top, levels, index, outer, passage):
     # The plan has many tiny returns around surveyed bays. Keep their real
     # edges, then add complete modules only along sufficiently long faces.
     _wall(m, a, b, base + .48, top, CREAM, 7, u0=index * 1.13, passage=passage)
-    _wall(m, a, b, base, base + .48, SLATE, passage=passage)
+    _wall(m, a, b, base, base + .48, SLATE, 16, passage=passage)
     _wall(m, a, b, base + 2.9, base + 3.27, TERRA, offset=.04, passage=passage)
     if length < 6:
         return
@@ -248,5 +292,5 @@ def build_facade(m, p, key, tags, base, eave, *, passage=None, doors=()):
         for line in _line_parts(p.intersection(passage.boundary)):
             for a, b in zip(line.coords, list(line.coords)[1:]):
                 _quad(m, a, b, base, PASSAGE_TOP, (155, 154, 145))
-    _mapped_doors(m, p, doors, base, passage)
+    _mapped_doors(m, p, doors, base, passage, DOOR_METAL[key])
     return True

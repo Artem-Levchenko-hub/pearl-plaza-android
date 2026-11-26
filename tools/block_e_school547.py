@@ -226,6 +226,12 @@ def _entrance_fascia(mesh, x, z0):
     mesh.quad((front, bottom, right), (front, top, right),
               (x, top, right), (x, bottom, right), SAND)
 
+    # Inset pilasters stay inside the existing building collision.
+    for z in (left + 1.37, right - 1.37):
+        mesh.box(x-.055, .121, z, .08, 3.015, .23, RUSSET)
+        mesh.box(x+.88, bottom-.073, z, .23, .084, .21, FRAME)
+        mesh.box(x+.88, bottom-.095, z, .18, .027, .165, (229, 220, 190))
+
     def face(l, r, lo, hi, color):
         mesh.quad((front, lo, r), (front, lo, l),
                   (front, hi, l), (front, hi, r), color)

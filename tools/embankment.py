@@ -22,6 +22,7 @@ from shapely.prepared import prep
 import numpy as np
 import mapbox_earcut
 import district_extra_matisov as pier
+from matisov_detail import concrete_riser
 
 WEST_TOP, WEST_FOOT = -81.915, -72.418
 EAST_FOOT, EAST_TOP = -25.747, -16.647
@@ -109,10 +110,11 @@ def _shore_faces(mesh,edge,sample):
             if max(bank) < WATER_LEVEL+.17:
                 _stone_band(mesh,a,b,base,bank,(118,126,110))
                 continue
-            damp = tuple(min(y-.018,WATER_LEVEL+.105) for y in bank)
-            # Separate light concrete and the damp line on the existing face.
-            _stone_band(mesh,a,b,base,damp,(101,113,98))
-            _stone_band(mesh,a,b,damp,bank,(164,163,149))
+            damp = tuple(min(y - .018, WATER_LEVEL + .105) for y in bank)
+            underside = tuple(y - min(.065, (y - lower) * .30) for y, lower in zip(bank, damp))
+            _stone_band(mesh, a, b, base, damp, (101, 113, 98))
+            _stone_band(mesh, a, b, damp, underside, (157, 157, 145))
+            _stone_band(mesh, a, b, underside, bank, (187, 187, 177))
 
 
 def _reeds(mesh,canal):
@@ -153,6 +155,7 @@ def terrain(mesh,scene,canal):
     walkway = unary_union([line.buffer(WALK_WIDTH/2,cap_style='flat',join_style='mitre')
                            for line in walks])
     coping = canal.buffer(COPING_WIDTH,join_style='mitre').difference(cutouts)
+    walkway = walkway.difference(coping)
     paving = coping.union(walkway)
     paving_cut = prep(paving)
 
@@ -242,12 +245,7 @@ def terrain(mesh,scene,canal):
                 lateral = (axis == 2 and min(a[2], b[2]) >= 360.24
                            and (WEST_TOP < a[0] <= WEST_FOOT or EAST_FOOT <= a[0] < EAST_TOP))
                 if lateral:
-                    def inset(low, high):
-                        return high[0], high[1] - min(.018, (high[1] - low[1]) * .25), high[2]
-                    upper0, upper1 = inset(low0, hi0), inset(low1, hi1)
-                    mesh.quad(low0, low1, upper1, upper0, (162, 160, 151), 23,
-                              [(u0, 0.), (u1, 0.), (u1, .85), (u0, .85)])
-                    mesh.quad(upper0, upper1, hi1, hi0, (123, 124, 119))
+                    concrete_riser(mesh, (low0, low1), (hi0, hi1), (u0, u1))
                 else:
                     mesh.quad(low0,low1,hi1,hi0,(147,146,139),23,[(u0,0.),(u1,0.),(u1,1.),(u0,1.)])
                 if axis==0 and -56.61<.5*(a[0]+b[0])<-41.55:

@@ -41,6 +41,55 @@ vec3 grainTile(float column,float row,vec2 cell){
     return texture2D(uGrain,uv).rgb;
     #endif
 }
+// Integral of a periodic stripe whose joint is at the integer boundary.
+float plazaFloorInk(float x,float halfWidth){
+    float phase=fract(x);
+    return floor(x)*2.*halfWidth+min(phase,halfWidth)+max(0.,phase-(1.-halfWidth));
+}
+float plazaFloorLine(float cell,float pixel,float halfWidth){
+    float phase=fract(cell);
+    float halfPixel=clamp(pixel,.004,.5);
+    return clamp((plazaFloorInk(phase+halfPixel,halfWidth)-
+                  plazaFloorInk(phase-halfPixel,halfWidth))/(2.*halfPixel),0.,1.);
+}
+vec3 plazaFloorFinish(vec3 tint){
+    vec2 cell=vUv/vec2(1.25,1.05);
+    float viewScale=max(1.,max(abs(vReflect.x),max(abs(vReflect.y),abs(vReflect.z))));
+    vec3 view=vReflect/viewScale;
+    float viewLength=max(length(view),.001);
+    float facing=clamp(abs(view.y)/viewLength,0.,1.);
+    #ifdef GL_OES_standard_derivatives
+    vec2 pixel=max(vec2(.004),.55*fwidth(cell));
+    #else
+    vec2 pixel=vec2(.004+.0027*viewScale*viewLength/max(facing,.30));
+    #endif
+    float detail=1.-smoothstep(.032,.26,max(pixel.x,pixel.y));
+    float grain=dot(grainTile(3.,1.,cell*1.625),vec3(.27,.59,.14))-.5;
+    float brightness=max(tint.r,max(tint.g,tint.b));
+    if(brightness<.34){
+        float carpet=1.-step(.25,brightness);
+        float rib=plazaFloorLine(cell.y*8.,pixel.y*8.,mix(.11,.18,carpet));
+        return tint*(1.-mix(.20,.12,carpet)*rib+.09*detail*grain);
+    }
+    float temperature=tint.r-tint.b;
+    float dining=smoothstep(.082,.104,temperature)*smoothstep(.70,.78,brightness);
+    float traffic=(1.-smoothstep(.025,.040,abs(temperature)))*smoothstep(.73,.82,brightness);
+    float graphite=1.-smoothstep(.40,.48,brightness);
+    float even=plazaFloorLine(cell.y*.5-.25,pixel.y*.5,.25);
+    float shift=.5*(1.-dining);
+    float jx=mix(plazaFloorLine(cell.x+shift,pixel.x,.010),plazaFloorLine(cell.x,pixel.x,.010),even);
+    float jy=plazaFloorLine(cell.y,pixel.y,.010);
+    float ox=mix(plazaFloorLine(cell.x+shift,pixel.x,.024),plazaFloorLine(cell.x,pixel.x,.024),even);
+    float oy=plazaFloorLine(cell.y,pixel.y,.024);
+    float joint=jx+jy-jx*jy;
+    float bevel=max(0.,ox+oy-ox*oy-joint);
+    float tileTint=dot(abs(fract(cell*.125)-.5),vec2(.73,.27))-.25;
+    float variation=detail*(.061*grain+.031*tileTint);
+    float sheen=mix(.033,.062,graphite)*(1.-.56*traffic)*(1.-.44*dining);
+    float grazing=1.-facing;
+    float reflected=sheen*grazing*grazing*(1.-joint)*(.84+.16*detail*grain);
+    return tint*(1.+variation-.27*joint+.050*bevel)+vec3(.82,.88,1.)*reflected;
+}
 vec3 oldCladding(vec2 uv){
     return texture2D(uCladding,vec2(.001+.498*fract(uv.x),uv.y)).rgb;
 }
@@ -193,6 +242,9 @@ void main(){
             vec3 stone=texture2D(uSign,(vec2(1792.,768.)+tile*256.)/vec2(2048.,1024.)).rgb;
             color=vColor*(.78+.40*dot(stone,vec3(.24,.60,.16)))+grout*.049;
         }else color=vColor*(.76+.27*dot(ceramic,vec3(.24,.60,.16))-.12*grout);
+    }
+    else if(material==52.&&abs(vUv.x)<10.125&&abs(vUv.y)<8.525){
+        color=plazaFloorFinish(vColor);
     }
     else if(material==28.||material==52.){
         vec2 tile=fract(vUv/vec2(1.25,1.05));

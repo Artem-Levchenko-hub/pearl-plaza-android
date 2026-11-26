@@ -14,6 +14,7 @@ from shapely.ops import unary_union
 import urban_trees
 import street_materials
 import katernikov_odd
+import katernikov_props
 import southeast_landmark
 
 STONE = (226, 207, 174)
@@ -23,6 +24,10 @@ GRAPHITE = (93, 91, 88)
 METAL = (147, 151, 148)
 UNDER = (103, 104, 96)
 SHOPS = {'307080836', '307080841'}
+SOUTH_SHOP = '307080841'
+# Entrance beside the garage, 2026 street view at 30.155877, 59.851698.
+SOUTH_DOOR = (632.73, 134.98)
+SHOP_STEP = .12
 FRONT_PITCH = {'307080832': 3.65, '176817690': 4.05, '176817700': 4.25, '529543532': 3.70}
 # Stair glazing centres estimated from the surveyed street and courtyard views.
 STAIRS = {
@@ -167,6 +172,35 @@ def _stair_bay(wall, s, t, station, base, h, pitch, floors):
     wall.face(c - .17, c - .12, sill + .88, sill + 1.16, -.19, METAL)
 
 
+def _south_entry(wall):
+    if wall.dz >= -.95 or wall.length <= 22.:
+        return None
+    dx, dz = SOUTH_DOOR[0] - wall.a[0], SOUTH_DOOR[1] - wall.a[1]
+    station = dx * wall.dx + dz * wall.dz
+    if 1. < station < wall.length - 1. and abs(dx * wall.dz - dz * wall.dx) < .35:
+        return station
+
+
+def _south_steps(m, areas, block):
+    shape = next((p for _, p, key in areas if key == SOUTH_SHOP), None)
+    if shape is None:
+        return
+    for wall in edges(m, orient(shape, sign=1)):
+        station = _south_entry(wall)
+        if station is None:
+            continue
+        a, b = station - .86, station + .86
+        for front, back, level in ((1.32,1.02,1),(1.02,.71,2),(.71,0.,3)):
+            corners = (wall.pt(a,0.,front), wall.pt(b,0.,front),
+                       wall.pt(b,0.,back), wall.pt(a,0.,back))
+            step = Polygon([(x,z) for x,_,z in corners])
+            h = level * SHOP_STEP
+            m.slab(step, h, (156,152,139), 28)
+            m.walls(step, 0., h, (120,116,104))
+            block(step, h)
+        return
+
+
 def walls(m,p,base,h,floors,key,shop=False,penthouse=False):
     pitch=(h-base)/floors
     for index,wall in enumerate(edges(m,p)):
@@ -189,6 +223,7 @@ def walls(m,p,base,h,floors,key,shop=False,penthouse=False):
             bay_pitch = 2.85 if market else 3.45
         bays=max(1,round(length/bay_pitch))
         width=length/bays
+        shop_door = _south_entry(wall) if retail and key == SOUTH_SHOP else None
         stairs = {}
         if detail and floors >= 2:
             for x, z in STAIRS[key]:
@@ -224,13 +259,14 @@ def walls(m,p,base,h,floors,key,shop=False,penthouse=False):
                 low=base+pitch*f
                 inset=.17 if shop else (.40 if balcony else .16)
                 horizontal_slot=f==floors-1 and b%4==2 and not (shop or balcony or penthouse)
-                shop_entry = storefront and not market and b == 2
+                shop_entry = shop_door is not None and s <= shop_door < t
                 sill=low+(.21 if shop else .30 if balcony or penthouse else 1.23 if horizontal_slot else .80)
                 lintel=low+pitch-(.63 if shop else .27 if balcony else .92 if horizontal_slot else .48)
                 a,c=s+margin,t-margin
                 if shop_entry:
-                    sill = low + .05
-                    a, c = (s + t) * .5 - .76, (s + t) * .5 + .76
+                    sill = low + 3 * SHOP_STEP
+                    centre = max(s+.81, min(t-.81, shop_door))
+                    a, c = centre - .76, centre + .76
                     inset = .31
                 elif market and not storefront:
                     a, c = s + width * .28, t - width * .28
@@ -350,11 +386,22 @@ def build_facade(m,p,key,t,base,eave):
 
 def garden(m,features,block,grass_mesh):
     """Plant the garden between the retail wings, leaving the surveyed paths clear."""
+    from katernikov_street import prepare_stops
+
     areas,roads,points=features
+    points = prepare_stops(m, roads, points, block)
+    _south_steps(m, areas, block)
     court=box(622.7,73.0,698,106.0)
     walks=[line.buffer(width*.5+.22) for t,line,width,_ in roads if line.intersects(court)]
     walks.extend(p for t,p,_ in areas if t.get('highway')=='footway' and p.intersects(court))
     safe=court.difference(unary_union(walks)).buffer(-.5)
+    # The wooden seat by the stairwell of 8A sits east of the circuit path.
+    x, z = 695.75, 91.80
+    bench = box(x-.88, z-.27, x+.88, z+.27)
+    if court.covers(bench) and katernikov_props.has_room(bench, roads, points, ('bench',)):
+        katernikov_props.bench(m, x, z, block)
+        safe = safe.difference(bench.buffer(.50))
+        walks.append(bench.buffer(.28))
     verge=box(611.2,52.,622.7,129.)
     gardens=unary_union([p for t,p,_ in areas if t.get('landuse')=='grass' and p.intersects(verge)]).intersection(verge)
     meadow=court.union(gardens)

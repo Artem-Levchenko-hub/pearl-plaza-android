@@ -12,6 +12,8 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import linemerge
 
 import east_trib
+import plaza_east_portals
+import plaza_south
 
 ATLAS_HEIGHT=26.
 GLASS_BASE=4.6
@@ -74,16 +76,29 @@ def west_side(m, a, b, top_a, top_b):
     return True
 
 
-def entry_surfaces():
+def _entry_spans(open_entry, open_drums):
+    spans = [(ENTRY_LEFT, ENTRY_RIGHT)] if open_entry else []
+    if open_drums:
+        for cut in plaza_south.drum_portals().values():
+            left, _, right, _ = cut.bounds
+            spans.append((left, right))
+    return sorted(spans)
+
+
+def entry_surfaces(*, open_drums=False):
     """Walkable thresholds and overhead obstacles share the entrance mesh dimensions."""
-    def rings(start, end):
-        outline = box(ENTRY_LEFT, start, ENTRY_RIGHT, end).exterior
+    def rings(left, right, start, end):
+        outline = box(left, start, right, end).exterior
         return [[list(point) for point in outline.coords]]
 
     sill = ENTRY_Z + ENTRY_SILL_OFFSET
-    steps = [[rings(sill, sill + depth), height] for _, depth, height in ENTRY_STONE_STEPS]
-    lintels = [[rings(ENTRY_Z + offset - depth*.5, ENTRY_Z + offset + depth*.5), ENTRY_HEAD, top]
-               for offset, depth, top in ENTRY_LINTELS]
+    steps, lintels = [], []
+    for left, right in _entry_spans(True, open_drums):
+        steps.extend([rings(left, right, sill, sill + depth), height]
+                     for _, depth, height in ENTRY_STONE_STEPS)
+        lintels.extend([rings(left, right, ENTRY_Z + offset - depth*.5,
+                              ENTRY_Z + offset + depth*.5), ENTRY_HEAD, top]
+                       for offset, depth, top in ENTRY_LINTELS)
     return steps, lintels
 
 
@@ -134,18 +149,22 @@ def _profile(path,s):
     return x,z,float(h),main_px,main_top,wing_px,wing_mix,west
 
 
-def south_front(m,footprint=None,block=None,*,open_entry=False):
-    """Build the facade and return supports. Open the doors with an interior."""
+def south_front(m,footprint=None,block=None,*,open_entry=False,open_drums=False):
+    """Open only the entrances whose matching floor and wall cuts are installed."""
     path=_path(footprint)
     east = east_trib.plaza_east_path(footprint) if footprint is not None else None
     distances={0.,path.length,*(path.project(Point(p)) for p in path.coords)}
     for a,b in zip(sorted(distances),sorted(distances)[1:]):
         distances.update(np.linspace(a,b,max(2,math.ceil((b-a)/.72)+1)))
     for x in _WORLD_X:distances.add(path.project(Point(x,465.3)))
-    door_left,door_right=(path.project(Point(edge,ENTRY_Z))
-                          for edge in (ENTRY_LEFT,ENTRY_RIGHT))
-    if open_entry:
-        distances.update((door_left,door_right))
+    openings = _entry_spans(open_entry, open_drums)
+    door_stations = [(path.project(Point(left, ENTRY_Z)), path.project(Point(right, ENTRY_Z)))
+                     for left, right in openings]
+    for left, right in door_stations:
+        distances.update((left, right))
+    east_opening=plaza_east_portals.facade_span(path) if open_entry else None
+    if east_opening:
+        distances.update(east_opening)
     samples=sorted(distances)
     def uv(s,y):return float(s/path.length),float(1.-y/ATLAS_HEIGHT)
     def outer_z(x,z):
@@ -187,7 +206,8 @@ def south_front(m,footprint=None,block=None,*,open_entry=False):
         # Cars, people, doors and shop signs in the source first floor are
         # replaced by clean native glazing. Gold piers continue to pavement.
         pier=-78.65<mid<-76.18 or -20.48<mid<-17.79
-        doorway=open_entry and door_left<=a and b<=door_right
+        east_doorway = east_opening and east_opening[0] <= a and b <= east_opening[1]
+        doorway = east_doorway or any(left <= a and b <= right for left, right in door_stations)
         # Closed shop glazing uses restrained native reflection bands. The
         # panorama includes this mall, so sampling it here would paint a second
         # gold facade and duplicate windows onto the doors at close range.
@@ -197,7 +217,7 @@ def south_front(m,footprint=None,block=None,*,open_entry=False):
         else:
             signed=(-93.2<mid<-56.8 or -39.8<mid<-4.4)
             hi=2.93 if signed else GLASS_BASE
-            lo=ENTRY_HEAD if doorway else .08
+            lo=plaza_east_portals.S_EAST['head'] if east_doorway else ENTRY_HEAD if doorway else .08
             m.quad(skin(a,lo),skin(b,lo),skin(b,hi),skin(a,hi),(255,255,255),21,
                    [(a,lo),(b,lo),(b,hi),(a,hi)])
             if signed:photo(a,b,hi,hi,GLASS_BASE,GLASS_BASE)
@@ -231,8 +251,14 @@ def south_front(m,footprint=None,block=None,*,open_entry=False):
             continue
         x,_,_=skin(s,0)
         if -78.65<x<-76.18 or -20.48<x<-17.79:continue
-        lo=ENTRY_HEAD if open_entry and s+.026>door_left and s-.026<door_right else .20
-        m.quad(skin(s-.026,lo,.07),skin(s+.026,lo,.07),skin(s+.026,4.43,.07),skin(s-.026,4.43,.07),(171,179,174))
+        if -63.622 < x < -34.476:
+            spans_door = any(s + .028 > left and s - .028 < right for left, right in door_stations)
+            plaza_south.glazing_post(m, skin, s, ENTRY_HEAD if spans_door else .20, 4.43)
+        else:
+            spans_east = east_opening and s+.026 > east_opening[0] and s-.026 < east_opening[1]
+            lo = plaza_east_portals.S_EAST['head'] if spans_east else .20
+            m.quad(skin(s-.026,lo,.07),skin(s+.026,lo,.07),skin(s+.026,4.43,.07),
+                   skin(s-.026,4.43,.07),(171,179,174))
     supports=[];metal=(174,182,177)
     def threshold(x,z,width,*,jointed=False):
         for extra,d,h in ENTRY_STONE_STEPS:
@@ -252,31 +278,29 @@ def south_front(m,footprint=None,block=None,*,open_entry=False):
             else:
                 m.box(x,0,z+d*.5,w,h,d,(189,187,174))
             supports.append([left,z,right,front,h])
-    # Main entrance node 2445335527.
+    # Main entrance node 2445335527. The paving stops at the lower tread.
     x,z=ENTRY_X,ENTRY_Z
     threshold(x,z+ENTRY_SILL_OFFSET,15.7,jointed=True)
-    # Stainless threshold, dark entrance runners and the weather seal between bays.
+    x0, z0, x1, z1, _ = supports[0]
+    plaza_south.approach(m, footprint, box(x0, z0, x1, z1), z)
     m.box(x,.070,z+.629,15.68,.008,.056,(179,183,174))
-    for side in (-1,1):
-        xx=x+side*3.8
-        m.box(xx,.004,z+2.38,3.10,.008,.39,(81,87,82))
-        for j in range(5):
-            m.box(xx,.012,z+2.242+j*.068,3.08,.003,.009,(111,117,108))
-    if open_entry:
-        for left,right in ((x-7.9,ENTRY_LEFT),(ENTRY_RIGHT,x+7.9)):
-            m.box((left+right)*.5,.08,z+.052,right-left,3.13,.075,(43,58,62))
-        middle=(ENTRY_LEFT+ENTRY_RIGHT)*.5
-        opening_width=ENTRY_RIGHT-ENTRY_LEFT
-        for edge in (ENTRY_LEFT-.035,ENTRY_RIGHT+.035):
-            m.box(edge,.08,z+.145,.070,ENTRY_HEAD-.08,.105,metal)
-        for (offset,depth,top),color in zip(ENTRY_LINTELS,((43,58,62),metal)):
-            m.box(middle,ENTRY_HEAD,z+offset,opening_width,top-ENTRY_HEAD,depth,color)
-    else:
-        m.box(x,.08,z+.052,15.8,3.13,.075,(43,58,62))
+
+    previous = x - 7.9
+    for left, right in openings:
+        m.box((previous + left) * .5, .08, z + .052, left - previous, 3.13, .075, (43, 58, 62))
+        middle = (left + right) * .5
+        for edge in (left - .035, right + .035):
+            m.box(edge, .08, z + .145, .070, ENTRY_HEAD - .08, .105, metal)
+        for (offset, depth, top), color in zip(ENTRY_LINTELS, ((43, 58, 62), metal)):
+            m.box(middle, ENTRY_HEAD, z + offset, right - left, top - ENTRY_HEAD, depth, color)
+        plaza_south.entrance_indicator(m, middle, z + .095, ENTRY_HEAD)
+        previous = right
+    far = x + 7.9
+    m.box((previous + far) * .5, .08, z + .052, far - previous, 3.13, .075, (43, 58, 62))
     span=15.8/8
     for j in range(8):
         cx=x-7.9+(j+.5)*span
-        if open_entry and cx-span*.5<ENTRY_RIGHT and cx+span*.5>ENTRY_LEFT:
+        if any(cx - span * .5 < right and cx + span * .5 > left for left, right in openings):
             continue
         lo,hi=.16,3.04
         m.quad((cx-span*.5+.06,lo,z+.10),(cx+span*.5-.06,lo,z+.10),
@@ -286,21 +310,11 @@ def south_front(m,footprint=None,block=None,*,open_entry=False):
         hx=cx+span*.5-.17 if j%2==0 else cx-span*.5+.17
         m.box(hx,.92,z+.22,.035,.61,.06,(207,206,188))
     m.box(x+7.88,.09,z+.145,.055,3.10,.07,metal)
-    # The pedestrian panorama shows two rounded revolving drums, a two-band
-    # pale fascia, panel joints in the soffit and splayed tubular supports.
-    for cx in (x-3.8,x+3.8):
-        rad=1.63;za=z+.48
-        for j in range(24):
-            a=j*math.tau/24;b=(j+1)*math.tau/24
-            def pt(t,y):return (cx+rad*math.cos(t),y,za+rad*math.sin(t))
-            if math.sin((a+b)*.5)<-.31:continue
-            m.quad(pt(a,.14),pt(b,.14),pt(b,2.72),pt(a,2.72),(255,255,255),21,
-                   [(j*.33,.14),((j+1)*.33,.14),((j+1)*.33,2.72),(j*.33,2.72)])
-            if j%3==0:
-                xx,_,zz=pt(a,0);m.box(xx,.13,zz,.055,2.6,.055,metal)
-        for lo,hi,rr,color in ((.095,.19,rad+.015,metal),(2.68,2.80,rad+.03,(103,111,112)),(2.80,3.09,rad+.055,(187,193,193))):
-            m.rings([(cx,lo,za,rr,rr),(cx,hi,za,rr,rr)],color,n=28)
-        if block:block(Point(cx,za).buffer(rad-.04,quad_segs=10))
+    for cx in plaza_south.DRUM_CENTERS:
+        za = z + .48
+        plaza_south.revolving_bay(m, cx, za, open_drums)
+        if block:
+            block(plaza_south.drum_collision(cx, za, open_drums))
     canopy=Polygon([(x-9.7,z-.38),(x+9.7,z-.38),(x+9.7,z+5.12),
                     *[(x+9.7*math.cos(t),z+5.12+.61*math.sin(t)) for t in np.linspace(.02,math.pi-.02,37)],
                     (x-9.7,z+5.12)]).buffer(.27,quad_segs=5)
@@ -319,8 +333,7 @@ def south_front(m,footprint=None,block=None,*,open_entry=False):
     # Recessed fittings are visible while approaching the doors under the soffit.
     for xx in (x-7.2,x-3.6,x,x+3.6,x+7.2):
         for depth in (1.55,3.68,4.85):
-            m.box(xx,4.150,z+depth,.24,.031,.24,(132,137,132))
-            m.box(xx,4.144,z+depth,.174,.010,.174,(220,222,209))
+            plaza_south.recessed_light(m, xx, z + depth, 4.18)
     for px in (x-6.7,x+6.7):
         for side in (-1,1):
             m.rings([(px,.05,z+4.2,.105,.105),(px+side*.79,4.18,z+4.05,.14,.14)],(173,179,179),n=12)
@@ -338,11 +351,14 @@ def south_front(m,footprint=None,block=None,*,open_entry=False):
         if block:block(Polygon([(px-1.15,465.64),(px+1.15,465.64),(px+1.15,466.21),(px-1.15,466.21)]),.54)
     # Revolving entrance node 2525414446: one cylinder and a short rain cover.
     x,z=37.237,465.304;threshold(x,z+.08,5.1)
-    m.rings([(x,.08,z-.75,1.18,1.18),(x,1.1,z-.75,1.18,1.18)],(61,82,84),n=20)
-    m.rings([(x,1.1,z-.75,1.18,1.18),(x,3.14,z-.75,1.18,1.18)],(89,116,122),n=20)
-    m.rings([(x,3.14,z-.75,1.23,1.23),(x,3.27,z-.75,1.23,1.23)],metal,n=20)
-    for angle in (math.pi*.12,math.pi*.5,math.pi*.88):
-        px=x+1.18*math.cos(angle);pz=z-.75+1.18*math.sin(angle);m.box(px,.10,pz,.055,3.08,.055,metal)
+    if east_opening:
+        plaza_east_portals.build(m)
+    else:
+        m.rings([(x,.08,z-.75,1.18,1.18),(x,1.1,z-.75,1.18,1.18)],(61,82,84),n=20)
+        m.rings([(x,1.1,z-.75,1.18,1.18),(x,3.14,z-.75,1.18,1.18)],(89,116,122),n=20)
+        m.rings([(x,3.14,z-.75,1.23,1.23),(x,3.27,z-.75,1.23,1.23)],metal,n=20)
+        for angle in (math.pi*.12,math.pi*.5,math.pi*.88):
+            px=x+1.18*math.cos(angle);pz=z-.75+1.18*math.sin(angle);m.box(px,.10,pz,.055,3.08,.055,metal)
     m.box(x,3.74,z+.27,8.2,.18,1.36,(182,185,172));m.box(x,3.67,z+.27,7.92,.07,1.17,(71,80,78))
     return supports
 

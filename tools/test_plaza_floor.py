@@ -1,0 +1,99 @@
+"""Geometry and mesh budget checks against the packaged Pearl Plaza map."""
+import json
+import math
+from pathlib import Path
+import unittest
+
+from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import unary_union
+
+from geometry import Mesh
+from plaza_floor import FINISHES, MATERIAL, add_floor, floor_zones
+from plaza_interior import FLOORS, PUBLIC_APPROACHES, _layouts, build
+
+
+WORLD_JSON = Path(__file__).resolve().parents[1] / 'app/src/main/assets/world.json'
+
+
+class FloorRecorder:
+    def __init__(self):
+        self.zones = []
+
+    def slab(self, polygon, height, color, material, uv_project):
+        for ring in (polygon.exterior, *polygon.interiors):
+            for x, z in ring.coords:
+                u, v = uv_project(x, z)
+                if abs(u) > 10.001 or abs(v) > 8.401:
+                    raise AssertionError(f'Tile UV escaped the mediump range: {u}, {v}')
+        self.zones.append((polygon, height, color, material))
+
+
+class MetadataMesh:
+    """The interior builder is synchronous and never consumes an emit result."""
+    def __getattr__(self, name):
+        if name in ('box', 'quad', 'rings', 'slab', 'walls'):
+            return lambda *args, **kwargs: None
+        raise AttributeError(name)
+
+
+class PlazaFloorTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        data = json.loads(WORLD_JSON.read_text(encoding='utf-8'))
+        cls.footprint = Polygon(data['mall'])
+        cls.interior = data['interior']
+        cls.ramps = cls.interior['ramps']
+        cls.decks = [Polygon(rings[0], rings[1:]) for rings, y in cls.interior['decks'] if y in FLOORS]
+        cls.outlines = _layouts(cls.footprint)
+
+    def test_finishes_cover_each_walkable_plane_without_duplicates(self):
+        for i, (deck, outline, y) in enumerate(zip(self.decks, self.outlines, FLOORS, strict=True)):
+            mesh = FloorRecorder()
+            add_floor(mesh, deck, outline, y, i, self.ramps, PUBLIC_APPROACHES)
+            pieces = [part for part, _, _, _ in mesh.zones]
+            area = unary_union(pieces)
+            self.assertLess(area.symmetric_difference(deck).area, .002)
+            self.assertAlmostEqual(sum(p.area for p in pieces), deck.area, places=3)
+            self.assertEqual({(height, mat) for _, height, _, mat in mesh.zones},
+                             {(y + (.018 if i == 0 else 0.), MATERIAL)})
+            self.assertIn(FINISHES['graphite'][0], {color for _, _, color, _ in mesh.zones})
+            self.assertIn(FINISHES['landing'][0], {color for _, _, color, _ in mesh.zones})
+
+    def test_ground_mats_and_inside_deck_reserve_on_six_axes(self):
+        # External gates and the remaining shell belong to the map registry.
+        zones = list(floor_zones(self.decks[0], self.outlines[0], 0., 0, self.ramps, PUBLIC_APPROACHES))
+        mats = unary_union([shape for finish, shape in zones if finish == 'mat'])
+        walls = unary_union([Polygon(rings[0], rings[1:]) for rings, lo, hi in self.interior['walls']
+                             if lo < 1.85 and hi > .001])
+        for name, _, gate, inside in PUBLIC_APPROACHES:
+            with self.subTest(approach=name):
+                axis = LineString((gate, inside))
+                self.assertTrue(mats.covers(axis.interpolate(2.20)))
+                reserve = LineString((axis.interpolate(1.15).coords[0], inside)).buffer(.48)
+                self.assertTrue(self.decks[0].covers(reserve))
+                self.assertTrue(walls.disjoint(reserve))
+
+    def test_floor_mesh_matches_dining_and_batch_budget(self):
+        mesh = Mesh()
+        for i, (deck, outline, y) in enumerate(zip(self.decks, self.outlines, FLOORS, strict=True)):
+            add_floor(mesh, deck, outline, y, i, self.ramps, PUBLIC_APPROACHES)
+        triangles = sum(len(batch) // 72 for batch in mesh.parts.values())
+        self.assertLessEqual(len(mesh.parts), 6)
+        self.assertGreater(triangles, 100)
+        self.assertLessEqual(triangles, 4500)
+        zones = floor_zones(self.decks[2], self.outlines[2], FLOORS[2], 2, self.ramps, PUBLIC_APPROACHES)
+        self.assertTrue(any(finish == 'dining' and poly.covers(Point(-70, 392)) for finish, poly in zones))
+
+    def test_rebake_preserves_stair_contract_and_adds_top_ceiling(self):
+        meta = build(MetadataMesh(), self.footprint)
+        self.assertEqual(json.loads(json.dumps(meta['ramps'])), self.ramps)
+        for old, (rings, y) in zip(self.decks, meta['decks'], strict=True):
+            self.assertIn(y, FLOORS)
+            self.assertTrue(math.isclose(old.symmetric_difference(Polygon(rings[0], rings[1:])).area, 0.,
+                                         abs_tol=.001))
+        self.assertTrue(any(abs(lo - 16.26) < .001 and abs(hi - 16.4) < .001
+                            for _, lo, hi in meta['walls']))
+
+
+if __name__ == '__main__':
+    unittest.main()

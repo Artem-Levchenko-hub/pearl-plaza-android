@@ -10,13 +10,22 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
+from plaza import collision_footprint
+from plaza_floor import add_floor
+import plaza_east_portals
+import plaza_north_portals
+import plaza_portals
+import plaza_south
+
 
 FLOORS = (0., 5.1, 10.2)
 ROOF = 16.4
 PORTAL = box(-49.9, 454.7, -46.3, 457.1)
+
+# F1 axes also register the entry mats.
+PUBLIC_APPROACHES = tuple((portal.id, *portal.axis) for portal in plaza_portals.PORTALS)
 INTERIOR = 50
 EMISSIVE = 51
-TILE = 52
 WHITE = (242, 239, 229)
 PLASTER = (225, 225, 216)
 GRAPHITE = (57, 65, 67)
@@ -51,7 +60,7 @@ def _rounded(x0, z0, x1, z1, radius):
         radius, quad_segs=3)
 
 
-def _layouts(footprint):
+def _layouts(footprint, *, ground_portals=()):
     inside = footprint.buffer(-.36, join_style='mitre')
     cross = box(-120.5, 410.85, 13., 425.25)
     long_cross = box(-144.0, 410.65, 41.6, 425.6)
@@ -63,6 +72,8 @@ def _layouts(footprint):
         LineString([(-130.54, 372.2), (-114.15, 415.8)]).buffer(5.85, cap_style='square'),
         LineString([(4.85, 419.1), (37.24, 465.3)]).buffer(5.7, cap_style='square'),
     ]).intersection(inside).union(PORTAL)
+    if ground_portals:
+        ground = ground.union(unary_union(ground_portals))
     mezzanine = unary_union([
         long_cross, spine, junction, box(-8.8, 374.25, 5.0, 417.5),
         box(-56.4, 446.2, -39.75, 455.8),
@@ -147,17 +158,6 @@ def _slab(mesh, geometry, height, color, material=INTERIOR):
             mesh.slab(polygon, height, color, material)
 
 
-def _floor(mesh, deck, y):
-    stripes = unary_union([
-        box(-148., 411., 44., 413.35), box(-148., 422.95, 44., 425.45),
-        box(-57.34, 380., -55.5, 410.95), box(-41.1, 380., -39.12, 410.95),
-        box(-57.34, 425.32, -55.5, 452.), box(-41.1, 425.32, -39.12, 452.),
-    ])
-    height = y + (.018 if y == 0 else 0.)
-    _slab(mesh, deck.difference(stripes), height, (222, 218, 206), TILE)
-    _slab(mesh, deck.intersection(stripes), height, (119, 124, 120), TILE)
-
-
 # Five-column lettering keeps shop windows and wayfinding in the same mesh.
 _GLYPHS = {
     'А': (14, 17, 17, 31, 17, 17, 17), 'Б': (31, 16, 16, 30, 17, 17, 30),
@@ -178,15 +178,9 @@ _GLYPHS = {
     '3': (30, 1, 1, 14, 1, 1, 30), ' ': (0,) * 7,
 }
 
-_SHOPS = (
-    ('ОДЕЖДА', (136, 102, 91)), ('ОБУВЬ', (127, 137, 126)),
-    ('КНИГИ', (147, 110, 80)), ('ДЕТИ', (115, 126, 157)),
-    ('ЦВЕТЫ', (108, 142, 119)), ('УКРАШЕНИЯ', (143, 120, 94)),
-)
-_FOOD = (
-    ('КОФЕ', (140, 101, 68)), ('ПЕКАРНЯ', (174, 138, 88)),
-    ('ПИЦЦА', (171, 86, 66)), ('АЗИЯ', (104, 139, 128)),
-)
+_SHOP_COLORS = ((136, 102, 91), (127, 137, 126), (147, 110, 80),
+                (115, 126, 157), (108, 142, 119), (143, 120, 94))
+_FOOD_COLORS = ((140, 101, 68), (174, 138, 88), (171, 86, 66), (104, 139, 128))
 
 
 def _strokes(rows):
@@ -228,10 +222,9 @@ def _sign(mesh, span, y, ceiling, word):
         mesh.box(x, y + .64, z, .038, ceiling - y - .64, .038, METAL)
 
 
-def _showcase(mesh, span, a, b, floor, label, color, food):
+def _showcase(mesh, span, a, b, floor, color, food, back):
     center = (a + b) * .5
     left, right = a + .14, b - .14
-    back = 1.28
     span.panel(mesh, left, right, floor + .12, floor + 3.6, color, back)
     for s, d in ((left, .015), (right, -.015)):
         mesh.quad(span.point(s, floor + .08), span.point(s, floor + .08, back),
@@ -239,12 +232,14 @@ def _showcase(mesh, span, a, b, floor, label, color, food):
                   (171, 164, 143))
     _slab(mesh, span.rectangle(left, right, .0, back), floor + .025, (159, 151, 134))
     _slab(mesh, span.rectangle(left, right, .0, back), floor + 3.57, (228, 214, 182))
+    _slab(mesh, span.rectangle(left + .18, right - .18, .27, .34),
+          floor + 3.562, LAMP, EMISSIVE)
     for s in (left, right, center):
         span.panel(mesh, s - .023, s + .023, floor + .06, floor + 3.57, METAL, -.017)
     for y, h in ((.08, .07), (2.82, .035), (3.5, .07)):
         span.panel(mesh, a, b, floor + y, floor + y + h, GRAPHITE, -.02)
     for y in ((.84, 1.24) if food else (.47, 1.17, 1.86)):
-        _slab(mesh, span.rectangle(left + .16, right - .16, .42, 1.21),
+        _slab(mesh, span.rectangle(left + .16, right - .16, .42, back - .10),
               floor + y, (221, 207, 175))
         span.panel(mesh, left + .16, right - .16, floor + y - .067, floor + y,
                    GRAPHITE if not food else (177, 155, 115), .42)
@@ -258,24 +253,29 @@ def _showcase(mesh, span, a, b, floor, label, color, food):
         side = s + (.175 if j == 2 else -.175)
         mesh.quad(span.point(side, display, .68), span.point(side, display, 1.01),
                   span.point(side, display + height, 1.01), span.point(side, display + height, .68), tint)
-    span.panel(mesh, a, b, floor + 3.56, floor + 4.3, color if food else GRAPHITE, -.022)
-    if label:
-        _label(mesh, span, center, floor + 3.69, label, b - a - .65, WHITE, -.032)
-    else:
-        for s, w in ((-.78, .46), (-.22, .83), (.70, .31)):
-            span.panel(mesh, center + s, center + s + w, floor + 3.87, floor + 3.97, color, -.031)
-    span.panel(mesh, a, b, floor + 4.29, floor + 4.33, LAMP, -.029, EMISSIVE)
+    span.panel(mesh, a, b, floor + 3.56, floor + 4.3, GRAPHITE, -.022)
+    span.panel(mesh, a + .10, b - .10, floor + 4.29, floor + 4.33, LAMP, -.029, EMISSIVE)
 
 
-def _storefronts(mesh, walls, outline, footprint, floor, ceiling, number):
+def _storefronts(mesh, walls, outline, footprint, floor, ceiling, number, openings, mouths):
     ring = list(orient(outline, sign=1.).exterior.coords)
     facade_room = footprint.buffer(-.09)
-    for start, end in zip(ring, ring[1:]):
+    shell = collision_footprint(footprint) if number == 0 else None
+    edges = zip(ring, ring[1:])
+    if shell is not None:
+        edges = plaza_north_portals.visible_edges(edges, openings)
+    for start, end in edges:
+        if shell is not None:
+            edge = plaza_east_portals.gallery_edge(start, end, shell)
+            if edge is None:
+                continue
+            start, end = edge
         if math.dist(start, end) < .02:
             continue
         x = (start[0] + end[0]) * .5
         z = (start[1] + end[1]) * .5
-        if number == 0 and z > 456.315 and -50.01 < x < -46.19:
+        if number == 0 and ((z > 456.315 and -50.01 < x < -46.19)
+                            or any(mouth.distance(Point(x, z)) < .006 for mouth in mouths)):
             continue  # The fitted exterior door frames own the portal.
         span = _Span(start, end)
         if z < 379.5 and -56.4 < x < -39.45:
@@ -283,17 +283,21 @@ def _storefronts(mesh, walls, outline, footprint, floor, ceiling, number):
             continue
         n = max(1, math.ceil(span.length / 10.1))
         food = number == 2 and x < -76. and z < 411.
-        shops = _FOOD if food else _SHOPS
+        palette = _FOOD_COLORS if food else _SHOP_COLORS
         for j in range(n):
             a, b = j * span.length / n, (j + 1) * span.length / n
+            variant = j + round(x * 2 + z) + number
+            back = (1.28, 1.43, 1.55)[variant % 3]
             shop = (b - a > 2.7
                     and facade_room.covers(span.rectangle(a + .02, b - .02, 0., 1.32))
                     and outline.intersection(span.rectangle(a + .02, b - .02, .02, 1.32)).area < .001)
             if shop:
-                label, color = shops[(j + round(x * 2 + z) + number) % len(shops)]
-                if not food and (j + round(x + z)) % 4:
-                    label = ''
-                _showcase(mesh, span, a, b, floor, label, color, food)
+                if back > 1.28:
+                    deep = span.rectangle(a + .02, b - .02, 0., back + .035)
+                    inset = span.rectangle(a + .02, b - .02, .02, back + .035)
+                    if not facade_room.covers(deep) or outline.intersection(inset).area >= .001:
+                        back = 1.28
+                _showcase(mesh, span, a, b, floor, palette[variant % len(palette)], food, back)
                 span.panel(mesh, a, b, floor + 4.3, ceiling, WHITE)
             else:
                 span.panel(mesh, a, b, floor, ceiling, PLASTER)
@@ -362,18 +366,18 @@ def _ramp(mesh, walls, ramp):
         a, b = i * span.length / steps, (i + 1) * span.length / steps
         top = lower + (i + .5) / steps * rise
         mesh.quad(span.point(a, top, -half), span.point(b, top, -half),
-                  span.point(b, top, half), span.point(a, top, half), (111, 121, 123))
+                  span.point(b, top, half), span.point(a, top, half), (105, 115, 116), INTERIOR)
         mesh.quad(span.point(a, top, -half), span.point(a, top, half),
                   span.point(a, max(lower, top - rise / steps), half),
-                  span.point(a, max(lower, top - rise / steps), -half), (68, 77, 81))
+                  span.point(a, max(lower, top - rise / steps), -half), (68, 77, 81), INTERIOR)
         mesh.quad(span.point(a, top + .003, -half), span.point(a + .022, top + .003, -half),
                   span.point(a + .022, top + .003, half), span.point(a, top + .003, half),
-                  (178, 182, 169))
+                  (168, 173, 164), INTERIOR)
     last_tread = upper - rise / (2 * steps)
     landing = span.length
     mesh.quad(span.point(landing, upper, -half), span.point(landing, upper, half),
               span.point(landing, last_tread, half), span.point(landing, last_tread, -half),
-              (101, 112, 113))
+              (101, 112, 113), INTERIOR)
     _beam(mesh, span.point(0., lower - .10), span.point(span.length, upper - .10),
           width + .18, .19, (168, 177, 176))
 
@@ -384,14 +388,17 @@ def _disk(mesh, x, y, z, r, housing=GRAPHITE):
     mesh.slab(Point(x, z).buffer(r * .95, quad_segs=sides // 4), y - .007, LAMP, EMISSIVE)
 
 
-def _ceiling(mesh, footprint, outline, openings, y, number):
+def _ceiling(mesh, walls, footprint, outline, openings, y, number):
     surface = outline.intersection(footprint).difference(unary_union(openings))
     _slab(mesh, surface, y, PLASTER)
+    if number == 2:
+        _wall(walls, surface, y, ROOF)
+    trim_colors = ((135, 169, 151), (141, 159, 183), (203, 201, 189))
     for x in (-135, -119, -103, -87, -71, -30, -14, 2, 18, 34):
         trim = _rounded(x - 4.4, 411.35, x + 4.4, 414.03, 1.15)
         if not surface.covers(trim):
             continue
-        _slab(mesh, trim, y - .044, (174, 162, 198))
+        _slab(mesh, trim, y - .044, trim_colors[number])
         inset = trim.buffer(-.075)
         _slab(mesh, inset, y - .054, WHITE)
         for s in (-2.8, 0., 2.8):
@@ -456,14 +463,15 @@ def _planter(mesh, walls, x, y, z):
 def _furniture(mesh, walls, decks):
     for x, z in ((-55.1, 450.42), (-41.0, 450.42), (-62.8, 424.32), (-33.1, 411.9)):
         _planter(mesh, walls, x, 0., z)
-    for x, z, word in ((-59.7, 417.4, 'ИНФО'), (-76.3, 417.4, 'КОФЕ'), (1.5, 417.55, 'ЦВЕТЫ')):
+    for x, z, word in ((-59.7, 417.4, 'ИНФО'), (-76.3, 417.4, ''), (1.5, 417.55, '')):
         counter = _rounded(x - 1.42, z - .76, x + 1.42, z + .76, .31)
         mesh.walls(counter, .02, .99, (126, 109, 85))
         mesh.slab(counter.buffer(.04), 1.02, WHITE)
         mesh.box(x, 1.02, z - .15, 1.9, .22, .42, (168, 186, 182))
         sign = _Span((x - 1.1, z + .781), (x + 1.1, z + .781))
         sign.panel(mesh, 0., 2.2, .24, .79, GRAPHITE)
-        _label(mesh, sign, 1.1, .31, word, 1.85, WHITE, -.014)
+        if word:
+            _label(mesh, sign, 1.1, .31, word, 1.85, WHITE, -.014)
         _wall(walls, counter, 0., 1.05)
     for x in (-75.4, -71.6, -66.0, -62.2):
         for z in (382.8, 387.3, 391.8, 396.3, 401.7, 406.2):
@@ -489,18 +497,23 @@ def _furniture(mesh, walls, decks):
 
 def build(mesh, footprint):
     """Add the scenery and return deck, ramp and height-bounded wall geometry."""
-    outlines = _layouts(footprint)
+    drums = plaza_south.drum_portals()
+    mouths = tuple(plaza_south.drum_mouths(drums).values())
+    outlines = _layouts(footprint, ground_portals=(*drums.values(), plaza_east_portals.floor_connector()))
     openings, ramps = _shafts()
     region = unary_union(outlines)
     decks = [outline.difference(unary_union(holes)) for outline, holes in zip(outlines, openings)]
     if region.geom_type != 'Polygon' or any(deck.geom_type != 'Polygon' for deck in decks):
         raise ValueError('The Pearl Plaza public galleries must be connected on each level')
-    walls = []
+    walls = plaza_east_portals.walls(footprint)
+    north_openings = plaza_north_portals.openings()
+    north_floor = plaza_north_portals.floor_cut()
     for i, (deck, outline, y) in enumerate(zip(decks, outlines, FLOORS)):
         ceiling = ROOF - .14 if i == 2 else FLOORS[i + 1] - .32
-        _floor(mesh, deck, y)
-        _ceiling(mesh, footprint, outline, LANTERNS if i == 2 else openings[i + 1], ceiling, i)
-        _storefronts(mesh, walls, outline, footprint, y, ceiling, i)
+        finish = deck.difference(north_floor) if i == 0 else deck
+        add_floor(mesh, finish, outline, y, i, ramps, PUBLIC_APPROACHES)
+        _ceiling(mesh, walls, footprint, outline, LANTERNS if i == 2 else openings[i + 1], ceiling, i)
+        _storefronts(mesh, walls, outline, footprint, y, ceiling, i, north_openings, mouths)
         _wall(walls, region.difference(outline), y - .05, ROOF if i == 2 else FLOORS[i + 1])
         gates = []
         for start, end, width, _, upper in ramps:
@@ -517,8 +530,6 @@ def build(mesh, footprint):
         _ramp(mesh, walls, ramp)
     _roof_structure(mesh)
     _furniture(mesh, walls, decks)
-    threshold = box(-49.79, 452.9, -46.41, 455.65)
-    mesh.slab(threshold, .029, (89, 96, 95), TILE)
     _sign(mesh, _Span((-51.41, 454.45), (-44.77, 454.45)), 3.19, 4.78, '1  ИНФО')
     _sign(mesh, _Span((-52.25, 425.95), (-43.92, 425.95)), 8.43, 9.88, '2  ГАЛЕРЕЯ')
     _sign(mesh, _Span((-70.5, 412.75), (-61.1, 412.75)), 13.53, 16.26, '3  ФУДКОРТ')
