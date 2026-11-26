@@ -19,6 +19,9 @@ BODY_HEIGHT=16.4
 ENTRY_X, ENTRY_Z = -48.089, 456.770
 ENTRY_LEFT, ENTRY_RIGHT = -49.9, -46.3
 ENTRY_HEAD = 2.58
+ENTRY_SILL_OFFSET = .08
+ENTRY_STONE_STEPS = ((.35, 1.04, .035), (0., .57, .07))
+ENTRY_LINTELS = ((.052, .075, 3.21), (.145, .105, ENTRY_HEAD + .075))
 # Exact south vertices rounded to millimetres, for standalone atlas generation.
 _SOUTH_PATH=[(-154.126,394.068),(-154.020,443.468),(-153.981,461.694),(-152.939,464.257),
  (-150.218,465.259),(-63.622,465.237),(-59.780,463.956),(-56.813,460.212),
@@ -69,6 +72,19 @@ def west_side(m, a, b, top_a, top_b):
     band(5.76,5.76,top_a-.42,top_b-.42,(228,227,215),28)
     band(top_a-.42,top_b-.42,top_a,top_b,(205,176,107))
     return True
+
+
+def entry_solids():
+    """Support and lintels for the clear south entrance, in indoor metadata format."""
+    def item(start, end, bottom, top):
+        ring = box(ENTRY_LEFT, start, ENTRY_RIGHT, end).exterior
+        return [[list(point) for point in ring.coords]], bottom, top
+
+    sill = ENTRY_Z + ENTRY_SILL_OFFSET
+    steps = [item(sill, sill + depth, 0., height) for _, depth, height in ENTRY_STONE_STEPS]
+    lintels = [item(ENTRY_Z + offset - depth*.5, ENTRY_Z + offset + depth*.5,
+                    ENTRY_HEAD, top) for offset, depth, top in ENTRY_LINTELS]
+    return steps + lintels
 
 
 def collision_footprint(footprint):
@@ -219,7 +235,8 @@ def south_front(m,footprint=None,block=None,*,open_entry=False):
         m.quad(skin(s-.026,lo,.07),skin(s+.026,lo,.07),skin(s+.026,4.43,.07),skin(s-.026,4.43,.07),(171,179,174))
     supports=[];metal=(174,182,177)
     def threshold(x,z,width,*,jointed=False):
-        for w,d,h in ((width+.35,1.04,.035),(width,.57,.07)):
+        for extra,d,h in ENTRY_STONE_STEPS:
+            w=width+extra
             left,right,front=x-w*.5,x+w*.5,z+d
             if jointed:
                 m.walls(box(left,z,right,front),0.,h,(132,136,134))
@@ -237,7 +254,7 @@ def south_front(m,footprint=None,block=None,*,open_entry=False):
             supports.append([left,z,right,front,h])
     # Main entrance node 2445335527.
     x,z=ENTRY_X,ENTRY_Z
-    threshold(x,z+.08,15.7,jointed=True)
+    threshold(x,z+ENTRY_SILL_OFFSET,15.7,jointed=True)
     # Stainless threshold, dark entrance runners and the weather seal between bays.
     m.box(x,.070,z+.629,15.68,.008,.056,(179,183,174))
     for side in (-1,1):
@@ -250,10 +267,10 @@ def south_front(m,footprint=None,block=None,*,open_entry=False):
             m.box((left+right)*.5,.08,z+.052,right-left,3.13,.075,(43,58,62))
         middle=(ENTRY_LEFT+ENTRY_RIGHT)*.5
         opening_width=ENTRY_RIGHT-ENTRY_LEFT
-        m.box(middle,ENTRY_HEAD,z+.052,opening_width,3.21-ENTRY_HEAD,.075,(43,58,62))
         for edge in (ENTRY_LEFT-.035,ENTRY_RIGHT+.035):
             m.box(edge,.08,z+.145,.070,ENTRY_HEAD-.08,.105,metal)
-        m.box(middle,ENTRY_HEAD,z+.145,opening_width,.075,.105,metal)
+        for (offset,depth,top),color in zip(ENTRY_LINTELS,((43,58,62),metal)):
+            m.box(middle,ENTRY_HEAD,z+offset,opening_width,top-ENTRY_HEAD,depth,color)
     else:
         m.box(x,.08,z+.052,15.8,3.13,.075,(43,58,62))
     span=15.8/8

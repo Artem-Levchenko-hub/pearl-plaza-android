@@ -368,8 +368,9 @@ final class Scene implements GLSurfaceView.Renderer {
         if(vehicle!=null)target=runner.y+(inCar?1.57f:1.22f);
         cameraY+=(target-cameraY)*(float)-Math.expm1(-8.4f*dt);
         float eyeX=pivotX-sn*cameraDistance*horizontal,eyeZ=pivotZ+cs*cameraDistance*horizontal;
-        float eyeFloor=water.ownsRunner()?water.level():world.interiorAt(eyeX,eyeZ)
+        float eyeFloor=world.interiorAt(eyeX,eyeZ)
                 ?world.floorNear(eyeX,eyeZ,runner.y):GroundRelief.height(eyeX,eyeZ);
+        if(water.ownsRunner())eyeFloor=Math.max(eyeFloor,water.level());
         float eyeY=Math.max(eyeFloor+.25f,cameraY+vertical*cameraDistance);
         Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,pivotX,cameraY,pivotZ,0,1,0);
         Matrix.multiplyMM(vp,0,proj,0,view,0);frustum();

@@ -15,7 +15,7 @@ from shapely.ops import polygonize, unary_union
 from geometry import Mesh
 from photohuman import build_avatar
 from plaza import south_front, collision_footprint, replaces_wall as south_replaces_wall
-from plaza import west_side
+from plaza import entry_solids, west_side
 import east_trib
 import avenue
 import north_walk
@@ -492,6 +492,7 @@ district_features=katernikov.garden(m,district_features,block,grass_mesh)
 katernikov_street.decorate(m,district_features,block)
 grass_mesh.write(assets/'grass.bin')
 interior=plaza_interior.build(m,mall_footprint)
+interior['walls'].extend(entry_solids())
 shell,*holes=interior['region']
 block(collision_footprint(mall_footprint).difference(Polygon(shell,holes)))
 print('Outer district:',outer_district.build(m,xml,local,scene,skyline,boundary,block,
