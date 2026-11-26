@@ -11,9 +11,11 @@ def packGameMeshes = tasks.register('packGameMeshes', Exec) {
 }
 def speechModel = 'vosk-model-small-ru-0.22'
 def speechModelSha256 = '961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4'
+def speechModelSize = 46_236_750L
 def speechModelUrls = [
     "https://alphacephei.com/vosk/models/${speechModel}.zip",
-    "https://huggingface.co/rhasspy/vosk-models/resolve/e7ac2109d134b5f2404ba95389b2fb51916d4cab/ru/${speechModel}.zip"
+    "https://huggingface.co/rhasspy/vosk-models/resolve/e7ac2109d134b5f2404ba95389b2fb51916d4cab/ru/${speechModel}.zip",
+    "https://github.com/BartekReterski/VoskModels/releases/download/v1/${speechModel}.zip"
 ]
 def speechOffline = gradle.startParameter.offline
 def speechArchive = new File(gradle.gradleUserHomeDir, "caches/pearl-speech/${speechModelSha256}.zip")
@@ -31,9 +33,11 @@ def archiveSha256 = { File archive ->
 def fetchSpeechModel = tasks.register('fetchSpeechModel') {
     inputs.property('sources', speechModelUrls)
     inputs.property('sha256', speechModelSha256)
+    inputs.property('size', speechModelSize)
     outputs.file(speechArchive)
     doLast {
-        if (speechArchive.isFile() && archiveSha256(speechArchive) == speechModelSha256) return
+        if (speechArchive.isFile() && speechArchive.length() == speechModelSize
+                && archiveSha256(speechArchive) == speechModelSha256) return
         if (speechOffline) {
             throw new GradleException("Missing verified offline speech model at ${speechArchive}")
         }
@@ -42,7 +46,7 @@ def fetchSpeechModel = tasks.register('fetchSpeechModel') {
         def pending = java.nio.file.Files.createTempFile(
                 speechArchive.parentFile.toPath(), 'vosk-', '.zip')
         try {
-            // Both locations must supply the same unmodified publisher archive.
+            // Each source must supply the same unmodified publisher archive.
             def failures = []
             def verified = speechModelUrls.any { url ->
                 def source = URI.create(url)
@@ -57,6 +61,10 @@ def fetchSpeechModel = tasks.register('fetchSpeechModel') {
                     }
                     connection.inputStream.withCloseable { input ->
                         pending.toFile().withOutputStream { output -> input.transferTo(output) }
+                    }
+                    if (pending.toFile().length() != speechModelSize) {
+                        failures.add("${source.host}: size mismatch")
+                        return false
                     }
                     if (archiveSha256(pending.toFile()) != speechModelSha256) {
                         failures.add("${source.host}: SHA-256 mismatch")
@@ -99,6 +107,9 @@ android {
     sourceSets.main.assets.srcDir(packedDir)
     sourceSets.main.assets.srcDir(speechAssets)
     androidResources.ignoreAssetsPatterns.addAll(meshNames)
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+    }
     defaultConfig {
         applicationId 'ru.pearl.walk'
         minSdk 23
