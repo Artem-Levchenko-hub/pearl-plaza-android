@@ -169,7 +169,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         input.setSingleLine(true);
         input.setSaveEnabled(false);
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Облачные реплики")
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Реплики DeepSeek через AITunnel")
             .setMessage("По умолчанию персонажи говорят офлайн. AITunnel получает игровое событие и вымышленное имя при включении.")
             .setView(input)
             .setPositiveButton("Сохранить и включить",null)

@@ -24,7 +24,7 @@ import javax.net.ssl.HttpsURLConnection;
 /** Local dialogue is immediate. Optional cloud replies arrive on the worker thread. */
 final class NpcDialogue implements AutoCloseable {
     private static final String ENDPOINT = "https://api.aitunnel.ru/v1/chat/completions";
-    private static final String MODEL = "gpt-4.1-nano";
+    private static final String MODEL = "deepseek-chat";
     private static final int MAX_LINE = 120;
     private static final int MAX_CONTENT = 1024;
     private static final int MAX_RESPONSE_BYTES = 8192;
