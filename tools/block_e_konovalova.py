@@ -162,6 +162,10 @@ class _Elevation:
                 yield (start + width * index / count, start + width * (index + 1) / count,
                        ochre, portal and index == count // 2)
 
+    def skirting(self, left, right):
+        self.panel(left, right, 0., .47, PLINTH, 16)
+        self.panel(left, right, .47, PLINTH_HEIGHT, (92, 89, 85))
+
     def window(self, left, right, sill, head, ochre, variant, recessed):
         sample = (6, 5, 7, 6, 1, 7)[variant % 6]
 
@@ -268,7 +272,7 @@ def _elevation(mesh, a, b, lower, base, scale):
     levels = LOWER_LEVELS if lower else UPPER_LEVELS
     if lower:
         if not entry:
-            face.panel(0, length, 0., PLINTH_HEIGHT, PLINTH, 16)
+            face.skirting(0, length)
         face.panel(0, length, 3.34, 3.43, BAND_EDGE)
         face.panel(0, length, 3.43, 3.98, FASCIA)
         face.panel(0, length, 3.98, 4.09, BAND_EDGE)
@@ -279,14 +283,14 @@ def _elevation(mesh, a, b, lower, base, scale):
         if door:
             margin = max(.20, (width - 2.45) * .5)
             left, right = start + margin, end - margin
-            face.panel(start, left, 0., PLINTH_HEIGHT, PLINTH, 16)
-            face.panel(right, end, 0., PLINTH_HEIGHT, PLINTH, 16)
+            face.skirting(start, left)
+            face.skirting(right, end)
             face.panel(start, left, PLINTH_HEIGHT, PORTAL_HEAD, color)
             face.panel(right, end, PLINTH_HEIGHT, PORTAL_HEAD, color)
             face.panel(start, end, PORTAL_HEAD, 3.34, color)
             face.portal(left, right)
         elif entry:
-            face.panel(start, end, 0., PLINTH_HEIGHT, PLINTH, 16)
+            face.skirting(start, end)
         for floor, (bottom, sill, head, top) in enumerate(levels):
             if door and floor == 0:
                 continue
