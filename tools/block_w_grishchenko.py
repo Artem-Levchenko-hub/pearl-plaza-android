@@ -157,9 +157,14 @@ def _reveal(m, point, panel, opening, plaster, projecting_sill):
         # A continuous threshold from the last tread to the door casing.
         ledge(low, depth, 0, STONE)
         middle = (left+right)*.5
-        panel(left, middle-.012, low, high, DOOR, depth)
-        panel(middle-.012, middle+.012, low, high, (26,39,47), depth)
-        panel(middle+.012, right, low, high, _tint(DOOR, 3), depth)
+        jamb = .054
+        casing = (53, 51, 49)
+        panel(left,left+jamb,low,high,casing,depth)
+        panel(right-jamb,right,low,high,casing,depth)
+        panel(left+jamb,right-jamb,high-jamb,high,casing,depth)
+        panel(left+jamb,middle-.012,low,high-jamb,DOOR,depth)
+        panel(middle-.012,middle+.012,low,high-jamb,(26,39,47),depth)
+        panel(middle+.012,right-jamb,low,high-jamb,_tint(DOOR, 3),depth)
         handle_l, handle_r, handle_y = middle+.045, middle+.16, 1.44
         metal = (27,32,35)
         panel(handle_l,handle_r,handle_y,handle_y+.035,metal,depth+.025)
@@ -342,7 +347,7 @@ def _small_light(m, frame, x, y, s, radius):
 def _porches(m, frame, base):
     for center in ENTRANCES:
         main = center > 10
-        _tread(m,frame,_landing(center),base+THRESHOLD,center)
+        _tread(m,frame,_landing(center),base+THRESHOLD,center,_tint(STONE,-7))
         # Neither the back against the wall nor the landing-to-tread seam is
         # exposed. The two side ramps join at full landing height.
         spans = ((21.75,RAMP_EDGES[0]),(RAMP_EDGES[1],23.95)) if main else ((21.75,23.95),)

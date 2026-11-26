@@ -2,8 +2,9 @@
 
 Three surveyed OSM parts define the podium and the occupied wings. The
 developer's photos show a dark base, off-white ceramic piers, broad glass
-loggias and set-back roof structures. Domavspb documents the section heights.
-The heights of individual ledges and their exact positions are estimates.
+loggias, repeated open balconies in the courtyard and set-back roof
+structures. The balconies' bay positions, rail sections and depths are
+estimates. Domavspb documents the section heights.
 References:
 https://bpearl.net/zhilye-kompleksy/zhemchuzhnaya-premiera/
 https://fotoload.ru/fotoset/105739/?fid=1918717
@@ -32,6 +33,8 @@ ROOF = (141, 144, 137)
 PODIUM = 3.82
 FLOOR = 3.10
 BASE = 6.50
+# Approximate bay locations on the surveyed north and south courtyard faces.
+COURTYARD_LOGGIAS = (Point(-243.05, 450.), Point(-307.28, 464.658))
 
 
 def _pieces(shape):
@@ -117,15 +120,66 @@ def _plinth(m, a, b, lo, hi, upper=False):
     _face(m, pt, lo, hi, cursor, length, 0, STONE, 16)
 
 
+def _open_loggia(m, pt, left, right, levels, seed):
+    depth = -.92
+    rail = (184, 187, 180)
+    back = (176, 177, 164)
+    width = right - left
+    for floor in range(levels-2):
+        y = BASE + floor*FLOOR
+        low, high = y+.19, y+FLOOR-.23
+        _face(m, pt, y, low, left, right, 0., TILE, 28)
+        _face(m, pt, high, y+FLOOR, left, right, 0., TILE, 28)
+        m.quad(pt(left,low,depth), pt(right,low,depth), pt(right,low), pt(left,low), back)
+        m.quad(pt(left,high), pt(right,high), pt(right,high,depth), pt(left,high,depth), back)
+        m.quad(pt(left,low), pt(left,high), pt(left,high,depth), pt(left,low,depth), back)
+        m.quad(pt(right,low,depth), pt(right,high,depth), pt(right,high), pt(right,low), back)
+
+        window_left, window_right = left+.20*width, right-.24*width
+        _face(m, pt, low, high, left, window_left, depth, back)
+        _face(m, pt, low, high, window_right, right, depth, back)
+        _face(m, pt, low, high-.25, window_left, window_right, depth,
+              REVEAL, 39, (seed+3*floor)%8)
+        _face(m, pt, high-.25, high, window_left, window_right, depth, back)
+
+        rail_top, rail_bottom = low+.99, low+.942
+        front, back = -.049, -.093
+        _face(m, pt, rail_bottom, rail_top, left, right, front, rail)
+        m.quad(pt(right,rail_bottom,back), pt(left,rail_bottom,back),
+               pt(left,rail_top,back), pt(right,rail_top,back), rail)
+        m.quad(pt(left,rail_top,back), pt(right,rail_top,back),
+               pt(right,rail_top,front), pt(left,rail_top,front), rail)
+        m.quad(pt(left,rail_bottom,front), pt(right,rail_bottom,front),
+               pt(right,rail_bottom,back), pt(left,rail_bottom,back), rail)
+        count = max(2, round(width/.24))
+        for i in range(1, count):
+            s = left+width*i/count
+            _face(m, pt, low, rail_bottom, s-.014, s+.014, -.059, rail)
+
+
 def _apartments(m, a, b, levels):
     length, pt = _edge(a, b)
     roof = BASE+(levels-2)*FLOOR
-    _face(m, pt, BASE, roof, 0., length, 0., CREAM, 28)
     if length < 3.3:
+        _face(m, pt, BASE, roof, 0., length, 0., CREAM, 28)
         return
     count = max(1, round(length/5.10))
     pitch = length/count
+    edge = LineString((a,b))
+    station = next((edge.project(anchor) for anchor in COURTYARD_LOGGIAS
+                    if length >= 12. and edge.distance(anchor) < .18), None)
+    open_bay = min(count-1, int(station/pitch)) if station is not None else None
+    if open_bay is None:
+        _face(m, pt, BASE, roof, 0., length, 0., CREAM, 28)
+    else:
+        left, right = pitch*(open_bay+.13), pitch*(open_bay+.87)
+        _face(m, pt, BASE, roof, 0., left, 0., CREAM, 28)
+        _face(m, pt, BASE, roof, right, length, 0., CREAM, 28)
+        _open_loggia(m, pt, left, right, levels, int(abs(a[0])))
+
     for bay in range(count):
+        if bay == open_bay:
+            continue
         left, right = pitch*bay, pitch*(bay+1)
         # Broad vertical stacks are paired with a narrower punched strip.
         glazed = count > 1 and bay%3 != 1

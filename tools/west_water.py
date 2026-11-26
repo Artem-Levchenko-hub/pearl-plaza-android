@@ -3,7 +3,9 @@
 OSM source: sector.osm, with the same east/up/south metre coordinates as bake.py.
 Water is deliberately absent above the two mapped culverts.  Material 11 takes
 world-metre (x, z) UVs and should remain opaque; there is no transparent overlay.
-Small construction details are inferred from the mapped surface/feature type.
+The west elevation, sign rack and steel roof are visible from Grishchenko
+Street in the 2026 panorama. OSM fixes the substation and roof plans; sizes
+of the door-like panels, folded steel sections and rack members are estimates.
 """
 import math
 
@@ -150,11 +152,14 @@ def substation(m, footprint, key, height):
             a, b = b, a
         length = math.dist(a, b)
 
-        def panel(left, right, low, high, color, material=20):
-            def pt(station, y):
-                t = station/length
-                return a[0]+t*(b[0]-a[0]), y, a[1]+t*(b[1]-a[1])
-            m.quad(pt(left,low),pt(right,low),pt(right,high),pt(left,high),color,material,
+        dx, dz = (b[0]-a[0])/length, (b[1]-a[1])/length
+
+        def point(station, y, depth=0.):
+            return a[0] + dx*station + dz*depth, y, a[1] + dz*station - dx*depth
+
+        def panel(left, right, low, high, color, material=20, depth=0.):
+            m.quad(point(left,low,depth),point(right,low,depth),
+                   point(right,high,depth),point(left,high,depth),color,material,
                    [(left,low),(right,low),(right,high),(left,high)])
 
         if edge == south:
@@ -171,21 +176,34 @@ def substation(m, footprint, key, height):
         if edge != west:
             panel(0,length,.30,height,concrete)
             continue
-        # Keep the three service bays of the existing address model.
+        # Project the four visible blue-grey fields onto the surveyed west face.
+        # The photograph does not resolve their locks or access, so all stay shut.
+        sill, head, depth = .39, min(2.88, height-.40), .082
+        reveal, frame = (139, 149, 148), (70, 82, 86)
         cursor = 0.
-        for center in (3.05, 8.70, 14.20):
-            left, right = center-1.26, center+1.26
+        for left, right, steel in ((2.80, 5.20, (113,128,136)),
+                                   (6.60, 9.00, (122,131,136)),
+                                   (10.30,12.70, (111,124,131)),
+                                   (14.20,16.50, (104,119,127))):
             panel(cursor,left,.30,height,concrete)
-            panel(left,right,2.88,height,concrete)
-            panel(left,left+.045,.30,2.88,(153,161,146))
-            panel(right-.045,right,.30,2.88,(153,161,146))
-            panel(left+.045,right-.045,.30,2.13,(108,120,116))
-            for i in range(6):
-                lower = 2.13+i*.125
-                panel(left+.045,right-.045,lower,lower+.040,(73,91,87),0)
-                panel(left+.045,right-.045,lower+.040,lower+.125,(108,120,116))
+            panel(left,right,.30,sill,concrete)
+            panel(left,right,head,height,concrete)
+            for y in (sill, head):
+                m.quad(point(left,y),point(right,y),point(right,y,depth),point(left,y,depth),reveal)
+            for edge_at in (left, right):
+                m.quad(point(edge_at,sill),point(edge_at,sill,depth),
+                       point(edge_at,head,depth),point(edge_at,head),reveal)
+            panel(left,right,sill,sill+.065,frame,0,depth)
+            panel(left,right,head-.065,head,frame,0,depth)
+            mid = (left+right)*.5
+            for start, end, color in ((left,left+.065,frame), (left+.065,mid-.022,steel),
+                                      (mid-.022,mid+.022,frame), (mid+.022,right-.065,steel),
+                                      (right-.065,right,frame)):
+                panel(start,end,sill+.065,head-.065,color,0,depth)
             cursor = right
         panel(cursor,length,.30,height,concrete)
+        _beam(m, point(.15,height-.16,-.035),point(length-.15,height-.16,-.035),
+              .088,(91,103,104))
     m.walls(footprint,height,height+.12,(128,134,126))
     m.slab(footprint,height+.12,(151,155,143))
     return True
@@ -217,6 +235,39 @@ def _drive_canopy(m, footprint, block):
                     m.quad((ax,0.,az),(bx,0.,bz),(bx,y(bx),bz),(ax,y(ax),az),
                            (108,118,116))
                 block(post)
+    # The open eaves expose the longitudinal girders and lighter steel purlins.
+    # These members leave the original lane and its ground contacts unchanged.
+    for z in (z0+.70, z1-.70):
+        _beam(m, (x0+.45,y(x0+.45)-.095,z), (x1-.45,y(x1-.45)-.095,z),
+              .22,(92,106,105))
+    for i in range(1, 8):
+        x = x0+(x1-x0)*i/8
+        _beam(m, (x,y(x)-.042,z0+.34), (x,y(x)-.042,z1-.34),
+              .124,(128,139,138))
+
+
+def _sign_rack(m, footprint):
+    # The 79.49 degree panorama places the frame just south of the NW turn.
+    start, end = 380.9, 396.7
+    anchors = [footprint.boundary.intersection(LineString(((-155., z), (-153.8, z))))
+               for z in (start, end)]
+    if any(anchor.geom_type != 'Point' for anchor in anchors):
+        return
+    x0, x1 = (anchor.x for anchor in anchors)
+
+    def point(station, y, standoff):
+        fraction = (station-start)/(end-start)
+        return x0+(x1-x0)*fraction-standoff, y, station
+
+    uprights = (97, 102, 98)
+    for i in range(11):
+        z = start+(end-start)*i/10
+        _beam(m, point(z,3.96,.18), point(z,15.24,.18), .067, uprights)
+        if i % 2 == 0:
+            for y in (4.27, 9.72, 14.96):
+                _beam(m, point(z,y,-.028),point(z,y,.18),.054,uprights)
+    for y in (4.20,4.81,5.42,6.03,6.64,7.25,7.86,8.47,9.70,10.95,12.22,13.49):
+        _beam(m, point(start,y,.232),point(end,y,.232),.049,(106,110,100))
 
 
 def decorate(m, areas, roads, block, shade, plaque):
@@ -273,6 +324,8 @@ def decorate(m, areas, roads, block, shade, plaque):
     for tags, poly, key in areas:
         if key == '1002995427' and tags.get('building') == 'roof':
             _drive_canopy(m, poly, block)
+        elif key == '168301122':
+            _sign_rack(m, poly)
 
     # OSM lift_gate nodes 3514600158 and 1531255674 are shown raised.
     _open_gate(m, -175.15, 466.98, 1, 0, block, shade)

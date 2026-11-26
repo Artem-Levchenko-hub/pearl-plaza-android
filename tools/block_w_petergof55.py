@@ -127,7 +127,13 @@ def _recess(f, left, right, sill, head, depth):
     f.side(left,sill,head,0.,depth,jamb,left=False,mat=20)
     f.side(right,sill,head,0.,depth,jamb,left=True,mat=20)
     f.ledge(left,right,head,0.,depth,jamb,20,underside=True)
-    f.ledge(left,right,sill,0.,depth,STONE,20)
+    # A pale sill projects over the facing brick on the garden elevation.
+    nose = -.058
+    f.ledge(left,right,sill,nose,depth,WHITE,20)
+    f.face(left,right,sill-.044,sill,STONE,20,nose)
+    f.ledge(left,right,sill-.044,nose,0.,STONE,20,underside=True)
+    f.side(left,sill-.044,sill,nose,0.,STONE,left=True,mat=20)
+    f.side(right,sill-.044,sill,nose,0.,STONE,left=False,mat=20)
 
 
 def _plinth(f, start, end, detailed):
