@@ -36,6 +36,7 @@ final class NpcVoiceInput implements AutoCloseable {
     private static final int SAMPLE_RATE = 16_000;
     private static final int BLOCK_SAMPLES = SAMPLE_RATE / 25;
     private static final int MAX_PHRASE_CHARS = 160;
+    private static final long DEVICE_RETRY_DELAY_MS = 400;
 
     private final Context context;
     private final Object microphoneStartGate = new Object();
@@ -49,6 +50,7 @@ final class NpcVoiceInput implements AutoCloseable {
     private Listener listener;
     private Status status = Status.IDLE;
     private boolean requested;
+    private boolean deviceRetryUsed;
     private boolean closed;
 
     NpcVoiceInput(Context context, Listener listener) {
@@ -70,6 +72,11 @@ final class NpcVoiceInput implements AutoCloseable {
             return;
         }
 
+        deviceRetryUsed = false;
+        startSession();
+    }
+
+    private void startSession() {
         Session session = new Session();
         current = session;
         capture.execute(() -> recognize(session));
@@ -93,7 +100,32 @@ final class NpcVoiceInput implements AutoCloseable {
             session = current;
             current = null;
         }
-        if (session != null) stopAudio.execute(session::stopMicrophone);
+        if (session != null) {
+            main.removeCallbacksAndMessages(session);
+            stopAudio.execute(session::stopMicrophone);
+        }
+    }
+
+    private void onAudioDeviceLost(Session session) {
+        main.post(() -> {
+            if (current != session) return;
+            if (!hasPermission()) {
+                setStatus(Status.PERMISSION_REQUIRED);
+                return;
+            }
+            if (deviceRetryUsed) {
+                setStatus(Status.UNAVAILABLE);
+                return;
+            }
+
+            deviceRetryUsed = true;
+            main.postAtTime(() -> {
+                if (current != session) return;
+                if (hasPermission()) startSession();
+                else setStatus(Status.PERMISSION_REQUIRED);
+            }, session, SystemClock.uptimeMillis() + DEVICE_RETRY_DELAY_MS);
+            setStatus(Status.LOADING);
+        });
     }
 
     private boolean hasPermission() {
@@ -167,6 +199,10 @@ final class NpcVoiceInput implements AutoCloseable {
             while (current == session) {
                 int count = microphone.read(samples, 0, samples.length, AudioRecord.READ_BLOCKING);
                 if (current != session) break;
+                if (count == AudioRecord.ERROR_DEAD_OBJECT) {
+                    onAudioDeviceLost(session);
+                    return;
+                }
                 if (count < 0) throw new IOException("Microphone read failed: " + count);
                 if (count == 0) {
                     SystemClock.sleep(10);
