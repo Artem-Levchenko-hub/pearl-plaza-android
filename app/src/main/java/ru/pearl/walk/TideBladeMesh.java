@@ -9,6 +9,7 @@ import java.nio.FloatBuffer;
 final class TideBladeMesh {
     static final int STRIDE = 12 * Float.BYTES;
     static final float GRIP_EYE = .115f;
+    static final float REST_SPAN = .16f, TAUT_SPAN = .63f, CHAIN_SAG = .095f;
     private static final int LINK_COUNT = 7;
     private static final float TAU = (float) (2d * Math.PI);
     private static final int GRIP = 1, BLADE = 2, LINK = 3;

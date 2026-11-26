@@ -32,7 +32,8 @@ final class HeroItemRenderer {
             "        vec3 eye = (grip * vec4(0.0, " + TideBladeMesh.GRIP_EYE + ", 0.0, 1.0)).xyz;\n" +
             "        vec3 delta = blade[3].xyz - eye;\n" +
             "        float span = length(delta);\n" +
-            "        vec3 sag = vec3(0.0, -0.095 * (1.0 - smoothstep(0.16, 0.63, span)), 0.0);\n" +
+            "        vec3 sag = vec3(0.0, -" + TideBladeMesh.CHAIN_SAG + " * (1.0 - smoothstep(" +
+                    TideBladeMesh.REST_SPAN + ", " + TideBladeMesh.TAUT_SPAN + ", span)), 0.0);\n" +
             "        vec3 tangent = normalize(delta + sag * (1.0 - 2.0 * aLink));\n" +
             "        vec3 normal = normalize(cross(grip[0].xyz, tangent));\n" +
             "        vec3 across = cross(tangent, normal);\n" +

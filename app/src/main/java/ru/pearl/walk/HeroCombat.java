@@ -9,7 +9,9 @@ final class HeroCombat {
     private static final float GRIP_PITCH = -2.07f;
     private static final float IDLE_PITCH = .14f;
     private static final float IDLE_FLARE = .09f;
-    private static final float IDLE_CHAIN = .16f;
+    private static final float IDLE_CHAIN = TideBladeMesh.REST_SPAN;
+    private static final float CHAIN_PROBE_RADIUS = .045f;
+    private static final float PROBE_STEP = 2f * CHAIN_PROBE_RADIUS;
 
     // Seconds, weight, chest pitch/yaw/roll, lead shoulder/elbow/opening,
     // then blade hinge pitch, outward flare and taut chain length in metres.
@@ -29,6 +31,11 @@ final class HeroCombat {
             {.48f,.88f,-.145f,-.81f, -.10f, .63f, .80f,-.26f,   -.84f,-.19f, .39f},
             {.69f, 0f, 0f,     0f,    0f,   .17f, .85f, .18f,   IDLE_PITCH, IDLE_FLARE, IDLE_CHAIN}
     });
+
+    /** Tests the scene at a weapon probe in the same argument order as World.solidAt. */
+    interface BladeOcclusion {
+        boolean blocks(float x, float z, float radius, float y);
+    }
 
     /** Returns whether the receiver accepted this volume on the fictional blade. */
     interface FantasyContact {
@@ -108,7 +115,8 @@ final class HeroCombat {
 
     /** dt is simulation seconds. Position is at the feet and heading zero points along -Z. */
     void advance(float dt, HeroInventory inventory, boolean canAttack,
-                 float x, float y, float z, float heading, float tip, float[] gait, FantasyContact contact) {
+                 float x, float y, float z, float heading, float tip, float[] gait,
+                 BladeOcclusion occlusion, FantasyContact contact) {
         if (strike == null) return;
         if (!eligible(inventory, canAttack)) {
             cancelAttack();
@@ -133,7 +141,7 @@ final class HeroCombat {
                 gripModel(contactGrip, contactPose, sx, sy, sz, mix(prevHeading, heading, t),
                         mix(prevTip, tip, t), strike.left);
                 bladeModel(contactBlade, contactGrip, strike.left, true);
-                if (bladeContact(contact, sx, sy, sz)) {
+                if (bladeContact(occlusion, contact, sx, sy, sz)) {
                     contacted = true;
                     break;
                 }
@@ -155,14 +163,45 @@ final class HeroCombat {
         }
     }
 
-    private boolean bladeContact(FantasyContact contact, float x, float y, float z) {
+    private boolean bladeContact(BladeOcclusion occlusion, FantasyContact contact, float x, float y, float z) {
+        float gx = contactGrip[12], gy = contactGrip[13], gz = contactGrip[14];
+        float ex = gx + contactGrip[4] * TideBladeMesh.GRIP_EYE;
+        float ey = gy + contactGrip[5] * TideBladeMesh.GRIP_EYE;
+        float ez = gz + contactGrip[6] * TideBladeMesh.GRIP_EYE;
+        float px = contactBlade[12], py = contactBlade[13], pz = contactBlade[14];
+        float dx = px - ex, dy = py - ey, dz = pz - ez;
+        float span = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+        float sag = -TideBladeMesh.CHAIN_SAG * (1f - ramp(span, TideBladeMesh.REST_SPAN, TideBladeMesh.TAUT_SPAN));
+        if (occlusion.blocks(gx, gz, CHAIN_PROBE_RADIUS, gy)
+                || blockedPath(occlusion, gx, gy, gz, ex, ey, ez, CHAIN_PROBE_RADIUS, 0f)
+                || blockedPath(occlusion, ex, ey, ez, px, py, pz, CHAIN_PROBE_RADIUS, sag)) return false;
+
+        // Check the cutting edge from heel to tip. A blocked section ends this pose's reach.
         float sign = strike.left ? -1f : 1f;
         for (float[] volume : TideBladeMesh.CONTACT) {
             float across = sign * volume[0], along = volume[1];
             float bx = contactBlade[12] + contactBlade[0] * across + contactBlade[4] * along;
             float by = contactBlade[13] + contactBlade[1] * across + contactBlade[5] * along;
             float bz = contactBlade[14] + contactBlade[2] * across + contactBlade[6] * along;
-            if (contact.hit(x, y, z, bx, by, bz, volume[2])) return true;
+            float radius = volume[2];
+            if (blockedPath(occlusion, px, py, pz, bx, by, bz, radius, 0f)) return false;
+            if (contact.hit(x, y, z, bx, by, bz, radius)) return true;
+            px = bx;
+            py = by;
+            pz = bz;
+        }
+        return false;
+    }
+
+    private static boolean blockedPath(BladeOcclusion occlusion, float ax, float ay, float az,
+                                       float bx, float by, float bz, float radius, float sag) {
+        float dx = bx - ax, dy = by - ay, dz = bz - az;
+        float length = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+        int steps = Math.max(1, (int) Math.ceil((length + Math.abs(sag)) / PROBE_STEP));
+        for (int i = 1; i <= steps; i++) {
+            float t = (float) i / steps;
+            float sampleY = ay + dy * t + sag * t * (1f - t);
+            if (occlusion.blocks(ax + dx * t, az + dz * t, radius, sampleY)) return true;
         }
         return false;
     }

@@ -5,10 +5,12 @@ import java.nio.FloatBuffer;
 /** Headless smoke test. Compile with the four land-combat source classes using javac. */
 public final class HeroCombatSmoke {
     private static final float[] GAIT = restPose();
+    private static final HeroCombat.BladeOcclusion CLEAR = (x, z, radius, y) -> false;
 
     public static void main(String[] args) {
         contactUsesRenderedBlade();
         reachesOnlyEligibleTargets();
+        obstructionFollowsBladePath();
         oneContactAndOneBufferedStrike();
         movementAndCancellation();
         finiteBatchedMesh();
@@ -41,7 +43,7 @@ public final class HeroCombatSmoke {
         HeroCombat combat = enabled();
         require(combat.requestAttack(inventory, true), "attack request");
         float[] firstBladePoint = new float[3];
-        combat.advance(.24f, inventory, true, -47.7f, 0f, 445.1f, .5f, .04f, GAIT,
+        combat.advance(.24f, inventory, true, -47.7f, 0f, 445.1f, .5f, .04f, GAIT, CLEAR,
                 (hx, hy, hz, bx, by, bz, radius) -> {
                     firstBladePoint[0] = bx;
                     firstBladePoint[1] = by;
@@ -78,6 +80,42 @@ public final class HeroCombatSmoke {
         require(combat.requestAttack(inventory, true), "attack at civilian");
         run(combat, inventory, .10f, receiver(npcs));
         require(npcs.actorAt(0).state == NpcSystem.State.PAUSE, "civilian remains undamaged");
+    }
+
+    private static void obstructionFollowsBladePath() {
+        // Counter footprint from the furniture bake. The hero-to-target line is east of it.
+        HeroCombat.BladeOcclusion counter = (x, z, radius, y) -> counterAt(x, z, radius, y, 1.05f);
+        require(reachesCounterTarget(CLEAR, .2801f), "left cast touches target by 280 ms in the open");
+        require(!reachesCounterTarget(counter, .2801f), "counter blocks the early cut");
+        require(reachesCounterTarget(counter, .289f), "later cut clears counter");
+        HeroCombat.BladeOcclusion lowerCounter = (x, z, radius, y) -> counterAt(x, z, radius, y, .80f);
+        require(reachesCounterTarget(lowerCounter, .2801f), "cut clears a lower obstacle");
+
+        // Narrow post at the middle of the deployed chain, clear of both eyes and the blade.
+        HeroCombat.BladeOcclusion chainPost = (x, z, radius, y) ->
+                y > .98f && y < 1.06f && Math.hypot(x + 74.88f, z - 417.40f) < radius + .02f;
+        require(!reachesCounterTarget(chainPost, .2801f), "blocked chain cannot reach a clear blade sample");
+        HeroCombat.BladeOcclusion heelPost = (x, z, radius, y) ->
+                y > .975f && y < 1.007f && Math.hypot(x + 74.89f, z - 417.12f) < radius + .012f;
+        require(!reachesCounterTarget(heelPost, .2801f), "obstruction at heel caps further blade reach");
+    }
+
+    private static boolean counterAt(float x, float z, float radius, float y, float top) {
+        float dx = Math.max(0f, Math.abs(x + 76.3f) - 1.11f);
+        float dz = Math.max(0f, Math.abs(z - 417.4f) - .45f);
+        return y >= 0f && y <= top && Math.hypot(dx, dz) < .31f + radius;
+    }
+
+    private static boolean reachesCounterTarget(HeroCombat.BladeOcclusion occlusion, float time) {
+        NpcSystem npcs = newTargets(true);
+        require(npcs.spawn(NpcSystem.Kind.ZOMBIE, -74.62f, 416.65f, 0f, 0) >= 0, "counter target");
+        HeroInventory inventory = equipped();
+        HeroCombat combat = enabled();
+        require(combat.requestAttack(inventory, true), "wind up for left cut");
+        run(combat, inventory, .10f, null);
+        require(combat.requestAttack(inventory, true), "left cut near counter");
+        combat.advance(time, inventory, true, -74.62f, 0f, 418.15f, 0f, 0f, GAIT, occlusion, receiver(npcs));
+        return npcs.actorAt(0).state == NpcSystem.State.STAGGER;
     }
 
     private static boolean strikeZombie(boolean left, float z, float step, boolean visible) {
@@ -148,9 +186,9 @@ public final class HeroCombatSmoke {
         advance(combat, inventory, 0f, movingContact);
         advance(combat, inventory, Float.NaN, movingContact);
         require(probes[0] == 0, "invalid or paused frame leaves contact time");
-        combat.advance(.10f, inventory, true, 1f, 0f, 0f, .20f, 0f, GAIT, movingContact);
+        combat.advance(.10f, inventory, true, 1f, 0f, 0f, .20f, 0f, GAIT, CLEAR, movingContact);
         require(probes[0] > 1, "coarse moving frame samples the cut");
-        combat.advance(.1f, inventory, false, 1f, 0f, 0f, 0f, 0f, GAIT,
+        combat.advance(.1f, inventory, false, 1f, 0f, 0f, 0f, 0f, GAIT, CLEAR,
                 (hx, hy, hz, bx, by, bz, radius) -> { throw new AssertionError("water contact"); });
         require(!combat.isAttacking() && combat.movementScale() == 1f, "water clears attack");
         require(combat.requestAttack(inventory, true), "restart from land");
@@ -198,7 +236,7 @@ public final class HeroCombatSmoke {
 
     private static void advance(HeroCombat combat, HeroInventory inventory, float dt,
                                 HeroCombat.FantasyContact contact) {
-        combat.advance(dt, inventory, true, 0f, 0f, 0f, 0f, 0f, GAIT, contact);
+        combat.advance(dt, inventory, true, 0f, 0f, 0f, 0f, 0f, GAIT, CLEAR, contact);
     }
 
     private static void require(boolean value, String message) {
