@@ -417,7 +417,10 @@ def _building_mesh(m,p,key,t,base,eave,doors,facade):
             mat=2 if housing or school else 7
             if tall and base<.1:
                 lower=3.0
-                _facade_quad(m,a,b,base,lower,_mix(color,(137,131,118),.40),7)
+                plinth = .64 if key == district_extra_east.BACK_BLOCK else base
+                if plinth > base:
+                    _facade_quad(m,a,b,base,plinth,district_extra_east.PLINTH)
+                _facade_quad(m,a,b,plinth,lower,_mix(color,(137,131,118),.40),7)
                 _facade_quad(m,a,b,lower,min(eave,lower+.23),_mix(color,(130,126,118),.34))
                 _facade_quad(m,a,b,lower+.23,eave,color,mat)
             else:

@@ -233,14 +233,17 @@ class _Elevation:
 
         mid = (left + right) * .5
         self.panel(left, right, threshold, .79, FRAME, inset=depth)
-        self.panel(left, right, 2.31, 2.54, FRAME, inset=depth)
-        self.panel(left, right, 2.54, ceiling, SOFFIT, inset=depth)
-        for s0, s1 in ((left, left + .09), (mid - .043, mid + .043), (right - .09, right)):
-            self.panel(s0, s1, .79, 2.31, FRAME, inset=depth)
-        # The environment-glass shader expects its horizontal normal in UV.x.
-        angle = math.atan2(self.ux, -self.uz)
-        for s0, s1 in ((left + .09, mid - .043), (mid + .043, right - .09)):
-            self.panel(s0, s1, .79, 2.31, (255, 255, 255), 27, depth, ((angle, 0.),) * 4)
+        self.panel(left, right, 2.31, 2.38, FRAME, inset=depth)
+        self.panel(left, right, 2.63, ceiling, SOFFIT, inset=depth)
+        stiles = ((left, left + .09), (mid - .043, mid + .043), (right - .09, right))
+        panes = ((left + .09, mid - .043), (mid + .043, right - .09))
+        # Keep the transom and door frames on the same backing plane.
+        glass_uv = ((math.atan2(self.ux, -self.uz), 0.),) * 4
+        for lo, hi in ((.79, 2.31), (2.38, 2.63)):
+            for s0, s1 in stiles:
+                self.panel(s0, s1, lo, hi, FRAME, inset=depth)
+            for s0, s1 in panes:
+                self.panel(s0, s1, lo, hi, (255, 255, 255), 27, depth, glass_uv)
         for s in (mid - .125, mid + .092):
             self.trim(s, s + .033, .79, depth, 1.01, 1.22, METAL, joined_edge=1)
         self.trim(right - .19, right - .098, .78, depth, 1.42, 1.58,

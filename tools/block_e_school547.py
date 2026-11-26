@@ -35,7 +35,8 @@ TOWER_TOP = 14.10
 
 SAND = (202, 187, 164)
 COURT_SAND = (186, 176, 158)
-STONE = (122, 124, 119)
+# Material 16 selects granite below red .43 after directional shading.
+STONE = (118, 120, 115)
 RUSSET = (146, 91, 75)
 TERRACOTTA = (156, 106, 89)
 PALE_BAND = (180, 143, 115)

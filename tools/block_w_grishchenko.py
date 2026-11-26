@@ -328,7 +328,7 @@ def _tread(m, frame, shape, height, center, color=STONE):
     left, near, right, far = shape.bounds
     corners = ((left,near),(right,near),(right,far),(left,far))
     m.quad(*(frame.vertex(x,height,s) for x,s in corners),color,24,
-           [((s-center)/.38,x-21.75) for x,s in corners])
+           [((s-center)/.38,(right-x)/(right-left)) for x,s in corners])
 
 
 def _small_light(m, frame, x, y, s, radius):

@@ -23,6 +23,14 @@ GRAPHITE = (93, 91, 88)
 METAL = (147, 151, 148)
 UNDER = (103, 104, 96)
 SHOPS = {'307080836', '307080841'}
+FRONT_PITCH = {'307080832': 3.65, '176817690': 4.05, '176817700': 4.25, '529543532': 3.70}
+# Stair glazing centres estimated from the surveyed street and courtyard views.
+STAIRS = {
+    '307080832': ((635.2, 210.),),
+    '176817690': ((632.3, 389.),),
+    '176817700': ((678.2, 290.28), (704.8, 290.32)),
+    '529543532': ((698.75, 89.8),),
+}
 HOUSES = {
     '176817690','176817699','176817700','176817703','307080832','307080833',
     '307080835','307080836','307080838','307080839','307080840','307080841',
@@ -75,6 +83,22 @@ class Wall:
         self.face(s,t,lo,hi,-depth,(255,255,255),39,
                   [(u+.998,.002),(u+.002,.002),(u+.002,.998),(u+.998,.998)])
 
+    def framed_glass(self, s, t, lo, hi, depth, columns, rails=()):
+        back = -depth
+        self.jamb(s, lo, hi, back, 0., UNDER)
+        self.jamb(t, lo, hi, back, 0., UNDER)
+        self.shelf(s, t, hi, back, 0., UNDER)
+        self.shelf(s, t, lo, back, .045, (154,149,139))
+        self.face(s, t, lo - .035, lo, .045, (154,149,139))
+        self.shelf(s, t, lo - .035, .045, 0., UNDER)
+        uv = [(math.atan2(-self.dx, self.dz), 0.)] * 4
+        self.face(s, t, lo, hi, back, (108,120,121), 26, uv)
+        for column in range(columns + 1):
+            x = s + (t - s) * column / columns
+            self.face(max(s, x - .025), min(t, x + .025), lo, hi, back + .022, METAL)
+        for y in (lo, hi - .045, *rails):
+            self.face(s, t, y, y + .045, back + .035, GRAPHITE)
+
     def loggia(self,s,t,lo,hi,variant):
         # The painted fascia, glass return and balustrade are all visible in
         # Florstein's street photograph, particularly along the upper corners.
@@ -117,6 +141,32 @@ def coping(m,p,y):
         m.walls(inside,y,y+.32,UNDER)
 
 
+def _stair_bay(wall, s, t, station, base, h, pitch, floors):
+    a, c = s + (t - s) * .12, t - (t - s) * .12
+    landing = base + pitch
+    low, high = landing + .08, h - .29
+    wall.face(s, a, landing, h, 0., STONE, 16)
+    wall.face(c, t, landing, h, 0., STONE, 16)
+    wall.face(a, c, landing, low, 0., GRAPHITE)
+    wall.face(a, c, high, h, 0., STONE, 16)
+    wall.framed_glass(a, c, low, high, .22, 3,
+                      tuple(landing + pitch * i - .04 for i in range(1, floors - 1)))
+    # Keep the threshold inside the existing collision plan.
+    mid = max(s + .64, min(t - .64, station))
+    a, c = mid - .57, mid + .57
+    sill, head = base + .04, min(base + 2.28, landing - .18)
+    wall.face(s, t, base, sill, 0., PLINTH, 16)
+    wall.face(s, a, sill, head, 0., PLINTH, 16)
+    wall.face(c, t, sill, head, 0., PLINTH, 16)
+    wall.face(s, t, head, landing, 0., PLINTH, 16)
+    wall.jamb(a, sill, head, -.23, 0., UNDER)
+    wall.jamb(c, sill, head, -.23, 0., UNDER)
+    wall.shelf(a, c, head, -.23, 0., UNDER)
+    wall.shelf(a, c, sill, -.23, 0., (142,135,124))
+    wall.face(a, c, sill, head, -.23, (64,58,55))
+    wall.face(c - .17, c - .12, sill + .88, sill + 1.16, -.19, METAL)
+
+
 def walls(m,p,base,h,floors,key,shop=False,penthouse=False):
     pitch=(h-base)/floors
     for index,wall in enumerate(edges(m,p)):
@@ -124,31 +174,76 @@ def walls(m,p,base,h,floors,key,shop=False,penthouse=False):
         if length<2.15:
             wall.face(0,length,base,h,0,STONE,16)
             continue
-        bays=max(1,round(length/(3.65 if shop else 3.85)))
+        west = wall.dz < -.95
+        retail = shop and west and length > 22.
+        market = retail and key == '307080836'
+        if key == '176817700':
+            street_side = wall.dx > .95 and wall.a[1] < 293.
+        else:
+            street_side = west and wall.a[0] < (702. if key == '529543532' else 645.)
+        detail = street_side and key in FRONT_PITCH and not (shop or penthouse)
+        bay_pitch = 3.65 if shop else 3.85
+        if detail:
+            bay_pitch = FRONT_PITCH[key]
+        elif retail:
+            bay_pitch = 2.85 if market else 3.45
+        bays=max(1,round(length/bay_pitch))
         width=length/bays
+        stairs = {}
+        if detail and floors >= 2:
+            for x, z in STAIRS[key]:
+                dx, dz = x - wall.a[0], z - wall.a[1]
+                s = dx * wall.dx + dz * wall.dz
+                if .7 < s < length - .7 and abs(dx * wall.dz - dz * wall.dx) < .55:
+                    stairs[int(s / width)] = s
+            ledge = base + pitch
+            wall.face(0., length, ledge - .08, ledge + .025, .09, (124,124,117))
+            wall.shelf(0., length, ledge + .025, 0., .09, (165,162,151))
+            wall.shelf(0., length, ledge - .08, .09, 0., UNDER)
+            for edge in (0., length):
+                wall.jamb(edge, ledge - .08, ledge + .025, 0., .09, (124,124,117))
         for b in range(bays):
             s,t=b*width,(b+1)*width
+            if b in stairs:
+                _stair_bay(wall, s, t, stairs[b], base, h, pitch, floors)
+                continue
             # Vertical, graphite-coloured loggia stacks divide the long stone walls.
             balcony=not shop and not penthouse and bays>=3 and (b+index)%5==1
             corner=(b==0 or b==bays-1) and bays>=4
+            if detail:
+                balcony = corner or (key == '307080832' and b % 6 == 4 and bays >= 6)
             panel=GRAPHITE if balcony else (PALE if corner and penthouse else STONE)
-            if shop:panel=(147,147,142)
+            if detail and west and key != '529543532' and wall.a[0] > 638.:
+                panel = (115,103,95) if not balcony else GRAPHITE
+            storefront = retail and (not market or (s + t) * .5 < length * .56)
+            if shop:
+                panel = ((104,110,112) if storefront else STONE if market else (147,147,142))
             margin=min(.15,width*.06) if (shop or balcony) else width*(.18 if penthouse else .23)
             if corner and not shop:margin=min(margin,.40)
             for f in range(floors):
                 low=base+pitch*f
                 inset=.17 if shop else (.40 if balcony else .16)
                 horizontal_slot=f==floors-1 and b%4==2 and not (shop or balcony or penthouse)
+                shop_entry = storefront and not market and b == 2
                 sill=low+(.21 if shop else .30 if balcony or penthouse else 1.23 if horizontal_slot else .80)
                 lintel=low+pitch-(.63 if shop else .27 if balcony else .92 if horizontal_slot else .48)
                 a,c=s+margin,t-margin
+                if shop_entry:
+                    sill = low + .05
+                    a, c = (s + t) * .5 - .76, (s + t) * .5 + .76
+                    inset = .31
+                elif market and not storefront:
+                    a, c = s + width * .28, t - width * .28
                 surface=PLINTH if base<.10 and f==0 and not shop else panel
                 wall.face(s,t,low,sill,0,surface,16)
                 wall.face(s,t,lintel,low+pitch,0,surface,16)
                 wall.face(s,a,sill,lintel,0,surface,16)
                 wall.face(c,t,sill,lintel,0,surface,16)
                 variant=int(key)+index+b+f*3
-                if balcony:
+                if storefront:
+                    wall.framed_glass(a, c, sill, lintel, inset, 2 if market or shop_entry else 3,
+                                      (sill + (lintel - sill) * .65,) if market else ())
+                elif balcony:
                     wall.loggia(a,c,sill,lintel,variant)
                 elif not (shop or horizontal_slot or penthouse) and c-a>2.06 and (index+b)%4!=0:
                     middle=(a+c)/2
@@ -157,7 +252,7 @@ def walls(m,p,base,h,floors,key,shop=False,penthouse=False):
                     wall.window(middle+.18,c,sill,lintel,inset,variant+1)
                 else:
                     wall.window(a,c,sill,lintel,inset,variant,shop)
-                if shop:
+                if shop and not storefront:
                     wall.face(a,c,lintel-.07,lintel,-.10,(78,83,84))
 
 

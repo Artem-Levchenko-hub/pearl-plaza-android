@@ -9,6 +9,38 @@ import math
 from shapely.geometry import LineString, Point, Polygon, box
 
 
+def plaza_east_path(footprint):
+    """Mapped service elevation between the north and south returns."""
+    points = {p for p in footprint.exterior.coords
+              if p[0] >= 54. and 374.90 <= p[1] <= 446.}
+    return LineString(sorted(points, key=lambda p: p[1])) if len(points) >= 2 else None
+
+
+def plaza_east_edge(path, a, b):
+    if path is None:
+        return False
+    mid = ((a[0] + b[0])*.5, (a[1] + b[1])*.5)
+    return all(path.distance(Point(p)) < .0001 for p in (a, mid, b))
+
+
+def plaza_wall(mesh, path, a, b, top_a, top_b):
+    """Continuous cassette joints on both existing wall generators."""
+    start, end = path.project(Point(a)), path.project(Point(b))
+    origin = 1.25 * math.floor(min(start, end) / 1.25)
+    u, v = start - origin, end - origin
+
+    def panel(lo, hi_a, hi_b, color, material=0):
+        mesh.quad((a[0], lo, a[1]), (b[0], lo, b[1]),
+                  (b[0], hi_b, b[1]), (a[0], hi_a, a[1]), color, material,
+                  ((u, lo), (v, lo), (v, hi_b), (u, hi_a)))
+
+    # Profile heights are visual estimates from the service-side reference.
+    panel(.02, .46, .46, (153, 157, 151))
+    panel(.46, 3.68, 3.68, (214, 216, 211), 28)
+    panel(3.68, 3.82, 3.82, (128, 135, 133))
+    panel(3.82, top_a, top_b, (234, 235, 230), 28)
+
+
 def decorate(m, areas, roads, block, shade, plaque):
     concrete = (188, 190, 181)
     cap = (211, 210, 196)
@@ -91,9 +123,13 @@ def decorate(m, areas, roads, block, shade, plaque):
         for vent_z in (405.25, 408.85):
             face = east_face(vent_z) + .052
             m.box(face, .81, vent_z, .14, 1.68, 2.65, dark)
+            # Project the hood past the slats to make the drip edge readable.
+            m.box(face + .06, 2.475, vent_z, .24, .065, 2.75, cap)
+            m.box(face + .075, .823, vent_z, .04, .051, 2.59, steel)
             for n in range(8):
+                color = (132, 142, 135) if n <= 1 else (142, 151, 144)
                 m.box(face + .082, .89 + n * .195, vent_z,
-                      .065, .066, 2.49, (142, 151, 144))
+                      .065, .066, 2.49, color)
         shade(box(71.50, 395.9, 72.05, 411.9), 43)
 
     # OSM way 1002818262 is explicitly "2 emergency generators of the mall".
