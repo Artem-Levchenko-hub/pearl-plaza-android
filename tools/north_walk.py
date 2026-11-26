@@ -2,13 +2,15 @@
 
 OSM way 168301122 supplies the facade, including its 6.9 m central recess.
 Entrance and furniture positions below are OSM nodes, not a second footprint.
-The closed glazing is an opaque reflection treatment for the GLES2 city pass;
-no shop interior is modelled.  Only existing material IDs are used.
+The upper arcade follows the arch and keeps sightlines between the public
+food court and the canal. Only existing material IDs are used.
 """
 import math
 
-from shapely.geometry import LineString, Point, box
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
+
+from embankment import RIM, _triangles
 
 
 def _polygons(geometry):
@@ -28,10 +30,85 @@ def replaces_wall(a, b):
             and abs(dx) > abs(dz) * .85 and math.hypot(dx, dz) > .25)
 
 
-def decorate(m, areas, roads, block, shade, plaque):
+def _north_panels():
+    sill, crown = 3.31, 16.31
+    # Width and rise are fitted to the oblique and frontal 2026 views.
+    arch = [(-48.1 - 27.7 * math.cos(i * math.pi / 40),
+             sill + 12.55 * math.sin(i * math.pi / 40)) for i in range(41)]
+    glazing = Polygon(arch)
+    infill = glazing.intersection(box(-77, sill, -63, 6.7).union(box(-33, sill, -19, 6.7)))
+    gold = box(-160, sill, 60, crown).difference(glazing)
+    panels = [(glazing.difference(infill), (103, 133, 137), 4, .042),
+              (infill, (222, 224, 225), 28, .042)]
+    for outer, inner in ((-156., -78.5), (59., -18.5)):
+        outward = math.copysign(1., outer - inner)
+        bands = []
+        for setback, rise, color in ((0., 12.7, (221, 225, 225)),
+                                    (4., 9.1, (171, 188, 197)),
+                                    (7., 8.2, (213, 220, 223)),
+                                    (11., 5.2, (165, 181, 191)),
+                                    (14., 4.35, (204, 215, 219))):
+            width = inner + outward * setback - outer
+            edge = [(outer + width * math.cos(i * math.pi / 36),
+                     sill + rise * math.sin(i * math.pi / 36)) for i in range(19)]
+            bands.append((Polygon([(outer, sill), *edge]), color))
+        gold = gold.difference(bands[0][0])
+        for (band, color), (inside, _) in zip(bands, bands[1:]):
+            panels.append((band.difference(inside), color, 28, .115))
+        band, color = bands[-1]
+        panels.append((band, color, 28, .115))
+    panels.append((gold, (187, 158, 106), 12, .115))
+    return panels, arch
+
+
+def _upper_paving(m, areas, apron, exclusions, block, shade, paint):
+    # West upper footway 978966762 and the upper edge of grass 1002995429.
+    brow = [(-82.128, 336.224), (-81.921, 358.072), (-81.915, 361.214)]
+    side_walk = Polygon([(-87.1, 336.224), *brow, (-87.1, 361.214)])
+    parking = next((p for _, p, key in areas if key == '244699292'), None)
+    if parking is not None:
+        side_walk = side_walk.difference(parking)
+    if exclusions:
+        side_walk = side_walk.difference(unary_union(exclusions))
+    terrace = apron.intersection(box(-81.915, RIM + .18, -16.647, 372.7))
+    paving = terrace.union(side_walk)
+    if paint is not None:
+        for p in _polygons(paving):
+            paint(p, (169, 123, 111))
+
+    if parking is not None:
+        # Follow the surveyed long side of the parking lot. Its cross-end is flush.
+        curb = LineString(((-86.562, 336.56), (-86.519, 345.16))).buffer(.075, cap_style='flat')
+        m.slab(curb, .10, (184, 183, 175))
+        m.walls(curb, 0., .10, (151, 150, 141))
+        block(curb, .10)
+
+    edge = LineString(brow)
+    radius = .245
+    for i in range(15):
+        pos = edge.interpolate(1.2 + i * 1.51)
+        x, z = pos.x - .29, pos.y
+        base = Point(x, z).buffer(radius, quad_segs=4)
+        if not side_walk.covers(base):
+            continue
+        levels = [(x, radius * math.sin(angle), z,
+                   radius * math.cos(angle), radius * math.cos(angle))
+                  for angle in (0., math.pi / 8, math.pi / 4, 3 * math.pi / 8)]
+        color = (157, 157, 149)
+        m.rings(levels, color, n=10)
+        y, r = levels[-1][1], levels[-1][3]
+        rim = [(x + r * math.cos(k * math.tau / 10), y, z + r * math.sin(k * math.tau / 10))
+               for k in range(10)]
+        for a, b in zip(rim, rim[1:] + rim[:1]):
+            m.tri((x, radius, z), b, a, color)
+        shade(Point(x + .055, z - .035).buffer(.285, quad_segs=4), 58)
+        block(base, radius, step=False)
+
+
+def decorate(m, areas, roads, block, shade, plaque, *, paint=None):
     """Add a north facade and mapped approach details; return floor supports.
 
-    Kept below 3,000 triangles on sector.osm.  Low thresholds have matching
+    Low thresholds have matching
     support rectangles; freestanding fixtures have matching collision shapes.
     The terrain baker supplies the three mapped flights below this entrance.
     """
@@ -44,56 +121,56 @@ def decorate(m, areas, roads, block, shade, plaque):
     bronze = (187, 158, 106)
     pale = (219, 218, 204)
 
-    # Follow the real north wall, including the two splayed atrium returns.
-    # Offsets are outward from each segment, avoiding coplanar z-fighting.
-    phase = 0.
+    # Work in facade elevation, then project each clipped piece onto the
+    # surveyed edge. A common north offset keeps adjacent bays closed.
+    panels, arch = _north_panels()
     ring = list(mall.exterior.coords)
     for a, b in zip(ring, ring[1:]):
-        dx, dz = b[0] - a[0], b[1] - a[1]
-        length = math.hypot(dx, dz)
-        midx = (a[0] + b[0]) * .5
         if not replaces_wall(a, b):
             continue
-        nx, nz = dz / length, -dx / length
-        if nz > 0:
-            nx, nz = -nx, -nz
+        left, right = sorted((a[0], b[0]))
+        slope = (b[1] - a[1]) / (b[0] - a[0])
 
-        def pt(t, y, offset=.06):
-            return (a[0] + dx * t + nx * offset, y,
-                    a[1] + dz * t + nz * offset)
+        def pt(x, y, offset):
+            return x, y, a[1] + slope * (x - a[0]) - offset
 
-        def face(lo, hi, y0, y1, color, material=0, offset=.06):
-            m.quad(pt(lo, y0, offset), pt(hi, y0, offset),
-                   pt(hi, y1, offset), pt(lo, y1, offset), color, material,
-                   [(phase + length * lo, y0), (phase + length * hi, y0),
-                    (phase + length * hi, y1), (phase + length * lo, y1)])
+        def band(lo, hi, color, material, offset):
+            corners = ((right, lo), (left, lo), (left, hi), (right, hi))
+            m.quad(*(pt(x, y, offset) for x, y in corners), color, material,
+                   [(x + 151., y) for x, y in corners])
 
-        atrium = -56.4 < midx < -39.5
-        splay = -74.1 < midx < -21.3 and not atrium
-        face(0, 1, .035, .22, (82, 85, 79), offset=.09)
-        if atrium:
-            previous = .22
-            for y in (3.24, 6.52, 9.78, 13.03):
-                face(0, 1, previous, y, (103, 133, 137), 4)
-                face(0, 1, y, y + .075, metal)
-                previous = y + .075
-            face(0, 1, previous, 16.31, (103, 133, 137), 4)
-        elif splay:
-            # The bevel makes the entrance visibly recede from both wings.
-            face(0, 1, .22, 3.28, (82, 111, 118), 4, .075)
-            face(0, 1, 3.28, 16.31, bronze, 12)
-        else:
-            face(0, 1, .22, 3.17, (100, 129, 133), 4)
-            face(0, 1, 3.17, 3.31, (178, 182, 173), offset=.105)
-            # Complete white cassette skin, split at the horizontal reveals.
-            previous = 3.31
-            for y in (8.24, 12.31):
-                face(0, 1, previous, y, (242, 243, 239), 3)
-                face(0, 1, y, y + .065, (168, 175, 169))
-                previous = y + .065
-            face(0, 1, previous, 16.31, (242, 243, 239), 3)
-        face(0, 1, 16.31, 16.54, bronze, offset=.085)
-        phase += length
+        band(.035, .22, (83, 88, 88), 0, .09)
+        band(.22, 3.17, (103, 133, 137), 4, .068)
+        band(3.17, 3.31, (181, 184, 180), 0, .115)
+        band(16.31, 16.54, bronze, 12, .115)
+        clip = box(left, 3.31, right, 16.31)
+        lookout = box(-73.5, 10.35, -24.5, 16.30)
+        for panel, color, material, offset in panels:
+            visible = panel.intersection(clip)
+            clear = visible.intersection(lookout) if material == 4 else None
+            if clear is not None and not clear.is_empty:
+                visible = visible.difference(clear)
+            for triangle in _triangles(visible):
+                corners = triangle[::-1]
+                m.tri(*(pt(x, y, offset) for x, y in corners), color, material,
+                      [(x + 151., y) for x, y in corners])
+            if clear is not None and not clear.is_empty:
+                rails = [box(-73.5, y, -24.5, y + .066) for y in (10.35, 13.03, 16.23)]
+                rails.extend(box(x - .028, 10.35, x + .028, 16.30) for x in range(-73, -24, 2))
+                for triangle in _triangles(clear.intersection(unary_union(rails))):
+                    m.tri(*(pt(x, y, .054) for x, y in triangle[::-1]), metal)
+
+        sill_left, sill_right = max(left, arch[0][0]), min(right, arch[-1][0])
+        if sill_right - sill_left > 1.e-5:
+            m.quad(pt(sill_left, 3.31, .115), pt(sill_right, 3.31, .115),
+                   pt(sill_right, 3.31, .042), pt(sill_left, 3.31, .042), (102, 105, 103))
+        for (x0, y0), (x1, y1) in zip(arch, arch[1:]):
+            lo, hi = max(left, x0), min(right, x1)
+            if hi - lo > 1.e-5:
+                grade = (y1 - y0) / (x1 - x0)
+                ylo, yhi = (y0 + (x - x0) * grade for x in (lo, hi))
+                m.quad(pt(lo, ylo, .115), pt(hi, yhi, .115),
+                       pt(hi, yhi, .042), pt(lo, ylo, .042), (73, 70, 61))
 
     def threshold(x, z, width, depth):
         # Two very shallow outside steps, supported by the existing floor API.
@@ -160,6 +237,7 @@ def decorate(m, areas, roads, block, shade, plaque):
     exclusions = grass + vehicles
     if exclusions:
         apron = apron.difference(unary_union(exclusions))
+    _upper_paving(m, areas, apron, exclusions, block, shade, paint)
     for z in (364.9, 369.7):
         for p in _polygons(box(-150, z, 54.2, z + .16).intersection(apron)):
             m.slab(p, .018, (148, 147, 136))
@@ -177,10 +255,20 @@ def decorate(m, areas, roads, block, shade, plaque):
 
     # The terrain mesh follows the two 17-riser flights and the 15-riser
     # central descent. The retaining wall separates the apron from the landing.
-    wall=box(-72.3,362.65,-25.9,362.84)
-    m.slab(wall,.11,(197,192,175))
-    supports.append([*wall.bounds,.11])
-    shade(wall.buffer(.22),58)
+    wall = box(-72.3, RIM, -25.9, 362.84)
+    m.slab(wall, .11, (230, 231, 225))
+    m.walls(wall, 0., .11, (217, 217, 209))
+    supports.append([*wall.bounds, .11])
+    shade(wall.buffer(.22), 58)
+    rail_z = 362.754
+    left, right = -72.21, -25.99
+    for i in range(24):
+        x = left + (right - left) * i / 23
+        m.box(x, .11, rail_z, .095, .026, .095, dark)
+        m.box(x, .136, rail_z, .041, .85, .041, metal)
+    for y in (.60, .962):
+        m.box((left + right) / 2, y, rail_z, right - left, .04, .046, metal)
+    block(box(left, rail_z - .048, right, rail_z + .048), 1.002, step=False)
 
     def rail_run(x0, x1, z):
         # Handrails belong only on the two mapped side stairs (17 steps each).

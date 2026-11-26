@@ -16,11 +16,29 @@ final class Scene implements GLSurfaceView.Renderer {
     final World world;
     Runner runner;
     final RideSystem rides;
+    final WaterSystem water;
+    final DayCycle day=new DayCycle();
+    final HeroInventory inventory=new HeroInventory(-47.7f,0f,445.1f);
+    final NpcKeyStore npcKeys;
+    final NpcEncounters encounters;
+    private final float[] lighting=new float[4];
+    private final float[] combatPose=new float[32];
+    private final SwimPose swimPose=new SwimPose();
     private final RideRenderer rideRenderer=new RideRenderer();
+    private final HeroItemRenderer itemRenderer=new HeroItemRenderer();
+    private final NpcRenderer npcRenderer=new NpcRenderer();
+    private final HeroCombat combat=new HeroCombat();
+    private final NpcSystem npcs;
+    private final HeroCombat.FantasyContact fantasyContact;
+    private WaterRenderer waterRenderer;
     volatile RideSystem.Kind riding,nearRide;
     volatile int rideKph;
     volatile String rideNotice;
-    private boolean interactRequested,gasPressed,brakePressed;
+    volatile String actionLabel;
+    volatile boolean inWater,paddling,attackAvailable;
+    volatile float swimStamina=1f;
+    private boolean interactRequested,attackRequested,gasPressed,brakePressed;
+    private volatile boolean apocalypse=true;
     private float lookHold,noticeTime;
     final DistrictMap map;
     final Footfalls footfalls;
@@ -33,6 +51,7 @@ final class Scene implements GLSurfaceView.Renderer {
     private static final int SHADOW_SIZE=256;
     private float anisotropy=1;
     private int streetsProgram,streetsVP,streetsEye,streetsActor,streetsTime;
+    private int streetsDay,actorDay,skyDay,actorWetness,waterPoseLocation;
     int program,sky,p,uv,col,matrix,actor,gait,pose,balance,soles,shadow,eye,skyPos,skyAim;
     float yaw,pitch=.035f,lookX,lookY,stickX,stickY,cameraDistance=3.9f,cameraY=1.05f;
     volatile float desiredDistance=3.85f;
@@ -44,12 +63,45 @@ final class Scene implements GLSurfaceView.Renderer {
     private float leadX,leadZ,turnWeight,driveWeight;
     volatile boolean atEdge;
     private long previous,requestedFrame;
+    private int requestedFps=60;
     volatile int frames;
-    Scene(Context c,World w)throws java.io.IOException {
+    Scene(Context c,World w)throws Exception {
         context=c;world=w;runner=new Runner(w);rides=new RideSystem(w);yaw=w.spawnYaw;
+        water=new WaterSystem(w,w.waterData);
+        npcs=new NpcSystem(new NpcSystem.Environment(){
+            @Override public float floor(float x,float z){return world.floorNear(x,z,0f);}
+            @Override public boolean canOccupy(float x,float z,float radius,float y){
+                return world.walkable(x,z,y)&&!world.solidAt(x,z,radius,y+.4f);
+            }
+            @Override public boolean lineClear(float x,float y,float z,float tx,float ty,float tz){
+                return npcLineClear(x,y,z,tx,ty,tz);
+            }
+        });
+        if(w.interiorAt(inventory.pickupX,inventory.pickupZ)){
+            npcs.spawn(NpcSystem.Kind.HUMAN,-54.0f,452.6f,.3f,0);
+            npcs.spawn(NpcSystem.Kind.HUMAN,-45.5f,438.2f,2.2f,1);
+            npcs.spawn(NpcSystem.Kind.HUMAN,-64.4f,420.5f,-1.4f,2);
+            npcs.spawn(NpcSystem.Kind.HUMAN,-45.2f,466.0f,2.6f,3);
+        }
+        fantasyContact=(x,y,z,h,reach,arc)->{
+            int id=npcs.findContact(x,y,z,h,reach,arc);
+            if(id>=0)npcs.applyContact(id,x,z);
+        };
+        npcKeys=new NpcKeyStore(c);
+        encounters=new NpcEncounters(npcs,new NpcDialogue(npcKeys),this::npcLineClear);
         map=new DistrictMap(c);footfalls=new Footfalls(c);
         try(InputStream in=c.getAssets().open("gait.bin")){skeleton=new GaitPose(in);}
     }
+    private boolean npcLineClear(float x,float y,float z,float tx,float ty,float tz){
+        int samples=Math.max(1,(int)Math.ceil(Math.hypot(tx-x,tz-z)/.36f));
+        for(int i=1;i<=samples;i++){
+            float a=(float)i/samples;
+            if(world.solidAt(x+(tx-x)*a,z+(tz-z)*a,.08f,y+(ty-y)*a))return false;
+        }
+        return true;
+    }
+    boolean apocalypse(){return apocalypse;}
+    void setApocalypse(boolean enabled){apocalypse=enabled;}
     synchronized void stick(float x,float y){stickX=x;stickY=y;}
     synchronized void look(float x,float y){lookX+=x;lookY+=y;}
     void zoom(float ratio){
@@ -57,9 +109,10 @@ final class Scene implements GLSurfaceView.Renderer {
     }
     synchronized void jump(){jumpRequested=true;}
     synchronized void interact(){interactRequested=true;}
+    synchronized void attack(){attackRequested=true;}
     synchronized void pedals(boolean gas,boolean brake){gasPressed=gas;brakePressed=brake;}
-    synchronized void presentAt(long timestamp){requestedFrame=timestamp;}
-    synchronized void release(){stickX=stickY=lookX=lookY=0;jumpRequested=interactRequested=gasPressed=brakePressed=false;previous=requestedFrame=0;}
+    synchronized void presentAt(long timestamp,int fps){requestedFrame=timestamp;requestedFps=fps;}
+    synchronized void release(){stickX=stickY=lookX=lookY=0;jumpRequested=interactRequested=attackRequested=gasPressed=brakePressed=false;previous=requestedFrame=0;}
     int shader(int kind,String source){
         int s=glCreateShader(kind);glShaderSource(s,source);glCompileShader(s);
         int[] ok=new int[1];glGetShaderiv(s,GL_COMPILE_STATUS,ok,0);
@@ -154,8 +207,11 @@ final class Scene implements GLSurfaceView.Renderer {
             streetsProgram=link("#define ENVIRONMENT_PASS\n"+vertex,fragment);
             streetsVP=glGetUniformLocation(streetsProgram,"uVP");streetsEye=glGetUniformLocation(streetsProgram,"uEye");
             streetsActor=glGetUniformLocation(streetsProgram,"uActor");streetsTime=glGetUniformLocation(streetsProgram,"uTime");
+            streetsDay=glGetUniformLocation(streetsProgram,"uDayCycle");
+            actorDay=glGetUniformLocation(program,"uDayCycle");actorWetness=glGetUniformLocation(program,"uWetness");
+            waterPoseLocation=glGetUniformLocation(program,"uWaterPose");
             sky=link("attribute vec2 a;varying mediump vec2 pos;void main(){pos=a;gl_Position=vec4(a,1.,1.);}",World.text(context,"sky.frag"));
-            skyPos=glGetAttribLocation(sky,"a");skyAim=glGetUniformLocation(sky,"aim");
+            skyPos=glGetAttribLocation(sky,"a");skyAim=glGetUniformLocation(sky,"aim");skyDay=glGetUniformLocation(sky,"uDayCycle");
             glUseProgram(sky);glUniform1i(glGetUniformLocation(sky,"clouds"),4);
             glUseProgram(program);
             p=glGetAttribLocation(program,"aPos");uv=glGetAttribLocation(program,"aUv");col=glGetAttribLocation(program,"aColor");
@@ -182,6 +238,9 @@ final class Scene implements GLSurfaceView.Renderer {
             MeshVisibility.load(context,city);
             createVertexArrays();
             rideRenderer.load(this,vertexArrays);
+            npcRenderer.load(this,vertexArrays);
+            itemRenderer.load(vertexArrays,this::link);
+            if(water.boardCount()>0)waterRenderer=new WaterRenderer(context);
             createShadowTarget();
             glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glClearColor(.77f,.82f,.85f,1);
             int error=glGetError();
@@ -211,18 +270,31 @@ final class Scene implements GLSurfaceView.Renderer {
         return true;
     }
     @Override public void onDrawFrame(GL10 gl){
-        long now;float dt;
-        float sx,sy;boolean pressedJump,interact,gas,brake;
+        long now;float dt,elapsed;
+        float sx,sy;boolean pressedJump,interact,attack,gas,brake;
         synchronized(this){
             // Coalesced GL draws consume the latest display timestamp once.
             // A late driver wakeup should not change the length of a stride.
             now=requestedFrame;
-            dt=FrameClock.simulationSeconds(previous,now);previous=now;
+            elapsed=FrameClock.simulationSeconds(previous,now);previous=now;
+            dt=FrameClock.movementSeconds(elapsed,requestedFps);
             yaw+=lookX;pitch=Math.min(1.08f,Math.max(-.36f,pitch+lookY));
             if(lookX!=0||lookY!=0)lookHold=1.4f;
             lookX=lookY=0;sx=stickX;sy=stickY;
             pressedJump=jumpRequested;jumpRequested=false;
-            interact=interactRequested;interactRequested=false;gas=gasPressed;brake=brakePressed;
+            interact=interactRequested;interactRequested=false;
+            attack=attackRequested;attackRequested=false;gas=gasPressed;brake=brakePressed;
+        }
+        day.advance(elapsed);day.sampleLighting(lighting);
+        boolean scenario=apocalypse;
+        if(combat.isEnabled()!=scenario){
+            combat.setEnabled(scenario);
+            npcs.clearZombies();
+            if(scenario&&world.interiorAt(inventory.pickupX,inventory.pickupZ)){
+                npcs.spawn(NpcSystem.Kind.ZOMBIE,-48.1f,412.1f,3.0f,0);
+                npcs.spawn(NpcSystem.Kind.ZOMBIE,-75.4f,420.0f,1.3f,1);
+                npcs.spawn(NpcSystem.Kind.ZOMBIE,-41.1f,459.8f,-.9f,2);
+            }
         }
         float sn=(float)Math.sin(yaw),cs=(float)Math.cos(yaw);
         float dx=sx*cs+sy*sn,dz=sx*sn-sy*cs;
@@ -230,33 +302,36 @@ final class Scene implements GLSurfaceView.Renderer {
         int steps=Math.max(1,(int)Math.ceil(dt*120));
         RideSystem.Vehicle vehicle;
         synchronized(rides){
-            if(interact){
-                boolean wasRiding=rides.active!=null;
-                if(rides.interact(runner)){
-                    if(wasRiding){
-                        Runner fresh=new Runner(world);
-                        fresh.x=runner.x;fresh.z=runner.z;fresh.y=runner.y;fresh.heading=runner.heading;
-                        runner=fresh;skeleton.afterRide();
-                    }
-                    rideNotice=null;noticeTime=0;
-                }else if(wasRiding){
-                    rideNotice=Math.abs(rides.active.speed)>.4f?"Сначала остановитесь":"Для выхода нужно свободное место";
-                    noticeTime=1.6f;
-                }
-            }
+            if(interact)interactInWorld();
             vehicle=rides.active;
             if(vehicle!=null){
                 for(int i=0;i<steps;i++)rides.step(runner,sx,gas?1:sy,brake,dt/steps);
+                water.dryOnLand(dt);
             }else{
-                if(pressedJump)runner.jump(dx,dz);
+                boolean movingInWater=water.ownsRunner();
+                if(attack)combat.requestAttack(inventory,canAttack());
+                if(pressedJump&&!movingInWater&&!combat.isAttacking())runner.jump(dx,dz);
                 for(int i=0;i<steps;i++){
+                    float step=dt/steps;
+                    if(water.step(runner,dx,dz,step)){
+                        if(!movingInWater){runner.clearBufferedJump();skeleton.afterRide();}
+                        movingInWater=water.ownsRunner();
+                        continue;
+                    }
+                    if(movingInWater)skeleton.afterRide();
+                    movingInWater=false;
                     float startX=runner.x,startZ=runner.z;
-                    runner.step(dx,dz,dt/steps);
+                    float scale=combat.movementScale();
+                    runner.step(dx*scale,dz*scale,step);
                     rides.guardWalker(runner,startX,startZ);
-                    skeleton.update(world,runner,dt/steps);
+                    skeleton.update(world,runner,step);
                 }
             }
+            combat.advance(dt,inventory,canAttack(),runner.x,runner.y,runner.z,runner.heading,fantasyContact);
         }
+        boolean afloat=water.swimming()||water.riding();
+        npcs.step(dt,runner.x,runner.y,runner.z,vehicle==null&&!afloat);
+        encounters.update(dt,runner,vehicle==null&&!afloat,scenario);
         lookHold=Math.max(0,lookHold-dt);noticeTime=Math.max(0,noticeTime-dt);
         if(noticeTime==0)rideNotice=null;
         if(vehicle!=null&&lookHold==0&&Math.abs(vehicle.speed)>.35f){
@@ -268,7 +343,7 @@ final class Scene implements GLSurfaceView.Renderer {
         float turn=Math.max(-1,Math.min(1,runner.turnRate/5f))*Math.min(1,runner.speed/5.8f);
         float drive=Math.max(-1,Math.min(1,(runner.speed-priorSpeed)/Math.max(.0001f,8f*dt)));
         turnWeight+=(turn-turnWeight)*response;driveWeight+=(drive-driveWeight)*response;
-        if(vehicle==null)footfalls.update(runner,map);
+        if(vehicle==null&&!water.ownsRunner())footfalls.update(runner,map);
         boolean inCar=vehicle!=null&&vehicle.kind==RideSystem.Kind.CAR;
         float chasePitch=pitch+(inCar?.13f:vehicle!=null?.065f:0);
         float horizontal=(float)Math.cos(chasePitch),vertical=(float)Math.sin(chasePitch);
@@ -277,31 +352,43 @@ final class Scene implements GLSurfaceView.Renderer {
         leadX+=(runner.vx*glance-leadX)*leadResponse;
         leadZ+=(runner.vz*glance-leadZ)*leadResponse;
         float pivotX=runner.x+leadX,pivotZ=runner.z+leadZ;
-        if(world.solid(pivotX,pivotZ,.20f)){pivotX=runner.x;pivotZ=runner.z;}
+        if(cameraSolid(pivotX,pivotZ,.20f,runner.y+1.05f)){pivotX=runner.x;pivotZ=runner.z;}
         float distance=vehicle==null?desiredDistance:Math.max(inCar?4.4f:2.5f,desiredDistance+(inCar?2.15f:.65f));
         for(float d=.24f;d<=distance+.15f;d+=.15f){
             float test=Math.min(d,distance);
-            if(world.solid(pivotX-sn*test*horizontal,pivotZ+cs*test*horizontal,.17f)){distance=Math.max(.12f,test-.17f);break;}
+            float rayY=runner.y+1.10f+vertical*test;
+            if(cameraSolid(pivotX-sn*test*horizontal,pivotZ+cs*test*horizontal,.17f,rayY)){distance=Math.max(.12f,test-.17f);break;}
         }
         cameraDistance=distance<cameraDistance?distance:cameraDistance+(distance-cameraDistance)*(float)-Math.expm1(-6.2f*dt);
         float portrait=Math.max(0,Math.min(1,(2.6f-desiredDistance)/1.72f));
-        float floor=world.floor(runner.x,runner.z);
+        float floor=water.ownsRunner()?runner.y:world.floorNear(runner.x,runner.z,runner.y);
+        if(Float.isInfinite(floor))floor=runner.y;
         float target=1.1f+.53f*portrait+floor+(runner.y-floor)*.78f+runner.stepOffset-runner.tip*.32f;
+        if(afloat)target=water.level()+(water.riding()?1.0f:.58f)+.33f*portrait;
         if(vehicle!=null)target=runner.y+(inCar?1.57f:1.22f);
         cameraY+=(target-cameraY)*(float)-Math.expm1(-8.4f*dt);
         float eyeX=pivotX-sn*cameraDistance*horizontal,eyeZ=pivotZ+cs*cameraDistance*horizontal;
-        float eyeY=Math.max(GroundRelief.height(eyeX,eyeZ)+.25f,cameraY+vertical*cameraDistance);
+        float eyeFloor=water.ownsRunner()?water.level():world.interiorAt(eyeX,eyeZ)
+                ?world.floorNear(eyeX,eyeZ,runner.y):GroundRelief.height(eyeX,eyeZ);
+        float eyeY=Math.max(eyeFloor+.25f,cameraY+vertical*cameraDistance);
         Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,pivotX,cameraY,pivotZ,0,1,0);
         Matrix.multiplyMM(vp,0,proj,0,view,0);frustum();
+        boolean holding=vehicle==null&&!water.ownsRunner()&&scenario&&inventory.isEquipped();
+        combat.applyPose(skeleton.uniforms,combatPose,holding);
+        swimPose.update(water,runner,dt,combatPose);
+        float[] rig=vehicle==null?swimPose.uniforms:rides.riderPose();
+        float tip=runner.tip, actorY=runner.y;
         glEnable(GL_DEPTH_TEST);glUseProgram(program);
+        glUniform4fv(actorDay,1,lighting,0);glUniform2f(actorWetness,water.clothingWet(),water.hairWet());
+        glUniform2f(waterPoseLocation,swimPose.pitch(),swimPose.lift());
         glUniformMatrix4fv(matrix,1,false,vp,0);
         glUniform3f(eye,eyeX,eyeY,eyeZ);
-        glUniform4f(actor,runner.x,runner.z,runner.heading,runner.y);
+        glUniform4f(actor,runner.x,runner.z,runner.heading,actorY);
         glUniform4f(gait,runner.phase,runner.stride,runner.runBlend,runner.grounded?0:1);
         glUniform2f(balance,turnWeight,driveWeight);
-        glUniform4fv(skeletonLocation,8,vehicle==null?skeleton.uniforms:rides.riderPose(),0);
-        float crouch=runner.compression+(runner.grounded?0:.48f)+runner.tip*.13f;
-        glUniform3f(pose,runner.tip,crouch,floor);
+        glUniform4fv(skeletonLocation,8,rig,0);
+        float crouch=water.ownsRunner()?0:runner.compression+(runner.grounded?0:.48f)+runner.tip*.13f;
+        glUniform3f(pose,tip,crouch,floor);
         if(!vertexArrays){glEnableVertexAttribArray(p);glEnableVertexAttribArray(uv);glEnableVertexAttribArray(col);}
         glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,bodyTexture);
         glBindFramebuffer(GL_FRAMEBUFFER,shadowTarget);glViewport(0,0,SHADOW_SIZE,SHADOW_SIZE);
@@ -319,12 +406,14 @@ final class Scene implements GLSurfaceView.Renderer {
             glVertexAttribPointer(skyPos,2,GL_FLOAT,false,8,0);
         }
         float eyePitch=(float)Math.atan2(eyeY-cameraY,cameraDistance*horizontal);
-        glUniform3f(skyAim,yaw,eyePitch,aspect);glDrawArrays(GL_TRIANGLES,0,3);
+        glUniform3f(skyAim,yaw,eyePitch,aspect);glUniform4fv(skyDay,1,lighting,0);glDrawArrays(GL_TRIANGLES,0,3);
         if(!vertexArrays)glDisableVertexAttribArray(skyPos);
         glEnable(GL_DEPTH_TEST);glUseProgram(streetsProgram);
+        glUniform4fv(streetsDay,1,lighting,0);
         glUniformMatrix4fv(streetsVP,1,false,vp,0);glUniform3f(streetsEye,eyeX,eyeY,eyeZ);
-        glUniform4f(streetsActor,runner.x,runner.z,runner.heading,runner.y);
-        glUniform1f(streetsTime,(now%128_000_000_000L)*1e-9f);
+        glUniform4f(streetsActor,runner.x,runner.z,runner.heading,afloat?water.level()-3:runner.y);
+        float time=(now%128_000_000_000L)*1e-9f;
+        glUniform1f(streetsTime,time);
         if(!vertexArrays){glEnableVertexAttribArray(p);glEnableVertexAttribArray(uv);glEnableVertexAttribArray(col);}
         glBindTexture(GL_TEXTURE_2D,shadowMap);
         for(Mesh m:city)if(visible(m))m.drawVisible(p,uv,col,planes);
@@ -339,11 +428,69 @@ final class Scene implements GLSurfaceView.Renderer {
         glDisable(GL_BLEND);
         rideRenderer.draw(this,eyeX,eyeY,eyeZ);
         if(!vertexArrays){glDisableVertexAttribArray(p);glDisableVertexAttribArray(uv);glDisableVertexAttribArray(col);}
+        npcRenderer.draw(this,npcs,eyeX,eyeY,eyeZ,lighting);
+        if(waterRenderer!=null)waterRenderer.draw(vp,water,swimPose,runner,eyeX,eyeY,eyeZ,lighting);
+        float daylight=1f-.68f*lighting[0];
+        itemRenderer.drawPickup(vp,inventory,time,daylight,eyeX,eyeY,eyeZ);
+        if(holding)itemRenderer.drawHeld(vp,rig,runner.x,actorY,runner.z,runner.heading,tip,daylight);
         hudX=runner.x;hudZ=runner.z;hudYaw=yaw;hudHeading=runner.heading;
-        RideSystem.Vehicle nearby=vehicle==null?rides.nearby(runner):null;
+        RideSystem.Vehicle nearby=vehicle==null&&!water.ownsRunner()?rides.nearby(runner):null;
         nearRide=nearby==null?null:nearby.kind;riding=vehicle==null?null:vehicle.kind;
         rideKph=vehicle==null?0:Math.round(Math.abs(vehicle.speed)*3.6f);
+        inWater=water.ownsRunner();paddling=water.riding();swimStamina=water.stamina();
+        attackAvailable=scenario&&inventory.isEquipped()&&canAttack();
+        actionLabel=interactionLabel(vehicle,nearby);
         atEdge=!World.inside(world.boundary,runner.x+dx*1.4f,runner.z+dz*1.4f);
         if(++frames==2)Log.i("PearlWalk","first frames, GL error="+glGetError());
+    }
+
+    private boolean cameraSolid(float x,float z,float radius,float y){
+        return water.ownsRunner()?water.cameraSolid(x,z,radius):world.solidAt(x,z,radius,y);
+    }
+
+    private boolean canAttack(){
+        return rides.active==null&&!water.ownsRunner()&&runner.grounded&&!runner.fallen;
+    }
+
+    private String interactionLabel(RideSystem.Vehicle vehicle,RideSystem.Vehicle nearby){
+        if(vehicle!=null)return "Выйти";
+        if(water.riding())return "Сойти с SUP";
+        if(water.action(runner)==WaterSystem.Action.MOUNT)return "Сесть на SUP";
+        if(water.ownsRunner())return null;
+        if(inventory.canPickUp(runner.x,runner.y,runner.z))return "Подобрать";
+        return nearby==null?null:nearby.kind.label;
+    }
+
+    private void interactInWorld(){
+        if(rides.active==null){
+            boolean onBoard=water.riding();
+            if(water.interact(runner)){
+                combat.cancelAttack();
+                skeleton.afterRide();
+                rideNotice=null;noticeTime=0;
+                return;
+            }
+            if(onBoard){
+                rideNotice="Остановитесь там, где можно сойти";noticeTime=2f;
+                return;
+            }
+            if(water.ownsRunner())return;
+            if(inventory.tryPickup(runner.x,runner.y,runner.z)){
+                rideNotice="Резонатор экипирован";noticeTime=2f;
+                return;
+            }
+        }
+        boolean wasRiding=rides.active!=null;
+        if(rides.interact(runner)){
+            if(wasRiding){
+                Runner fresh=new Runner(world);
+                fresh.x=runner.x;fresh.z=runner.z;fresh.y=runner.y;fresh.heading=runner.heading;
+                runner=fresh;skeleton.afterRide();
+            }
+            rideNotice=null;noticeTime=0;
+        }else if(wasRiding){
+            rideNotice=Math.abs(rides.active.speed)>.4f?"Сначала остановитесь":"Для выхода нужно свободное место";
+            noticeTime=1.6f;
+        }
     }
 }

@@ -1,0 +1,524 @@
+"""Public rooms of Pearl Plaza in the exterior map's metre coordinates.
+
+The visitor plans (pearlplaza.ru/scheme/) give circulation and the food court.
+The entrances and roof lanterns are registered to OSM. Heights, storefronts,
+furniture and the exact outlines of the mezzanines are estimates.
+"""
+import math
+
+from shapely.geometry import LineString, Point, Polygon, box
+from shapely.geometry.polygon import orient
+from shapely.ops import unary_union
+
+
+FLOORS = (0., 5.1, 10.2)
+ROOF = 16.4
+PORTAL = box(-49.9, 454.7, -46.3, 457.1)
+TILE = 28
+WHITE = (242, 239, 229)
+PLASTER = (225, 225, 216)
+GRAPHITE = (57, 65, 67)
+METAL = (176, 188, 190)
+LAMP = (255, 250, 227)
+
+# The actual roof openings are cut by the exterior baker. These insets keep
+# the white reveals inside the three glazed lanterns (OSM 875286175–177).
+LANTERNS = (
+    box(-56.03, 379.05, -40.31, 456.55),
+    box(-113.76, 413.23, -60.99, 421.39),
+    box(-36.34, 413.37, 15.73, 421.61),
+)
+
+
+def _polygons(geometry):
+    if geometry.is_empty:
+        return
+    if geometry.geom_type == 'Polygon':
+        yield geometry
+    else:
+        for component in getattr(geometry, 'geoms', ()):
+            yield from _polygons(component)
+
+
+def _rings(polygon):
+    return [list(ring.coords) for ring in (polygon.exterior, *polygon.interiors)]
+
+
+def _rounded(x0, z0, x1, z1, radius):
+    return box(x0 + radius, z0 + radius, x1 - radius, z1 - radius).buffer(
+        radius, quad_segs=3)
+
+
+def _layouts(footprint):
+    inside = footprint.buffer(-.36, join_style='mitre')
+    cross = box(-120.5, 410.85, 13., 425.25)
+    long_cross = box(-144.0, 410.65, 41.6, 425.6)
+    spine = box(-57.4, 378.95, -38.75, 453.8)
+    junction = _rounded(-65.4, 408.45, -31.2, 427.05, 2.35)
+    ground = unary_union([
+        cross, spine, junction, box(-55.55, 440., -40.63, 456.32),
+        box(-8.8, 374.25, 3.6, 418.2),
+        LineString([(-130.54, 372.2), (-114.15, 415.8)]).buffer(5.85, cap_style='square'),
+        LineString([(4.85, 419.1), (37.24, 465.3)]).buffer(5.7, cap_style='square'),
+    ]).intersection(inside).union(PORTAL)
+    mezzanine = unary_union([
+        long_cross, spine, junction, box(-8.8, 374.25, 5.0, 417.5),
+        box(-56.4, 446.2, -39.75, 455.8),
+    ]).intersection(inside)
+    upper = unary_union([
+        long_cross, spine, junction, box(-56.4, 446.2, -39.75, 455.8),
+        _rounded(-82.4, 372.4, -37.9, 417.35, 2.8),
+    ]).intersection(inside)
+    return [outline.simplify(.005, preserve_topology=True) for outline in (ground, mezzanine, upper)]
+
+
+def _shafts():
+    south = _rounded(-54.05, 427.2, -42.0, 447.7, 1.1)
+    north = _rounded(-54.05, 389.65, -42.0, 406.2, 1.1)
+    west = _rounded(-117.6, 414.05, -101.6, 421.7, .8)
+    east = _rounded(-3.8, 414.05, 13.15, 421.7, .8)
+    west_upper = _rounded(-99.65, 414.05, -83.2, 421.7, .8)
+    east_upper = _rounded(-21.6, 414.05, -5.8, 421.7, .8)
+    openings = [(), (south, north, west, east), (south, north, west, west_upper, east_upper, east)]
+    # Two independent lanes at each public escalator bank. The ends meet
+    # straight sections of the holes; the rounded corners remain guarded.
+    ramps = []
+    for x in (-51.6, -44.45):
+        ramps.extend([
+            [(x, 441.6), (x, 427.2), 1.94, FLOORS[0], FLOORS[1]],
+            [(x, 403.8), (x, 389.65), 1.94, FLOORS[0], FLOORS[1]],
+        ])
+    for z in (416.0, 419.65):
+        ramps.extend([
+            [(-115.6, z), (-101.6, z), 1.94, FLOORS[0], FLOORS[1]],
+            [(10.2, z), (-3.8, z), 1.94, FLOORS[0], FLOORS[1]],
+            [(-97.25, z), (-83.2, z), 1.94, FLOORS[1], FLOORS[2]],
+            [(-7.6, z), (-21.6, z), 1.94, FLOORS[1], FLOORS[2]],
+        ])
+    return openings, ramps
+
+
+class _Span:
+    """Local coordinates along a wall, rail or flight of steps."""
+
+    def __init__(self, start, end):
+        self.x, self.z = start
+        dx, dz = end[0] - self.x, end[1] - self.z
+        self.length = math.hypot(dx, dz)
+        self.dx, self.dz = dx / self.length, dz / self.length
+
+    def point(self, distance, height, depth=0.):
+        return (self.x + distance * self.dx + depth * self.dz, height,
+                self.z + distance * self.dz - depth * self.dx)
+
+    def panel(self, mesh, start, end, lo, hi, color, depth=0.):
+        mesh.quad(self.point(start, lo, depth), self.point(end, lo, depth),
+                  self.point(end, hi, depth), self.point(start, hi, depth), color)
+
+    def rectangle(self, start, end, near, far):
+        corners = [self.point(s, 0., d) for s, d in
+                   ((start, near), (end, near), (end, far), (start, far))]
+        return Polygon([(x, z) for x, _, z in corners])
+
+
+def _beam(mesh, start, end, width, depth, color, *, caps=True):
+    span = _Span((start[0], start[2]), (end[0], end[2]))
+    corners = [(width * -.5, 0.), (width * .5, 0.),
+               (width * .5, -depth), (width * -.5, -depth)]
+    a = [span.point(0., start[1] + h, d) for d, h in corners]
+    b = [span.point(span.length, end[1] + h, d) for d, h in corners]
+    for j in range(4):
+        k = (j + 1) % 4
+        mesh.quad(a[j], b[j], b[k], a[k], color)
+    if caps:
+        mesh.quad(*a, color)
+        mesh.quad(*reversed(b), color)
+
+
+def _wall(walls, polygon, low, high):
+    walls.extend([_rings(part), low, high] for part in _polygons(polygon) if part.area > 1e-5)
+
+
+def _slab(mesh, geometry, height, color, material=0):
+    for polygon in _polygons(geometry):
+        if polygon.area > 1e-5:
+            mesh.slab(polygon, height, color, material)
+
+
+def _floor(mesh, deck, y):
+    stripes = unary_union([
+        box(-148., 411., 44., 413.35), box(-148., 422.95, 44., 425.45),
+        box(-57.34, 380., -55.5, 410.95), box(-41.1, 380., -39.12, 410.95),
+        box(-57.34, 425.32, -55.5, 452.), box(-41.1, 425.32, -39.12, 452.),
+    ])
+    height = y + (.018 if y == 0 else 0.)
+    _slab(mesh, deck.difference(stripes), height, (222, 218, 206), TILE)
+    _slab(mesh, deck.intersection(stripes), height, (119, 124, 120), TILE)
+
+
+# Five-column lettering keeps shop windows and wayfinding in the same mesh.
+_GLYPHS = {
+    'А': (14, 17, 17, 31, 17, 17, 17), 'Б': (31, 16, 16, 30, 17, 17, 30),
+    'В': (30, 17, 17, 30, 17, 17, 30), 'Г': (31, 16, 16, 16, 16, 16, 16),
+    'Д': (14, 10, 10, 10, 10, 31, 17), 'Е': (31, 16, 16, 30, 16, 16, 31),
+    'Ж': (21, 21, 14, 4, 14, 21, 21), 'З': (30, 1, 1, 14, 1, 1, 30),
+    'И': (17, 17, 19, 21, 25, 17, 17),
+    'К': (17, 18, 20, 24, 20, 18, 17), 'Л': (15, 9, 9, 9, 9, 9, 17),
+    'М': (17, 27, 21, 21, 17, 17, 17), 'Н': (17, 17, 17, 31, 17, 17, 17),
+    'О': (14, 17, 17, 17, 17, 17, 14), 'П': (31, 17, 17, 17, 17, 17, 17),
+    'Р': (30, 17, 17, 30, 16, 16, 16), 'С': (14, 17, 16, 16, 16, 17, 14),
+    'Т': (31, 4, 4, 4, 4, 4, 4), 'У': (17, 17, 10, 4, 4, 8, 16),
+    'Ф': (4, 14, 21, 21, 14, 4, 4), 'Ц': (18, 18, 18, 18, 18, 31, 1),
+    'Ч': (17, 17, 17, 15, 1, 1, 1), 'Ш': (21, 21, 21, 21, 21, 21, 31),
+    'Ы': (17, 17, 17, 29, 21, 21, 29),
+    'Ь': (16, 16, 16, 30, 17, 17, 30), 'Я': (15, 17, 17, 15, 5, 9, 17),
+    '1': (4, 12, 4, 4, 4, 4, 14), '2': (14, 17, 1, 2, 4, 8, 31),
+    '3': (30, 1, 1, 14, 1, 1, 30), ' ': (0,) * 7,
+}
+
+_SHOPS = (
+    ('ОДЕЖДА', (136, 102, 91)), ('ОБУВЬ', (127, 137, 126)),
+    ('КНИГИ', (147, 110, 80)), ('ДЕТИ', (115, 126, 157)),
+    ('ЦВЕТЫ', (108, 142, 119)), ('УКРАШЕНИЯ', (143, 120, 94)),
+)
+_FOOD = (
+    ('КОФЕ', (140, 101, 68)), ('ПЕКАРНЯ', (174, 138, 88)),
+    ('ПИЦЦА', (171, 86, 66)), ('АЗИЯ', (104, 139, 128)),
+)
+
+
+def _strokes(rows):
+    active = {}
+    for row, bits in enumerate((*rows, 0)):
+        continued = {}
+        column = 0
+        while column < 5:
+            left = column
+            while column < 5 and bits & (16 >> column):
+                column += 1
+            if left == column:
+                column += 1
+                continue
+            run = left, column
+            continued[run] = active.pop(run, row)
+        for (left, right), top in active.items():
+            yield left, right, top, row
+        active = continued
+
+
+def _label(mesh, span, center, y, word, max_width, color, depth):
+    pixel = min(.066, max_width / (len(word) * 6))
+    start = center - (len(word) * 6 - 1) * pixel * .5
+    for j, ch in enumerate(word):
+        for left, right, top, bottom in _strokes(_GLYPHS[ch]):
+            x0 = start + (6 * j + left) * pixel
+            x1 = start + (6 * j + right) * pixel
+            span.panel(mesh, x0, x1, y + (7 - bottom) * pixel,
+                       y + (7 - top) * pixel, color, depth)
+
+
+def _sign(mesh, span, y, ceiling, word):
+    start, end = (span.point(s, y + .64, .03) for s in (0., span.length))
+    _beam(mesh, start, end, .07, .64, GRAPHITE)
+    _label(mesh, span, span.length * .5, y + .088, word, span.length - .48, WHITE, -.014)
+    for s in (.30, span.length - .30):
+        x, _, z = span.point(s, y, .03)
+        mesh.box(x, y + .64, z, .038, ceiling - y - .64, .038, METAL)
+
+
+def _showcase(mesh, span, a, b, floor, label, color, food):
+    center = (a + b) * .5
+    left, right = a + .14, b - .14
+    back = 1.28
+    span.panel(mesh, left, right, floor + .12, floor + 3.6, color, back)
+    for s, d in ((left, .015), (right, -.015)):
+        mesh.quad(span.point(s, floor + .08), span.point(s, floor + .08, back),
+                  span.point(s + d, floor + 3.56, back), span.point(s + d, floor + 3.56),
+                  (171, 164, 143))
+    _slab(mesh, span.rectangle(left, right, .0, back), floor + .025, (159, 151, 134))
+    _slab(mesh, span.rectangle(left, right, .0, back), floor + 3.57, (228, 214, 182))
+    for s in (left, right, center):
+        span.panel(mesh, s - .023, s + .023, floor + .06, floor + 3.57, METAL, -.017)
+    for y, h in ((.08, .07), (2.82, .035), (3.5, .07)):
+        span.panel(mesh, a, b, floor + y, floor + y + h, GRAPHITE, -.02)
+    for y in ((.84, 1.24) if food else (.47, 1.17, 1.86)):
+        _slab(mesh, span.rectangle(left + .16, right - .16, .42, 1.21),
+              floor + y, (221, 207, 175))
+        span.panel(mesh, left + .16, right - .16, floor + y - .067, floor + y,
+                   GRAPHITE if not food else (177, 155, 115), .42)
+    for j in range(3):
+        s = left + (j + 1) * (right - left) / 4.
+        display = floor + (1.24 if food else 1.17)
+        height = .31 + j * .09
+        tint = ((196, 182, 154), (87, 106, 113), (177, 130, 111))[j]
+        span.panel(mesh, s - .175, s + .175, display, display + height, tint, .68)
+        _slab(mesh, span.rectangle(s - .175, s + .175, .68, 1.01), display + height, tint)
+        side = s + (.175 if j == 2 else -.175)
+        mesh.quad(span.point(side, display, .68), span.point(side, display, 1.01),
+                  span.point(side, display + height, 1.01), span.point(side, display + height, .68), tint)
+    span.panel(mesh, a, b, floor + 3.56, floor + 4.3, color if food else GRAPHITE, -.022)
+    if label:
+        _label(mesh, span, center, floor + 3.69, label, b - a - .65, WHITE, -.032)
+    else:
+        for s, w in ((-.78, .46), (-.22, .83), (.70, .31)):
+            span.panel(mesh, center + s, center + s + w, floor + 3.87, floor + 3.97, color, -.031)
+    span.panel(mesh, a, b, floor + 4.29, floor + 4.33, LAMP, -.029)
+
+
+def _storefronts(mesh, walls, outline, footprint, floor, ceiling, number):
+    ring = list(orient(outline, sign=1.).exterior.coords)
+    facade_room = footprint.buffer(-.09)
+    for start, end in zip(ring, ring[1:]):
+        if math.dist(start, end) < .02:
+            continue
+        x = (start[0] + end[0]) * .5
+        z = (start[1] + end[1]) * .5
+        if number == 0 and z > 456.315 and -50.01 < x < -46.19:
+            continue  # The fitted exterior door frames own the portal.
+        span = _Span(start, end)
+        if z < 379.5 and -56.4 < x < -39.45:
+            _canal_front(mesh, walls, span, floor, ceiling, number)
+            continue
+        n = max(1, math.ceil(span.length / 10.1))
+        food = number == 2 and x < -76. and z < 411.
+        shops = _FOOD if food else _SHOPS
+        for j in range(n):
+            a, b = j * span.length / n, (j + 1) * span.length / n
+            shop = (b - a > 2.7
+                    and facade_room.covers(span.rectangle(a + .02, b - .02, 0., 1.32))
+                    and outline.intersection(span.rectangle(a + .02, b - .02, .02, 1.32)).area < .001)
+            if shop:
+                label, color = shops[(j + round(x * 2 + z) + number) % len(shops)]
+                if not food and (j + round(x + z)) % 4:
+                    label = ''
+                _showcase(mesh, span, a, b, floor, label, color, food)
+                span.panel(mesh, a, b, floor + 4.3, ceiling, WHITE)
+            else:
+                span.panel(mesh, a, b, floor, ceiling, PLASTER)
+            span.panel(mesh, a, b, floor, floor + .09, (101, 109, 105), -.016)
+
+
+def _canal_front(mesh, walls, span, floor, ceiling, number):
+    # The exterior module provides the canal curtain wall; this sill holds
+    # the public gallery back from it and supplies the interior framing.
+    _beam(mesh, span.point(0., floor + .34, .13), span.point(span.length, floor + .34, .13),
+          .42, .34, WHITE)
+    for y in (floor + .37, floor + 1.13, ceiling - .12):
+        _beam(mesh, span.point(0., y), span.point(span.length, y), .09, .065, METAL)
+    if number < 2:
+        span.panel(mesh, 0., span.length, floor + .39, ceiling - .12, (137, 164, 177), .045)
+    else:
+        _wall(walls, span.rectangle(0., span.length, -.072, .072), floor, floor + 1.23)
+    for s in range(1, math.ceil(span.length), 2):
+        x, _, z = span.point(s, floor)
+        mesh.box(x, floor + .34, z, .063, ceiling - floor - .46, .10, METAL)
+
+
+def _railing(mesh, walls, line, floor):
+    _wall(walls, line.buffer(.092, cap_style='square', join_style='mitre'), floor, floor + 1.21)
+    for start, end in zip(line.coords, list(line.coords)[1:]):
+        if math.dist(start, end) < .015:
+            continue
+        span = _Span(start, end)
+        span.panel(mesh, 0., span.length, floor - .32, floor + .018, WHITE)
+        span.panel(mesh, 0., span.length, floor + .115, floor + .164, METAL)
+    # A continuous tabletop profile avoids seams in the visible handrail.
+    rail = line.buffer(.042, cap_style='flat', join_style='mitre')
+    _slab(mesh, rail, floor + 1.10, GRAPHITE)
+    for section in _polygons(rail):
+        mesh.walls(section, floor + 1.045, floor + 1.10, GRAPHITE)
+    qty = math.ceil(line.length / 1.68)
+    for i in range(qty):
+        p = line.interpolate(i * line.length / qty)
+        mesh.box(p.x, floor + .13, p.y, .046, .94, .046, METAL)
+
+
+def _ramp(mesh, walls, ramp):
+    start, end, width, lower, upper = ramp
+    span = _Span(start, end)
+    rise = upper - lower
+    for side in (-1, 1):
+        edge = side * (width * .5 + .075)
+        p = lambda s, h: span.point(s * span.length, lower + s * rise + h, edge)
+        for y, w, h, color in ((-.035, .165, .25, WHITE), (.16, .135, .13, METAL),
+                               (1.02, .095, .09, GRAPHITE), (.213, .038, .019, (108, 196, 220))):
+            _beam(mesh, p(0., y), p(1., y), w, h, color)
+        for i in range(9):
+            t = i / 8
+            x, by, z = p(t, .12)
+            mesh.box(x, by, z, .057, .83, .057, METAL)
+        for j in range(8):
+            a, b = j / 8, (j + 1) / 8
+            barrier = span.rectangle(a * span.length, b * span.length, edge - .075, edge + .075)
+            _wall(walls, barrier, lower + a * rise - .10, lower + b * rise + 1.18)
+
+    # The player follows a continuous slope. The treads stay close to
+    # this surface so the feet can use their normal contact solver.
+    steps = math.ceil(rise / .13)
+    half = width / 2
+    for i in range(steps):
+        a, b = i * span.length / steps, (i + 1) * span.length / steps
+        top = lower + (i + .5) / steps * rise
+        mesh.quad(span.point(a, top, -half), span.point(b, top, -half),
+                  span.point(b, top, half), span.point(a, top, half), (111, 121, 123))
+        mesh.quad(span.point(a, top, -half), span.point(a, top, half),
+                  span.point(a, max(lower, top - rise / steps), half),
+                  span.point(a, max(lower, top - rise / steps), -half), (68, 77, 81))
+        mesh.quad(span.point(a, top + .003, -half), span.point(a + .022, top + .003, -half),
+                  span.point(a + .022, top + .003, half), span.point(a, top + .003, half),
+                  (178, 182, 169))
+    last_tread = upper - rise / (2 * steps)
+    landing = span.length
+    mesh.quad(span.point(landing, upper, -half), span.point(landing, upper, half),
+              span.point(landing, last_tread, half), span.point(landing, last_tread, -half),
+              (101, 112, 113))
+    _beam(mesh, span.point(0., lower - .10), span.point(span.length, upper - .10),
+          width + .18, .19, (168, 177, 176))
+
+
+def _disk(mesh, x, y, z, r, housing=GRAPHITE):
+    sides = 16 if r >= .8 else 12
+    mesh.rings([(x, y, z, r, r), (x, y + .13, z, r, r)], housing, n=sides)
+    mesh.slab(Point(x, z).buffer(r * .95, quad_segs=sides // 4), y - .007, LAMP)
+
+
+def _ceiling(mesh, footprint, outline, openings, y, number):
+    surface = outline.intersection(footprint).difference(unary_union(openings))
+    _slab(mesh, surface, y, PLASTER)
+    for x in (-135, -119, -103, -87, -71, -30, -14, 2, 18, 34):
+        trim = _rounded(x - 4.4, 411.35, x + 4.4, 414.03, 1.15)
+        if not surface.covers(trim):
+            continue
+        _slab(mesh, trim, y - .044, (174, 162, 198))
+        inset = trim.buffer(-.075)
+        _slab(mesh, inset, y - .054, WHITE)
+        for s in (-2.8, 0., 2.8):
+            _disk(mesh, x + s, y - .18, 412.68, .53)
+    for x in (-56.0, -40.3):
+        for z in range(386, 454, 8):
+            if surface.covers(Point(x, z).buffer(.35)):
+                _disk(mesh, x, y - .10, z, .29)
+    if number == 2:
+        for x in (-74., -65., -57.5):
+            for z in (383.8, 393.5, 403.2):
+                if surface.covers(Point(x, z).buffer(1.35)):
+                    mesh.box(x, y - .83, z, .032, .80, .032, METAL)
+                    _disk(mesh, x, y - .9, z, 1.26, WHITE)
+
+
+def _roof_structure(mesh):
+    for lantern in LANTERNS:
+        x0, z0, x1, z1 = lantern.bounds
+        along_z = z1 - z0 > x1 - x0
+        width, length = (x1 - x0, z1 - z0) if along_z else (z1 - z0, x1 - x0)
+        span = _Span((x0, z0) if along_z else (x0, z1), (x1, z0) if along_z else (x0, z0))
+        for u in (0., width):
+            _beam(mesh, span.point(u, ROOF + .02, 0.), span.point(u, ROOF + .02, -length),
+                  .25, .31, WHITE)
+        stations = math.ceil(length / 4.9)
+        for i in range(1, stations):
+            d = -i * length / stations
+            a, b = span.point(0., ROOF - .14, d), span.point(width, ROOF - .14, d)
+            _beam(mesh, a, b, .14, .14, WHITE)
+            curb = ROOF + .69
+            peak = curb + width * .12
+            for u in (0., width):
+                _beam(mesh, span.point(u, curb, d), span.point(width * .5, peak, d),
+                      .12, .12, WHITE, caps=False)
+                _beam(mesh, span.point(u, curb, d), span.point(width * .28 + u * .44, ROOF - .12, d),
+                      .069, .069, WHITE, caps=False)
+            x, _, z = span.point(width * .5, ROOF, d)
+            mesh.box(x, ROOF - .88, z, .037, .81, .037, METAL)
+            if i % 2 == 0:
+                _disk(mesh, x, ROOF - .95, z, .87, (192, 198, 193))
+
+
+def _planter(mesh, walls, x, y, z):
+    pot = Point(x, z).buffer(.57, quad_segs=4)
+    mesh.rings([(x, y + .025, z, .44, .44), (x, y + .69, z, .57, .57)],
+               (133, 140, 135), n=12)
+    mesh.slab(pot, y + .69, (104, 93, 72))
+    mesh.box(x, y + .68, z, .075, .66, .075, (102, 91, 69))
+    for i in range(7):
+        angle = i * math.tau * .382
+        dx, dz = math.cos(angle), math.sin(angle)
+        tint = ((83, 119, 87), (126, 151, 89), (67, 106, 77))[i % 3]
+        stem = (x, y + 1.0, z)
+        tip = (x + dx * .59, y + 1.61 + .09 * (i % 3), z + dz * .59)
+        left = (x + dx * .37 - dz * .15, y + 1.45, z + dz * .37 + dx * .15)
+        right = (x + dx * .37 + dz * .15, y + 1.40, z + dz * .37 - dx * .15)
+        mesh.quad(stem, left, tip, right, tint)
+    _wall(walls, pot, y, y + .72)
+
+
+def _furniture(mesh, walls, decks):
+    for x, z in ((-55.1, 450.42), (-41.0, 450.42), (-62.8, 424.32), (-33.1, 411.9)):
+        _planter(mesh, walls, x, 0., z)
+    for x, z, word in ((-59.7, 417.4, 'ИНФО'), (-76.3, 417.4, 'КОФЕ'), (1.5, 417.55, 'ЦВЕТЫ')):
+        counter = _rounded(x - 1.42, z - .76, x + 1.42, z + .76, .31)
+        mesh.walls(counter, .02, .99, (126, 109, 85))
+        mesh.slab(counter.buffer(.04), 1.02, WHITE)
+        mesh.box(x, 1.02, z - .15, 1.9, .22, .42, (168, 186, 182))
+        sign = _Span((x - 1.1, z + .781), (x + 1.1, z + .781))
+        sign.panel(mesh, 0., 2.2, .24, .79, GRAPHITE)
+        _label(mesh, sign, 1.1, .31, word, 1.85, WHITE, -.014)
+        _wall(walls, counter, 0., 1.05)
+    for x in (-75.4, -71.6, -66.0, -62.2):
+        for z in (382.8, 387.3, 391.8, 396.3, 401.7, 406.2):
+            group = box(x - 1.1, z - .77, x + 1.1, z + .77)
+            if not decks[2].buffer(-.45).covers(group):
+                continue
+            y = FLOORS[2]
+            mesh.box(x, y, z, .11, .72, .11, METAL)
+            mesh.box(x, y + .72, z, .93, .074, 1.08, WHITE)
+            for side in (-1, 1):
+                cx = x + side * .78
+                seat = (128, 155, 110) if int(z) % 2 == 0 else (76, 85, 78)
+                mesh.box(cx, y + .39, z, .44, .071, .45, seat)
+                mesh.box(cx + side * .20, y + .42, z, .064, .50, .45, seat)
+                mesh.box(cx, y, z, .037, .39, .37, METAL)
+            _wall(walls, box(x - 1.01, z - .54, x + 1.01, z + .54), y, y + .83)
+    for x, z in ((-69., 380.65), (-59.5, 380.6), (-77.9, 409.0), (-61.5, 409.0)):
+        if decks[2].buffer(-.6).covers(Point(x, z)):
+            _planter(mesh, walls, x, FLOORS[2], z)
+    for x, z in ((-56.2, 428.1), (-36.7, 416.9), (-83.1, 423.65)):
+        _planter(mesh, walls, x, FLOORS[1], z)
+
+
+def build(mesh, footprint):
+    """Add the scenery and return deck, ramp and height-bounded wall geometry."""
+    outlines = _layouts(footprint)
+    openings, ramps = _shafts()
+    region = unary_union(outlines)
+    decks = [outline.difference(unary_union(holes)) for outline, holes in zip(outlines, openings)]
+    if region.geom_type != 'Polygon' or any(deck.geom_type != 'Polygon' for deck in decks):
+        raise ValueError('The Pearl Plaza public galleries must be connected on each level')
+    walls = []
+    for i, (deck, outline, y) in enumerate(zip(decks, outlines, FLOORS)):
+        ceiling = ROOF - .14 if i == 2 else FLOORS[i + 1] - .32
+        _floor(mesh, deck, y)
+        _ceiling(mesh, footprint, outline, LANTERNS if i == 2 else openings[i + 1], ceiling, i)
+        _storefronts(mesh, walls, outline, footprint, y, ceiling, i)
+        _wall(walls, region.difference(outline), y - .05, ROOF if i == 2 else FLOORS[i + 1])
+        gates = []
+        for start, end, width, _, upper in ramps:
+            if upper == y:
+                span = _Span(start, end)
+                gates.append(span.rectangle(span.length - .16, span.length + .16,
+                                            -.5 * width - .12, .5 * width + .12))
+        gates = unary_union(gates)
+        for well in deck.interiors:
+            rails = LineString(well.coords).difference(gates)
+            for line in (rails,) if rails.geom_type == 'LineString' else rails.geoms:
+                _railing(mesh, walls, line, y)
+    for ramp in ramps:
+        _ramp(mesh, walls, ramp)
+    _roof_structure(mesh)
+    _furniture(mesh, walls, decks)
+    threshold = box(-49.79, 452.9, -46.41, 455.65)
+    mesh.slab(threshold, .029, (89, 96, 95), TILE)
+    _sign(mesh, _Span((-51.41, 454.45), (-44.77, 454.45)), 3.19, 4.78, '1  ИНФО')
+    _sign(mesh, _Span((-52.25, 425.95), (-43.92, 425.95)), 8.43, 9.88, '2  ГАЛЕРЕЯ')
+    _sign(mesh, _Span((-70.5, 412.75), (-61.1, 412.75)), 13.53, 16.26, '3  ФУДКОРТ')
+    return {'decks': [[_rings(deck), y] for deck, y in zip(decks, FLOORS)],
+            'ramps': ramps, 'walls': walls, 'region': _rings(region)}

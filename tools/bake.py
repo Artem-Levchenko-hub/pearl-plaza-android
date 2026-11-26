@@ -23,6 +23,8 @@ import west_water
 import south_parking
 import forecourt
 import plaza_roof
+import plaza_interior
+import plaza_water
 import southeast_corner
 import block_w_grishchenko
 import block_w_petergof55
@@ -183,9 +185,13 @@ def block(poly,height=None,*,step=True):
         if height is None:obstacles.append(rings)
         else:raised.append([rings,height] if step else [rings,height,False])
 bridges = unary_union([p for _, t, _, p, _ in roads if t.get('bridge') not in (None, 'no')])
+shore_guards=[]
 for t, p, key in areas:
     if t.get('natural') == 'water' and p.intersects(boundary):
+        first=len(obstacles)
         block(p.difference(bridges))
+        if key=='72064245':
+            shore_guards.extend(rings[0] for rings in obstacles[first:])
         for pond in polys(p.intersection(scene).difference(bridges)):
             m.slab(pond, .016, (72, 112, 113), 11)
 district_features=outer_district.read_features(xml,local,boundary)
@@ -205,9 +211,8 @@ for t,p,key in areas:
     h=16.4 if mall else h
     buildings.append((p,h))
     passage=(cherokova_passage if key=='258783194' else house_facades.covered_passage(p,key,ways))
-    if not block_w_grishchenko.add_site(m,p,key,scene,block):
-        solid = collision_footprint(p) if mall else p
-        block(solid if passage is None else solid.difference(passage))
+    if not mall and not block_w_grishchenko.add_site(m,p,key,scene,block):
+        block(p if passage is None else p.difference(passage))
     shade(affinity.translate(p,xoff=h*.31,yoff=-h*.32),54)
     color=rng.choice([(216,196,170),(191,168,148),(217,211,192),(205,173,148)])
     name=t.get('building:colour','').lower()
@@ -261,7 +266,9 @@ for t,p,key in areas:
             first,second=(b,a) if p.exterior.is_ccw else (a,b)
             m.tri((first[0],h,first[1]),(second[0],h,second[1]),apex,(120,128,125))
         continue
-    m.slab(p,h,(144,150,148))
+    roof=p.difference(unary_union([Polygon(ways[key][1]) for key in plaza_roof.SKYLIGHTS])) if mall else p
+    for piece in polys(roof):
+        m.slab(piece,h,(144,150,148))
     if mall:
         # The south photo skin already includes the parapet. A second OSM
         # strip on the same plane would cross its panels and entrance glass.
@@ -274,7 +281,7 @@ for t,p,key in areas:
         for porch in polys(p.buffer(-.55)):
             m.walls(porch,h+.32,h+.88,(151,156,153))
 
-supports.extend(south_front(m,mall_footprint,block))
+supports.extend(south_front(m,mall_footprint,block,open_entry=True))
 print('Mapped mall skylights, horizontal area m²:',round(plaza_roof.build(m,ways,mall_footprint,16.4),1))
 # Text sits on the roofline above the main entrance.
 font_directory=Path('C:/Windows/Fonts')
@@ -461,7 +468,7 @@ for t,p,key in areas:
 print('Parked vehicles:',parked,flush=True)
 east_trib.decorate(m,areas,roads,block,shade,plaque)
 avenue.decorate(m,areas,roads,block,shade,plaque)
-supports.extend(north_walk.decorate(m,areas,roads,block,shade,plaque) or [])
+supports.extend(north_walk.decorate(m,areas,roads,block,shade,plaque,paint=paint) or [])
 west_water.decorate(m,areas,roads,block,shade,plaque)
 south_parking.decorate(m,areas,roads,block,shade,plaque)
 forecourt.drainage(m,areas)
@@ -484,15 +491,22 @@ district_extra_matisov.build(m, block)
 district_features=katernikov.garden(m,district_features,block,grass_mesh)
 katernikov_street.decorate(m,district_features,block)
 grass_mesh.write(assets/'grass.bin')
+interior=plaza_interior.build(m,mall_footprint)
+shell,*holes=interior['region']
+block(collision_footprint(mall_footprint).difference(Polygon(shell,holes)))
 print('Outer district:',outer_district.build(m,xml,local,scene,skyline,boundary,block,
                                               features=district_features,facade=katernikov.build_facade),flush=True)
 print('Outside the walking boundary:',outer_surroundings.build(m,xml,local,boundary,skyline,core=scene),flush=True)
+water_mask,decks=outer_district.water_mask(*district_features[:2],boundary)
+water=plaza_water.build(m,water_mask,decks,boundary)
+if shore_guards:
+    water['shoreGuards']=shore_guards
 for support in supports:
     x0,z0,x1,z1,y=support
     support[4]=y+embankment.height((x0+x1)*.5,(z0+z1)*.5)
 m.write(assets/'world.bin')
 district_light.bake(m,assets/'daylight.webp')
 if '--world-only' not in sys.argv:build_avatar(assets/'hero.bin')
-meta={'play':list(boundary.exterior.coords),'obstacles':obstacles,'raised':raised,'supports':supports,'spawn':[-53,518],'yaw':.115,'mall':list(next(p for t,p,key in areas if key=='168301122').exterior.coords)}
+meta={'play':list(boundary.exterior.coords),'obstacles':obstacles,'raised':raised,'supports':supports,'spawn':[-53,518],'yaw':.115,'mall':list(mall_footprint.exterior.coords),'interior':interior,'water':water}
 (assets/'world.json').write_text(json.dumps(meta,separators=(',',':')),encoding='utf8')
 print('Play area',boundary.bounds,'square metres',boundary.area,'world triangles',sum(len(b)//72 for b in m.parts.values()),'batches',len(m.parts),'obstacles',len(obstacles))

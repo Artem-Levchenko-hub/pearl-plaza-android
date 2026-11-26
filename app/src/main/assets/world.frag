@@ -14,6 +14,11 @@ uniform sampler2D uGrain;
 uniform sampler2D uFoliage;
 uniform sampler2D uDaylight;
 uniform float uTime;
+uniform vec4 uDayCycle; // night, twilight, horizontal sun direction (X, Z)
+#ifdef ACTOR_PASS
+uniform mediump vec2 uWetness; // clothing, hair
+uniform float uInteriorLight;
+#endif
 varying mediump vec2 vUv;
 varying mediump vec4 vTile;
 varying lowp vec3 vColor;
@@ -62,6 +67,15 @@ float shadowTap(vec2 uv,float depth){
 void main(){
     float material=floor(vMat+.5);
     if(material==32.){gl_FragColor=vec4(vColor,1.);return;}
+    float night=uDayCycle.x;
+    float twilight=uDayCycle.y;
+    #ifdef ACTOR_PASS
+    float indoor=clamp(uInteriorLight,0.,1.);
+    #else
+    // Interior surfaces retain their baked RGB and luminaires remain emissive.
+    if(material==51.){gl_FragColor=vec4(vColor,1.);return;}
+    float indoor=float(material==50.);
+    #endif
     vec3 color=vColor;
     #ifndef ACTOR_PASS
     if(material==1. || material==31.){
@@ -187,10 +201,10 @@ void main(){
         sun*=sun;sun*=sun;sun*=sun;sun*=sun;
         if(material==26.){
             color=mix(color*(.80+.15*environment),environment,.095+.36*fresnel);
-            color+=sun*sun*vec3(.22,.21,.17);
+            color+=sun*sun*(1.-night)*vec3(.22,.21,.17);
         }else{
             color=mix(vec3(.075,.105,.118),environment*vec3(.69,.78,.83),.55+.43*fresnel);
-            color+=sun*sun*vec3(.19,.18,.14);
+            color+=sun*sun*(1.-night)*vec3(.19,.18,.14);
         }
     }
     // Keep material dispatch in shallow groups for GLES2 shader compilers.
@@ -343,15 +357,35 @@ void main(){
         if(c.a<.42) discard;
         color=c.rgb;
     }
-    else
-    #endif
+    #else
+    float wetCloth=0.,wetHair=0.;
     if(material>=40.){
         vec3 clothOrSkin=texture2D(uFace,vUv).rgb;
         color=clothOrSkin*vColor;
         color+=vReflect.x*smoothstep(.22,.65,clothOrSkin.r)*vec3(.023,.021,.018);
+        if(vUv.x<.5&&uWetness.x>0.){
+            // photohuman.py shares bone IDs between sleeves and hands, and
+            // between trousers and shoes. Separate their body-atlas bands.
+            float garment=0.;
+            if(material==40.)garment=1.;
+            if(material==45.||material==46.)garment=1.-step(.495,vUv.y);
+            if(material==41.||material==42.)garment=1.-smoothstep(.867,.893,vUv.y);
+            wetCloth=garment*clamp(uWetness.x,0.,1.);
+        }else if(material==40.&&vUv.x>.5&&uWetness.y>0.){
+            // The head strip has a taller hair band along the temples.
+            // Dark, warm texels identify hair within it and spare bare scalp.
+            float temples=smoothstep(.058,.155,abs(vUv.x-.75));
+            float hairline=mix(.17,.236,temples);
+            float crown=1.-smoothstep(hairline-.014,hairline+.022,vUv.y);
+            float luma=dot(clothOrSkin,vec3(.2126,.7152,.0722));
+            float pigment=(1.-smoothstep(.46,.54,luma))
+                        *smoothstep(.003,.026,clothOrSkin.r-1.12*clothOrSkin.b);
+            wetHair=crown*pigment*clamp(uWetness.y,0.,1.);
+        }
     }
+    #endif
     #ifndef ACTOR_PASS
-    if((material<30.||material==37.||material==38.)&&material!=11.&&abs(vFoot.x)<4.&&abs(vFoot.y)<4.&&abs(vFoot.z)<3.){
+    if((material<30.||material==37.||material==38.||material==50.)&&material!=11.&&abs(vFoot.x)<4.&&abs(vFoot.y)<4.&&abs(vFoot.z)<3.){
         vec2 projected=(vFoot.xy+vec2(.59,-.41)*vFoot.z)*.20+.5;
         if(all(greaterThan(projected,vec2(.012)))&&all(lessThan(projected,vec2(.988)))){
             float d=clamp((vFoot.z+.40)/3.,0.,1.);
@@ -359,15 +393,21 @@ void main(){
             float shade=shadowTap(projected,d)*.28;
             shade+=.18*(shadowTap(projected+vec2(spread,0.),d)+shadowTap(projected-vec2(spread,0.),d)
                        +shadowTap(projected+vec2(0.,spread),d)+shadowTap(projected-vec2(0.,spread),d));
-            color*=mix(vec3(1.),vec3(.54,.61,.70),shade);
+            float shadowWeight=mix(mix(1.,.28,night),.62,indoor);
+            color*=mix(vec3(1.),vec3(.54,.61,.70),shade*shadowWeight);
         }
     }
     #endif
-    if(material==1.||material==31.||material==37.||material==38.||material>=40.){
+    #ifdef ACTOR_PASS
+    if(material>=40.){
+        float strength=.86*(1.-indoor);
+    #else
+    if(material==1.||material==31.||material==37.||material==38.){
+        float strength=material==38.||(material==37.&&vUv.y>6.)?1.:.58;
+    #endif
         vec2 uv=(vTile.zw*vec2(560.,480.)+vec2(460.,970.))/1664.;
         float shade=1.-texture2D(uDaylight,uv).a;
-        float strength=material==38.||(material==37.&&vUv.y>6.)?1.:material>=40.?.86:.58;
-        color*=vec3(1.)-vec3(.91,.82,.69)*shade*strength;
+        color*=vec3(1.)-vec3(.91,.82,.69)*shade*strength*(1.-.70*night);
     }
     float luminance=dot(color,vec3(.2126,.7152,.0722));
     float saturation=material>=40.?1.02:1.11;
@@ -375,5 +415,15 @@ void main(){
     float shadow=1.-smoothstep(.11,.61,luminance);
     color=(color-.42)*1.10+.42;
     color+=mix(vec3(.035,.017,-.012),vec3(.012,.019,.034),shadow);
-    gl_FragColor=vec4(mix(max(color,vec3(.027)),vec3(.72,.81,.83),vFog*.86),material==30.?.32:1.);
+    color=max(color,vec3(.027));
+    #ifdef ACTOR_PASS
+    color*=1.-(.36*wetCloth+.45*wetHair);
+    color+=vec3(.62,.77,.91)*(.13*wetCloth*vReflect.y+.26*wetHair*vReflect.z);
+    #endif
+    vec3 outdoorLight=mix(vec3(1.),vec3(.31,.38,.54),night)*mix(vec3(1.),vec3(1.16,.92,.83),twilight);
+    vec3 interiorLight=mix(vec3(.99,.95,.88),vec3(.96,.89,.77),night);
+    color*=mix(outdoorLight,interiorLight,indoor);
+    vec3 fogColor=mix(mix(vec3(.72,.81,.83),vec3(.090,.123,.185),night),vec3(.56,.32,.33),twilight*.57);
+    float fog=vFog*mix(.86,1.08,night)*mix(1.,.28,indoor);
+    gl_FragColor=vec4(mix(color,fogColor,fog),material==30.?.32:1.);
 }

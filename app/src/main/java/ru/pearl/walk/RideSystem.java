@@ -69,24 +69,27 @@ final class RideSystem {
     // Reject a pedestrian substep into a parked vehicle; ordinary walking uses the original solver.
     void guardWalker(Runner r,float oldX,float oldZ){
         if(!overlapsParked(r.x,r.z,.28f))return;
-        boolean xFree=!overlapsParked(r.x,oldZ,.28f)&&world.walkable(r.x,oldZ);
-        boolean zFree=!overlapsParked(oldX,r.z,.28f)&&world.walkable(oldX,r.z);
+        boolean xFree=!overlapsParked(r.x,oldZ,.28f)&&world.walkable(r.x,oldZ,r.y);
+        boolean zFree=!overlapsParked(oldX,r.z,.28f)&&world.walkable(oldX,r.z,r.y);
         boolean slideX=xFree&&(!zFree||Math.abs(r.vx)>=Math.abs(r.vz));
         if(!slideX){r.x=oldX;r.vx=0;}
         if(slideX||!zFree){r.z=oldZ;r.vz=0;}
         r.speed=(float)Math.hypot(r.vx,r.vz);
-        if(r.grounded)r.y=world.floor(r.x,r.z);
+        if(r.grounded){
+            float floor=world.floorNear(r.x,r.z,r.y);
+            if(floor>Float.NEGATIVE_INFINITY)r.y=floor;
+        }
     }
     private boolean clearLine(float x,float z,float tx,float tz,float floor,float radius){
         int n=Math.max(1,(int)Math.ceil(Math.hypot(tx-x,tz-z)/.16));
         for(int i=1;i<=n;i++){
             float t=(float)i/n,px=x+(tx-x)*t,pz=z+(tz-z)*t;
-            if(world.contact(px,pz,radius,floor+.17f,floor,contact))return false;
+            if(world.contactHeight(px,pz,radius,floor+.17f,floor,floor+Runner.STANDING_HEIGHT,contact))return false;
         }
         return true;
     }
     Vehicle nearby(Runner r){
-        if(r.fallen||!r.grounded||r.tip>.12f)return null;
+        if(r.fallen||!r.grounded||r.tip>.12f||world.interiorAt(r.x,r.z))return null;
         Vehicle closest=null;
         float best=1.55f*1.55f;
         for(Vehicle v:vehicles){
@@ -111,7 +114,7 @@ final class RideSystem {
             float side=EXIT_ACROSS[i]*(v.kind.width*.5f+.53f);
             float along=EXIT_ALONG[i]*(v.kind.length*.5f+.58f);
             float x=v.x+c*side-s*along,z=v.z+s*side+c*along;
-            float floor=world.floor(x,z);
+            float floor=world.floorNear(x,z,v.y);
             if(Math.abs(floor-v.y)>.17f||v.gap2(x,z)<.30f*.30f||overlapsParked(x,z,.30f))continue;
             if(!clearLine(v.x,v.z,x,z,v.y,.29f))continue;
             r.x=x;r.z=z;r.y=floor;r.heading=v.heading;
@@ -128,8 +131,9 @@ final class RideSystem {
         for(int i=0;i<=n;i++){
             float along=length*((float)i/n-.5f);
             float x=v.x+c*offset-s*along,z=v.z+s*offset+c*along;
-            float floor=world.floor(x,z);
-            if(Math.abs(v.y-floor)>.22f||world.contact(x,z,.29f,v.y+.17f,v.y,contact)||overlapsParked(x,z,.29f))return false;
+            float floor=world.floorNear(x,z,v.y);
+            if(Math.abs(v.y-floor)>.22f||overlapsParked(x,z,.29f)||
+                world.contactHeight(x,z,.29f,v.y+.17f,v.y,v.y+Runner.STANDING_HEIGHT,contact))return false;
         }
         return true;
     }
@@ -141,7 +145,8 @@ final class RideSystem {
         float s=(float)Math.sin(heading),c=(float)Math.cos(heading);
         for(int i=0;i<n;i++){
             float offset=(i+.5f)*slice-k.length*.5f,px=x-s*offset,pz=z+c*offset;
-            if(world.contact(px,pz,radius,v.y+.095f,v.y,contact))return false;
+            if(world.blocksVehicle(px,pz,radius)||
+                world.contactHeight(px,pz,radius,v.y+.095f,v.y,v.y+Runner.STANDING_HEIGHT,contact))return false;
             if(Math.abs(world.floor(px,pz)-v.y)>.17f)return false;
             for(Vehicle other:vehicles){
                 if(other!=v&&Math.abs(other.x-px)<4&&Math.abs(other.z-pz)<4&&other.gap2(px,pz)<radius*radius)return false;
