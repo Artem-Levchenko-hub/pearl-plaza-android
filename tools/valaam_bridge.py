@@ -14,6 +14,8 @@ import mapbox_earcut
 import numpy as np
 from shapely.geometry import LineString, Point, Polygon
 
+from matisov_detail import bridge_gullies, recessed_grate
+
 
 DECK_ID = '645957389'
 ROAD_ID = '154804583'
@@ -149,6 +151,8 @@ class Bridge:
         seals = (1.6, self.length-1.6)
         offsets = (-.17, -.063, -.037, -.022, .022, .037, .063, .17)
         cuts = sorted({*cuts, *(s + offset for s in seals for offset in offsets)})
+        gullies = bridge_gullies(self.length, cuts)
+        cuts = sorted({*cuts, *(s for span in gullies for s in span)})
         for a, b in zip(cuts, cuts[1:]):
             half = .068*1.4
             distance = min(abs((a+b)/2-s) for s in seals)
@@ -162,8 +166,16 @@ class Bridge:
             asphalt_material = 0 if joint else 38
             asphalt_uv = None if joint else ASPHALT_UV
             asphalt = (73, 77, 77) if distance < .17 else ASPHALT
-            self.ribbon(m, a, b, [(-KERB, 0), (KERB, 0)], joint or asphalt,
-                        material=asphalt_material, uv=asphalt_uv)
+            road_edges = [(-KERB, KERB)]
+            if (a, b) in gullies:
+                # The western wheel track stays clear. The grate replaces a
+                # small patch of the shoulder on the original road plane.
+                left, right = -KERB + .08, -KERB + .41
+                road_edges = [(-KERB, left), (right, KERB)]
+                recessed_grate(m, self.pt, a, b, left, right)
+            for left, right in road_edges:
+                self.ribbon(m, a, b, [(left, 0.), (right, 0.)], joint or asphalt,
+                            material=asphalt_material, uv=asphalt_uv)
             if joint is None:
                 # The analytic paint still measures 136 mm. The full bridge
                 # lies outside the core atlas and uses the exterior paint mode.
@@ -201,9 +213,12 @@ class Bridge:
         edge = side*EDGE
         coping = [(edge, self.kerb(a)), (edge, -.07), (edge-side*.13, -.22)]
         lip = [(edge, self.kerb(b)), *coping[1:]]
-        self.ribbon(m, a, b, coping, (162, 169, 168), end_section=lip)
-        self.ribbon(m, a, b, [coping[-1], (edge-side*.83, -.49),
-                              (edge-side*1.03, -.68), (0., -.68)], (122, 135, 139))
+        self.ribbon(m, a, b, coping[:2], (168, 175, 175), end_section=lip[:2])
+        self.ribbon(m, a, b, coping[1:], (129, 139, 140))
+        web = (edge - side * .83, -.49)
+        bottom = (edge - side * 1.03, -.68)
+        self.ribbon(m, a, b, [coping[-1], web, bottom], (129, 141, 145))
+        self.ribbon(m, a, b, [bottom, (0., -.68)], (84, 96, 100))
 
     def barrier(self, m, a, b, side):
         rail = side*(EDGE-.14)
@@ -288,9 +303,20 @@ class Bridge:
                        for along, side in ((-1,-1),(1,-1),(1,1),(-1,1)))
             return [(x, y, z) for x,z in corners]
         top = self.elevation(s)-.78
-        # The darker splash zone and tapered batter are part of the shaft.
-        levels = (ring(-.42, .77, .91), ring(-.08, .80, .96), ring(top, .90, 1.06))
-        for lower, upper, color in zip(levels, levels[1:], ((123, 127, 112), CONCRETE)):
+        # Keep the original taper. Split the existing face at the modeled
+        # waterline and under the bearing where the exposed concrete darkens.
+        base = ring(-.42, .77, .91)
+        splash = ring(-.08, .80, .96)
+        head = ring(top, .90, 1.06)
+        waterline = -.16
+        wet_fraction = (waterline - base[0][1]) / (splash[0][1] - base[0][1])
+        wet = [tuple(a + (b - a) * wet_fraction for a, b in zip(p, q))
+               for p, q in zip(base, splash)]
+        bearing = [tuple(a + (b - a) * .82 for a, b in zip(p, q))
+                   for p, q in zip(splash, head)]
+        levels = (base, wet, splash, bearing, head)
+        colors = ((103, 112, 100), (125, 130, 116), CONCRETE, (133, 140, 135))
+        for lower, upper, color in zip(levels, levels[1:], colors):
             for i in range(4):
                 j = (i+1) % 4
                 m.quad(lower[i], lower[j], upper[j], upper[i], color)
