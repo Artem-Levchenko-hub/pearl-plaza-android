@@ -9,12 +9,14 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
+from plaza_lighting import add_gallery_light
+
 VERTEX=np.dtype([('xyz','<f4',3),('uv','<f4',2),('color','u1',4)])
 MIN_X=MIN_Z=-800.
 EXTENT=1664.
 
 
-def bake(mesh,output):
+def bake(mesh,output,*,gallery=None):
     with Image.open(Path(__file__).with_name('daylight-base.jpg')) as source:
         sky=source.convert('RGBA')
     resolution=(sky.width*2,sky.height*2)
@@ -49,5 +51,8 @@ def bake(mesh,output):
                 solid_draw.polygon(coords,fill=209)
     solid=walls.resize(sky.size,Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(.64))
     foliage=leaves.resize(sky.size,Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(1.10))
-    sky.putalpha(ImageChops.lighter(solid,foliage).point(lambda v:255-round(v*.64)))
+    alpha=ImageChops.lighter(solid,foliage).point(lambda v:255-round(v*.64))
+    if gallery is not None:
+        add_gallery_light(alpha,mesh,*gallery)
+    sky.putalpha(alpha)
     sky.save(output,lossless=True,method=4)
