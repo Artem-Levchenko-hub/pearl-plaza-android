@@ -116,7 +116,16 @@ public final class RenderProfileCheck {
         run.windows(1,14);run.size(394,236);
         run.windows(4,20);run.size(480,288);
         check(run.profile.targetFps()==20,"Resolution retries must preserve cadence");
-        System.out.println("Resolution recovery: return to the last stable size, retry at 24s and 48s after failures");
+        Run differentLoad=new Run(false,800,480);
+        differentLoad.profile.useSoftwareRenderer();
+        differentLoad.baseline();
+        differentLoad.windows(1,14);differentLoad.size(394,236);
+        differentLoad.windows(4,20);differentLoad.size(480,288);
+        differentLoad.windows(1,14);differentLoad.size(394,236);
+        differentLoad.windows(1,14);differentLoad.size(323,194);
+        differentLoad.windows(3,20);differentLoad.size(323,194);
+        differentLoad.windows(1,20);differentLoad.size(480,288);
+        System.out.println("Resolution recovery: 24s and 48s after failures; fresh size recovers in 12s");
     }
 
     private static void cadence(int refresh,int fps){

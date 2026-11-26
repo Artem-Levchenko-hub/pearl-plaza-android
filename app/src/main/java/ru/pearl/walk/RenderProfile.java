@@ -108,7 +108,10 @@ final class RenderProfile {
                         limit=Math.max(floor,resolutionProbeFrom);
                         resolutionProbeFrom=0;
                         resolutionRetryWindows=Math.min(resolutionRetryWindows*2,MAX_RETRY_WINDOWS);
-                    }else limit=Math.max(floor,Math.round(effectiveLimit()*.82f));
+                    }else{
+                        limit=Math.max(floor,Math.round(effectiveLimit()*.82f));
+                        resolutionRetryWindows=HEALTHY_WINDOWS;
+                    }
                 }else if(target>30){
                     target=30;
                     if(probing)retryWindows=Math.min(retryWindows*2,MAX_RETRY_WINDOWS);
