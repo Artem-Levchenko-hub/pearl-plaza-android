@@ -172,7 +172,9 @@ def _forest_camp(m, footprint):
 
     # The full-height glass on the left shares the charcoal frames of the roof.
     glass_left, glass_right = .10, 3.22
-    panel(glass_left, glass_right, .37, 3.12, .044, (106, 133, 136), 4)
+    # Material 4 stores the outward normal in the vertex color.
+    glass_normal = tuple(round((c + 1.) * 127.5) for c in (-uz, 0., ux))
+    panel(glass_left, glass_right, .37, 3.12, .044, glass_normal, 4)
     for s in (glass_left, 1.66, glass_right):
         trim(s - .036, s + .036, .29, 2.89, .063, .054, steel)
     for y in (.30, 2.16, 3.115):
