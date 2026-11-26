@@ -231,7 +231,8 @@ def _west_ground_floor(m, p, tile, module, passage):
     for part in parts:
         if part.geom_type != 'Polygon' or part.area < .01:
             continue
-        m.walls(part,.02,.52,(121,117,109),20)
+        # Meet the ground where the terrain mesh ends at the footprint.
+        m.walls(part,-.01,.52,(121,117,109),20)
         for ring in (part.exterior, *part.interiors):
             for a,b in zip(ring.coords,list(ring.coords)[1:]):
                 edge = LineString([a,b])
