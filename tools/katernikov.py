@@ -7,7 +7,7 @@ architect photographs. Dimensions of facade modules and setbacks are estimates.
 import math
 import random
 
-from shapely.geometry import Point, box
+from shapely.geometry import Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 

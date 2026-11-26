@@ -63,8 +63,7 @@ def check(*, integrated=False):
     cuts = plaza_south.drum_portals()
     decks, lintels = plaza.entry_surfaces(open_drums=True)
     if integrated:
-        interior = plaza_interior.build(scenery, footprint, ground_portals=cuts,
-                                        ground_mouths=plaza_south.drum_mouths(cuts))
+        interior = plaza_interior.build(scenery, footprint)
         shell, *holes = interior["region"]
         public_floor = Polygon(shell, holes)
         for wall, low, high in interior["walls"]:

@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 JAVA = ROOT / 'app/src/main/java/ru/pearl/walk'
 SOURCES = [
     'World.java', 'IndoorSupport.java', 'GroundRelief.java', 'Runner.java',
-    'StrideDynamics.java', 'FootPlacement.java', 'GaitPose.java', 'RideSystem.java',
+    'StrideDynamics.java', 'FootPlacement.java', 'GaitPose.java', 'RideSystem.java', 'BikeRig.java',
     'WaterSystem.java', 'SwimPose.java',
 ]
 JSON_URL = 'https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar'
@@ -31,7 +31,9 @@ public final class WaterQualityCheck {
     private static final float DT = 1f / 120f;
     private static final float[][] STREET = {
         {-48, 477}, {-24, 470}, {88, 470}, {89, 469}, {90, 463}, {91, 436},
-        {91, 373}, {8, 369}, {-49.08f, 367}
+        {91, 373}, {8, 369}, {-15.5f, 365},
+        // The upper terrace has a continuous guardrail. Use the mapped east flight.
+        {-15.5f, 361.381f}, {-27.4f, 361.381f}, {-49.08f, 361.381f}
     };
 
     private final World world;
@@ -92,10 +94,19 @@ public final class WaterQualityCheck {
     private void enter() {
         require(water.boardCount() == 2, "two SUP");
         for (float[] point : STREET) approach(point[0], point[1], .16f, 22000);
-        for (int i = 0; i < 3600 && (!water.swimming() || runner.z > wetZ - .65f); ++i)
+        require(runner.grounded && !runner.fallen && runner.y < -1.5f, "east flight to the lower landing");
+        for (int i = 0; i < 3600 && (!water.swimming() || runner.z > wetZ - .65f); ++i) {
+            float previousY = runner.y;
+            float previousX = runner.x, previousZ = runner.z;
             aim(edgeX, wetZ - 2.5f, .60f);
-        require(water.swimming() && runner.y < water.level(), "street to open water");
+            require(Math.abs(runner.y - previousY) < .18f
+                    && Math.hypot(runner.x - previousX, runner.z - previousZ) < .08f,
+                    "water entry must move continuously");
+        }
+        require(water.swimming() && runner.y < water.level(), "street to open water at "
+                + runner.x + "," + runner.y + "," + runner.z);
         require(!water.cameraSolid(runner.x, runner.z, .12f), "water cannot block its own camera");
+        System.out.println("East staircase to the pier and continuous entry into the canal passed");
     }
 
     private void boardAndReturn(int index, float[] swimming) throws Exception {
