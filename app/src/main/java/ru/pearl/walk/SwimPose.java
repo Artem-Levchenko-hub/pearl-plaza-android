@@ -42,6 +42,15 @@ final class SwimPose {
 
     float pitch(){return pitch;}
     float lift(){return lift;}
+
+    float bodyTop(){
+        // Transform the upper torso point with the same chest and water pivots as the mesh.
+        float y=rotY(.72f,0f,uniforms[12]),z=rotZ(.72f,0f,uniforms[12]);
+        float x=rotY(0f,z,uniforms[13]);
+        z=rotZ(0f,z,uniforms[13])+uniforms[10];
+        y=rotZ(x,y,uniforms[14])+uniforms[9]+uniforms[30];
+        return Math.max(.18f,HIP+rotY(y,z,pitch)+lift);
+    }
     float seatedWeight(){return seatedWeight;}
     int seatedBoard(){return seatedBoard;}
 

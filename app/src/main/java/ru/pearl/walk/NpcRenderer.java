@@ -161,7 +161,7 @@ final class NpcRenderer {
     private static boolean visible(NpcSystem.Actor a, float[] planes, float eyeX, float eyeZ) {
         float dx = a.x - eyeX, dz = a.z - eyeZ;
         if (dx * dx + dz * dz > 64f * 64f) return false;
-        float radius = a.fall > 0f ? 2.1f : .79f;
+        float radius = a.fall > 0f ? 2.1f : a.attackPose == 0f ? .79f : 1.08f;
         for (int i = 0; i < 24; i += 4) {
             float x = planes[i], y = planes[i + 1], z = planes[i + 2];
             float center = x * a.x + y * (a.y + .90f) + z * a.z + planes[i + 3];
@@ -175,7 +175,10 @@ final class NpcRenderer {
         float wave = (float) Math.cos(a.phase * 2f * PI);
         float bob = (float) Math.cos(a.phase * 4f * PI);
         float run = a.running;
-        float drop = swing * (.061f + (.011f + .016f * run) * bob) + .27f * a.kneel;
+        float drawBack = Math.max(0f, -a.attackPose);
+        float extension = Math.max(0f, a.attackPose);
+        float drop = swing * (.061f + (.011f + .016f * run) * bob) + .27f * a.kneel
+                + .09f * drawBack + .05f * extension;
         pose[0] = a.x;
         pose[1] = a.y;
         pose[2] = a.z;
@@ -183,7 +186,7 @@ final class NpcRenderer {
         pose[4] = (float) Math.sin(a.heading);
         pose[5] = drop;
         float breathing = .018f * (float) Math.sin(a.elapsed * .6f * PI);
-        float lean = zombie ? -.12f - .17f * a.aggression + .36f * a.recoil
+        float lean = zombie ? -.12f - .17f * a.aggression + .36f * a.recoil - .20f * drawBack + .51f * extension
                 : -.02f - .045f * swing - .13f * run + .23f * a.startle - .08f * a.guard;
         rotation(6, (lean + breathing) * (1f - a.fall));
         float reach = .115f + a.stepClearance * (.17f + .095f * run);
@@ -193,7 +196,10 @@ final class NpcRenderer {
         float armSwing = wave * swing * (zombie ? .18f : .43f + .14f * run);
         float left = zombie ? .31f + a.aggression * 1.08f - armSwing : -.04f - armSwing + .48f * a.startle;
         float right = zombie ? .45f + a.aggression * .79f + armSwing : -.04f + armSwing + .61f * a.startle;
-        float elbow = zombie ? .27f + a.recoil * .35f : .18f + .53f * a.guard;
+        float elbow = zombie ? .27f + a.recoil * .35f + .31f * drawBack - .19f * extension
+                : .18f + .53f * a.guard;
+        left += -.74f * drawBack + .10f * extension;
+        right += -1.56f * drawBack + .31f * extension;
         rotation(16, left);
         rotation(18, left + elbow + Math.max(0f, left * .14f));
         rotation(20, right);

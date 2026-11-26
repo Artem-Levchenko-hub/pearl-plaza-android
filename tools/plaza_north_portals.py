@@ -6,6 +6,8 @@ from functools import cached_property
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
 
+from plaza_floor import FINISHES, MATERIAL
+
 
 @dataclass(frozen=True)
 class Portal:
@@ -124,11 +126,19 @@ def append_surfaces(interior):
                                   portal.clear_height + LINTEL_HEIGHT])
 
 
-def _deck_piece(mesh, first, second, color, material=0):
+def _deck_piece(mesh, first, second, color, *, finish=None):
     a, b = first
     c, d = second
     corners = (a, c, d, b)
-    mesh.quad(*corners, color, material, [(x, z) for x, _, z in corners])
+    if finish is None:
+        mesh.quad(*corners, color)
+    else:
+        _, pitch = FINISHES[finish]
+        origin_x = sum(point[0] for point in corners) / 4
+        origin_z = sum(point[2] for point in corners) / 4
+        uv = [((x - origin_x) * 1.25 / pitch[0], (z - origin_z) * 1.05 / pitch[1])
+              for x, _, z in corners]
+        mesh.quad(*corners, color, MATERIAL, uv)
     for start, end in ((a, c), (d, b)):
         lower_start = (start[0], 0., start[2])
         lower_end = (end[0], 0., end[2])
@@ -206,9 +216,9 @@ def decorate(mesh, block, portal):
         _deck_piece(mesh, seam_start, seam_end, joint)
         previous = seam_end
     _deck_piece(mesh, previous, door, colors[(count - 1) % 2])
-    mat_end = _between(door, inside, .27)
-    _deck_piece(mesh, door, mat_end, (67, 72, 68))
-    _deck_piece(mesh, mat_end, inside, (222, 218, 206), 52)
+    mat_end = _between(door, inside, .50)
+    _deck_piece(mesh, door, mat_end, FINISHES['mat'][0], finish='mat')
+    _deck_piece(mesh, mat_end, inside, FINISHES['ceramic'][0], finish='ceramic')
     _reveals(mesh, portal)
     for poly, y in _supports(portal):
         block(poly, y)
