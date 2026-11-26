@@ -13,6 +13,7 @@ final class FenceClimbPose {
     private float previousTime = Float.POSITIVE_INFINITY;
     private float takeoffY;
     private float leadSide;
+    private float nearRailZ;
 
     /** Reset between crossings. The shader needs only the two zero weights. */
     void clearHands() {
@@ -31,10 +32,12 @@ final class FenceClimbPose {
             takeoffY = actorY;
             leadSide = gait[2] <= gait[6] ? 1 : -1;
         }
+        // Finish the approach step before holding its support height for the lift.
+        if (t <= .16f) takeoffY = actorY;
         previousTime = t;
         System.arraycopy(gait, 0, uniforms, 0, uniforms.length);
         hands[3] = hands[7] = 0;
-        float weight = ease(t, 0, .15f) * (1 - ease(t, .90f, 1));
+        float weight = ease(t, 0, .15f) * (1 - ease(t, .893f, 1));
         if (weight == 0) return;
 
         float cs = (float) Math.cos(heading);
@@ -42,13 +45,16 @@ final class FenceClimbPose {
         float dx = railX - actorX, dz = railZ - actorZ;
         float railLocalX = cs * dx + sn * dz;
         float railLocalZ = -sn * dx + cs * dz;
+        if (t <= .48f) nearRailZ = railLocalZ; // Near stance before travel across the rail.
 
         float load = pulse(t, .04f, .20f, .39f);
         float brace = pulse(t, .07f, .278f, .49f);
+        float supportLoad = pulse(t, .323f, .51f, .675f);
         float transfer = pulse(t, .365f, .58f, .815f);
         float settle = pulse(t, .74f, .88f, 1);
         float launchHip = takeoffY + HIP_REST_Y - .205f * load;
-        float crossingHip = railTopY + .245f + .055f * transfer;
+        float crossingHip = railTopY + .245f + .055f * transfer
+                + 0.059f * pulse(t, .546f, .662f, .777f);
         float landingHip = landingY + .70f + .20f * ease(t, .855f, 1);
         float hipWorldY = mix(mix(launchHip, crossingHip, ease(t, .16f, .48f)),
                 landingHip, ease(t, .665f, .895f));
@@ -59,9 +65,9 @@ final class FenceClimbPose {
         uniforms[9] += (landingY - actorY) * ease(t, .875f, .90f) * (1 - weight);
         blend(10, -.061f * brace + .043f * settle, weight);
         blend(11, leadSide * (-.04f * brace + .22f * transfer - .035f * settle), weight);
-        float lean = -.13f - .72f * brace - .45f * transfer - .22f * settle;
+        float lean = -.13f - .72f * brace - .45f * transfer - .58f * supportLoad - .22f * settle;
         float yaw = leadSide * (.08f * brace - .28f * transfer + .08f * settle);
-        float roll = leadSide * (-.07f * brace - .13f * transfer - .075f * settle);
+        float roll = leadSide * (-.07f * brace - .13f * transfer + .225f * supportLoad - .075f * settle);
         blend(12, lean, weight);
         blend(13, yaw, weight);
         blend(14, roll, weight);
@@ -86,11 +92,12 @@ final class FenceClimbPose {
         boolean leading = side == leadSide;
         // First gather the feet under the hands, then sweep across on staggered arcs.
         float forward = leading
-                ? -.44f + .285f * ease(t, .17f, .50f) + .625f * ease(t, .45f, .73f)
-                : -.47f + .29f * ease(t, .24f, .57f) + .56f * ease(t, .54f, .89f);
-        float rise = leading ? ease(t, .152f, .437f) : ease(t, .25f, .548f);
-        float descent = leading ? ease(t, .68f, .897f) : ease(t, .705f, .94f);
-        float soleY = mix(mix(takeoffY, railTopY + (leading ? .195f : .165f), rise),
+                ? mix(nearRailZ - .08f, -.155f, ease(t, .345f, .52f)) + .625f * ease(t, .399f, .645f)
+                : -.47f + .24f * ease(t, .32f, .62f) + .61f * ease(t, .567f, .876f);
+        float rise = leading ? ease(t, .152f, .425f)
+                : .43f * ease(t, .205f, .365f) + .57f * ease(t, .425f, .624f);
+        float descent = leading ? ease(t, .625f, .893f) : ease(t, .706f, .956f);
+        float soleY = mix(mix(takeoffY, railTopY + (leading ? .195f : .199f), rise),
                 landingY, descent);
         float tuck = leading ? pulse(t, .19f, .425f, .69f) : pulse(t, .27f, .55f, .80f);
         float push = leading ? pulse(t, .09f, .179f, .265f) : pulse(t, .16f, .271f, .37f);
@@ -98,9 +105,9 @@ final class FenceClimbPose {
         float yaw = side * (.043f + .12f * tuck - .07f * settle);
         float pivot = FootPlacement.roll(pitch);
         int ankle = leg * 4;
-        float width = (leading ? .125f : .164f) + .044f * tuck
-                + (leading ? .115f : .068f) * pulse(t, .227f, .392f, .548f)
-                + (leading ? .145f : .110f) * pulse(t, .55f, .748f, .90f);
+        float width = (leading ? .119f : .145f) + .028f * tuck
+                + (leading ? .084f : .042f) * pulse(t, .227f, .392f, .548f)
+                + (leading ? .121f : .139f) * pulse(t, .55f, .748f, .929f);
         blend(ankle, railX + side * width - (float) Math.sin(yaw) * pivot, weight);
         blend(ankle + 1, soleY - actorY + FootPlacement.sole(pitch), weight);
         // Keep the recovered gait on the landing floor as the collision pivot settles.
@@ -110,8 +117,10 @@ final class FenceClimbPose {
         blend(24 + leg, yaw, weight);
         // Bend to the side while the body is still below the bar.
         float kneeOut = (leading ? .97f : .93f)
-                * ease(t, .085f, .18f) * (1 - ease(t, .46f, .74f));
-        blend(26 + leg, -kneeOut, weight);
+                * ease(t, .085f, .18f)
+                * (1 - (leading ? ease(t, 0.649f, 0.755f) : ease(t, .715f, .908f)));
+        float driveKnee = (leading ? .12f : .17f) * pulse(t, .421f, .525f, .573f);
+        blend(26 + leg, driveKnee - kneeOut, weight);
     }
 
     private void balanceArm(int arm, float side, float brace, float transfer, float settle,
@@ -124,9 +133,10 @@ final class FenceClimbPose {
     }
 
     private void targetHand(int at, float side, float t, float railX, float railY, float railZ) {
-        float delay = side == leadSide ? 0 : .018f;
-        float contact = ease(t, .075f + delay, .177f + delay)
-                * (1 - ease(t, .350f + delay, .448f + delay));
+        boolean support = side != leadSide;
+        float delay = support ? .018f : 0;
+        float release = support ? ease(t, .527f, .617f) : ease(t, .350f, .448f);
+        float contact = ease(t, .075f + delay, .177f + delay) * (1 - release);
         if (contact == 0) return;
         float x = railX + side * WRIST_HALF_SPAN;
         // Same shoulder rotations as world.vert, after the gait-to-climb blend.
@@ -142,7 +152,7 @@ final class FenceClimbPose {
         float dx = x - sx, dy = railY - sy, dz = railZ - sz;
         float reach = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
         // The arms let go before the hop would stretch either link.
-        float withinReach = ease(reach, .101f, .145f) * (1 - ease(reach, .613f, .643f));
+        float withinReach = ease(reach, .101f, .145f) * (1 - ease(reach, .594f, .643f));
         hands[at] = x;
         hands[at + 1] = railY;
         hands[at + 2] = railZ;
