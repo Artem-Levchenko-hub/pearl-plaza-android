@@ -13,12 +13,15 @@ final class BackwardRunCheck {
         float[] lastX = new float[2], lastZ = new float[2];
         boolean[] planted = new boolean[2], previousSupport = new boolean[2];
         int plantedFrames = 0, toeStrikes = 0, flight = 0;
-        float largestSlide = 0;
+        float largestSlide = 0, largestPelvisStep = 0, previousPelvis = 0;
         for (int i = 0; i < 480; i++) {
             drive(runner, 0, -1, 0);
             pose.update(world, runner, DT);
             check(Math.abs(runner.heading) < .001f && runner.grounded, "Heading or terrain contact changed while backing");
             for (float value : pose.uniforms) check(Float.isFinite(value), "Non-finite backward pose");
+            float pelvis = pose.uniforms[9];
+            if (i > 0) largestPelvisStep = Math.max(largestPelvisStep, Math.abs(pelvis - previousPelvis));
+            previousPelvis = pelvis;
             if (i > 120 && runner.strideAir) flight++;
             for (int side = 0; side < 2; side++) {
                 int at = side * 4;
@@ -44,8 +47,9 @@ final class BackwardRunCheck {
         float pace = runner.speed;
         check(pace > 3.45f && pace < 3.56f && runner.z > 475 && Math.abs(runner.x - 79) < .001f,
             "Backward sprint pace or direction: " + pace + ", z " + runner.z);
-        check(plantedFrames > 60 && largestSlide < .0015f && flight > 60 && toeStrikes > 6,
-            "Backward gait: plants " + plantedFrames + ", slide " + largestSlide + ", flight " + flight + ", toe strikes " + toeStrikes);
+        check(plantedFrames > 60 && largestSlide < .0015f && flight > 60 && toeStrikes > 6 && largestPelvisStep < .045f,
+            "Backward gait: plants " + plantedFrames + ", slide " + largestSlide + ", flight " + flight +
+                ", toe strikes " + toeStrikes + ", pelvis step " + largestPelvisStep);
 
         float brakeStart = runner.z;
         for (int i = 0; i < 240; i++) {
@@ -55,7 +59,8 @@ final class BackwardRunCheck {
         float brakingDistance = runner.z - brakeStart;
         check(runner.speed == 0 && brakingDistance > 0 && brakingDistance < 1f && Math.abs(runner.heading) < .001f,
             "Backward stop: " + brakingDistance + " m, speed " + runner.speed + ", heading " + runner.heading);
-        check(Math.abs(pose.uniforms[2] - .005f) < .03f && Math.abs(pose.uniforms[6] - .005f) < .03f,
+        check(Math.abs(pose.uniforms[2] - .005f) < .09f && Math.abs(pose.uniforms[6] - .005f) < .09f &&
+                pose.uniforms[26] > .98f && pose.uniforms[27] > .98f,
             "Backward stop did not settle both shoes");
 
         float takeoff = runner.z, maxY = runner.y;

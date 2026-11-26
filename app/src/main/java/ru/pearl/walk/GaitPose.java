@@ -307,7 +307,9 @@ final class GaitPose {
             // cross behind the other leg or the planted shoe twists >65 degrees.
             // The same release applies when the strike reaches over an opening.
             boolean missedFloor=!FootPlacement.reachable(r,foot.lockFloor);
-            if(separation>.64f||Math.abs(headingError)>1.12f||foot.side*lx<-.075f||missedFloor){
+            // A shorter backward step unloads an extended plant sooner at a restart.
+            float contactReach=.64f-.08f*r.backwardBlend;
+            if(separation>contactReach||Math.abs(headingError)>1.12f||foot.side*lx<-.075f||missedFloor){
                 foot.locked=false;foot.brokenSupport=true;support=false;
                 foot.x=targetX;foot.z=targetZ;
                 if(wasPlanted)foot.release(lx,lz,dt,.11f);
