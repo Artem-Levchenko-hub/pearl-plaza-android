@@ -3,13 +3,18 @@ package ru.pearl.walk;
 /** Local pedestrian simulation. Positions and distances use the world's metre coordinates. */
 final class NpcSystem {
     enum Kind { HUMAN, ZOMBIE }
-    enum State { PAUSE, TURN, WALK, STARTLED, RETREAT, HOLD, LURK, ALERT, CHASE, SEARCH, RETURN, STAGGER, FALL, DOWN }
+    enum State { PAUSE, TURN, WALK, STARTLED, RETREAT, HOLD, LURK, ALERT, CHASE, SEARCH, RETURN, WINDUP, RECOVERY, STAGGER, FALL, DOWN }
     enum Cue { NONE, BUMP, STARTLE, RETREAT, FLEE, WARN, SHELTER, RECOVER }
 
     interface Environment {
         float floor(float x, float z);
         boolean canOccupy(float x, float z, float radius, float fromY);
         boolean lineClear(float fromX, float fromY, float fromZ, float toX, float toY, float toZ);
+    }
+
+    @FunctionalInterface
+    interface HeroDamage {
+        void hit(int amount, float attackerX, float attackerZ);
     }
 
     static final int MAX_HUMANS = 6;
@@ -31,6 +36,16 @@ final class NpcSystem {
     private static final int FALL_PROBES = 15;
     private static final float DETECT_RADIUS = 12f;
     private static final float LEASH_RADIUS = 17f;
+    private static final int NO_TARGET = -1;
+    private static final int HERO_TARGET = -2;
+    private static final int SURVIVOR_HEALTH = 100;
+    private static final int ZOMBIE_DAMAGE = 25;
+    private static final float TARGET_HYSTERESIS = 1.15f;
+    private static final float CHASE_GAP = .83f;
+    private static final float GOAL_TOLERANCE = .025f;
+    private static final float ATTACK_START = 1.00f;
+    private static final float ATTACK_REACH = 1.04f;
+    private static final float ATTACK_LEVEL_TOLERANCE = .45f;
     private static final float SURVIVOR_SIGHT = 7.5f;
     private static final float CLEAR_DELAY = 2.6f;
     private static final float STARTLE_SECONDS = .24f;
@@ -47,7 +62,7 @@ final class NpcSystem {
         float x, y, z, heading;
         float phase, swing, aggression, elapsed, recoil, fall, kneel;
         float impactX, impactZ;
-        float startle, guard, running, lookYaw, stepClearance;
+        float startle, guard, running, lookYaw, stepClearance, attackPose;
         Cue cue = Cue.NONE;
         int cueRevision;
         float cueAge;
@@ -59,6 +74,16 @@ final class NpcSystem {
         private float speed, pace, timer, senseIn, unseen, detourTime, stalled, retrySight, scanHeading;
         private float fallExtent, detourRetry, progressX, progressZ, closest;
         private boolean scanning, relocated;
+        private int health, targetId, blockedTargetId;
+        private float blockedX, blockedZ;
+
+        boolean livingHuman() { return id >= 0 && kind == Kind.HUMAN && health > 0; }
+
+        boolean readyToTalk() {
+            return livingHuman() && dangerId < 0 && state != State.STARTLED && state != State.RETREAT && state != State.HOLD;
+        }
+
+        int health() { return health; }
 
         private float nextFloat() {
             random ^= random << 13;
@@ -118,7 +143,9 @@ final class NpcSystem {
         slot.lastHeard = noiseRevision;
         slot.recoil = slot.fall = slot.kneel = slot.impactX = slot.impactZ = 0f;
         slot.fallExtent = 1f;
-        slot.startle = slot.guard = slot.dangerMissing = 0f;
+        slot.startle = slot.guard = slot.dangerMissing = slot.attackPose = 0f;
+        slot.health = kind == Kind.HUMAN ? SURVIVOR_HEALTH : 0;
+        slot.targetId = slot.blockedTargetId = NO_TARGET;
         slot.dangerId = -1;
         slot.visibleDangers = 0;
         slot.stepClearance = 1f;
@@ -145,7 +172,7 @@ final class NpcSystem {
 
     /** A close encounter with the player is secondary to a survivor's own danger response. */
     boolean reactHuman(Actor a, float sourceX, float sourceZ, float alarm, float speed, float seconds, Cue cue) {
-        if (a.id < 0 || a.kind != Kind.HUMAN || a.dangerId >= 0 ||
+        if (!a.livingHuman() || a.dangerId >= 0 ||
                 a.state == State.STARTLED || a.state == State.RETREAT || a.state == State.HOLD) return false;
         a.dangerX = sourceX;
         a.dangerY = a.y;
@@ -166,6 +193,12 @@ final class NpcSystem {
     /** The phase is in radians, with a foot contact at each multiple of pi. */
     void step(float dt, float heroX, float heroY, float heroZ, boolean heroTargetable,
               float heroSpeed, float heroPhase, boolean heroGrounded) {
+        step(dt, heroX, heroY, heroZ, heroTargetable, heroSpeed, heroPhase, heroGrounded, null);
+    }
+
+    /** A non-null damage sink enables survival combat. Called only from the simulation thread. */
+    void step(float dt, float heroX, float heroY, float heroZ, boolean heroTargetable,
+              float heroSpeed, float heroPhase, boolean heroGrounded, HeroDamage heroDamage) {
         if (!(dt > 0f) || !finite(dt)) return;
         dt = Math.min(dt, .10f);
         heroTargetable &= finite(heroX) && finite(heroY) && finite(heroZ);
@@ -175,13 +208,15 @@ final class NpcSystem {
             a.elapsed += dt;
             if (a.elapsed >= 10f) a.elapsed -= 10f;
             a.cueAge += dt;
-            if (a.kind == Kind.HUMAN) tickHuman(a, dt, heroX, heroY, heroZ);
-            else tickZombie(a, dt, heroX, heroY, heroZ, heroTargetable);
+            if (a.kind == Kind.ZOMBIE) tickZombie(a, dt, heroX, heroY, heroZ, heroTargetable, heroDamage);
+            else if (a.livingHuman()) tickHuman(a, dt, heroX, heroY, heroZ);
+            else react(a, dt, heroX, heroY, heroZ);
             float normalSpeed = a.kind == Kind.HUMAN ? 1.12f : 1.52f;
             a.swing = approach(a.swing, Math.min(1f, a.speed / normalSpeed), dt * (a.speed > 0f ? 5.5f : 10f));
             float run = a.kind == Kind.HUMAN ? clampUnit((a.speed - 1.18f) / 1.28f) : 0f;
             a.running = approach(a.running, run, dt * 5f);
-            float threat = a.state == State.CHASE ? 1f : a.state == State.ALERT ? .58f
+            float threat = a.state == State.CHASE || a.state == State.WINDUP || a.state == State.RECOVERY
+                    ? 1f : a.state == State.ALERT ? .58f
                     : a.state == State.SEARCH ? .36f : 0f;
             a.aggression = approach(a.aggression, threat, dt * 2.8f);
         }
@@ -518,20 +553,37 @@ final class NpcSystem {
         a.speed = 0f;
     }
 
-    private void tickZombie(Actor a, float dt, float heroX, float heroY, float heroZ, boolean heroTargetable) {
+    private void tickZombie(Actor a, float dt, float heroX, float heroY, float heroZ, boolean heroTargetable,
+                            HeroDamage heroDamage) {
         if (a.state == State.STAGGER || a.state == State.FALL || a.state == State.DOWN) {
             react(a, dt, heroX, heroY, heroZ);
             return;
         }
+        boolean survival = heroDamage != null;
+        if (a.state == State.WINDUP || a.state == State.RECOVERY) {
+            if (survival) {
+                tickAttack(a, dt, heroX, heroY, heroZ, heroTargetable, heroDamage);
+                return;
+            }
+            a.attackPose = 0f;
+            goHome(a);
+        }
+
         a.unseen += dt;
         a.senseIn -= dt;
         a.retrySight = Math.max(0f, a.retrySight - dt);
-        if (!heroTargetable && (a.state == State.CHASE || a.state == State.ALERT || a.state == State.SEARCH)) {
+        if ((!survival && !heroTargetable || a.targetId == HERO_TARGET && !heroTargetable) && engaged(a)) {
             goHome(a);
+            if (survival) a.senseIn = 0f;
         }
-        if (heroTargetable && a.senseIn <= 0f) {
+        if (a.targetId >= 0 && (!survival || livingHuman(a.targetId) == null)) {
+            a.targetId = NO_TARGET;
+            a.senseIn = 0f;
+            if (a.state == State.CHASE || a.state == State.ALERT) searchAtLastContact(a);
+        }
+        if ((heroTargetable || survival) && a.senseIn <= 0f) {
             a.senseIn = .17f + a.nextFloat() * .06f;
-            senseHero(a, heroX, heroY, heroZ);
+            senseTarget(a, heroX, heroY, heroZ, heroTargetable, survival);
         }
         if (a.state == State.CHASE && a.unseen > .67f) searchAtLastContact(a);
         float glance = 0f;
@@ -547,9 +599,17 @@ final class NpcSystem {
                 }
                 break;
             case CHASE:
-                follow(a, dt, a.pace, .83f, heroX, heroY, heroZ);
+                boolean contactFresh = survival && a.unseen < .30f;
+                if (contactFresh && startAttack(a, heroX, heroY, heroZ, heroTargetable)) break;
+                // Use the collision/detour path if a visible barrier blocks a strike inside the stopping radius.
+                float stop = CHASE_GAP + GOAL_TOLERANCE;
+                float gap = contactFresh && distance2(a.x, a.z, a.goalX, a.goalZ) <= stop * stop ? .22f : CHASE_GAP;
+                follow(a, dt, a.pace, gap, heroX, heroY, heroZ);
                 if (a.stalled > 3.1f && (a.detourTime == 0f || a.stalled > 4.5f)) {
                     a.retrySight = 2.8f;
+                    a.blockedTargetId = a.targetId;
+                    a.blockedX = a.goalX;
+                    a.blockedZ = a.goalZ;
                     searchAtLastContact(a);
                 }
                 break;
@@ -583,29 +643,77 @@ final class NpcSystem {
         a.lookYaw = approach(a.lookYaw, glance, dt * 2.9f);
     }
 
-    private void senseHero(Actor a, float x, float y, float z) {
-        boolean engaged = a.state == State.CHASE || a.state == State.ALERT || a.state == State.SEARCH;
-        float limit = engaged ? LEASH_RADIUS : DETECT_RADIUS;
-        float dx = x - a.x, dz = z - a.z;
-        float distance = dx * dx + dz * dz;
-        if ((a.retrySight == 0f || distance2(x, z, a.goalX, a.goalZ) > 1.25f * 1.25f)
-                && Math.abs(a.y - y) < 1.35f && distance < limit * limit && withinLeash(a, x, z)
-                && (distance < 1.05f * 1.05f || sine(a.heading) * dx - cosine(a.heading) * dz >
-                    (engaged ? -.10f : .38f) * (float) Math.sqrt(distance))
-                && environment.lineClear(a.x, a.y + 1.27f, a.z, x, y + 1.18f, z)) {
+    private static boolean engaged(Actor a) {
+        return a.state == State.CHASE || a.state == State.ALERT || a.state == State.SEARCH;
+    }
+
+    private void senseTarget(Actor a, float hx, float hy, float hz, boolean heroTargetable, boolean survival) {
+        boolean engaging = engaged(a);
+        float limit = engaging ? LEASH_RADIUS : DETECT_RADIUS;
+        float x = hx, z = hz;
+        int target = NO_TARGET;
+        float best = Float.POSITIVE_INFINITY;
+        if (heroTargetable && (!survival || sameAttackLevel(a, hy))
+                && sees(a, hx, hy, hz, limit, engaging, HERO_TARGET, survival)) {
+            target = HERO_TARGET;
+            best = targetScore(a, target, hx, hz);
+        }
+        if (survival) {
+            for (Actor candidate : actors) {
+                if (!candidate.livingHuman() || !sameAttackLevel(a, candidate.y)) continue;
+                float damagePenalty = .80f * (SURVIVOR_HEALTH - candidate.health) / SURVIVOR_HEALTH;
+                float score = targetScore(a, candidate.id, candidate.x, candidate.z) + damagePenalty;
+                if (score >= best || !sees(a, candidate.x, candidate.y, candidate.z, limit, engaging,
+                        candidate.id, true)) continue;
+                best = score;
+                target = candidate.id;
+                x = candidate.x;
+                z = candidate.z;
+            }
+        }
+        if (target != NO_TARGET) {
             boolean moved = distance2(x, z, a.goalX, a.goalZ) > .82f * .82f;
+            boolean switched = a.targetId != target;
+            a.targetId = target;
             a.unseen = 0f;
             a.goalX = x;
             a.goalZ = z;
-            if (!engaged) alert(a);
-            if (a.state == State.SEARCH) {
+            if (!engaging) {
+                alert(a);
+            } else if (a.state == State.SEARCH) {
                 a.state = State.CHASE;
-                if (moved) resetNavigation(a);
+                if (moved || survival && switched) resetNavigation(a);
+            } else if (survival && switched) {
+                resetNavigation(a);
             }
             return;
         }
+        senseNoise(a, engaging, survival);
+    }
+
+    private boolean sees(Actor a, float x, float y, float z, float limit, boolean engaging, int target, boolean survival) {
+        float dx = x - a.x, dz = z - a.z;
+        float distance = dx * dx + dz * dz;
+        return ((survival && target != a.blockedTargetId) || !retryBlocked(a, x, z, survival))
+                && Math.abs(a.y - y) < 1.35f && distance < limit * limit && withinLeash(a, x, z)
+                && (distance < 1.05f * 1.05f || sine(a.heading) * dx - cosine(a.heading) * dz >
+                    (engaging ? -.10f : .38f) * (float) Math.sqrt(distance))
+                && environment.lineClear(a.x, a.y + 1.27f, a.z, x, y + 1.18f, z);
+    }
+
+    private static float targetScore(Actor a, int target, float x, float z) {
+        return (float) Math.sqrt(distance2(a.x, a.z, x, z)) - (target == a.targetId ? TARGET_HYSTERESIS : 0f);
+    }
+
+    private static boolean retryBlocked(Actor a, float x, float z, boolean survival) {
+        float retryX = survival ? a.blockedX : a.goalX;
+        float retryZ = survival ? a.blockedZ : a.goalZ;
+        return a.retrySight > 0f && distance2(x, z, retryX, retryZ) <= 1.25f * 1.25f;
+    }
+
+    private void senseNoise(Actor a, boolean engaged, boolean survival) {
         if (noiseTime <= 0f || a.lastHeard == noiseRevision || a.unseen < .45f ||
-                a.retrySight > 0f && distance2(noiseX, noiseZ, a.goalX, a.goalZ) <= 1.25f * 1.25f) return;
+                retryBlocked(a, noiseX, noiseZ, survival)) return;
         a.lastHeard = noiseRevision;
         if (Math.abs(a.y - noiseY) > 1.35f || !withinLeash(a, noiseX, noiseZ)) return;
         float soundDistance = distance2(a.x, a.z, noiseX, noiseZ);
@@ -628,6 +736,105 @@ final class NpcSystem {
             resetNavigation(a);
         }
     }
+
+    private Actor livingHuman(int id) {
+        if (id < 0) return null;
+        for (Actor a : actors) if (a.id == id && a.livingHuman()) return a;
+        return null;
+    }
+
+    private boolean startAttack(Actor a, float hx, float hy, float hz, boolean heroTargetable) {
+        boolean ready;
+        if (a.targetId == HERO_TARGET) {
+            ready = heroTargetable && strikable(a, hx, hy, hz, ATTACK_START, .76f);
+        } else {
+            Actor target = livingHuman(a.targetId);
+            ready = target != null && strikable(a, target.x, target.y, target.z, ATTACK_START, .76f);
+        }
+        if (!ready) return false;
+        a.state = State.WINDUP;
+        a.timer = windupSeconds(a);
+        a.attackPose = -.08f;
+        a.speed = 0f;
+        return true;
+    }
+
+    private void tickAttack(Actor a, float dt, float hx, float hy, float hz, boolean heroTargetable,
+                            HeroDamage heroDamage) {
+        a.speed = 0f;
+        a.timer = Math.max(0f, a.timer - dt);
+        if (a.state == State.RECOVERY) {
+            a.attackPose = smooth(a.timer / recoverySeconds(a));
+            if (a.timer == 0f) {
+                a.state = State.CHASE;
+                a.senseIn = 0f;
+            }
+            return;
+        }
+
+        if (a.timer > 0f) {
+            float progress = 1f - a.timer / windupSeconds(a);
+            a.attackPose = progress <= .72f ? -.08f - .92f * smooth(progress / .72f)
+                    : -1f + 2f * smooth((progress - .72f) / .28f);
+            return;
+        }
+        // Commit recovery before delivering the single contact. The target never changes during this windup.
+        a.state = State.RECOVERY;
+        a.timer = recoverySeconds(a);
+        a.attackPose = 1f;
+        if (a.targetId == HERO_TARGET) {
+            if (heroTargetable && strikable(a, hx, hy, hz, ATTACK_REACH, .62f)) heroDamage.hit(ZOMBIE_DAMAGE, a.x, a.z);
+        } else {
+            Actor target = livingHuman(a.targetId);
+            if (target != null && strikable(a, target.x, target.y, target.z, ATTACK_REACH, .62f)) hurtHuman(target, a);
+        }
+    }
+
+    private boolean strikable(Actor a, float x, float y, float z, float reach, float forward) {
+        float dx = x - a.x, dz = z - a.z;
+        float d2 = dx * dx + dz * dz;
+        return sameAttackLevel(a, y) && d2 <= reach * reach
+                && sine(a.heading) * dx - cosine(a.heading) * dz >= forward * (float) Math.sqrt(d2)
+                && environment.lineClear(a.x, a.y + .99f, a.z, x, y + .99f, z);
+    }
+
+    private static boolean sameAttackLevel(Actor a, float y) {
+        return Math.abs(a.y - y) <= ATTACK_LEVEL_TOLERANCE;
+    }
+
+    private void hurtHuman(Actor a, Actor attacker) {
+        a.health = Math.max(0, a.health - ZOMBIE_DAMAGE);
+        if (a.health == 0) {
+            setImpact(a, attacker.x, attacker.z);
+            beginFall(a);
+            return;
+        }
+        if (a.dangerId < 0) {
+            a.escapeX = a.x;
+            a.escapeZ = a.z;
+        }
+        a.dangerId = attacker.id;
+        a.dangerX = attacker.x;
+        a.dangerY = attacker.y;
+        a.dangerZ = attacker.z;
+        a.dangerMissing = 0f;
+        for (int slot = 0; slot < CAPACITY; slot++) {
+            if (actors[slot] == attacker) {
+                a.visibleDangers |= 1 << slot;
+                break;
+            }
+        }
+        a.shortStep = true;
+        a.sheltered = false;
+        planEscape(a);
+        startle(a, 1f);
+    }
+
+    private static float windupSeconds(Actor a) { return .50f + (a.appearance & 3) * .045f; }
+
+    private static float recoverySeconds(Actor a) { return .72f + (a.appearance & 3) * .055f; }
+
+    private static float smooth(float value) { return value * value * (3f - 2f * value); }
 
     private static void alert(Actor a) {
         a.state = State.ALERT;
@@ -655,7 +862,7 @@ final class NpcSystem {
             a.progressZ = a.goalZ;
             a.closest = goalDistance;
         }
-        if (goalDistance <= gap + .025f) {
+        if (goalDistance <= gap + GOAL_TOLERANCE) {
             if (a.state == State.CHASE && goalDistance > .12f) {
                 turn(a, bearing(a.goalX - a.x, a.goalZ - a.z), 4.4f * dt);
             }
@@ -713,6 +920,7 @@ final class NpcSystem {
     }
 
     private static void goHome(Actor a) {
+        a.targetId = NO_TARGET;
         setDestination(a, a.homeX, a.homeZ, State.RETURN);
     }
 
@@ -773,7 +981,8 @@ final class NpcSystem {
     private boolean occupied(Actor ignored, float x, float y, float z, float radius) {
         float gap = radius + RADIUS;
         for (Actor other : actors) {
-            if (other == ignored || other.id < 0 || Math.abs(other.y - y) >= 1.45f) continue;
+            if (other == ignored || other.id < 0 || (other.kind == Kind.HUMAN && other.state == State.DOWN)
+                    || Math.abs(other.y - y) >= 1.45f) continue;
             if (distance2(x, z, other.x, other.z) < gap * gap) return true;
         }
         return false;
@@ -807,15 +1016,9 @@ final class NpcSystem {
         if (id < 0 || !finite(sourceX) || !finite(sourceZ)) return false;
         for (Actor a : actors) {
             if (a.id != id || !canReact(a)) continue;
-            double dx = (double) a.x - sourceX, dz = (double) a.z - sourceZ;
-            double distance = Math.hypot(dx, dz);
-            a.impactX = distance > .001 ? (float) (dx / distance) : -sine(a.heading);
-            a.impactZ = distance > .001 ? (float) (dz / distance) : cosine(a.heading);
-            a.speed = a.recoil = 0f;
+            setImpact(a, sourceX, sourceZ);
             if (--a.contactsLeft == 0) {
-                a.state = State.FALL;
-                a.timer = FALL_SECONDS;
-                a.fallExtent = fallExtent(a);
+                beginFall(a);
             } else {
                 a.state = State.STAGGER;
                 a.timer = STAGGER_SECONDS;
@@ -823,6 +1026,22 @@ final class NpcSystem {
             return true;
         }
         return false;
+    }
+
+    private static void setImpact(Actor a, float sourceX, float sourceZ) {
+        double dx = (double) a.x - sourceX, dz = (double) a.z - sourceZ;
+        double distance = Math.hypot(dx, dz);
+        a.impactX = distance > .001 ? (float) (dx / distance) : -sine(a.heading);
+        a.impactZ = distance > .001 ? (float) (dz / distance) : cosine(a.heading);
+        a.speed = a.recoil = a.attackPose = 0f;
+    }
+
+    private void beginFall(Actor a) {
+        a.state = State.FALL;
+        a.timer = FALL_SECONDS;
+        a.fallExtent = fallExtent(a);
+        a.lookYaw = a.startle = a.guard = 0f;
+        emit(a, Cue.NONE);
     }
 
     private static boolean canReact(Actor a) {

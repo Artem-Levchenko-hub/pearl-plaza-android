@@ -36,11 +36,14 @@ def run(json_jar=None):
         keystore.write_text("package ru.pearl.walk; final class NpcKeyStore { String load() { return null; } }",
                             encoding="utf-8")
         sources = [NPC / name for name in ("NpcSystem.java", "NpcEncounters.java", "NpcDialogue.java")]
-        sources.extend([runner, keystore, ROOT / "tests/npc/NpcQualityCheck.java"])
+        suites = ("NpcQualityCheck", "NpcSurvivalCheck")
+        sources.extend((runner, keystore))
+        sources.extend(ROOT / "tests" / "npc" / (suite + ".java") for suite in suites)
         subprocess.run([jdk("javac"), "--release", "17", "-encoding", "UTF-8", "-cp", str(jar),
                         "-d", str(work), *map(str, sources)], cwd=work, check=True)
-        subprocess.run([jdk("java"), "-cp", str(work) + os.pathsep + str(jar), "ru.pearl.walk.NpcQualityCheck"],
-                       cwd=work, check=True)
+        for suite in suites:
+            subprocess.run([jdk("java"), "-cp", str(work) + os.pathsep + str(jar), "ru.pearl.walk." + suite],
+                           cwd=work, check=True)
 
 
 if __name__ == "__main__":

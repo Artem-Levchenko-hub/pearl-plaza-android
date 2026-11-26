@@ -1,5 +1,7 @@
 package ru.pearl.walk;
 
+import java.util.Arrays;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Chooses a nearby caption after the simulation has decided what each survivor will do. */
@@ -13,8 +15,12 @@ final class NpcEncounters implements AutoCloseable {
         final NpcDialogue.Emotion emotion;
 
         Speech(NpcDialogue.Actor actor, NpcDialogue.Reply reply) {
-            caption = actor.displayName() + "  ·  " + reply.line;
-            emotion = reply.emotion;
+            this(actor, reply.line, reply.emotion);
+        }
+
+        Speech(NpcDialogue.Actor actor, String line, NpcDialogue.Emotion emotion) {
+            caption = actor.displayName() + "  ·  " + line;
+            this.emotion = emotion;
         }
     }
 
@@ -29,6 +35,34 @@ final class NpcEncounters implements AutoCloseable {
         }
     }
 
+    private static final float VOICE_RANGE = 5f;
+    private static final float VOICE_LEVEL = .65f;
+    private static final float VOICE_CAPTION_SECONDS = 1.75f;
+
+    private enum VoiceIntent {
+        GREET("Привет.", "Здравствуй.", "Рад тебя видеть.", "Привет, Денис.", "Вижу тебя.", "Добрый день."),
+        HELP("Что случилось?", "Слушаю. Чем помочь?", "Я рядом.", "Расскажи, что нужно.", "Давай поговорим.", "Понял. Говори."),
+        WARN("Понял. Буду начеку.", "Услышал.", "Хорошо, буду внимательнее.", "Спасибо, что сказал.",
+                "Я услышал предупреждение.", "Понял тебя."),
+        OTHER("Я тебя слышу.", "Да, я слушаю.", "Говори, я рядом.", "Я здесь.", "Слышу тебя.", "Я на связи.");
+
+        final String[] lines;
+
+        VoiceIntent(String... lines) { this.lines = lines; }
+    }
+
+    private static final class VoiceReply {
+        final NpcSystem.Actor actor;
+        final int id;
+        final VoiceIntent intent;
+
+        VoiceReply(NpcSystem.Actor actor, VoiceIntent intent) {
+            this.actor = actor;
+            this.id = actor.id;
+            this.intent = intent;
+        }
+    }
+
     private final NpcSystem npcs;
     private final NpcDialogue dialogue;
     private final Sight sight;
@@ -37,8 +71,12 @@ final class NpcEncounters implements AutoCloseable {
     private final int[] spokenRevisions = new int[NpcSystem.CAPACITY];
     private final float[] greetingIn = new float[NpcSystem.CAPACITY];
     private final float[] reactIn = new float[NpcSystem.CAPACITY];
+    private final VoiceReply[] voiceReplies = new VoiceReply[NpcSystem.MAX_HUMANS];
+    private int voiceCount;
+    private float voiceLifetime, voiceCooldown;
     private volatile int epoch;
     private volatile Speech speech;
+    private volatile boolean closed;
     private int serial, currentActorId = -1, currentCue;
     private boolean apocalypse;
     private float remaining, thinkIn;
@@ -55,6 +93,66 @@ final class NpcEncounters implements AutoCloseable {
 
     Speech speech() { return speech; }
 
+    /** Uses the same simulation thread as update; the UI can retain a snapshot of the result. */
+    boolean hasVoiceListener(Runner hero) {
+        return hero != null && hasVoiceListener(hero.x, hero.y, hero.z);
+    }
+
+    boolean hasVoiceListener(float x, float y, float z) {
+        if (closed) return false;
+        for (int slot = 0; slot < NpcSystem.CAPACITY; slot++) {
+            if (canHear(npcs.actorAt(slot), x, y, z)) return true;
+        }
+        return false;
+    }
+
+    /** Accepts one final recognition result locally on the simulation thread. */
+    boolean hearPlayer(Runner hero, String finalPhrase) {
+        return hero != null && hearPlayer(hero.x, hero.y, hero.z, finalPhrase);
+    }
+
+    boolean hearPlayer(float x, float y, float z, String finalPhrase) {
+        if (closed || voiceCount > 0 || voiceCooldown > 0f || finalPhrase == null) return false;
+        VoiceIntent intent = classify(finalPhrase);
+        if (intent == null) return false;
+        for (int slot = 0; slot < NpcSystem.CAPACITY; slot++) {
+            NpcSystem.Actor actor = npcs.actorAt(slot);
+            if (!canHear(actor, x, y, z)) continue;
+            float distance = distance2(actor.x, actor.z, x, z);
+            int at = voiceCount;
+            while (at > 0) {
+                NpcSystem.Actor prior = voiceReplies[at - 1].actor;
+                if (distance >= distance2(prior.x, prior.z, x, z)) break;
+                voiceReplies[at] = voiceReplies[at - 1];
+                at--;
+            }
+            voiceReplies[at] = new VoiceReply(actor, intent);
+            voiceCount++;
+        }
+        if (voiceCount == 0) return false;
+        voiceCooldown = .85f;
+        voiceLifetime = 12f;
+        return true;
+    }
+
+    private static VoiceIntent classify(String phrase) {
+        String words = phrase.substring(0, Math.min(phrase.length(), 240)).trim().toLowerCase(Locale.ROOT);
+        if (words.isEmpty()) return null;
+        if (words.contains("зомби") || words.contains("опасн") || words.contains("осторож")) return VoiceIntent.WARN;
+        if (words.contains("помо") || words.contains("укры") || words.contains("выход")) return VoiceIntent.HELP;
+        if (words.contains("привет") || words.contains("здравств") || words.contains("добрый")) return VoiceIntent.GREET;
+        return VoiceIntent.OTHER;
+    }
+
+    private boolean canHear(NpcSystem.Actor a, float x, float y, float z) {
+        return a != null && a.livingHuman() && inVoiceRange(a, x, y, z)
+                && sight.clear(x, y + 1.25f, z, a.x, a.y + 1.25f, a.z);
+    }
+
+    private static boolean inVoiceRange(NpcSystem.Actor a, float x, float y, float z) {
+        return Math.abs(a.y - y) <= VOICE_LEVEL && distance2(a.x, a.z, x, z) <= VOICE_RANGE * VOICE_RANGE;
+    }
+
     synchronized void setRemoteEnabled(boolean enabled) {
         epoch++;
         pending.set(null);
@@ -62,6 +160,8 @@ final class NpcEncounters implements AutoCloseable {
     }
 
     @Override public synchronized void close() {
+        closed = true;
+        speech = null;
         epoch++;
         pending.set(null);
         dialogue.close();
@@ -72,7 +172,12 @@ final class NpcEncounters implements AutoCloseable {
     }
 
     void update(float dt, float heroX, float heroY, float heroZ, float heroSpeed, boolean onFoot, boolean apocalypse) {
-        if (!(dt > 0f) || Float.isInfinite(dt)) return;
+        if (closed || !(dt > 0f) || Float.isInfinite(dt)) return;
+        voiceCooldown = Math.max(0f, voiceCooldown - dt);
+        if (voiceCount > 0) {
+            voiceLifetime -= dt;
+            if (voiceLifetime <= 0f || !onFoot) clearVoice();
+        }
         if (apocalypse != this.apocalypse) {
             this.apocalypse = apocalypse;
             dismiss();
@@ -80,20 +185,27 @@ final class NpcEncounters implements AutoCloseable {
         }
         remaining = Math.max(0f, remaining - dt);
         if (currentActor != null && (remaining == 0f || !onFoot || currentActor.id != currentActorId
-                || currentActor.cueRevision != currentCue || Math.abs(currentActor.y - heroY) > 1.5f
-                || distance2(currentActor.x, currentActor.z, heroX, heroZ) > 9f * 9f)) {
+                || !currentActor.livingHuman() || currentActor.cueRevision != currentCue
+                || Math.abs(currentActor.y - heroY) > 1.5f
+                || distance2(currentActor.x, currentActor.z, heroX, heroZ) > 9f * 9f
+                || (currentEvent == null && (!currentActor.readyToTalk() ||
+                    !inVoiceRange(currentActor, heroX, heroY, heroZ))))) {
             dismiss();
         }
         Remote remote = pending.getAndSet(null);
-        if (remote != null && currentActor != null && remote.serial == serial && remote.epoch == epoch
-                && currentEvent.permits(remote.reply) && inSight(currentActor, heroX, heroY, heroZ)) {
+        if (remote != null && currentActor != null && currentEvent != null
+                && remote.serial == serial && remote.epoch == epoch && currentEvent.permits(remote.reply) && inSight(currentActor, heroX, heroY, heroZ)) {
             publish(remote);
         }
 
         thinkIn -= dt;
         if (thinkIn > 0f) return;
         thinkIn = .18f;
-        if (currentActor != null && !inSight(currentActor, heroX, heroY, heroZ)) dismiss();
+        if (currentActor != null) {
+            boolean reachable = currentEvent == null ? canHear(currentActor, heroX, heroY, heroZ)
+                    : inSight(currentActor, heroX, heroY, heroZ);
+            if (!reachable) dismiss();
+        }
 
         int speaker = -1;
         NpcDialogue.Event event = null;
@@ -103,7 +215,7 @@ final class NpcEncounters implements AutoCloseable {
             greetingIn[slot] = Math.max(0f, greetingIn[slot] - .18f);
             reactIn[slot] = Math.max(0f, reactIn[slot] - .18f);
             NpcSystem.Actor actor = npcs.actorAt(slot);
-            if (actor == null || actor.kind != NpcSystem.Kind.HUMAN) continue;
+            if (actor == null || !actor.livingHuman()) continue;
             if (actorIds[slot] != actor.id) {
                 actorIds[slot] = actor.id;
                 greetingIn[slot] = reactIn[slot] = 0f;
@@ -139,11 +251,47 @@ final class NpcEncounters implements AutoCloseable {
             bestPriority = priority;
             bestDistance = distance;
         }
+        boolean canAnswer = remaining == 0f || (currentEvent != null && priority(currentEvent) == 1);
+        if (bestPriority < 2 && onFoot && canAnswer && showVoice(heroX, heroY, heroZ)) return;
         if (speaker < 0) return;
         NpcSystem.Actor actor = npcs.actorAt(speaker);
         spokenRevisions[speaker] = actor.cueRevision;
         greetingIn[speaker] = 14f;
         begin(actor, event);
+    }
+
+    private boolean showVoice(float x, float y, float z) {
+        if (voiceCount == 0) return false;
+        for (int i = 0; i < voiceReplies.length; i++) {
+            VoiceReply reply = voiceReplies[i];
+            if (reply == null) continue;
+            NpcSystem.Actor actor = reply.actor;
+            if (actor.id != reply.id || !canHear(actor, x, y, z)) {
+                voiceReplies[i] = null;
+                voiceCount--;
+            } else if (actor.readyToTalk()) {
+                voiceReplies[i] = null;
+                voiceCount--;
+                beginVoice(actor, reply.intent.lines[i]);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private synchronized void beginVoice(NpcSystem.Actor actor, String line) {
+        if (closed) return;
+        dismiss();
+        currentActor = actor;
+        currentActorId = actor.id;
+        currentCue = actor.cueRevision;
+        remaining = VOICE_CAPTION_SECONDS;
+        speech = new Speech(NpcDialogue.Actor.forIndex(actor.appearance), line, NpcDialogue.Emotion.CALM);
+    }
+
+    private void clearVoice() {
+        Arrays.fill(voiceReplies, null);
+        voiceCount = 0;
     }
 
     private boolean inSight(NpcSystem.Actor actor, float x, float y, float z) {
@@ -170,7 +318,7 @@ final class NpcEncounters implements AutoCloseable {
     }
 
     private synchronized void publish(Remote remote) {
-        if (remote.epoch == epoch) {
+        if (!closed && remote.epoch == epoch) {
             speech = new Speech(NpcDialogue.Actor.forIndex(currentActor.appearance), remote.reply);
         }
     }
@@ -179,11 +327,13 @@ final class NpcEncounters implements AutoCloseable {
         if (currentTicket != null) currentTicket.cancel();
         currentTicket = null;
         currentActor = null;
+        currentEvent = null;
         speech = null;
         remaining = 0f;
     }
 
     private synchronized void begin(NpcSystem.Actor actor, NpcDialogue.Event event) {
+        if (closed) return;
         dismiss();
         int eventSerial = ++serial, eventEpoch = epoch;
         currentActor = actor;

@@ -18,6 +18,7 @@ final class Scene implements GLSurfaceView.Renderer {
     final RideSystem rides;
     final WaterSystem water;
     final DayCycle day=new DayCycle();
+    final HeroVitals vitals=new HeroVitals();
     final HeroInventory inventory=new HeroInventory(-47.7f,0f,445.1f);
     final NpcKeyStore npcKeys;
     final NpcEncounters encounters;
@@ -34,6 +35,7 @@ final class Scene implements GLSurfaceView.Renderer {
     private final NpcSystem npcs;
     private final HeroCombat.FantasyContact fantasyContact;
     private final HeroCombat.BladeOcclusion bladeOcclusion;
+    private final NpcSystem.HeroDamage zombieDamage=this::hitFromZombie;
     private WaterRenderer waterRenderer;
     volatile RideSystem.Kind riding,nearRide;
     volatile int rideKph;
@@ -43,6 +45,9 @@ final class Scene implements GLSurfaceView.Renderer {
     volatile float swimStamina=1f;
     private boolean interactRequested,attackRequested,combatCancelRequested,gasPressed,brakePressed,backPressed;
     volatile int rideInputGeneration;
+    private boolean respawnRequested;
+    private String voicePhrase;
+    volatile boolean voiceDetectionEnabled,voiceNearby;
     private volatile boolean apocalypse=true;
     private float lookHold,noticeTime;
     final DistrictMap map;
@@ -118,6 +123,11 @@ final class Scene implements GLSurfaceView.Renderer {
     synchronized void jump(){jumpRequested=true;}
     synchronized void interact(){interactRequested=true;}
     synchronized void attack(){attackRequested=true;}
+    synchronized void requestRespawn(){respawnRequested=true;}
+    synchronized void queueVoicePhrase(String phrase){
+        if(voiceNearby)voicePhrase=phrase;
+    }
+    synchronized void clearVoicePhrase(){voicePhrase=null;}
     synchronized void pedals(int generation,boolean gas,boolean brake,boolean back){
         if(generation!=rideInputGeneration)return;
         gasPressed=gas;brakePressed=brake;backPressed=back;
@@ -133,6 +143,7 @@ final class Scene implements GLSurfaceView.Renderer {
         stickX=stickY=lookX=lookY=0;
         jumpRequested=interactRequested=attackRequested=gasPressed=brakePressed=backPressed=false;
         combatCancelRequested=true;
+        voicePhrase=null;
         previous=requestedFrame=0;
     }
     int shader(int kind,String source){
@@ -296,7 +307,8 @@ final class Scene implements GLSurfaceView.Renderer {
     }
     @Override public void onDrawFrame(GL10 gl){
         long now;float dt,elapsed;
-        float sx,sy;boolean pressedJump,interact,attack,cancelCombat,gas,brake,back;
+        float sx,sy;boolean pressedJump,interact,attack,cancelCombat,gas,brake,back,respawn;
+        String utterance;
         synchronized(this){
             // Coalesced GL draws consume the latest display timestamp once.
             // A late driver wakeup should not change the length of a stride.
@@ -310,8 +322,11 @@ final class Scene implements GLSurfaceView.Renderer {
             interact=interactRequested;interactRequested=false;
             attack=attackRequested;attackRequested=false;gas=gasPressed;brake=brakePressed;back=backPressed;
             cancelCombat=combatCancelRequested;combatCancelRequested=false;
+            respawn=respawnRequested;respawnRequested=false;
+            utterance=voicePhrase;voicePhrase=null;
         }
         if(cancelCombat)combat.cancelAttack();
+        vitals.advance(dt);
         day.advance(elapsed);day.sampleLighting(lighting);
         boolean scenario=apocalypse;
         if(combat.isEnabled()!=scenario){
@@ -329,6 +344,14 @@ final class Scene implements GLSurfaceView.Renderer {
         int steps=Math.max(1,(int)Math.ceil(dt*120));
         RideSystem.Vehicle vehicle;
         synchronized(rides){
+            if(!vitals.alive()){
+                pressedJump=interact=attack=gas=brake=back=false;
+                sx=sy=dx=dz=0;
+                if(respawn){
+                    respawnAtStart();
+                    sn=(float)Math.sin(yaw);cs=(float)Math.cos(yaw);
+                }
+            }
             if(interact){
                 RideSystem.Vehicle previousRide=rides.active;
                 interactInWorld();
@@ -348,7 +371,7 @@ final class Scene implements GLSurfaceView.Renderer {
                 if(pressedJump&&!movingInWater&&!combat.isAttacking())runner.jump(dx,dz);
                 for(int i=0;i<steps;i++){
                     float step=dt/steps;
-                    if(water.step(runner,dx,dz,step)){
+                    if(vitals.alive()&&water.step(runner,dx,dz,step)){
                         runner.resetBackwardRun();
                         if(!movingInWater){runner.clearBufferedJump();skeleton.afterRide();}
                         movingInWater=water.ownsRunner();
@@ -367,9 +390,11 @@ final class Scene implements GLSurfaceView.Renderer {
                     runner.tip,skeleton.uniforms,bladeOcclusion,fantasyContact);
         }
         boolean afloat=water.swimming()||water.riding();
-        boolean npcOnFoot=vehicle==null&&!afloat;
-        npcs.step(dt,runner.x,runner.y,runner.z,npcOnFoot,runner.fallen?0f:runner.speed,runner.phase,runner.grounded);
-        encounters.update(dt,runner,npcOnFoot,scenario);
+        boolean npcOnFoot=vehicle==null&&!water.ownsRunner()&&vitals.alive();
+        npcs.step(dt,runner.x,runner.y,runner.z,npcOnFoot,runner.fallen?0f:runner.speed,runner.phase,runner.grounded,zombieDamage);
+        encounters.update(dt,runner,npcOnFoot&&vitals.alive(),scenario);
+        voiceNearby=voiceDetectionEnabled&&npcOnFoot&&vitals.alive()&&encounters.hasVoiceListener(runner);
+        if(voiceNearby&&utterance!=null)encounters.hearPlayer(runner,utterance);
         lookHold=Math.max(0,lookHold-dt);noticeTime=Math.max(0,noticeTime-dt);
         if(noticeTime==0)rideNotice=null;
         if(vehicle!=null&&lookHold==0&&Math.abs(vehicle.speed)>.35f){
@@ -382,7 +407,7 @@ final class Scene implements GLSurfaceView.Renderer {
         float turn=Math.max(-1,Math.min(1,runner.turnRate/5f))*Math.min(1,runner.speed/5.8f);
         float drive=Math.max(-1,Math.min(1,(runner.speed-priorSpeed)/Math.max(.0001f,8f*dt)));
         turnWeight+=(turn-turnWeight)*response;driveWeight+=(drive-driveWeight)*response;
-        if(vehicle==null&&!water.ownsRunner())footfalls.update(runner,map);
+        if(vehicle==null&&!water.ownsRunner()&&vitals.alive())footfalls.update(runner,map);
         boolean inCar=vehicle!=null&&vehicle.kind==RideSystem.Kind.CAR;
         float chasePitch=pitch+(inCar?.13f:vehicle!=null?.065f:0);
         float horizontal=(float)Math.cos(chasePitch),vertical=(float)Math.sin(chasePitch);
@@ -408,13 +433,14 @@ final class Scene implements GLSurfaceView.Renderer {
         float backX=-sn*horizontal,backZ=cs*horizontal;
         camera.place(cameraObstacles,cameraSupport,pivotX,originY,pivotZ,backX,vertical,backZ,requested,dt);
         float eyeX=camera.eyeX,eyeY=camera.eyeY,eyeZ=camera.eyeZ;
-        float coverage=camera.actorCoverage(runner.x,runner.y,runner.z);
         if(camera.distance>.001f)Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,pivotX,camera.targetY,pivotZ,0,1,0);
         else Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,eyeX-backX,eyeY-vertical,eyeZ-backZ,0,1,0);
         Matrix.multiplyMM(vp,0,proj,0,view,0);frustum();
-        boolean holding=vehicle==null&&!water.ownsRunner()&&scenario&&inventory.isEquipped();
+        boolean holding=vehicle==null&&!water.ownsRunner()&&scenario&&vitals.alive()&&inventory.isEquipped();
         combat.applyPose(skeleton.uniforms,combatPose,holding);
         swimPose.update(water,runner,dt,combatPose);
+        float bodyTop=afloat?swimPose.bodyTop():ChaseCamera.STANDING_BODY_TOP;
+        float coverage=camera.actorCoverage(runner.x,runner.y,runner.z,bodyTop);
         float[] rig=vehicle==null?swimPose.uniforms:rides.riderPose();
         float tip=runner.tip, actorY=runner.y;
         glEnable(GL_DEPTH_TEST);glUseProgram(program);
@@ -500,8 +526,27 @@ final class Scene implements GLSurfaceView.Renderer {
         return water.ownsRunner()?water.cameraSolid(x,z,radius):world.solidAt(x,z,radius,y);
     }
 
+    private void hitFromZombie(int amount,float x,float z){
+        if(!vitals.damage(amount))return;
+        runner.compression=Math.max(runner.compression,.24f);
+        if(!vitals.alive()){
+            combat.cancelAttack();
+            runner.collapseAwayFrom(x,z);
+        }
+    }
+
+    private void respawnAtStart(){
+        runner=new Runner(world);
+        yaw=world.spawnYaw;pitch=.035f;
+        cameraY=runner.y+1.10f;
+        leadX=leadZ=lookHold=0f;
+        skeleton.afterRide();
+        rideNotice=null;noticeTime=0;
+        vitals.respawn();
+    }
+
     private boolean canAttack(){
-        return rides.active==null&&!water.ownsRunner()&&runner.grounded&&!runner.fallen;
+        return vitals.alive()&&rides.active==null&&!water.ownsRunner()&&runner.grounded&&!runner.fallen;
     }
 
     private String interactionLabel(RideSystem.Vehicle vehicle,RideSystem.Vehicle nearby){

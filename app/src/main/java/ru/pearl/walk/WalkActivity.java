@@ -1,10 +1,12 @@
 package ru.pearl.walk;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.*;
 import android.hardware.display.DisplayManager;
 import android.opengl.GLSurfaceView;
@@ -24,7 +26,12 @@ import java.util.concurrent.Executors;
 import static ru.pearl.walk.RideButtons.Button.*;
 
 public final class WalkActivity extends Activity implements Choreographer.FrameCallback,DisplayManager.DisplayListener {
+    private static final int VOICE_PERMISSION=41;
+    private static final long VOICE_CHECK_NANOS=200_000_000L;
     private GLSurfaceView surface;
+    private NpcVoiceInput voiceInput;
+    private boolean voiceEnabled,voicePermissionPrompted,lastVoiceNearby;
+    private long nextVoiceCheck;
     private Scene scene;
     private Controls controls;
     private AlertDialog panel;
@@ -48,8 +55,12 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         SharedPreferences saved=getPreferences(MODE_PRIVATE);
         scene.inventory.restoreState(state==null?saved.getInt("inventory",0):state.getInt("inventory",saved.getInt("inventory",0)));
         scene.setApocalypse(saved.getBoolean("apocalypse",true));
+        voiceEnabled=saved.getBoolean("voiceEnabled",true);
+        scene.voiceDetectionEnabled=voiceEnabled;
         float savedHour=saved.getFloat("dayHour",DayCycle.DEFAULT_HOUR);
         scene.day.setHour(state==null?savedHour:state.getFloat("dayHour",savedHour));
+        int savedHealth=saved.getInt("health",HeroVitals.MAX_HEALTH);
+        scene.vitals.restore(state==null?savedHealth:state.getInt("health",savedHealth));
         if(state!=null){
             float x=state.getFloat("x",scene.world.spawnX),z=state.getFloat("z",scene.world.spawnZ);
             float y=state.getFloat("y",scene.world.floor(x,z));
@@ -62,6 +73,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             if(!scene.water.restore(state.getFloatArray("water"),scene.runner))
                 scene.rides.restore(state.getFloatArray("rides"),scene.runner);
         }
+        if(!scene.vitals.alive())scene.runner.collapseAwayFrom(scene.runner.x,scene.runner.z);
         scene.cameraY=scene.runner.y+1.10f;
         FrameLayout root=new FrameLayout(this);
         surface=new GLSurfaceView(this);surface.setEGLContextClientVersion(2);
@@ -72,6 +84,15 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         ActivityManager memory=(ActivityManager)getSystemService(ACTIVITY_SERVICE);
         profile=new RenderProfile(memory.isLowRamDevice());
         controls=new Controls(this,scene);
+        voiceInput=new NpcVoiceInput(this,new NpcVoiceInput.Listener(){
+            @Override public void onStatus(NpcVoiceInput.Status status){
+                controls.voiceStatus=status;
+                controls.invalidate();
+            }
+            @Override public void onPhrase(String text){
+                if(canOpenVoice()&&hasVoicePermission())scene.queueVoicePhrase(text);
+            }
+        });
         root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(profile.resize(r-l,b-t)){
                 resetInteraction();
@@ -85,7 +106,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             }
             @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height){}
             @Override public void surfaceDestroyed(SurfaceHolder holder){
-                hasSurface=false;hintedFps=-1;resetInteraction();nextFrame();
+                hasSurface=false;hintedFps=-1;stopVoice();resetInteraction();nextFrame();
             }
         });
         // Only the GL buffer is scaled. Input and the map use the entire window.
@@ -118,10 +139,11 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
     private void openPanel(AlertDialog dialog){
         panel=dialog;
-        resetInteraction();applyProfile();nextFrame();
+        stopVoice();resetInteraction();applyProfile();nextFrame();
         dialog.setOnDismissListener(d->{
             if(panel!=dialog)return;
             panel=null;
+            nextVoiceCheck=0;
             resetInteraction();applyProfile();nextFrame();
             immersive();
         });
@@ -152,16 +174,73 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 :"Пусто · клинки в центральной галерее";
         String mode=scene.apocalypse()?"Сценарий апокалипсиса · включён":"Сценарий апокалипсиса · выключен";
         boolean online=getPreferences(MODE_PRIVATE).getBoolean("npcRemote",false);
+        String voiceMode=voiceEnabled?"Голос рядом · автоматически":"Голос рядом · выключен";
         openPanel(new AlertDialog.Builder(this).setTitle("Денис · инвентарь")
-            .setItems(new String[]{item,mode,online?"Реплики AITunnel · включены":"Реплики AITunnel · выключены"},(dialog,index)->{
+            .setItems(new String[]{item,mode,online?"Реплики AITunnel · включены":"Реплики AITunnel · выключены",voiceMode},(dialog,index)->{
                 if(index==0){
                     scene.inventory.setEquipped(!scene.inventory.isEquipped());
                     getPreferences(MODE_PRIVATE).edit().putInt("inventory",scene.inventory.saveState()).apply();
                 }else if(index==1){
                     scene.setApocalypse(!scene.apocalypse());
                     getPreferences(MODE_PRIVATE).edit().putBoolean("apocalypse",scene.apocalypse()).apply();
-                }else showNpcSettings();
+                }else if(index==2)showNpcSettings();
+                else showVoiceSettings();
             }).setPositiveButton("К игре",null).create());
+    }
+
+    private void showVoiceSettings(){
+        openPanel(new AlertDialog.Builder(this).setTitle("Голос рядом")
+                .setMessage("Игра включает микрофон рядом с выжившими в пределах пяти метров. Распознавание речи работает на устройстве.")
+                .setPositiveButton("Включить",(dialog,id)->setVoiceEnabled(true))
+                .setNegativeButton("Выключить",(dialog,id)->setVoiceEnabled(false))
+                .setNeutralButton("К игре",null).create());
+    }
+
+    private void setVoiceEnabled(boolean enabled){
+        voiceEnabled=enabled;
+        scene.voiceDetectionEnabled=enabled;
+        voicePermissionPrompted=false;
+        nextVoiceCheck=0;
+        getPreferences(MODE_PRIVATE).edit().putBoolean("voiceEnabled",enabled).apply();
+        if(!enabled)stopVoice();
+    }
+
+    private boolean canOpenVoice(){
+        return voiceEnabled&&active&&hasSurface&&panel==null&&hasWindowFocus()
+                &&scene.ready&&scene.voiceNearby&&scene.vitals.alive();
+    }
+
+    private boolean hasVoicePermission(){
+        return checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void stopVoice(){
+        if(voiceInput==null)return;
+        voiceInput.setListening(false);
+        scene.clearVoicePhrase();
+    }
+
+    private void updateVoiceInput(){
+        if(!canOpenVoice()){
+            stopVoice();
+            return;
+        }
+        if(hasVoicePermission()){
+            voiceInput.setListening(true);
+        }else{
+            stopVoice();
+            if(!voicePermissionPrompted){
+                voicePermissionPrompted=true;
+                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},VOICE_PERMISSION);
+            }
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] grants){
+        super.onRequestPermissionsResult(code,permissions,grants);
+        if(code!=VOICE_PERMISSION)return;
+        if(grants.length==0||grants[0]!=PackageManager.PERMISSION_GRANTED)setVoiceEnabled(false);
+        nextVoiceCheck=0;
     }
 
     private void setNpcRemote(boolean enabled){
@@ -221,9 +300,19 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             b.putFloatArray("rides",scene.rides.snapshot());
             b.putFloatArray("water",scene.water.snapshot());
             b.putInt("inventory",scene.inventory.saveState());
+            b.putInt("health",scene.vitals.health());
         }
     }
-    @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)immersive();else if(controls!=null)controls.reset();}
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(focused){
+            nextVoiceCheck=0;
+            immersive();
+        }else if(controls!=null){
+            stopVoice();
+            controls.reset();
+        }
+    }
     private void refreshDisplay(){
         Display display=surface.getDisplay();
         if(display==null)return;
@@ -253,28 +342,35 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         }
     }
     @Override protected void onResume(){
-        super.onResume();surface.onResume();active=true;resetInteraction();
+        super.onResume();surface.onResume();active=true;nextVoiceCheck=0;resetInteraction();
         displayManager.registerDisplayListener(this,null);
         scene.encounters.setRemoteEnabled(getPreferences(MODE_PRIVATE).getBoolean("npcRemote",false));
         if(Build.VERSION.SDK_INT>=29)stopThermal=ThermalApi29.start(this);
         refreshDisplay();applyProfile();nextFrame();
     }
     @Override protected void onPause(){
-        active=false;displayManager.unregisterDisplayListener(this);
+        active=false;stopVoice();displayManager.unregisterDisplayListener(this);
         scene.encounters.setRemoteEnabled(false);
         if(stopThermal!=null){stopThermal.run();stopThermal=null;}
         applyProfile();nextFrame();resetInteraction();surface.onPause();
         getPreferences(MODE_PRIVATE).edit().putFloat("dayHour",scene.day.hour())
-                .putInt("inventory",scene.inventory.saveState()).apply();
+                .putInt("inventory",scene.inventory.saveState()).putInt("health",scene.vitals.health()).apply();
         scene.footfalls.pause();super.onPause();
     }
     @Override protected void onDestroy(){
+        if(voiceInput!=null)voiceInput.close();
         if(scene!=null){scene.footfalls.release();scene.encounters.close();}
         keyWork.shutdown();
         super.onDestroy();
     }
     @Override public void doFrame(long now){
         if(!active||!hasSurface||panel!=null)return;
+        boolean nearby=scene.voiceNearby;
+        if(nearby!=lastVoiceNearby||now>=nextVoiceCheck){
+            lastVoiceNearby=nearby;
+            nextVoiceCheck=now+VOICE_CHECK_NANOS;
+            updateVoiceInput();
+        }
         if(scene.softwareGpu&&profile.useSoftwareRenderer())applyProfile();
         if(frameClock.draw(now,profile.targetFps())){
             scene.presentAt(now,profile.targetFps());
@@ -289,6 +385,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
 
     static final class Controls extends View{
         final Scene scene;
+        NpcVoiceInput.Status voiceStatus=NpcVoiceInput.Status.IDLE;
         final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
         final Typeface bold=Typeface.create("sans-serif-medium",Typeface.NORMAL);
         final Typeface plain=Typeface.create("sans-serif",Typeface.NORMAL);
@@ -346,9 +443,16 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 c.drawColor(0xff253b40);label(c,"Жемчужная Плаза",w/2,h/2,24*d,0xfff3eee2,true,true);
                 label(c,"Загружаем квартал…",w/2,h/2+27*d,13*d,0xffd1d9d2,false,true);return;
             }
+            int health=scene.vitals.health();
+            if(health==0){
+                drawDown(c,w,h,d);
+                return;
+            }
             if(firstReady<0)firstReady=SystemClock.uptimeMillis();
             float radarR=Math.min(40*d,h*.095f);
             scene.map.drawRadar(c,radarR+13*d,radarR+12*d,radarR,scene.hudX,scene.hudZ,scene.hudYaw,scene.hudHeading,scene.world.boundary);
+            drawHealth(c,health,radarR*2+22*d,d);
+            drawVoiceStatus(c,radarR*2+50*d,d);
             fill(0x862a383a);c.drawRoundRect(w-122*d,13*d,w-14*d,34*d,8*d,8*d,paint);
             label(c,"Карта района  ⓘ",w-68*d,27*d,11*d,0xfff6f3e5,false,true);
             fill(0x862a383a);c.drawRoundRect(w-212*d,13*d,w-130*d,34*d,8*d,8*d,paint);
@@ -395,6 +499,40 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 label(c,hint,w/2,h-20*d,12*d,0xfffcf6e7,false,true);
             }
         }
+        private void drawHealth(Canvas c,int health,float top,float d){
+            float left=13*d,width=82*d;
+            fill(0xb5283532);
+            c.drawRoundRect(left,top,left+width,top+23*d,6*d,6*d,paint);
+            label(c,"Здоровье",left+6*d,top+11*d,10*d,0xfff9f5e8,true,false);
+            label(c,Integer.toString(health),left+69*d,top+11*d,10*d,0xfff9f5e8,true,true);
+            fill(0xff52615a);
+            c.drawRoundRect(left+6*d,top+15*d,left+width-6*d,top+19*d,2*d,2*d,paint);
+            fill(health>25?0xff89ad93:0xffeb9989);
+            c.drawRoundRect(left+6*d,top+15*d,left+6*d+(width-12*d)*health/HeroVitals.MAX_HEALTH,
+                    top+19*d,2*d,2*d,paint);
+        }
+        private void drawVoiceStatus(Canvas c,float y,float d){
+            String status;
+            switch(voiceStatus){
+                case LISTENING: status="Микрофон активен";break;
+                case LOADING: status="Подготовка голоса";break;
+                case UNAVAILABLE: status="Микрофон недоступен";break;
+                default: return;
+            }
+            paint.setTypeface(bold);paint.setTextSize(10*d);
+            float width=paint.measureText(status)+14*d;
+            fill(0xd72f4540);
+            c.drawRoundRect(13*d,y,13*d+width,y+18*d,6*d,6*d,paint);
+            label(c,status,20*d,y+12*d,10*d,0xfff9f5e8,true,false);
+        }
+        private void drawDown(Canvas c,float w,float h,float d){
+            c.drawColor(0x88262c2b);
+            label(c,"Денис потерял сознание",w/2,h/2-12*d,19*d,0xfff9f5e8,true,true);
+            float x=w/2,y=h/2+30*d;
+            fill(0xef36504a);
+            c.drawRoundRect(x-91*d,y-20*d,x+91*d,y+20*d,8*d,8*d,paint);
+            label(c,"Вернуться на старт",x,y+5*d,14*d,0xfff9f5e8,true,true);
+        }
         private void drawSpeech(Canvas c,String caption,float w,float h,float d){
             float maxWidth=Math.min(420*d,w*.58f),center=w*.50f;
             paint.setTypeface(plain);paint.setTextSize(13*d);
@@ -422,6 +560,13 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         @Override public boolean onTouchEvent(MotionEvent e){
             int action=e.getActionMasked();
             if(action==MotionEvent.ACTION_CANCEL){reset();return true;}
+            if(!scene.vitals.alive()){
+                if(action==MotionEvent.ACTION_DOWN&&Math.abs(e.getX()-getWidth()/2f)<=91*density
+                        &&Math.abs(e.getY()-getHeight()/2f-30*density)<=20*density){
+                    reset();scene.requestRespawn();
+                }
+                return true;
+            }
             syncRideInput();
             int idx=e.getActionIndex(),id=e.getPointerId(idx);
             float x=e.getX(idx),y=e.getY(idx);

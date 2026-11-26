@@ -31,7 +31,7 @@ final class Runner {
     private float coyote=COYOTE_TIME,jumpBuffer,jumpDebounce;
     private float jumpAimX,jumpAimZ,takeoffFloor;
     private float fallHeading,fallSeverity,restTime,fallCrouch,bodyNX,bodyNZ;
-    private boolean recovering,backwardInput,backwardFacing;
+    private boolean recovering,incapacitated,backwardInput,backwardFacing;
     private final World.Contact contact=new World.Contact();
     private final World.Contact bodyContact=new World.Contact();
     private final StrideDynamics gait=new StrideDynamics();
@@ -264,6 +264,18 @@ final class Runner {
         strideAir=gait.air;leftSupport=gait.left;rightSupport=gait.right;
     }
 
+    void collapseAwayFrom(float attackerX,float attackerZ){
+        if(incapacitated)return;
+        incapacitated=true;
+        clearBufferedJump();
+        if(fallen&&!recovering)return;
+        float dx=x-attackerX,dz=z-attackerZ;
+        float distance=(float)Math.hypot(dx,dz);
+        float nx=distance>.001f?dx/distance:-(float)Math.sin(heading);
+        float nz=distance>.001f?dz/distance:(float)Math.cos(heading);
+        startStumble(5.6f,nx,nz);
+    }
+
     private void startStumble(float hit,float nx,float nz){
         fallen=true;recovering=false;impacts++;downTime=0;restTime=0;fallCrouch=0;
         // Per unit mass, the contact impulse is (1+restitution)*normal speed.
@@ -322,6 +334,8 @@ final class Runner {
 
     private void updateStumble(float dt){
         if(!fallen)return;
+        compression=Math.max(compression,fallCrouch);
+        if(incapacitated&&restTime>.20f&&grounded&&vx*vx+vz*vz<.0196f)return;
         downTime+=dt;
         float difference=(float)Math.atan2(Math.sin(fallHeading-heading),Math.cos(fallHeading-heading));
         float rotation=Math.max(-7*dt,Math.min(7*dt,difference*(1-(float)Math.exp(-16*dt))));
@@ -339,7 +353,7 @@ final class Runner {
             tip=Math.max(0,tip+tipSpeed*dt);
             boolean resting=grounded&&vx*vx+vz*vz<.0196f&&Math.abs(tipSpeed)<.12f&&Math.abs(limit-tip)<.025f;
             restTime=resting?restTime+dt:0;
-            if(restTime>.15f+.18f*fallSeverity)recovering=true;
+            if(!incapacitated&&restTime>.15f+.18f*fallSeverity)recovering=true;
         }else {
             tipSpeed+=(-29*tip-10.4f*tipSpeed)*dt;tip=Math.max(0,tip+tipSpeed*dt);
             if(tip<.03f&&Math.abs(tipSpeed)<.16f&&grounded&&vx*vx+vz*vz<.0324f){

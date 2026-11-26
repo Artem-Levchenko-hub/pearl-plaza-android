@@ -10,7 +10,7 @@ final class ChaseCamera {
         float at(float x,float z);
     }
 
-    static final float RADIUS=.17f;
+    static final float RADIUS=.17f, STANDING_BODY_TOP=1.62f;
     private static final float SAMPLE=.12f, ABOVE_FLOOR=.25f;
     float distance=3.9f,eyeX,eyeY,eyeZ,targetY;
 
@@ -60,9 +60,9 @@ final class ChaseCamera {
         return reach;
     }
 
-    float actorCoverage(float x,float feetY,float z){
+    float actorCoverage(float x,float feetY,float z,float bodyTop){
         float dx=eyeX-x,dz=eyeZ-z;
-        float dy=Math.max(0,Math.max(feetY+.18f-eyeY,eyeY-(feetY+1.62f)));
+        float dy=Math.max(0,Math.max(feetY+.18f-eyeY,eyeY-(feetY+bodyTop)));
         float separation=(float)Math.sqrt(dx*dx+dy*dy+dz*dz);
         float t=Math.max(0,Math.min(1,(separation-.50f)/.34f));
         return t*t*(3-2*t);
