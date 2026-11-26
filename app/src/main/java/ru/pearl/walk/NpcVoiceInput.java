@@ -38,6 +38,7 @@ final class NpcVoiceInput implements AutoCloseable {
     private static final int MAX_PHRASE_CHARS = 160;
 
     private final Context context;
+    private final Object microphoneStartGate = new Object();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService capture = Executors.newSingleThreadExecutor(
             work -> new Thread(work, "NPC voice capture"));
@@ -86,9 +87,12 @@ final class NpcVoiceInput implements AutoCloseable {
     }
 
     private void cancelSession() {
-        Session session = current;
-        // Invalidate results synchronously, including results already queued on main.
-        current = null;
+        Session session;
+        synchronized (microphoneStartGate) {
+            // Once this returns, the canceled session cannot start recording.
+            session = current;
+            current = null;
+        }
         if (session != null) stopAudio.execute(session::stopMicrophone);
     }
 
@@ -197,8 +201,12 @@ final class NpcVoiceInput implements AutoCloseable {
         synchronized boolean startMicrophone(AudioRecord input) throws IOException {
             if (current != this) return false;
             if (!hasPermission()) throw new SecurityException();
-            microphone = input;
-            input.startRecording();
+            synchronized (microphoneStartGate) {
+                if (current != this) return false;
+                microphone = input;
+                input.startRecording();
+            }
+            if (current != this) return false; // The capture finally block stops and releases input.
             if (input.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
                 throw new IOException("Microphone did not start");
             }
