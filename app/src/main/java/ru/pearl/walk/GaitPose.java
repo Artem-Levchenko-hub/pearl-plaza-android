@@ -72,7 +72,8 @@ final class GaitPose {
         if(Float.isNaN(dt)||Float.isInfinite(dt)||dt<0)dt=0;
         dt=Math.min(dt,.1f);
         float run=clamp(runner.runBlend,0,1);
-        sample(runner.phase,run);
+        float backward=runner.backwardBlend;
+        sample(runner.phase,run,backward);
         float movement=smooth(runner.speed/.65f)*clamp(runner.stride,0,1);
         float response=1-(float)Math.exp(-14*dt);
         float airTarget=runner.grounded?0:1;
@@ -106,7 +107,9 @@ final class GaitPose {
         hipY-=.105f*runner.compression+.025f*jumpBlend+.05f*guard;
         hipX=measured[11]*gaitWeight-.024f*turn*(1-jumpBlend)*(1-guard);
         hipZ=-.018f*drive*(1-jumpBlend)*(1-guard);
-        lean=clamp(measured[12]-neutralTorsoLean,-.42f,.25f)*gaitWeight-.052f*drive*(1-jumpBlend);
+        // Backing uses a more upright trunk; the acceleration response is still signed.
+        float capturedLean=clamp(measured[12]-neutralTorsoLean,-.42f,.25f);
+        lean=(capturedLean*(1-.72f*backward)+.025f*backward*run)*gaitWeight-.052f*drive*(1-jumpBlend);
         lean-=.10f*runner.compression+.035f*jumpBlend+.10f*guard;
         twist=clamp(measured[13],-.24f,.24f)*gaitWeight+.045f*turn*(1-guard);
         roll=clamp(measured[14],-.14f,.14f)*gaitWeight-.065f*turn*(1-jumpBlend)*(1-guard);
@@ -183,14 +186,36 @@ final class GaitPose {
         initialized=true;
     }
 
-    private void sample(float phase,float run){
+    private void sample(float phase,float run,float backward){
         float phaseFrames=(phase/TAU-(float)Math.floor(phase/TAU))*SAMPLES;
-        int frame=(int)phaseFrames,next=(frame+1)%SAMPLES;
-        float t=phaseFrames-frame;
-        for(int channel=0;channel<CHANNELS;channel++)measured[channel]=captureChannel(frame,next,t,channel,run);
+        for(int channel=0;channel<CHANNELS;channel++)measured[channel]=gaitChannel(phaseFrames,channel,run,backward);
     }
 
-    private float captureChannel(int frame,int next,float t,int channel,float run){
+    private float gaitChannel(float frameAt,int channel,float run,float backward){
+        float forward=captureAt(frameAt,channel,run);
+        if(backward==0)return forward;
+        boolean rightFoot=channel>=5&&channel<10;
+        float footPhase=rightFoot?.5f:0;
+        float walkDuty=rightFoot?StrideDynamics.WALK_DUTY_RIGHT:StrideDynamics.WALK_DUTY_LEFT;
+        float duty=mix(walkDuty,StrideDynamics.RUN_DUTY,run);
+        float cycle=frameAt/SAMPLES+footPhase;
+        cycle-=(float)Math.floor(cycle);
+        float walk=reverseFrame(cycle,duty,footPhase,walkDuty);
+        float sprint=reverseFrame(cycle,duty,footPhase,StrideDynamics.RUN_DUTY);
+        float reverse=mix(captureAt(walk,channel,0),captureAt(sprint,channel,1),run);
+        if(channel==2||channel==7)reverse=clamp(reverse,-.82f,.60f);
+        return mix(forward,reverse,backward);
+    }
+
+    /** Use each clip's original toe-off at our strike, matching the full contact interval. */
+    private static float reverseFrame(float cycle,float duty,float start,float clipDuty){
+        float phase=start+(cycle<duty?clipDuty*(1-cycle/duty):-(1-clipDuty)*(cycle-duty)/(1-duty));
+        return (phase-(float)Math.floor(phase))*SAMPLES;
+    }
+
+    private float captureAt(float frameAt,int channel,float run){
+        int index=(int)frameAt,frame=index%SAMPLES,next=(frame+1)%SAMPLES;
+        float t=frameAt-index;
         int i=frame*CHANNELS+channel,j=next*CHANNELS+channel,offset=SAMPLES*CHANNELS;
         float h=t*t*(3-2*t),a=t*(1-t)*(1-t),b=t*t*(t-1);
         float walking=mix(capture[i],capture[j],h)+a*tangent[i]+b*tangent[j];
@@ -351,7 +376,7 @@ final class GaitPose {
         return support;
     }
 
-    /** Plan heel strike where the advancing pelvis will be, including its first accelerating step. */
+    /** Plan the next contact where the pelvis will be, including its first accelerating step. */
     private void planStrike(Foot foot,Runner r,boolean scheduled,float until,float dt){
         if(!scheduled){
             float duration=.065f;
@@ -364,10 +389,10 @@ final class GaitPose {
         float speedAtStrike=(float)Math.hypot(r.vx+accelX*duration,r.vz+accelZ*duration);
         float strideAtStrike=mix(r.stride,smooth(speedAtStrike/.85f),1-(float)Math.exp(-12*duration));
         float reach=clamp(strideAtStrike,0,1)*r.gaitReach*(1-jumpBlend);
-        float z=mix(.005f,captureChannel(strike,(strike+1)%SAMPLES,0,channel,r.runBlend),reach);
+        float z=mix(.005f,gaitChannel(strike,channel,r.runBlend,r.backwardBlend),reach);
         float yaw=r.heading+clamp(r.turnRate*until,-.45f,.45f);
         float yawCos=(float)Math.cos(yaw),yawSin=(float)Math.sin(yaw);
-        float pitch=captureChannel(strike,(strike+1)%SAMPLES,0,channel+2,r.runBlend)*movingBlend;
+        float pitch=gaitChannel(strike,channel+2,r.runBlend,r.backwardBlend)*movingBlend;
         float strikeYaw=yaw+foot.yaw,shift=FootPlacement.roll(pitch);
         float endX=r.x+(r.vx+.5f*accelX*duration)*duration+yawCos*foot.x-yawSin*z+(float)Math.sin(strikeYaw)*shift;
         float endZ=r.z+(r.vz+.5f*accelZ*duration)*duration+yawSin*foot.x+yawCos*z-(float)Math.cos(strikeYaw)*shift;
@@ -394,9 +419,7 @@ final class GaitPose {
         if(remaining<=0)return limit;
         float lead=Math.min(remaining,.08f);
         float frameAtOff=(cycle+lead*r.cadence+(foot.side<0?.5f:0))*SAMPLES;
-        int frame=(int)frameAtOff%SAMPLES;
-        float pitch=captureChannel(frame,(frame+1)%SAMPLES,frameAtOff-(float)Math.floor(frameAtOff),
-            foot.side>0?2:7,run)*weight;
+        float pitch=gaitChannel(frameAtOff,foot.side>0?2:7,run,r.backwardBlend)*weight;
         float shift=FootPlacement.roll(pitch)-FootPlacement.roll(foot.pitch);
         float floor=foot.y-FootPlacement.sole(foot.pitch);
         // Leave a centimetre of extension at full sprint for the first free
@@ -443,7 +466,7 @@ final class GaitPose {
     }
 
     private void arm(int channel,int at,int side,float run,float weight,float guard,Runner r){
-        float upper=clamp(measured[channel+3],-.95f,1.05f)*weight;
+        float upper=clamp(measured[channel+3],-.95f,1.05f)*weight*(1-.22f*r.backwardBlend);
         float elbow=mix(.12f,clamp(measured[channel+4],.07f,2.55f),weight);
         upper+=.12f*side*turn*(1-guard);
         elbow+=.15f*Math.abs(turn)+.15f*Math.max(0,-drive)+.38f*r.compression;
