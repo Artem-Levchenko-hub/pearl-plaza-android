@@ -124,10 +124,11 @@ def south_front(m,footprint=None,block=None):
             m.quad(skin(a,.08),skin(b,.08),skin(b,GLASS_BASE),skin(a,GLASS_BASE),(220,184,91),12,
                    [(a,.08),(b,.08),(b,GLASS_BASE),(a,GLASS_BASE)])
         else:
-            lo=.08
-            for hi,color in ((1.12,(59,77,77)),(2.93,(73,94,96)),(4.6,(91,117,122))):
-                m.quad(skin(a,lo),skin(b,lo),skin(b,hi),skin(a,hi),color)
-                lo=hi
+            signed=(-93.2<mid<-56.8 or -39.8<mid<-4.4)
+            hi=2.93 if signed else GLASS_BASE
+            m.quad(skin(a,.08),skin(b,.08),skin(b,hi),skin(a,hi),(255,255,255),21,
+                   [(a,.08),(b,.08),(b,hi),(a,hi)])
+            if signed:photo(a,b,hi,hi,GLASS_BASE,GLASS_BASE)
         m.quad(skin(a,.08,.04),skin(b,.08,.04),skin(b,.20,.04),skin(a,.20,.04),(98,100,92))
         if not pier:
             for y in (2.93,4.43):
@@ -154,18 +155,44 @@ def south_front(m,footprint=None,block=None):
     m.box(x,.08,z+.052,15.8,3.13,.075,(43,58,62));span=15.8/8
     for j in range(8):
         cx=x-7.9+(j+.5)*span
-        for lo,hi,color in ((.16,1.1,(60,79,79)),(1.1,2.45,(76,98,101)),(2.45,3.04,(101,126,132))):
-            m.quad((cx-span*.5+.06,lo,z+.10),(cx+span*.5-.06,lo,z+.10),
-                   (cx+span*.5-.06,hi,z+.10),(cx-span*.5+.06,hi,z+.10),color)
+        lo,hi=.16,3.04
+        m.quad((cx-span*.5+.06,lo,z+.10),(cx+span*.5-.06,lo,z+.10),
+               (cx+span*.5-.06,hi,z+.10),(cx-span*.5+.06,hi,z+.10),(255,255,255),22,
+               [(j+.003,0.),(j+.997,0.),(j+.997,1.),(j+.003,1.)])
         m.box(cx-span*.5+.025,.09,z+.145,.055,3.10,.07,metal);m.box(cx,2.45,z+.145,span-.06,.055,.07,metal)
         hx=cx+span*.5-.17 if j%2==0 else cx-span*.5+.17
         m.box(hx,.92,z+.22,.035,.61,.06,(207,206,188))
     m.box(x+7.88,.09,z+.145,.055,3.10,.07,metal)
-    canopy=Polygon([(x-9.3,z-.05),(x+9.3,z-.05)]+[(x+9.3*math.cos(t),z+3.88+.34*math.sin(t)) for t in np.linspace(0,math.pi,33)])
-    m.slab(canopy,4.18,(108,109,101));m.slab(canopy,4.39,(216,213,195));m.walls(canopy,4.18,4.39,(193,194,181))
-    for px in (x-8.55,x+8.55):
-        m.box(px,.02,z+3.58,.13,4.17,.13,(147,157,151))
-        if block is not None:block(Point(px,z+3.58).buffer(.09,quad_segs=3))
+    # The pedestrian panorama shows two rounded revolving drums, a two-band
+    # pale fascia, panel joints in the soffit and splayed tubular supports.
+    for cx in (x-3.8,x+3.8):
+        rad=1.63;za=z+.48
+        for j in range(24):
+            a=j*math.tau/24;b=(j+1)*math.tau/24
+            def pt(t,y):return (cx+rad*math.cos(t),y,za+rad*math.sin(t))
+            if math.sin((a+b)*.5)<-.31:continue
+            m.quad(pt(a,.14),pt(b,.14),pt(b,2.72),pt(a,2.72),(255,255,255),21,
+                   [(j*.33,.14),((j+1)*.33,.14),((j+1)*.33,2.72),(j*.33,2.72)])
+            if j%3==0:
+                xx,_,zz=pt(a,0);m.box(xx,.13,zz,.055,2.6,.055,metal)
+        for lo,hi,rr,color in ((.095,.19,rad+.015,metal),(2.68,2.80,rad+.03,(103,111,112)),(2.80,3.09,rad+.055,(187,193,193))):
+            m.rings([(cx,lo,za,rr,rr),(cx,hi,za,rr,rr)],color,n=28)
+        if block:block(Point(cx,za).buffer(rad-.04,quad_segs=10))
+    canopy=Polygon([(x-9.7,z-.38),(x+9.7,z-.38),(x+9.7,z+5.12),
+                    *[(x+9.7*math.cos(t),z+5.12+.61*math.sin(t)) for t in np.linspace(.02,math.pi-.02,37)],
+                    (x-9.7,z+5.12)]).buffer(.27,quad_segs=5)
+    m.slab(canopy,4.18,(171,164,151),28);m.slab(canopy,4.64,(214,212,203))
+    m.walls(canopy,4.18,4.29,(214,209,197));m.walls(canopy,4.29,4.34,(111,112,106))
+    m.walls(canopy,4.34,4.64,(230,225,210))
+    for px in (x-6.7,x+6.7):
+        for side in (-1,1):
+            m.rings([(px,.05,z+4.2,.105,.105),(px+side*.79,4.18,z+4.05,.14,.14)],(173,179,179),n=12)
+        m.rings([(px,.02,z+4.2,.32,.28),(px,.095,z+4.2,.27,.22)],(122,127,124),n=12)
+        if block:block(Point(px,z+4.2).buffer(.30,quad_segs=5))
+    for px in (x-16.3,x+15.8):
+        for bx in (px-.91,px+.91):m.box(bx,.015,465.92,.29,.42,.52,(123,100,92))
+        m.box(px,.42,465.92,2.3,.12,.57,(146,119,102))
+        if block:block(Polygon([(px-1.15,465.64),(px+1.15,465.64),(px+1.15,466.21),(px-1.15,466.21)]),.54)
     # Revolving entrance node 2525414446: one cylinder and a short rain cover.
     x,z=37.237,465.304;threshold(x,z+.08,5.1)
     m.rings([(x,.08,z-.75,1.18,1.18),(x,1.1,z-.75,1.18,1.18)],(61,82,84),n=20)
@@ -210,6 +237,9 @@ def facade_texture(source,oblique,out):
     wing_bottom=314+(wing_px-337)*.012;ys=np.linspace(ATLAS_HEIGHT,0,height)[:,None]
     t=np.clip((hs[None,:]-ys)/(hs[None,:]-GLASS_BASE),0,1)
     my=main_top[None,:]+(310.6-main_top)[None,:]*t;wy=wing_top[None,:]+(wing_bottom-wing_top)[None,:]*t
+    # The shop fascia sits below the large white directory panels. Keep the
+    # photographed signs aligned to their real stations. Doors use separate UVs.
+    my=np.where(ys<GLASS_BASE,310.6+(GLASS_BASE-ys)*9.0,my)
     a=_sample(main,main_px[None,:],my);b=_sample(side,wing_px[None,:],wy)
     # The west wing must not carry a second or mirrored shopping-centre name.
     # Remove only the dark lettering, keeping the photographed white cassette

@@ -1,16 +1,17 @@
 """A metre-scale, continuously skinned character with registered front/back photography."""
 import math
-import numpy as np
+from pathlib import Path
 from geometry import Mesh
 
 PHOTO=1254.
 S=1.82/(1243-16)
 
+
 def build_avatar(path):
     mesh=Mesh(False)
     # Profiles are anatomical cross-sections in the front reference. Positive depth
     # points towards the character's back. Back projection is registered separately.
-    def tube(rows,bone,segments=32,shape=None,back_offset=0,back_y=0):
+    def tube(rows,bone,segments=32,shape=None,back_offset=0,back_y=0,uv_map=None):
         # row: reference y, front-view centre x, horizontal radius, depth radius, depth offset
         def sample(row,angle,front):
             py,cx,rx,rz,cz=row
@@ -25,7 +26,10 @@ def build_avatar(path):
             by=py+(back_y(py) if callable(back_y) else back_y)
             off=back_offset(py) if callable(back_offset) else back_offset
             bx=902+(356-tx)*.985+off
-            return pt,((tx if front else bx)/PHOTO,(py if front else by)/PHOTO)
+            if uv_map:
+                tx,by=uv_map(py,tx,bx,front)
+                return pt,(tx/PHOTO*.5,by/PHOTO)
+            return pt,((tx if front else bx)/PHOTO*.5,(py if front else by)/PHOTO)
         for upper,lower in zip(rows,rows[1:]):
             for i in range(segments):
                 a=(i/segments)*math.tau-math.pi/2;b=a+math.tau/segments
@@ -40,24 +44,10 @@ def build_avatar(path):
                 a=i*math.tau/segments-math.pi/2;b=a+math.tau/segments;front=math.cos((a+b)/2)>=0
                 first,uv1=sample(row,a,front);second,uv2=sample(row,b,front)
                 mesh.tri(mid,first,second,(255,255,255),bone,((uv1[0]*.5+uv2[0]*.5,uv1[1]),uv1,uv2))
-    def face_sculpt(y,x,c):
-        if c<=0:return 0
-        def bump(cx,cy,wx,wy):
-            return math.exp(-((x-cx)/wx)**2-((y-cy)/wy)**2)
-        return c*(-15*bump(356,118,10,11)-9*bump(356,104,8,22)
-                  -4*bump(356,147,20,9)-6*bump(356,166,22,13)
-                  +5*(bump(333,98,13,6)+bump(380,98,13,6))
-                  -4*(bump(327,116,14,12)+bump(385,116,14,12)))
-    head=[(16,354,4,7,2),(21,353,25,31,1),(29,354,43,52,2),
-          (44,354,54,63,3),(59,354,56,69,4),(77,355,54,71,5),
-          (89,355,53,70,5),(97,355,53,69,5),(105,355,53,69,5),
-          (116,355,54,67,3),(126,355,53,66,3),(139,355,51,64,3),
-          (152,355,47,59,3),(165,355,42,52,4),(178,355,33,41,2),(187,355,19,27,0)]
-    tube(head,40,64,face_sculpt,2)
-    for sign in (-1,1):
-        ex=355+sign*54
-        tube([(99,ex,1.5,4,0),(104,ex+sign*2,4,8,1),(118,ex+sign*2,5,10,2),(133,ex+sign,4,7,3),(141,ex,2,3,2)],40,16,back_offset=2)
-    tube([(163,355,31,38,5),(182,355,37,37,7),(202,355,36,35,4),(218,355,33,34,2)],40,32)
+    from photohead import append_head
+    from prepare_human import prepare_hero
+    append_head(mesh,S)
+    prepare_hero(Path(path).with_name('human.jpg'))
     def drape(py,px,c):
         return math.cos((px-356)/22+.011*py)*3.0*abs(c)*min(1,max(0,(py-280)/90))
     tube([(192,356,43,39,3),(205,356,78,53,4),(222,356,109,66,4),
@@ -66,14 +56,39 @@ def build_avatar(path):
           (490,356,133,78,0),(531,356,136,80,0),(561,356,137,80,2),
           (580,356,135,76,2),(597,356,130,72,1),(617,356,131,73,0),(624,356,126,71,0)],40,48,drape)
     # Folded hood follows the neck in front and tapers down between shoulder blades.
-    tube([(162,355,72,45,19),(173,355,80,61,13),(187,355,87,68,12),
-          (203,355,93,72,12),(221,355,86,74,17)],40,40)
+    # Drop the opening down the throat in front while retaining the raised rear
+    # collar. The inner rolled edge closes the visible gap onto the neck.
+    collar = [(35,33,9,-2,0.),(46,41,10,-4,0.),(56,50,11,-5,0.),
+              (69,59,12,-3,.12),(80,65,13,1,.47),
+              (89,65,12,5,.84),(88,56,8,7,1.)]
+    def collar_point(ring, angle, front):
+        rx,rz,cz,drop,blend = ring
+        sine,cosine = math.sin(angle),math.cos(angle)
+        opening = 184+9*cosine+19*max(0,cosine)**2
+        py = opening*(1-blend)+(229+2*cosine)*blend+drop
+        px = 355+rx*sine
+        position = ((356-px)*S,(1243-py)*S,(cz-rz*cosine)*S)
+        if front:
+            tx = 355+rx*sine*.85
+            ty = 238+blend*19-26*abs(sine)
+        else:
+            tx = 902-rx*sine*.85
+            ty = 193+blend*24+8*abs(sine)
+        return position,(tx/PHOTO*.5,ty/PHOTO)
+    for upper,lower in zip(collar,collar[1:]):
+        for i in range(64):
+            a = i*math.tau/64-math.pi
+            b = a+math.tau/64
+            front = math.cos((a+b)/2)>=0
+            corners = [collar_point(ring,angle,front) for ring,angle in
+                       [(lower,a),(lower,b),(upper,b),(upper,a)]]
+            mesh.quad(*(p for p,_ in corners),(255,255,255),40,[uv for _,uv in corners])
     for j in range(16):
         def hood(u,v):
             width=78*(1-v)**.70+3
             px=356+u*width;py=210+80*v
             z=64+19*(1-u*u)+7*math.sin(v*math.pi)
-            return ((356-px)*S,(1243-py)*S,z*S),((902-(px-356)) / PHOTO,py / PHOTO)
+            return ((356-px)*S,(1243-py)*S,z*S),((902-(px-356)) / PHOTO*.5,py / PHOTO)
         for k in range(8):
             verts=[hood(u,v) for u,v in [(j/8-1,k/8),((j+1)/8-1,k/8),((j+1)/8-1,(k+1)/8),(j/8-1,(k+1)/8)]]
             mesh.quad(*(v[0] for v in verts),(255,255,255),40,[v[1] for v in verts])
@@ -114,3 +129,11 @@ def build_avatar(path):
         thumb=[armrow(*r) for r in [(654,157,6.7,10,-18),(675,154,6.5,9,-22),(693,151,5.4,8,-23),(700,152,3.2,5,-22)]]
         tube(thumb,arm,12,back_offset=(-5 if sg<0 else -10))
     mesh.write(path)
+
+
+if __name__ == '__main__':
+    import argparse
+    parser=argparse.ArgumentParser(description='Bake just the animated hero mesh and photographic atlas.')
+    parser.add_argument('output',nargs='?',type=Path,
+                        default=Path(__file__).resolve().parents[1]/'app/src/main/assets/hero.bin')
+    build_avatar(parser.parse_args().output)

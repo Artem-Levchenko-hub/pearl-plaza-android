@@ -23,8 +23,9 @@ def extract(photo):
     sheet.save(SWATCH,quality=94,subsampling=0)
 
 def add_to_signs(signs):
-    atlas=Image.new('RGBA',(1024,512))
+    atlas=Image.new('RGBA',(1024,1024))
     atlas.paste(signs,(0,0));atlas.paste(Image.open(SWATCH).convert('RGB'),(512,0))
+    atlas.paste(Image.open(Path(__file__).with_name('shop-bays.jpg')),(0,512))
     return atlas
 
 if __name__=='__main__':

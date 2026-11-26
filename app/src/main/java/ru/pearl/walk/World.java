@@ -31,8 +31,14 @@ final class World {
         supports=new float[boxes.length()][5];
         for(int j=0;j<supports.length;j++)for(int k=0;k<5;k++)supports[j][k]=(float)boxes.getJSONArray(j).getDouble(k);
         JSONArray obstaclesJson = scene.getJSONArray("obstacles");
-        for(int i=0;i<obstaclesJson.length();i++){
-            Solid s=new Solid(obstaclesJson.getJSONArray(i));
+        JSONArray raised=scene.optJSONArray("raised");
+        for(int i=0;i<obstaclesJson.length()+(raised==null?0:raised.length());i++){
+            Solid s;
+            if(i<obstaclesJson.length())s=new Solid(obstaclesJson.getJSONArray(i));
+            else{
+                JSONArray entry=raised.getJSONArray(i-obstaclesJson.length());
+                s=new Solid(entry.getJSONArray(0));s.height=(float)entry.getDouble(1);
+            }
             int left=Math.max(0,(int)Math.floor((s.minX-originX-1)/CELL));
             int right=Math.min(columns-1,(int)Math.floor((s.maxX-originX+1)/CELL));
             int top=Math.max(0,(int)Math.floor((s.minZ-originZ-1)/CELL));
@@ -85,6 +91,7 @@ final class World {
 
     static final class Solid {
         final float[][] rings;
+        float height=Float.POSITIVE_INFINITY;
         float minX=Float.MAX_VALUE,maxX=-Float.MAX_VALUE,minZ=Float.MAX_VALUE,maxZ=-Float.MAX_VALUE;
         Solid(JSONArray src)throws Exception{
             rings=new float[src.length()][];
@@ -179,7 +186,11 @@ final class World {
         int cx=(int)Math.floor((x-originX)/CELL),cz=(int)Math.floor((z-originZ)/CELL);
         if(cx>=0&&cz>=0&&cx<columns&&cz<rows){
             ArrayList<Solid> nearby=cells.get(cz*columns+cx);
-            for(int i=0;i<nearby.size();i++)nearby.get(i).contact(x,z,radius,out);
+            float localFloor=GroundRelief.height(x,z);
+            for(int i=0;i<nearby.size();i++){
+                Solid s=nearby.get(i);
+                if(Float.isInfinite(s.height)||localFloor+s.height>maxFloor+.001f)s.contact(x,z,radius,out);
+            }
         }
         for(float[] b:supports)if(b[4]>maxFloor+.001f)out.box(b,x,z,radius);
         return out.depth>0;
@@ -188,14 +199,26 @@ final class World {
         int cx=(int)Math.floor((x-originX)/CELL),cz=(int)Math.floor((z-originZ)/CELL);
         if(cx<0||cz<0||cx>=columns||cz>=rows)return false;
         ArrayList<Solid> nearby=cells.get(cz*columns+cx);
-        for(int i=0;i<nearby.size();i++)if(nearby.get(i).hit(x,z,r))return true;
+        for(int i=0;i<nearby.size();i++){
+            Solid s=nearby.get(i);
+            if(Float.isInfinite(s.height)&&s.hit(x,z,r))return true;
+        }
         return false;
     }
     boolean walkable(float x,float z){
         return inside(boundary,x,z)&&!near(boundary,x,z,.28f)&&!solid(x,z,.28f);
     }
     float floor(float x,float z){
-        float y=GroundRelief.height(x,z);
+        float base=GroundRelief.height(x,z),y=base;
+        int cx=(int)Math.floor((x-originX)/CELL),cz=(int)Math.floor((z-originZ)/CELL);
+        if(cx>=0&&cz>=0&&cx<columns&&cz<rows){
+            ArrayList<Solid> local=cells.get(cz*columns+cx);
+            for(int i=0;i<local.size();i++){
+                Solid s=local.get(i);
+                if(!Float.isInfinite(s.height)&&x>=s.minX&&x<=s.maxX&&z>=s.minZ&&z<=s.maxZ&&s.contains(x,z))
+                    y=Math.max(y,base+s.height);
+            }
+        }
         for(float[] b:supports)if(x>b[0]&&x<b[2]&&z>b[1]&&z<b[3])y=Math.max(y,b[4]);
         return y;
     }

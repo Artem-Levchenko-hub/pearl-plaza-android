@@ -1,0 +1,218 @@
+{
+  "format": "float32 little endian; no header; clip, frame, channel",
+  "clips": [
+    {
+      "name": "walk",
+      "source": "16_15",
+      "framesZeroBased": [
+        133,
+        200,
+        273
+      ],
+      "mirror": false,
+      "stanceDurations": [
+        0.6438356164383562,
+        0.6567164179104478
+      ],
+      "strikeSourceFramesOneBased": [
+        134,
+        201,
+        274
+      ],
+      "toeOffSourceFramesOneBased": [
+        222,
+        155
+      ],
+      "phaseDescription": "left heel strike 0, right heel strike .5",
+      "frames": 64,
+      "cycleDistanceMetres": 1.2268166763719826,
+      "cycleDurationSeconds": 1.1666666666666667,
+      "naturalSpeedMetresPerSecond": 1.051557151175985,
+      "stepsPerMinute": 102.85714285714285,
+      "maxPelvisReachCorrectionMetres": 0.010172131921228789,
+      "channelMin": {
+        "leftAnkleZ": -0.2783221136630873,
+        "leftAnkleY": 0.10809912124299964,
+        "leftFootPitch": -1.0272123130600739,
+        "leftShoulderSwing": -0.2424492126272914,
+        "leftElbowFlex": 0.308598100946734,
+        "rightAnkleZ": -0.29678296596809073,
+        "rightAnkleY": 0.10810091295318083,
+        "rightFootPitch": -1.0923881013567038,
+        "rightShoulderSwing": -0.26002407268252,
+        "rightElbowFlex": 0.37786711009065915,
+        "pelvisYDelta": -0.0466863592937492,
+        "pelvisXSway": -0.02850580957150038,
+        "torsoLean": 0.07603325986299514,
+        "torsoYaw": -0.06701880122503368,
+        "torsoRoll": -0.009044364717361779,
+        "leftStanceWeight": 0.0,
+        "rightStanceWeight": 0.0,
+        "pelvisYaw": -0.0695701591602026
+      },
+      "channelMax": {
+        "leftAnkleZ": 0.3601967819306073,
+        "leftAnkleY": 0.25158085322158885,
+        "leftFootPitch": 0.4830374023862485,
+        "leftShoulderSwing": 0.031458800428592344,
+        "leftElbowFlex": 0.5407464718745252,
+        "rightAnkleZ": 0.35654939373684785,
+        "rightAnkleY": 0.2703683045746362,
+        "rightFootPitch": 0.4234216660247506,
+        "rightShoulderSwing": -0.049986102136296055,
+        "rightElbowFlex": 0.605109578657251,
+        "pelvisYDelta": -0.010026851767724332,
+        "pelvisXSway": 0.027641945487737917,
+        "torsoLean": 0.1216323757965386,
+        "torsoYaw": 0.08816861092898519,
+        "torsoRoll": 0.03802616635701474,
+        "leftStanceWeight": 1.0,
+        "rightStanceWeight": 1.0,
+        "pelvisYaw": 0.05768334564170024
+      },
+      "capture": {
+        "firstCaptureFrame": 438,
+        "lastCaptureFrame": 908,
+        "quantizationMetres": 0.00011184030026197433,
+        "fps": 120.0
+      }
+    },
+    {
+      "name": "run",
+      "source": "16_45",
+      "framesZeroBased": [
+        15,
+        57,
+        99
+      ],
+      "mirror": true,
+      "stanceDurations": [
+        0.2857142857142857,
+        0.2857142857142857
+      ],
+      "strikeSourceFramesOneBased": [
+        16,
+        58,
+        100
+      ],
+      "toeOffSourceFramesOneBased": [
+        40,
+        82
+      ],
+      "phaseDescription": "left foot touchdown 0, right foot touchdown .5; forefoot runner",
+      "frames": 64,
+      "cycleDistanceMetres": 2.6736674490464503,
+      "cycleDurationSeconds": 0.7,
+      "naturalSpeedMetresPerSecond": 3.819524927209215,
+      "stepsPerMinute": 171.42857142857144,
+      "maxPelvisReachCorrectionMetres": 0.040864298234693286,
+      "channelMin": {
+        "leftAnkleZ": -0.26199385029871775,
+        "leftAnkleY": 0.11553930409506762,
+        "leftFootPitch": -1.9914761791627458,
+        "leftShoulderSwing": -0.884648899076172,
+        "leftElbowFlex": 1.7642407125627748,
+        "rightAnkleZ": -0.23373561408403354,
+        "rightAnkleY": 0.12414456623524814,
+        "rightFootPitch": -1.9267930065798076,
+        "rightShoulderSwing": -0.764279958584815,
+        "rightElbowFlex": 1.6808910960537686,
+        "pelvisYDelta": -0.076330245626127,
+        "pelvisXSway": -0.016074298689834208,
+        "torsoLean": -0.1356919727635807,
+        "torsoYaw": -0.21667675490910082,
+        "torsoRoll": -0.07333793467774573,
+        "leftStanceWeight": 0.0,
+        "rightStanceWeight": 0.0,
+        "pelvisYaw": -0.09726049988881622
+      },
+      "channelMax": {
+        "leftAnkleZ": 0.5573384168699016,
+        "leftAnkleY": 0.5027778663656101,
+        "leftFootPitch": 0.148256168076086,
+        "leftShoulderSwing": -0.1511145127353451,
+        "leftElbowFlex": 2.44219531637667,
+        "rightAnkleZ": 0.569879470296061,
+        "rightAnkleY": 0.4286144584419897,
+        "rightFootPitch": 0.003630848350504118,
+        "rightShoulderSwing": 0.022399818750162878,
+        "rightElbowFlex": 2.358432329542636,
+        "pelvisYDelta": -0.0050867142233386176,
+        "pelvisXSway": 0.012407032998499679,
+        "torsoLean": -0.0648424749628998,
+        "torsoYaw": 0.18054029874971556,
+        "torsoRoll": 0.00032394763656058007,
+        "leftStanceWeight": 1.0,
+        "rightStanceWeight": 1.0,
+        "pelvisYaw": 0.05347170886917471
+      },
+      "capture": {
+        "firstCaptureFrame": 204,
+        "lastCaptureFrame": 338,
+        "quantizationMetres": 0.00011831364780664444,
+        "fps": 120.0
+      }
+    }
+  ],
+  "channels": [
+    "leftAnkleZ",
+    "leftAnkleY",
+    "leftFootPitch",
+    "leftShoulderSwing",
+    "leftElbowFlex",
+    "rightAnkleZ",
+    "rightAnkleY",
+    "rightFootPitch",
+    "rightShoulderSwing",
+    "rightElbowFlex",
+    "pelvisYDelta",
+    "pelvisXSway",
+    "torsoLean",
+    "torsoYaw",
+    "torsoRoll",
+    "leftStanceWeight",
+    "rightStanceWeight",
+    "pelvisYaw"
+  ],
+  "coordinates": "metres/radians; +X character left; -Z forward; +Y up",
+  "yawConvention": "torsoYaw and pelvisYaw absolute relative travel; chest local yaw is their difference",
+  "ankleYConvention": "actual joint above ground, grounded for rigid shoe; idle .108",
+  "pelvisYConvention": "actual hip height minus standing .90",
+  "retargetScale": 0.9473180334460464,
+  "sourceLegLengthMetres": 0.8362123088888889,
+  "soleNeutralPitchRadians": {
+    "l": -0.05967893279235446,
+    "r": -0.061763182443902394
+  },
+  "verticalOffsetMetres": 0.03176231191607877,
+  "fkC3dMaxJointErrorMetres": {
+    "16_15": {
+      "root": 0.00017963509550543414,
+      "lhipjoint": 0.00018235499103419104,
+      "rhipjoint": 0.00017677778983516172,
+      "lfemur": 0.00017669276471731749,
+      "rfemur": 0.00018054398364751595,
+      "ltibia": 0.0001836304173848959,
+      "rtibia": 0.00017615130258580422,
+      "lclavicle": 0.00018522287889182964,
+      "rclavicle": 0.00018071292065033825
+    },
+    "16_45": {
+      "root": 0.0001931715153849472,
+      "lhipjoint": 0.00019030337645688876,
+      "rhipjoint": 0.00019927967014191113,
+      "lfemur": 0.00019457381194154673,
+      "rfemur": 0.0001776943007739835,
+      "ltibia": 0.0001814937688901603,
+      "rtibia": 0.00019862568954250138,
+      "lclavicle": 0.0001960445142327441,
+      "rclavicle": 0.00018980362245446706,
+      "lhumerus": 0.0001876505993772779,
+      "rhumerus": 0.00018324165472731287,
+      "lradius": 0.00017960080681505663,
+      "rradius": 0.00017618162554244122
+    }
+  },
+  "sha256": "8a500400a2e0f646d2e244a25aa0a1b953b03ff061d4c524aefe85c3c73f8f83",
+  "sourceTerms": "http://mocap.cs.cmu.edu/"
+}

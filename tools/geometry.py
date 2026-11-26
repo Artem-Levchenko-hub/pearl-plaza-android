@@ -7,10 +7,11 @@ import mapbox_earcut
 
 
 class Mesh:
-    def __init__(self, tiled=True):
+    def __init__(self, tiled=True, cell=80):
         self.parts = defaultdict(bytearray)
         self.tiled = tiled
         self.drape = None
+        self.cell = cell
 
     def tri(self, a, b, c, rgb, material=0, uv=None):
         if self.drape is not None:
@@ -21,10 +22,11 @@ class Mesh:
         if material in (1, 5, 6, 8, 9, 14, 29):
             light = 1.
         color = tuple(max(0, min(255, round(v * light))) for v in rgb)
-        if material >= 40 or material in (4,11,12,15):
+        if material >= 40 or material in (4,11,12,15,21,22):
             # Textured characters reuse the colour triplet for compact surface normals.
             color=tuple(max(0,min(255,round((c*.5+.5)*255))) for c in normal)
-        key = (int(math.floor((a[0]+b[0]+c[0])/240)), int(math.floor((a[2]+b[2]+c[2])/240))) if self.tiled else (0, 0)
+        size=3*self.cell
+        key = (math.floor((a[0]+b[0]+c[0])/size),math.floor((a[2]+b[2]+c[2])/size)) if self.tiled else (0, 0)
         target = self.parts[key]
         for pt, tex in zip((a, b, c), uv or ((0,0),(1,0),(1,1))):
             target.extend(struct.pack('<5f4B', *pt, *tex, *color, material))
@@ -34,13 +36,13 @@ class Mesh:
         self.tri(a,b,c,color,mat,(u[0],u[1],u[2]))
         self.tri(a,c,d,color,mat,(u[0],u[2],u[3]))
 
-    def slab(self, poly, height, color, mat=0):
+    def slab(self, poly, height, color, mat=0,uv_project=None):
         rings=[list(r.coords)[:-1] for r in [poly.exterior,*poly.interiors]]
         points=np.array([v for ring in rings for v in ring],dtype=np.float64)
         ends=np.cumsum([len(r) for r in rings],dtype=np.uint32)
         for ids in mapbox_earcut.triangulate_float64(points,ends).reshape(-1,3):
             vertices=[(float(points[i,0]),height,float(points[i,1])) for i in ids]
-            self.tri(*vertices,color,mat,[(x,z) for x,_,z in vertices])
+            self.tri(*vertices,color,mat,[uv_project(x,z) if uv_project else (x,z) for x,_,z in vertices])
 
     def walls(self, poly, lo, hi, color, mat=0):
         for ring in [poly.exterior,*poly.interiors]:

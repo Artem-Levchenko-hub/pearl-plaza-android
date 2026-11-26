@@ -5,7 +5,9 @@ public class Check {
   World world=new World(new android.content.Context());Runner r=new Runner(world);
   check(world.walkable(r.x,r.z),"spawn");float z=r.z;
   for(int i=0;i<120;i++)r.step(0,-1,1f/120);
-  check(r.z<z-3.9&&Math.abs(r.vz+5.8)<.01,"acceleration");float start=r.z;
+  float accelerationDistance=z-r.z;
+  check(accelerationDistance>3.0f&&accelerationDistance<4.2f&&Math.abs(r.vz+5.1)<.11,
+      "contact-limited acceleration: "+accelerationDistance+" m / "+r.vz+" m/s");float start=r.z;
   for(int i=0;i<100;i++)r.step(0,0,1f/120);
   check(Math.abs(r.vz)<.001&&start-r.z<1.4,"braking");
   r.jump();float peak=0;int ticks=0;boolean compressed=false;
@@ -17,6 +19,6 @@ public class Check {
   r.x=84;r.z=478;r.vx=r.vz=0;
   for(int i=0;i<600;i++)r.step(1,0,1f/120);
   check(r.x<85&&world.walkable(r.x,r.z),"boundary");
-  System.out.printf("Simulation passed. Peak %.2f m, air %.2f s, impact %.1f degrees, limits OK.%n",peak,ticks/120.,tilt*180/Math.PI);
+  System.out.printf("Simulation passed. First-second travel %.3f m; jump peak %.2f m, air %.2f s, impact %.1f degrees, limits OK.%n",accelerationDistance,peak,ticks/120.,tilt*180/Math.PI);
  }
 }

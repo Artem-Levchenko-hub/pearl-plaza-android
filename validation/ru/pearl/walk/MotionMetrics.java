@@ -30,7 +30,7 @@ public final class MotionMetrics {
             hz,input==1?"sprint":"walk",speed,distance,stop,reverse,face);
     }
     public static void main(String[] args)throws Exception{
-        for(int hz:new int[]{60,120}){report(hz,.58f);report(hz,1);}
+        for(int hz:new int[]{30,60,120}){report(hz,.58f);report(hz,1);}
         Runner fall=open();fall.y=3;fall.grounded=false;fall.vx=5.8f;
         float compression=0,impact=0,air=0;
         for(int i=0;i<240&&!fall.grounded;i++){

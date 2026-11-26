@@ -20,8 +20,7 @@ def decorate(m, areas, roads, block, shade, plaque):
         p = LineString(points).buffer(width / 2, cap_style=2, join_style=2)
         m.walls(p, .007, height, concrete)
         m.slab(p, height, cap)
-        if collision:
-            block(p)
+        block(p,height)
         return p
 
     def panel_x(x, y, z, height, width, color):

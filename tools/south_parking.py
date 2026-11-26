@@ -100,7 +100,7 @@ def _ramp_cheek(m, start, end, block, shade):
     for poly in _polys(wall):
         m.walls(poly, .018, .53, (169, 176, 163))
         m.slab(poly, .53, (204, 206, 190))
-        block(poly)
+        block(poly,.53)
     shade(wall.buffer(.10).intersection(REGION), 48)
 
     # A light protective rail reads clearly from the pedestrian apron. Its
@@ -116,6 +116,7 @@ def _ramp_cheek(m, start, end, block, shade):
     # submitting a full hidden-bottom box for each long rail.
     nx, nz = -(bz - az) / length * .027, (bx - ax) / length * .027
     low, high = .905, .960
+    block(line.buffer(.028,cap_style=2),high)
     m.quad((ax - nx, low, az - nz), (bx - nx, low, bz - nz),
            (bx - nx, high, bz - nz), (ax - nx, high, az - nz),
            (131, 144, 136))

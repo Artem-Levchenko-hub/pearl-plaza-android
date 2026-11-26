@@ -15,25 +15,78 @@ varying mediump float vMat;
 varying mediump float vFog;
 varying mediump vec3 vReflect;
 varying mediump vec3 vFoot;
+// Four columns and four rows. Insets protect neighbours under mobile filtering.
+vec3 grainTile(float column,float row,vec2 cell){
+    return texture2D(uGrain,(vec2(column,row)+.004+.992*fract(cell))*.25).rgb;
+}
+vec3 reliefTile(float column,float row,float normalsRow,vec2 cell,vec2 direction,float grazing,float amplitude){
+    float strength=(1.-smoothstep(7.,18.,length(vReflect)))*amplitude;
+    vec2 offset=vec2(0.);
+    float sunlight=0.;
+    if(strength>=.002){
+        vec3 relief=grainTile(column,normalsRow,cell);
+        offset=direction/max(.34,grazing)*(relief.b-.5)*strength*.010;
+        sunlight=dot((relief.rg-.5)*2.,vec2(-.48,-.34));
+    }
+    return grainTile(column,row,cell+offset)*(1.+strength*sunlight*.48);
+}
+float shadowTap(vec2 uv,float depth){
+    vec3 mask=texture2D(uFace,uv).rgb;
+    return mask.r*smoothstep(-.035,.018,mask.g/max(mask.r,.001)-depth);
+}
 void main(){
     float material=floor(vMat+.5);
+    if(material==32.){gl_FragColor=vec4(vColor,1.);return;}
     vec3 color=vColor;
     if(material==1. || material==31.){
         vec4 ground=texture2D(uGround,vUv);
         color=ground.rgb;
         float type=min(3.,floor(ground.a*4.));
-        vec2 tile=fract(vTile);
-        float detail=texture2D(uGrain,vec2(tile.x,(type+tile.y)*.25)).r;
-        color*=.49+1.02*detail;
+        vec3 ray=normalize(vReflect);
+        vec3 detail=reliefTile(type,0.,2.,vTile*(type==1.?1.56:1.0),ray.xz,abs(ray.y),1.);
+        color*=mix(vec3(1.),detail*1.97,.89);
         vec2 feet=vFoot.xy/vec2(.46,.37);
         float contact=1.-smoothstep(.16,1.48,length(feet));
-        color*=1.-.26*contact*(1.-smoothstep(.015,.8,vFoot.z));
+        color*=1.-.18*contact*(1.-smoothstep(.025,.7,abs(vFoot.z)));
         if(material==31.)color*=vec3(.64,.68,.73);
     }
     else if(material==9.)color=texture2D(uElevation,vUv).rgb;
+    else if(material==28.){
+        vec2 tile=fract(vUv/vec2(1.25,1.05));
+        vec2 edge=min(tile,1.-tile);
+        color*=mix(.60,1.,smoothstep(.005,.018,min(edge.x,edge.y)));
+    }
+    else if(material==26.||material==27.){
+        vec3 ray=normalize(vReflect);
+        vec3 sky=texture2D(uDaylight,vec2(.44+atan(ray.x,-ray.z)*.159155,.49-asin(clamp(ray.y,0.,1.))*.30)).rgb;
+        float horizon=1.-smoothstep(.02,.38,abs(ray.y));
+        vec3 environment=mix(sky,vec3(.27,.33,.32),clamp(.35*step(ray.y,0.)+.42*horizon,0.,1.));
+        color=material==26.?color+.115*environment:mix(color*.51,environment*vec3(.67,.77,.84),.65);
+    }
     else if(material==20.){
-        float blades=texture2D(uGrain,vec2(fract(vUv.x),.25+.25*fract(vUv.y))).r;
-        color*=.55+blades*.9;
+        color*=.20+1.6*grainTile(1.,0.,vUv*1.4);
+    }
+    else if(material==23.||material==24.){
+        float tread=step(23.5,material);
+        vec3 ray=normalize(vReflect);
+        vec3 stone=reliefTile(3.,1.,3.,vec2(vUv.x*1.8,vUv.y*mix(.29,.88,tread)),
+                            mix(ray.xy,ray.xz,tread),mix(abs(ray.z),abs(ray.y),tread),.74);
+        float edge=min(fract(vUv.x),1.-fract(vUv.x));
+        float joint=mix(.61,1.,smoothstep(.002,.008,edge));
+        float rise=clamp(vUv.y,0.,1.);
+        float profile=mix(.80+.22*smoothstep(.08,.40,rise)-.24*smoothstep(.85,.99,rise),
+                          1.-.18*smoothstep(.85,1.,rise)+.15*(1.-smoothstep(.015,.048,rise)),tread);
+        color*=stone*1.97*joint*profile;
+    }
+    else if(material==21.||material==22.){
+        bool door=material==22.;
+        float segment=door?floor(vUv.x):floor(vUv.x/3.55);
+        float variant=door?(segment==1.?2.:3.):mod(segment,2.);
+        vec2 local=vec2(door?fract(vUv.x):fract(vUv.x/3.55),1.-clamp(door?vUv.y:vUv.y/4.6,.003,.997));
+        vec3 photo=texture2D(uSign,vec2((variant+.008+.984*local.x)*.25,.501+.497*local.y)).rgb;
+        vec3 ray=normalize(vReflect);
+        vec3 outside=texture2D(uDaylight,vec2(.44+atan(ray.x,-ray.z)*.159155,.47-.22*max(ray.y,0.))).rgb;
+        color=photo*.88+outside*vec3(.075,.097,.11);
     }
     else if(material==11.){
         vec2 wave=vec2(sin(vUv.x*.71+vUv.y*2.1-uTime*1.04)+.5*sin(vUv.y*5.2+uTime*1.41),
@@ -47,9 +100,19 @@ void main(){
         color=mix(reflection*vec3(.69,.78,.81),vec3(.088,.235,.225),.19+.48*max(0.,ray.y));
     }
     else if(material==10.){
-        vec4 leaf=texture2D(uFoliage,vUv);
+        vec4 leaf=texture2D(uFoliage,vUv*.5);
         if(leaf.a<.42)discard;
         color=leaf.rgb*vColor/max(leaf.a,.58);
+    }
+    else if(material==25.){
+        vec4 blade=texture2D(uFoliage,vec2(vUv.x*.5,vUv.y));
+        if(blade.a<.34)discard;
+        color=blade.rgb*vColor/max(.44,blade.a);
+    }
+    else if(material==33.){
+        vec4 sprig=texture2D(uFoliage,vUv);
+        if(sprig.a<.26)discard;
+        color=sprig.rgb*vColor/max(sprig.a,.46);
     }
     else if(material==3.) color=texture2D(uCladding,vec2(vUv.x/34.,clamp(1.-vUv.y/16.4,.003,.997)*.25)).rgb*(vColor*1.12);
     else if(material==13.){
@@ -60,7 +123,7 @@ void main(){
         // Two real balcony and window arrangements from the canal-side blocks.
         float tower=step(2.,mod(floor(vUv.x/14.2),5.));
         vec2 uv=fract(vUv/vec2(14.2,12.2));
-        color=texture2D(uSign,vec2(.501+uv.x*.498,(1.-uv.y)*.496+.5*tower)).rgb;
+        color=texture2D(uSign,vec2(.501+uv.x*.498,(1.-uv.y)*.248+.25*tower)).rgb;
         color*=vec3(.82)+vColor*.20;
         color*=mix(.68,1.,smoothstep(0.,3.2,vUv.y));
     }
@@ -69,7 +132,7 @@ void main(){
     else if(material==15.){
         vec2 trim=fract(vUv/vec2(1.05,.27));
         float seam=smoothstep(.015,.075,min(trim.y,1.-trim.y));
-        float grain=texture2D(uGrain,vec2(fract(vUv.x*.44),.754+fract(vUv.y*.65)*.239)).r;
+        float grain=grainTile(3.,0.,vUv*vec2(.44,.65)).r;
         color=vec3(.66,.62,.53)*(.78+.20*seam+.16*grain);
         vec2 frame=vec2(fract(vUv.x/2.34),vUv.y);
         float aperture=min(min(frame.x-.105,.895-frame.x)*2.34,min(frame.y-.80,2.47-frame.y));
@@ -125,11 +188,22 @@ void main(){
         color=mix(color, mix(vec3(.72,.74,.69),vec3(.24,.36,.41)+cell.y*.15,mull),pane);
     }
     else if(material==6.){
-        vec4 c=texture2D(uSign,vec2(vUv.x*.5,vUv.y));
+        vec4 c=texture2D(uSign,vUv*.5);
         if(c.a<.42) discard;
         color=c.rgb;
     }
     else if(material>=40.)color=texture2D(uFace,vUv).rgb*vColor;
+    if(material<30.&&material!=11.&&abs(vFoot.x)<4.&&abs(vFoot.y)<4.&&abs(vFoot.z)<3.){
+        vec2 projected=(vFoot.xy+vec2(.59,-.41)*vFoot.z)*.20+.5;
+        if(all(greaterThan(projected,vec2(.012)))&&all(lessThan(projected,vec2(.988)))){
+            float d=clamp((vFoot.z+.40)/3.,0.,1.);
+            float spread=.0035+.0065*clamp(length(vFoot.xy)*.85,0.,1.);
+            float shade=shadowTap(projected,d)*.28;
+            shade+=.18*(shadowTap(projected+vec2(spread,0.),d)+shadowTap(projected-vec2(spread,0.),d)
+                       +shadowTap(projected+vec2(0.,spread),d)+shadowTap(projected-vec2(0.,spread),d));
+            color*=mix(vec3(1.),vec3(.54,.61,.70),shade);
+        }
+    }
     float luminance=dot(color,vec3(.2126,.7152,.0722));
     float saturation=material>=40.?1.02:1.11;
     color=mix(vec3(luminance),color,saturation);

@@ -179,7 +179,7 @@ def decorate(m, areas, roads, block, shade, plaque):
     # central descent. The retaining wall separates the apron from the landing.
     wall=box(-72.3,362.65,-25.9,362.84)
     m.slab(wall,.11,(197,192,175))
-    block(wall)
+    supports.append([*wall.bounds,.11])
     shade(wall.buffer(.22),58)
 
     def rail_run(x0, x1, z):
@@ -202,7 +202,7 @@ def decorate(m, areas, roads, block, shade, plaque):
             m.box(px, .02, z, .055, .71, .055, metal)
         m.box(x, .70, z, .695, .065, .055, metal)
         shade(box(x - .36, z - .055, x + .47, z + .14), 50)
-        block(box(x - .355, z - .055, x + .355, z + .055))
+        block(box(x - .355, z - .055, x + .355, z + .055),.765)
 
     for j in range(8):
         cycle_loop(-16.412 + (j - 3.5) * .76, 358.272)

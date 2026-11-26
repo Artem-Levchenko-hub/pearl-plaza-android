@@ -17,10 +17,13 @@ final class Scene implements GLSurfaceView.Renderer {
     final Runner runner;
     final DistrictMap map;
     final Footfalls footfalls;
+    final GaitPose skeleton;
     final float[] proj=new float[16],view=new float[16],vp=new float[16],planes=new float[24];
     final FloatBuffer skyVertices=ByteBuffer.allocateDirect(24).order(ByteOrder.nativeOrder()).asFloatBuffer();
-    private Mesh[] city,hero;
-    private int textureLimit;
+    private Mesh[] city,hero,grass;
+    private int textureLimit,bodyTexture,shadowMap,shadowTarget,skeletonLocation,width,height;
+    private static final int SHADOW_SIZE=256;
+    private float anisotropy=1;
     int program,sky,p,uv,col,matrix,actor,gait,pose,balance,soles,shadow,clock,eye,skyPos,skyAim;
     float yaw,pitch=.035f,lookX,lookY,stickX,stickY,cameraDistance=3.9f,cameraY=1.05f;
     volatile float desiredDistance=3.85f;
@@ -36,6 +39,7 @@ final class Scene implements GLSurfaceView.Renderer {
     Scene(Context c,World w)throws java.io.IOException {
         context=c;world=w;runner=new Runner(w);yaw=w.spawnYaw;
         map=new DistrictMap(c);footfalls=new Footfalls(c);
+        try(InputStream in=c.getAssets().open("gait.bin")){skeleton=new GaitPose(in);}
         skyVertices.put(new float[]{-1,-1,3,-1,-1,3}).position(0);
     }
     synchronized void stick(float x,float y){stickX=x;stickY=y;}
@@ -78,9 +82,32 @@ final class Scene implements GLSurfaceView.Renderer {
         if(pot)glGenerateMipmap(GL_TEXTURE_2D);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,pot?GL_LINEAR_MIPMAP_LINEAR:GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        if(anisotropy>1 && (unit==0||unit==5||unit==6))glTexParameterf(GL_TEXTURE_2D,0x84FE,anisotropy);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,repeat?GL_REPEAT:GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
         return id[0];
+    }
+    private void createShadowTarget(){
+        int[] id=new int[1];
+        glActiveTexture(GL_TEXTURE2);
+        glGenTextures(1,id,0);shadowMap=id[0];
+        glBindTexture(GL_TEXTURE_2D,shadowMap);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,SHADOW_SIZE,SHADOW_SIZE,0,GL_RGBA,GL_UNSIGNED_BYTE,null);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        glGenFramebuffers(1,id,0);shadowTarget=id[0];
+        glBindFramebuffer(GL_FRAMEBUFFER,shadowTarget);
+        glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,shadowMap,0);
+        glGenRenderbuffers(1,id,0);
+        glBindRenderbuffer(GL_RENDERBUFFER,id[0]);
+        glRenderbufferStorage(GL_RENDERBUFFER,GL_DEPTH_COMPONENT16,SHADOW_SIZE,SHADOW_SIZE);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,id[0]);
+        if(glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)
+            throw new IllegalStateException("Character shadow framebuffer incomplete");
+        glBindFramebuffer(GL_FRAMEBUFFER,0);glBindRenderbuffer(GL_RENDERBUFFER,0);
+        glBindTexture(GL_TEXTURE_2D,bodyTexture);
     }
     @Override public void onSurfaceCreated(GL10 unused,EGLConfig config){
         ready=false;
@@ -88,6 +115,9 @@ final class Scene implements GLSurfaceView.Renderer {
             softwareGpu=glGetString(GL_RENDERER).toLowerCase(java.util.Locale.ROOT).contains("swiftshader");
             int[] limit=new int[1];glGetIntegerv(GL_MAX_TEXTURE_SIZE,limit,0);
             textureLimit=Math.max(64,limit[0]);
+            if(glGetString(GL_EXTENSIONS).contains("GL_EXT_texture_filter_anisotropic")){
+                float[] max=new float[1];glGetFloatv(0x84FF,max,0);anisotropy=Math.min(4,max[0]);
+            }else anisotropy=1;
             program=link(World.text(context,"world.vert"),World.text(context,"world.frag"));
             sky=link("attribute vec2 a;varying mediump vec2 pos;void main(){pos=a;gl_Position=vec4(a,1.,1.);}",World.text(context,"sky.frag"));
             skyPos=glGetAttribLocation(sky,"a");skyAim=glGetUniformLocation(sky,"aim");
@@ -99,15 +129,19 @@ final class Scene implements GLSurfaceView.Renderer {
             balance=glGetUniformLocation(program,"uBalance");
             soles=glGetUniformLocation(program,"uSoles");
             shadow=glGetUniformLocation(program,"uShadow");
+            skeletonLocation=glGetUniformLocation(program,"uSkeleton[0]");
             clock=glGetUniformLocation(program,"uTime");
             eye=glGetUniformLocation(program,"uEye");
             String[] uniforms={"uGround","uSign","uFace","uCladding","uDaylight","uElevation","uGrain","uFoliage"};
             String[] textures={"ground.webp","sign.png","human.jpg","cladding.jpg","daylight.jpg","south-facade.jpg","surfaces.jpg","foliage.png"};
             for(int i=0;i<textures.length;i++){
-                texture(textures[i],i,i==3||i==4);
+                int handle=texture(textures[i],i,i==3||i==4);
+                if(i==2)bodyTexture=handle;
                 if(uniforms[i]!=null)glUniform1i(glGetUniformLocation(program,uniforms[i]),i);
             }
             city=Mesh.load(context,"world.bin");hero=Mesh.load(context,"hero.bin");
+            grass=Mesh.load(context,"grass.bin");
+            createShadowTarget();
             glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glClearColor(.77f,.82f,.85f,1);
             int error=glGetError();
             if(error!=GL_NO_ERROR)throw new IllegalStateException("GL initialization "+error);
@@ -118,6 +152,7 @@ final class Scene implements GLSurfaceView.Renderer {
     float aspect=1;
     @Override public void onSurfaceChanged(GL10 unused,int width,int height){
         glViewport(0,0,width,height);aspect=(float)width/Math.max(height,1);
+        this.width=width;this.height=height;
         Matrix.perspectiveM(proj,0,56,aspect,.075f,350);
     }
     void frustum(){
@@ -135,17 +170,21 @@ final class Scene implements GLSurfaceView.Renderer {
     }
     @Override public void onDrawFrame(GL10 gl){
         long now=System.nanoTime();float dt=previous==0?0:Math.min(.10f,(now-previous)*1e-9f);previous=now;
-        float sx,sy;
+        float sx,sy;boolean pressedJump;
         synchronized(this){
             yaw+=lookX;pitch=Math.min(1.08f,Math.max(-.36f,pitch+lookY));
             lookX=lookY=0;sx=stickX;sy=stickY;
-            if(jumpRequested)runner.jump();jumpRequested=false;
+            pressedJump=jumpRequested;jumpRequested=false;
         }
         float sn=(float)Math.sin(yaw),cs=(float)Math.cos(yaw);
         float dx=sx*cs+sy*sn,dz=sx*sn-sy*cs;
+        if(pressedJump)runner.jump(dx,dz);
         float priorSpeed=runner.speed;
         int steps=Math.max(1,(int)Math.ceil(dt*120));
-        for(int i=0;i<steps;i++)runner.step(dx,dz,dt/steps);
+        for(int i=0;i<steps;i++){
+            runner.step(dx,dz,dt/steps);
+            skeleton.update(world,runner,dt/steps);
+        }
         float response=(float)-Math.expm1(-11f*dt);
         float turn=Math.max(-1,Math.min(1,runner.turnRate/5f))*Math.min(1,runner.speed/5.8f);
         float drive=Math.max(-1,Math.min(1,(runner.speed-priorSpeed)/Math.max(.0001f,8f*dt)));
@@ -184,14 +223,26 @@ final class Scene implements GLSurfaceView.Renderer {
         glUniform4f(actor,runner.x,runner.z,runner.heading,runner.y);
         glUniform4f(gait,runner.phase,runner.stride,runner.runBlend,runner.grounded?0:1);
         glUniform2f(balance,turnWeight,driveWeight);
-        glUniform2f(soles,FootPlacement.offset(world,runner,true,floor),FootPlacement.offset(world,runner,false,floor));
+        glUniform4fv(skeletonLocation,8,skeleton.uniforms,0);
         float crouch=runner.compression+(runner.grounded?0:.48f)+runner.tip*.13f;
         glUniform3f(pose,runner.tip,crouch,floor);
         glEnableVertexAttribArray(p);glEnableVertexAttribArray(uv);glEnableVertexAttribArray(col);
-        for(Mesh m:city)if(visible(m))m.draw(p,uv,col);
+        glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,bodyTexture);
+        glBindFramebuffer(GL_FRAMEBUFFER,shadowTarget);glViewport(0,0,SHADOW_SIZE,SHADOW_SIZE);
+        glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
         glUniform1f(shadow,1);
         for(Mesh m:hero)m.draw(p,uv,col);
+        glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,width,height);
+        glClearColor(.77f,.82f,.85f,1);
         glUniform1f(shadow,0);
+        glBindTexture(GL_TEXTURE_2D,shadowMap);
+        for(Mesh m:city)if(visible(m))m.draw(p,uv,col);
+        for(Mesh m:grass){
+            float gx=Math.max(0,Math.max(m.minX-eyeX,eyeX-m.maxX));
+            float gz=Math.max(0,Math.max(m.minZ-eyeZ,eyeZ-m.maxZ));
+            if(gx*gx+gz*gz<32*32&&visible(m))m.draw(p,uv,col);
+        }
+        glBindTexture(GL_TEXTURE_2D,bodyTexture);
         glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
         for(Mesh m:hero)m.draw(p,uv,col);
         glDisable(GL_BLEND);

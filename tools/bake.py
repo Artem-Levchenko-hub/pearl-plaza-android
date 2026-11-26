@@ -26,6 +26,9 @@ from pearl_centre import build_centre
 import embankment
 import district_map
 import street_light
+import urban_trees
+import street_materials
+import parked_cars
 import canal_housing
 
 assets=Path(__file__).resolve().parents[1]/'app/src/main/assets'
@@ -127,6 +130,13 @@ for t,p,key in areas:
     if t.get('landuse') in ('grass','meadow') or t.get('leisure') in ('garden','park') or t.get('natural') in ('wood','scrub','grassland'):
         paint(p,(131,151,92));grass.append(p)
     if t.get('footway')=='crossing' or t.get('crossing:markings')=='zebra':pass
+# Red brick follows the full storefront up to the drop-off lane in the
+# 2025/26 panoramas. The short landing under the canopy is grey paving.
+south_mall=next(poly for _,poly,key in areas if key=='168301122')
+front_walk=box(-151,456.8,41,476.8).difference(south_mall).difference(unary_union(grass))
+driveways=unary_union([surface for foot,_,_,surface,_ in roads if not foot])
+paint(front_walk.difference(driveways),(163,112,96))
+paint(box(-57.65,456.8,-38.51,461.15).difference(south_mall),(169,167,158))
 for foot,t,l,p,w in roads:
     if t.get('footway')=='crossing' and l.geom_type=='LineString':
         for dist in range(1,int(l.length)):
@@ -140,9 +150,12 @@ shadow=Image.new('L',ground.size);sd=ImageDraw.Draw(shadow)
 def shade(g,amount):
     for p in polys(g):
         sd.polygon([pix(*v) for v in p.exterior.coords],fill=amount)
-def block(poly):
+raised=[]
+def block(poly,height=None):
     for p in polys(poly.intersection(test.buffer(8))):
-        obstacles.append([[list(v) for v in r.coords] for r in [p.exterior,*p.interiors]])
+        rings=[[list(v) for v in r.coords] for r in [p.exterior,*p.interiors]]
+        if height is None:obstacles.append(rings)
+        else:raised.append([rings,height])
 bridges = unary_union([p for _, t, _, p, _ in roads if t.get('bridge') not in (None, 'no')])
 for t, p, key in areas:
     if t.get('natural') == 'water' and p.intersects(test):
@@ -263,7 +276,7 @@ for xx in np.arange(-86,-7,3.2):
         tiers.append((xx,.022+.33*math.sin(a),zz,r,r))
     m.rings(tiers,(223,219,201),n=12)
     shade(Point(xx+.16,zz-.11).buffer(.405),71)
-    block(Point(xx,zz).buffer(.335,quad_segs=5))
+    block(Point(xx,zz).buffer(.335,quad_segs=5),.33)
 for xx,zz in [(-81,485),(17,486)]:
     m.box(xx,0,zz,.105,2.3,.105,(116,123,121))
     m.box(xx,1.73,zz,1.01,.56,.07,(97,102,97));plaque(xx,1.75,zz+.045,.96,.52,0)
@@ -285,44 +298,22 @@ def foliage(x,z,size,radius,low=0,shrub=False):
         u0,u1=(.502,.998) if shrub else (.002,.498)
         m.quad((x-dx,low,z-dz),(x+dx,low,z+dz),(x+dx,low+size,z+dz),(x-dx,low+size,z-dz),
                (242,246,226),10,[(u0,.997),(u1,.997),(u1,.003),(u0,.003)])
-def tree(x,z,size):
-    m.rings([(x,0,z,.12,.12),(x,size*.27,z,.085,.085)],(99,88,67),n=6)
-    foliage(x,z,size,size*.39)
+def tree(x,z,size,unplantable=unary_union(
+        [surface for _,_,_,surface,_ in roads] + [p for p,_ in buildings]
+        + [p for t,p,_ in areas if t.get('natural')=='water'])):
+    point=Point(x,z)
+    distance=test.distance(point)
+    if unplantable.contains(point):
+        rng.random()  # Preserve the deterministic layout of subsequent site features.
+        return
+    if distance<=42:
+        raised=.112 if -108<x<5 and 482<z<555 and any(p.contains(point) for p in grass) else 0.
+        urban_trees.place(m,x,z,size,rng.random()*math.tau,distance,raised)
+    else:
+        m.rings([(x,0,z,.12,.12),(x,size*.27,z,.085,.085)],(99,88,67),n=6)
+        foliage(x,z,size,size*.39)
     canopies.draw(shadow,pix,x,z,size)
     block(Point(x,z).buffer(.13,quad_segs=4))
-def car(x,z,col):
-    def shell(levels,color):
-        shape=[(-.76,-1),(.76,-1),(1,-.82),(1,.80),(.79,1),(-.79,1),(-1,.8),(-1,-.82)]
-        def ring(l):
-            y,rx,rz,shift=l
-            return [(x+a*rx,y,z+b*rz+shift) for a,b in shape]
-        for low,high in zip(levels,levels[1:]):
-            p,q=ring(low),ring(high)
-            for i in range(8):
-                j=(i+1)%8;m.quad(p[i],p[j],q[j],q[i],color)
-        top=ring(levels[-1])
-        for i in range(1,7):m.tri(top[0],top[i],top[i+1],color)
-    shell([(.25,.82,1.98,0),(.40,.91,2.13,0),(.66,.94,2.14,0),(.85,.91,2.02,0),(.93,.83,1.36,.09)],col)
-    shell([(.91,.85,1.39,.08),(1.34,.70,.85,.06),(1.40,.65,.73,.08)],(75,103,116))
-    shell([(1.35,.70,.85,.06),(1.43,.63,.73,.08)],col)
-    for s in (-1,1):
-        for t in (-1,1):
-            zz=z+t*1.29
-            for k in range(12):
-                a=k*math.tau/12;b=(k+1)*math.tau/12
-                def disk(rad,ang,offset):return (x+s*offset,.365+rad*math.cos(ang),zz+rad*math.sin(ang))
-                m.quad(disk(.328,a,.905),disk(.328,b,.905),disk(.328,b,.965),disk(.328,a,.965),(36,38,36))
-                m.quad(disk(.328,a,.965),disk(.328,b,.965),disk(.215,b,.968),disk(.215,a,.968),(42,43,41))
-                m.tri(disk(0,a,.97),disk(.21,a,.97),disk(.21,b,.97),(159,163,160) if k%2 else (105,113,114))
-        m.box(x+s*.60,.65,z+2.105,.46,.145,.10,(171,48,42))
-        m.box(x+s*.62,.63,z-2.095,.45,.16,.10,(209,218,209))
-        m.box(x+s*.79,.92,z+.04,.075,.41,.08,(50,59,60))
-        m.box(x+s*.92,.79,z+.45,.038,.036,.18,(193,191,174))
-        m.box(x+s*.94,1.00,z-.57,.205,.12,.21,col)
-    m.box(x,.50,z+2.153,.47,.13,.025,(213,214,200))
-    m.box(x,.45,z-2.147,.68,.18,.035,(52,58,57))
-    shade(box(x-1.00,z-2.2,x+1.55,z+2.12),81)
-    block(box(x-.95,z-2.05,x+.95,z+2.05))
 for e in xml.findall('node'):
     x,z=nodes[e.get('id')]
     if not scene.contains(Point(x,z)):continue
@@ -332,6 +323,14 @@ for e in xml.findall('node'):
     if t.get('natural')=='tree':tree(x,z,rng.uniform(4,6.5))
 greens=unary_union(grass)
 road_surface=unary_union([p for _,_,_,p,_ in roads])
+grass_mesh=Mesh(cell=14)
+raised_lawns=unary_union([p for p in grass if p.area>=10 and p.intersects(box(-108,480,4,555))])
+from shapely.prepared import prep
+raised_ground=prep(raised_lawns)
+grass_mesh.drape=lambda x,z,mat:embankment.drape(x,z,mat)+(.112 if raised_ground.contains(Point(x,z)) else 0.)
+tufts=street_materials.grass_geometry(grass_mesh,greens,road_surface,unary_union([p for p,_ in buildings]),test)
+grass_mesh.write(assets/'grass.bin')
+print('Mapped grass tufts:',tufts)
 for p in grass:
     if p.area<10:continue
     for i in range(min(22,int(p.area/80))):
@@ -353,6 +352,8 @@ for p in grass:
                     foliage(xx,zz,rng.uniform(.38,.69),rng.uniform(.30,.54),0,True)
                     shade(Point(xx+.17,zz-.11).buffer(.41),68)
         m.walls(p,0,.13,(188,183,164))
+        block(p,.112)
+        m.slab(p,.112,(255,255,255),1,lambda x,z:((x-sx0)/(sx1-sx0),(z-sz0)/(sz1-sz0)))
         for edge in polys(p.difference(p.buffer(-.18))):m.slab(edge,.13,(194,190,177))
 for x,z in [(-111,474),(-79,475),(-21,474),(13,474),(63,449),(63,422),(-166,441)]: lamp(x,z)
 # Flowering shrubs and low round concrete planters from the pedestrian walk reference.
@@ -363,12 +364,14 @@ for x,z in [(-66.4,474),(-30.2,474),(-15.4,473),(27.6,474),(41.7,487.3),(46.7,49
         angle=rng.uniform(0,math.tau);r=rng.uniform(.03,.40)
         xx=x+math.cos(angle)*r;zz=z+math.sin(angle)*r;yy=.76+rng.uniform(0,.15)
         m.rings([(xx,yy,zz,.025,.026),(xx,yy+.035,zz,.060,.049),(xx,yy+.084,zz,.030,.026)],(232,227,191),n=5)
-    block(Point(x,z).buffer(.68,quad_segs=5))
+    block(Point(x,z).buffer(.68,quad_segs=5),.41)
 for x,z in [(-61,493),(-41,493),(-64,508),(-37,508),(-67,522),(-33,522),(-59.7,484.5),(-43,484.5)]:
     m.rings([(x,0,z,.15,.15),(x,.50,z,.145,.145),(x,.61,z,.145,.145),(x,.67,z,.125,.125)],(81,88,88),n=10)
     m.rings([(x,.53,z,.149,.149),(x,.568,z,.149,.149)],(202,199,182),n=10)
     shade(Point(x+.17,z-.12).buffer(.18),57)
-    block(Point(x,z).buffer(.145,quad_segs=4))
+    block(Point(x,z).buffer(.145,quad_segs=4),.67)
+vehicle_rng=random.Random(51023)
+parked={}
 for t,p,key in areas:
     if t.get('parking')!='surface':continue
     for z in range(int(p.bounds[1])+4,int(p.bounds[3])-3,14):
@@ -376,7 +379,10 @@ for t,p,key in areas:
             stall=box(x-1.37,z-2.45,x+1.37,z+2.45)
             if not p.contains(stall) or road_surface.intersects(stall) or greens.intersects(stall):continue
             stroke((x-1.39,z-2.45),(x-1.39,z+2.45),.13,(213,212,190))
-            if rng.random()<.58:car(x,z,rng.choice([(151,65,52),(204,205,196),(62,82,96),(66,77,76),(155,160,155),(60,101,143)]))
+            if vehicle_rng.random()<.58:
+                name=parked_cars.park(m,x,z,vehicle_rng,block,shade,p,road_surface,greens,test.distance(Point(x,z))<38)
+                if name:parked[name]=parked.get(name,0)+1
+print('Parked vehicles:',parked,flush=True)
 east_trib.decorate(m,areas,roads,block,shade,plaque)
 avenue.decorate(m,areas,roads,block,shade,plaque)
 supports.extend(north_walk.decorate(m,areas,roads,block,shade,plaque) or [])
@@ -402,7 +408,7 @@ for support in supports:
     x0,z0,x1,z1,y=support
     support[4]=y+embankment.height((x0+x1)*.5,(z0+z1)*.5)
 m.write(assets/'world.bin')
-build_avatar(assets/'hero.bin')
-meta={'play':list(test.exterior.coords),'obstacles':obstacles,'supports':supports,'spawn':[-53,518],'yaw':.115,'mall':list(next(p for t,p,key in areas if key=='168301122').exterior.coords)}
+if '--world-only' not in sys.argv:build_avatar(assets/'hero.bin')
+meta={'play':list(test.exterior.coords),'obstacles':obstacles,'raised':raised,'supports':supports,'spawn':[-53,518],'yaw':.115,'mall':list(next(p for t,p,key in areas if key=='168301122').exterior.coords)}
 (assets/'world.json').write_text(json.dumps(meta,separators=(',',':')),encoding='utf8')
 print('Play area',test.bounds,'square metres',test.area,'world triangles',sum(len(b)//72 for b in m.parts.values()),'batches',len(m.parts),'obstacles',len(obstacles))

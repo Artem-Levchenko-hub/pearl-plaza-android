@@ -1,0 +1,80 @@
+{
+  "source": "CMU Graphics Lab Motion Capture Database",
+  "acquired_utc": "2026-11-26",
+  "source_units_to_metres": 0.05644444444444444,
+  "source_terms_url": "http://mocap.cs.cmu.edu/",
+  "source_faq_url": "http://mocap.cs.cmu.edu/faqs.php",
+  "files": {
+    "16.asf": {
+      "url": "http://mocap.cs.cmu.edu/subjects/16/16.asf",
+      "sha256": "2323f876564610f84bfbec9b90b8ebffb57515673b7f4a45b0fb0849af465bdb",
+      "bytes": 7257
+    },
+    "16_15.amc": {
+      "url": "http://mocap.cs.cmu.edu/subjects/16/16_15.amc",
+      "sha256": "0873a7753a04c34de2a94dc768b61ef4ed8395f0bd351c2019864b16883b0f89",
+      "bytes": 375603
+    },
+    "16_15.c3d": {
+      "url": "http://mocap.cs.cmu.edu/subjects/16/16_15.c3d",
+      "sha256": "66cdd37dac422c0b39437db33f4f44fccada49c69760ce486eefd66fb4831ff2",
+      "bytes": 1268016
+    },
+    "16_45.amc": {
+      "url": "http://mocap.cs.cmu.edu/subjects/16/16_45.amc",
+      "sha256": "072d63ac1df9e0a849b9ae1d4b1ad6607433849dad14f08f993c12bfc25ac2cf",
+      "bytes": 107464
+    },
+    "16_45.c3d": {
+      "url": "http://mocap.cs.cmu.edu/subjects/16/16_45.c3d",
+      "sha256": "adbb78577777404ab9534862666b5ae57ba3a2a335aa92a4a7adb41c0f7bfb09",
+      "bytes": 380976
+    }
+  },
+  "clips": {
+    "16_15": {
+      "fps": 120,
+      "marker_indices": {
+        "LHEE": 31,
+        "LTOE": 32,
+        "RHEE": 38,
+        "RTOE": 39,
+        "PEL0": 41,
+        "LHJ0": 42,
+        "RHJ0": 43,
+        "LFE0": 44,
+        "RFE0": 45,
+        "LTI0": 46,
+        "RTI0": 47,
+        "LCL0": 58,
+        "RCL0": 59,
+        "RHU0": 60,
+        "RRA0": 61
+      },
+      "point_count": 330
+    },
+    "16_45": {
+      "fps": 120,
+      "marker_indices": {
+        "LHEE": 31,
+        "LTOE": 32,
+        "RHEE": 38,
+        "RTOE": 39,
+        "PEL0": 41,
+        "LHJ0": 42,
+        "RHJ0": 43,
+        "LFE0": 44,
+        "RFE0": 45,
+        "LTI0": 46,
+        "RTI0": 47,
+        "LCL0": 58,
+        "RCL0": 59,
+        "RHU0": 61,
+        "RRA0": 63,
+        "LHU0": 60,
+        "LRA0": 62
+      },
+      "point_count": 330
+    }
+  }
+}

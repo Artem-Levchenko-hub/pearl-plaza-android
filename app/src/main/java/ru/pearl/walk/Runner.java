@@ -6,7 +6,7 @@ package ru.pearl.walk;
  * Copyright (c) 2010-2025 three.js authors, MIT. See assets/licenses/threejs.txt.
  * https://github.com/mrdoob/three.js/blob/
  * f265b19cceb299184bcc26653ad53452c4349e70/examples/games_fps.html
- * The analogue gait, stair snap, input buffer and stumble model are local work.
+ * The contact-driven gait, stair snap, input buffer and stumble model are local work.
  */
 final class Runner {
     private static final float RADIUS=.28f,STEP_UP=.17f,SNAP_DOWN=.18f;
@@ -18,25 +18,46 @@ final class Runner {
     final World world;
     float x,z,y,vx,vz,vy,heading,phase,stride,compression,tip,tipSpeed,downTime,guard;
     float speed,runBlend,turnRate,stepOffset,travel,landingImpact;
+    // y/grounded retain the terrain-adhesion and explicit jump contract. Tiny
+    // locomotion flights live in this separate, physically integrated COM state.
+    float comOffset,comVelocity,supportForce=1,leftLoad=.5f,rightLoad=.5f;
+    float gaitDuty=StrideDynamics.WALK_DUTY,strideLength=StrideDynamics.WALK_LENGTH*.18f,cadence,gaitReach=1;
+    float gaitDutyLeft=StrideDynamics.WALK_DUTY_LEFT,gaitDutyRight=StrideDynamics.WALK_DUTY_RIGHT;
+    boolean strideAir,leftSupport=true,rightSupport=true;
     boolean grounded=true,fallen=false;
     int jumps,impacts;
     private float coyote=COYOTE_TIME,jumpBuffer,jumpDebounce;
+    private float jumpAimX,jumpAimZ,takeoffFloor;
     private float fallHeading,fallSeverity,restTime,fallCrouch,bodyNX,bodyNZ;
     private boolean recovering;
     private final World.Contact contact=new World.Contact();
     private final World.Contact bodyContact=new World.Contact();
+    private final StrideDynamics gait=new StrideDynamics();
 
     Runner(World w){world=w;x=w.spawnX;z=w.spawnZ;y=w.floor(x,z);heading=w.spawnYaw;}
 
     /** One press event, not a held-button state. Duplicate touch events debounce. */
-    void jump(){
+    void jump(){jump(0,0);}
+    void jump(float aimX,float aimZ){
         if(fallen||jumpDebounce>0)return;
+        jumpAimX=aimX;jumpAimZ=aimZ;
         jumpDebounce=JUMP_DEBOUNCE;jumpBuffer=JUMP_BUFFER;
-        if(grounded||coyote>0)launchJump();
+        if(grounded?!strideAir:coyote>0)launchJump();
     }
 
     private void launchJump(){
-        vy=JUMP_SPEED;grounded=false;coyote=0;jumpBuffer=0;jumps++;
+        // The last contact can push a standing player towards the stick.
+        // Once the sole leaves the surface, horizontal momentum is conserved.
+        float input=(float)Math.hypot(jumpAimX,jumpAimZ);
+        if(grounded&&input>.10f){
+            float nx=jumpAimX/input,nz=jumpAimZ/input;
+            float push=Math.max(0,1.72f*Math.min(1,input)-(vx*nx+vz*nz));
+            if(vx*vx+vz*vz<2.96f){vx+=nx*push;vz+=nz*push;}
+        }
+        takeoffFloor=y;
+        y+=gait.offset;vy=JUMP_SPEED+gait.velocity;
+        gait.suspend();publishGait();
+        grounded=false;coyote=0;jumpBuffer=0;jumps++;
     }
 
     void step(float dx,float dz,float dt){
@@ -47,7 +68,7 @@ final class Runner {
         if(amount>.045f){
             amount=(amount-.045f)/.955f;
             desiredSpeed=amount<=.68f?1.75f*amount/.68f:
-                1.75f+4.05f*smooth((amount-.68f)/.32f);
+                1.75f+3.35f*smooth((amount-.68f)/.32f);
             dx=dx/raw*desiredSpeed;dz=dz/raw*desiredSpeed;
         }else {dx=0;dz=0;}
         // Like the upstream example, substeps prevent crossing a thin wall in a
@@ -61,38 +82,42 @@ final class Runner {
     private void integrate(float desiredX,float desiredZ,float dt){
         guard=Math.max(0,guard-dt);jumpDebounce=Math.max(0,jumpDebounce-dt);
         jumpBuffer=Math.max(0,jumpBuffer-dt);
-        if(grounded)coyote=COYOTE_TIME;else coyote=Math.max(0,coyote-dt);
-        if(!fallen&&jumpBuffer>0&&(grounded||coyote>0))launchJump();
+        if(grounded&&!strideAir)coyote=COYOTE_TIME;else coyote=Math.max(0,coyote-dt);
+        if(!fallen&&jumpBuffer>0&&(grounded?!strideAir:coyote>0))launchJump();
 
-        float oldX=x,oldZ=z,oldY=y,oldSpeed=(float)Math.hypot(vx,vz);
+        float oldX=x,oldZ=z,oldY=y,oldVX=vx,oldVZ=vz,oldSpeed=(float)Math.hypot(vx,vz);
         boolean wasGrounded=grounded;
         float wishSpeed=(float)Math.hypot(desiredX,desiredZ);
         float run=smooth((oldSpeed-1.9f)/2.4f);
-        float response;
-        if(fallen){desiredX=0;desiredZ=0;response=11;}
-        else if(grounded){
-            if(wishSpeed<.001f)response=10-3.2f*run;
-            else {
-                float alignment=oldSpeed>.05f?(vx*desiredX+vz*desiredZ)/(oldSpeed*wishSpeed):1;
-                // A sprint carries weight through a reversal; a walk can turn
-                // promptly. This is velocity inertia, not just a slower pose.
-                response=7.5f-3.8f*run*Math.max(0,(1-alignment)*.5f);
-            }
-        }else {
-            response=wishSpeed>.001f?1.65f:.20f;
-            if(wishSpeed<.001f){desiredX=0;desiredZ=0;}
-        }
-        // Upstream: damping = exp(-k*dt)-1; v += v*damping.
-        // Shift that solution to the desired velocity, and integrate the same
-        // curve analytically so stopping distance does not depend on frame rate.
-        float damping=(float)Math.exp(-response*dt),integral=(1-damping)/response;
-        float moveX=desiredX*dt+(vx-desiredX)*integral;
-        float moveZ=desiredZ*dt+(vz-desiredZ)*integral;
-        vx=desiredX+(vx-desiredX)*damping;vz=desiredZ+(vz-desiredZ)*damping;
-        if(grounded&&wishSpeed<.001f&&vx*vx+vz*vz<.0004f){vx=0;vz=0;}
-        x+=moveX;z+=moveZ;
+        float envelope=grounded&&!fallen?smooth(oldSpeed/.85f):0;
+        stride+=(envelope-stride)*(1-(float)Math.exp(-12*dt));
+        runBlend+=(run-runBlend)*(1-(float)Math.exp(-8*dt));
+        gaitReach=StrideDynamics.reachScale(oldSpeed,runBlend);
+        strideLength=StrideDynamics.cycleLength(runBlend,stride,gaitReach);
+        gait.prepare(phase,oldSpeed,stride,runBlend,grounded,fallen);
+        if(fallen){desiredX=0;desiredZ=0;wishSpeed=0;}
+        // A velocity error requests leg force. The friction cone, driven by
+        // actual normal reaction, bounds both acceleration and lateral turns.
+        // No supporting shoe means no drive or friction impulse in gait flight,
+        // or during an explicit jump. Momentum carries the body through it.
+        boolean braking=wishSpeed<.001f;
+        float alignment=oldSpeed>.05f&&wishSpeed>.001f?(vx*desiredX+vz*desiredZ)/(oldSpeed*wishSpeed):1;
+        // A deliberate stop uses the available grip more strongly than a
+        // forward drive. Reversing transfers weight before pushing the other
+        // way; all three requests remain subject to normal-force traction.
+        float grip=braking?.95f+.50f*runBlend:.95f-.40f*runBlend*Math.max(0,-alignment);
+        float response=braking?11:7.5f;
+        float deltaX=(desiredX-vx)*Math.min(1,response*dt);
+        float deltaZ=(desiredZ-vz)*Math.min(1,response*dt);
+        float requested=(float)Math.hypot(deltaX,deltaZ);
+        float available=grip*gait.normalForce*GRAVITY*dt;
+        if(requested>available&&requested>0){float scale=available/requested;deltaX*=scale;deltaZ*=scale;}
+        vx+=deltaX;vz+=deltaZ;
+        if(grounded&&!gait.air&&wishSpeed<.001f&&vx*vx+vz*vz<.0004f){vx=0;vz=0;}
+        x+=(oldVX+vx)*.5f*dt;z+=(oldVZ+vz)*.5f*dt;
 
         float maxFloor=y+(grounded?STEP_UP:.035f),hit=0,hitNX=0,hitNZ=0;
+        if(!grounded&&vy>0&&jumps>0)maxFloor=Math.max(maxFloor,takeoffFloor+STEP_UP);
         for(int i=0;i<8&&world.contact(x,z,RADIUS,maxFloor,contact);i++){
             x+=contact.nx*(contact.depth+.00012f);
             z+=contact.nz*(contact.depth+.00012f);
@@ -124,7 +149,9 @@ final class Runner {
             if(difference>=-.001f&&difference<=STEP_UP+.001f||difference<0&&difference>=-SNAP_DOWN){
                 y=floor;vy=0;
                 if(Math.abs(y-oldY)>.006f)stepOffset=Math.max(-.22f,Math.min(.22f,stepOffset+oldY-y));
-            }else grounded=false;
+            }else {
+                y+=gait.offset;vy=gait.velocity;gait.suspend();grounded=false;
+            }
         }
         if(!grounded){
             y+=vy*dt-.5f*GRAVITY*dt*dt;vy-=GRAVITY*dt;
@@ -142,17 +169,13 @@ final class Runner {
         updateStumble(dt);
 
         speed=(float)Math.hypot(vx,vz);
-        float envelope=grounded&&!fallen?smooth(speed/.85f):0;
-        stride+=(envelope-stride)*(1-(float)Math.exp(-12*dt));
-        float running=smooth((speed-1.9f)/2.4f);
-        runBlend+=(running-runBlend)*(1-(float)Math.exp(-8*dt));
         float distance=(float)Math.hypot(x-oldX,z-oldZ);
-        if(wasGrounded&&grounded&&!fallen&&distance>.00001f){
+        if(wasGrounded&&grounded&&!fallen&&speed>.08f&&distance>.00001f){
             travel+=distance;
-            float reach=(.40f+.12f*runBlend)*Math.max(.12f,stride);
-            float duty=.62f-.31f*runBlend;
-            phase+=Math.min(16*dt,distance*(float)Math.PI*duty/reach);
+            phase+=Math.min(24*dt,distance*(float)(2*Math.PI)/strideLength);
         }
+        gait.advance(phase,speed,stride,runBlend,grounded,fallen,dt);
+        publishGait();cadence=grounded&&!fallen?speed/strideLength:0;
         turnRate=0;
         if(speed>.12f&&!fallen){
             float desired=(float)Math.atan2(vx,-vz);
@@ -161,6 +184,13 @@ final class Runner {
             float limit=(8-3.8f*run)*dt;
             angle=Math.max(-limit,Math.min(limit,angle));heading+=angle;turnRate=angle/dt;
         }
+    }
+
+    private void publishGait(){
+        comOffset=gait.offset;comVelocity=gait.velocity;supportForce=gait.normalForce;
+        leftLoad=gait.leftLoad;rightLoad=gait.rightLoad;gaitDuty=gait.duty;
+        gaitDutyLeft=gait.dutyLeft;gaitDutyRight=gait.dutyRight;
+        strideAir=gait.air;leftSupport=gait.left;rightSupport=gait.right;
     }
 
     private void startStumble(float hit,float nx,float nz){
@@ -185,7 +215,7 @@ final class Runner {
         for(int i=0;i<BODY_HEIGHT.length;i++){
             float h=BODY_HEIGHT[i]-.12f*compression-.05f*brace;
             float px=x+backX*h*sine,pz=z+backZ*h*sine;
-            float radius=BODY_RADIUS[i]+skin,bottom=y+h*cosine+lift-radius;
+            float radius=BODY_RADIUS[i]+skin,bottom=y+gait.offset+h*cosine+lift-radius;
             if(world.contact(px,pz,radius,bottom,bodyContact)){
                 bodyNX=bodyContact.nx;bodyNZ=bodyContact.nz;return false;
             }

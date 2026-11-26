@@ -31,3 +31,17 @@ https://creativecommons.org/licenses/by-sa/4.0/
 Две панели жилых фасадов в sign.png и исходном canal-elevations.jpg выправлены и кадрированы из фотографии «Вид на Матисов канал», © ВикторияКириллова, 28 августа 2016 года, Wikimedia Commons. Производные фототекстуры распространяются под CC BY-SA 4.0.
 https://commons.wikimedia.org/wiki/File:Вид_на_Матисов_канал.jpg
 https://creativecommons.org/licenses/by-sa/4.0/
+
+Витрины в sign.png и тротуар в surfaces.jpg используют части Pearl Plaza Mall SPB 02. © Алексей Фёдоров, Wikimedia Commons, CC BY-SA 4.0.
+Микрорельеф травы Grass001 и каменная плита PavingStones144 — ambientCG, CC0. Изолированные травинки Grass Medium 02 — Rico Cilliers / Poly Haven, CC0.
+https://ambientcg.com/view?id=Grass001
+https://ambientcg.com/view?id=PavingStones144
+https://polyhaven.com/a/grass_medium_02
+
+Модели легковых автомобилей — Low-poly Vehicles Kit by Toolbench, CC0 1.0. Материалы, колёса, маркировка, детали и размещение адаптированы для игры.
+https://toolbenchdev.com/gamedev/cc0-game-assets/low-poly-vehicles-kit/
+The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.
+Записи движений 16_15 и 16_45 адаптированы к пропорциям героя.
+
+Ясень и осина адаптированы из открытых моделей EZ-Tree, Daniel Greenheck (MIT). Кора ambientCG Bark001/Bark002, CC0. Тексты лицензий и адреса источников приведены в licenses/ez-tree.txt и tools/trees.
+https://github.com/dgreenheck/ez-tree

@@ -45,10 +45,35 @@ def terrain(mesh,scene,canal):
     def uv(x,z):
         return ((x-scene.bounds[0])/560,(z-scene.bounds[1])/480)
     def top(corners):
-        mesh.quad(*corners,(255,255,255),1,[uv(x,z) for x,y,z in corners])
+        mx=sum(p[0] for p in corners)*.25;mz=sum(p[2] for p in corners)*.25
+        central=-56.61<mx<-41.55 and BOTTOM<mz<LANDING
+        lateral=360.24<mz<RIM and (WEST_TOP<mx<WEST_FOOT or EAST_FOOT<mx<EAST_TOP)
+        if central or lateral:
+            run=(LANDING-BOTTOM)/15. if central else ((WEST_FOOT-WEST_TOP) if mx<WEST_FOOT else (EAST_TOP-EAST_FOOT))/17.
+            def coord(x,z):
+                along=x if central else z
+                towards=(z-BOTTOM if central else WEST_FOOT-x if mx<WEST_FOOT else x-EAST_FOOT)/run
+                centre=(mz-BOTTOM if central else WEST_FOOT-mx if mx<WEST_FOOT else mx-EAST_FOOT)/run
+                row=math.floor(centre)
+                return along/1.18+(row%3)*.334,towards-row
+            mesh.quad(*corners,(188,186,176),24,[coord(x,z) for x,y,z in corners])
+        else:
+            mesh.quad(*corners,(255,255,255),1,[uv(x,z) for x,y,z in corners])
     def skirt(a,b,c,d):
         if abs(a[1]-d[1])+abs(b[1]-c[1])>.002:
-            mesh.quad(a,b,c,d,(169,165,149))
+            delta=max(abs(a[1]-d[1]),abs(b[1]-c[1]))
+            if .075<delta<.15:
+                low0,hi0=sorted((a,d),key=lambda p:p[1]);low1,hi1=sorted((b,c),key=lambda p:p[1])
+                axis=0 if abs(a[0]-b[0])>abs(a[2]-b[2]) else 2
+                row=round(max(hi0[1],hi1[1])/.13)
+                u0=hi0[axis]/1.18+(row%3)*.334;u1=hi1[axis]/1.18+(row%3)*.334
+                mesh.quad(low0,low1,hi1,hi0,(147,146,139),23,[(u0,0.),(u1,0.),(u1,1.),(u0,1.)])
+                if axis==0 and -56.61<.5*(a[0]+b[0])<-41.55:
+                    def nose(p,out,height):return (p[0],p[1]+height,p[2]-out)
+                    mesh.quad(nose(hi0,.011,-.011),nose(hi1,.011,-.011),nose(hi1,-.002,.0008),nose(hi0,-.002,.0008),
+                              (186,184,173),23,[(u0,.53),(u1,.53),(u1,.72),(u0,.72)])
+            else:
+                mesh.quad(a,b,c,d,(163,163,154))
     def slab(poly,base_y):
         if poly.is_empty:return
         if poly.geom_type!='Polygon':

@@ -25,17 +25,27 @@ public final class MotionCheck {
     private static void advance(Runner r,float dx,float dz,int hz,float seconds){
         for(int i=0;i<Math.round(seconds*hz);i++)r.step(dx,dz,1f/hz);
     }
+    private static void contactLimitedDrive()throws Exception{
+        Runner r=at(empty(),-50,510);
+        r.step(0,-1,1f/120);
+        check(r.speed*120<13.8f,"standing acceleration must fit available shoe traction, rather than an arbitrary velocity ease");
+        r.jump();float vx=r.vx,vz=r.vz;
+        advance(r,1,0,120,.12f);
+        check(Math.hypot(r.vx-vx,r.vz-vz)<.0001f,"airborne input must not propel a body without ground contact");
+    }
     private static void analogWalkAndRun(int hz)throws Exception{
         Runner walk=at(empty(),-50,510),run=at(empty(),-50,510);
         advance(walk,0,-.58f,hz,2);advance(run,0,-1,hz,2);
         float walkSpeed=(float)Math.hypot(walk.vx,walk.vz);
         check(walkSpeed>1.2f&&walkSpeed<1.9f,"partial stick must be walking pace at "+hz+" Hz: "+walkSpeed);
-        check(Math.hypot(run.vx,run.vz)>5.7,"full stick must reach running pace");
+        check(Math.hypot(run.vx,run.vz)>5.0,"full stick must reach the calibrated running pace");
         float release=run.z;advance(run,0,0,hz,1);
-        check(Math.hypot(run.vx,run.vz)<.002&&release-run.z<.8f,"ground friction must settle within a short stopping distance");
+        // Contact-only stopping depends on the release phase. The reference
+        // release is about .70 m; a release after toeoff can travel about 1.4 m.
+        check(Math.hypot(run.vx,run.vz)<.002&&release-run.z<1.8f,"ground friction must settle within a finite stopping distance");
         Runner diagonal=at(empty(),-50,510);
         advance(diagonal,1,-1,hz,1);
-        check(Math.hypot(diagonal.vx,diagonal.vz)<5.81,"diagonal input must not exceed run speed");
+        check(Math.hypot(diagonal.vx,diagonal.vz)<5.11,"diagonal input must not exceed run speed");
     }
     private static void obliqueWallSlide(int hz)throws Exception{
         World w=empty();
@@ -188,15 +198,44 @@ public final class MotionCheck {
         for(int i=0;i<720;i++){
             float dx=i==0?1:0;
             a.step(dx,0,1f/120);b.step(dx,0,1f/120);
-            float[] av={a.x,a.z,a.y,a.vx,a.vz,a.vy,a.heading,a.phase,a.stride,a.compression,a.tip,a.tipSpeed,a.downTime,a.guard,a.speed,a.runBlend,a.turnRate,a.stepOffset,a.travel,a.landingImpact};
-            float[] bv={b.x,b.z,b.y,b.vx,b.vz,b.vy,b.heading,b.phase,b.stride,b.compression,b.tip,b.tipSpeed,b.downTime,b.guard,b.speed,b.runBlend,b.turnRate,b.stepOffset,b.travel,b.landingImpact};
+            float[] av={a.x,a.z,a.y,a.vx,a.vz,a.vy,a.heading,a.phase,a.stride,a.compression,a.tip,a.tipSpeed,a.downTime,a.guard,a.speed,a.runBlend,a.turnRate,a.stepOffset,a.travel,a.landingImpact,a.comOffset,a.comVelocity,a.supportForce,a.leftLoad,a.rightLoad,a.gaitDuty,a.gaitDutyLeft,a.gaitDutyRight,a.strideLength,a.cadence,a.gaitReach};
+            float[] bv={b.x,b.z,b.y,b.vx,b.vz,b.vy,b.heading,b.phase,b.stride,b.compression,b.tip,b.tipSpeed,b.downTime,b.guard,b.speed,b.runBlend,b.turnRate,b.stepOffset,b.travel,b.landingImpact,b.comOffset,b.comVelocity,b.supportForce,b.leftLoad,b.rightLoad,b.gaitDuty,b.gaitDutyLeft,b.gaitDutyRight,b.strideLength,b.cadence,b.gaitReach};
             for(int j=0;j<av.length;j++)check(Float.floatToIntBits(av[j])==Float.floatToIntBits(bv[j]),"repeated stumble must be bit-identical at tick "+i+" field "+j);
             check(a.grounded==b.grounded&&a.fallen==b.fallen&&a.jumps==b.jumps&&a.impacts==b.impacts,"stumble event counters must be deterministic");
+            check(a.strideAir==b.strideAir&&a.leftSupport==b.leftSupport&&a.rightSupport==b.rightSupport,"gait contacts must be deterministic");
+        }
+    }
+    private static void mappedCurb(int hz)throws Exception{
+        World w=new World(new android.content.Context());
+        // Real west edge of the right-hand grass island at the south forecourt.
+        final float edge=-40.26787f,z=500;
+        check(w.floor(edge-.32f,z)<.025f&&w.floor(edge+.32f,z)>.10f,"mapped lawn has a raised edge");
+        Runner walker=at(w,edge-.7f,z);
+        boolean stepped=false;
+        for(int i=0;i<hz;i++){walker.step(.55f,0,1f/hz);stepped|=walker.grounded&&walker.y>.10f;}
+        check(stepped&&!walker.fallen,"a walking foot must step onto the curb");
+        for(float approach:new float[]{0,.55f,1f}){
+            Runner r=at(w,edge-(approach==1?3.3f:approach==0?.38f:1.4f),z);
+            if(approach>0){
+                int limit=hz*3;
+                while(r.x<edge-(approach==1?1.05f:.46f)&&limit-->0)r.step(approach,0,1f/hz);
+            }
+            float startX=r.x;r.jump(1,0);
+            float highest=0;boolean clear=false,land=false;
+            for(int i=0;i<hz*2;i++){
+                r.step(0,0,1f/hz);highest=Math.max(highest,r.y);
+                if(r.x>edge&&r.y>w.floor(r.x,z)+.04f)clear=true;
+                if(r.jumps>0&&r.grounded){land=true;break;}
+            }
+            check(clear&&land&&r.x>edge+.1f&&highest>.6f&&!r.fallen,"jump must cross mapped curb, approach="+approach);
+            if(hz==120)System.out.printf("Mapped 11 cm curb, approach %.2f, horizontal %.2f m, peak %.2f m, landed %.3f m%n",approach,r.x-startX,highest,r.y);
         }
     }
     public static void main(String[] args)throws Exception{
         int failures=0;
+        try{contactLimitedDrive();}catch(AssertionError failure){failures++;System.err.println("FAIL: "+failure.getMessage());}
         for(int hz:new int[]{60,120}){
+            mappedCurb(hz);
             for(int test=0;test<12;test++)try{
                 switch(test){
                     case 0:analogWalkAndRun(hz);break;

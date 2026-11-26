@@ -1,0 +1,18 @@
+Vehicle detail additions for PearlWalk 0.3
+
+The sedan, hatchback, SUV and sports-car OBJ/MTL files retain the CC0 Toolbench
+Low-poly Vehicles Kit source and its accompanying LICENSE.txt/build_vehicles.py.
+
+parked_cars.py adds original procedural geometry: recessed brake discs and
+five-spoke rims, rubber window seals, door seams and handles, mirror stalks,
+painted mirror caps and glass inserts, grille/lens divisions, hatch wipers,
+SUV roof rails, and plate frames with fictional PW-number markings.
+The additions use vertex colours and simple geometric glyphs. They do not use
+vehicle trademarks, plate photographs, new downloaded meshes or bitmap assets.
+
+The four variants use the original kit's metre dimensions and axle locations.
+Navigation footprints are computed after the visible detail is added, so the
+projecting mirrors participate in parking-bay and obstacle checks.
+
+Run tools/check_parked_cars.py with the bake dependencies to check the triangle
+budget, physical mirror extent, navigation hulls, and road/grass exclusions.

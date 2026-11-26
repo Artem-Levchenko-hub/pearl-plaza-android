@@ -105,7 +105,11 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     @Override protected void onDestroy(){if(scene!=null)scene.footfalls.release();super.onDestroy();}
     @Override public void doFrame(long now){
         if(!active||panel!=null)return;
-        if(scene.softwareGpu&&targetFps>20)targetFps=20;
+        if(scene.softwareGpu&&maximumLimit>480){
+            maximumLimit=480;longSideLimit=Math.min(longSideLimit,maximumLimit);
+            targetFps=Math.min(targetFps,20);
+            fitSurface(surface.getWidth(),surface.getHeight());
+        }
         if(now+600_000L>=nextDraw){
             long interval=1_000_000_000L/targetFps;
             nextDraw=Math.max(nextDraw+interval,now+interval/2);surface.requestRender();controls.invalidate();
@@ -118,7 +122,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 if(fps<targetFps*.76f){
                     fastWindows=0;
                     int actualLong=Math.max(surface.getWidth(),surface.getHeight());
-                    longSideLimit=Math.max(Math.min(854,actualLong),(int)(Math.min(actualLong,longSideLimit)*.82));
+                    int floor=scene.softwareGpu?320:854;
+                    longSideLimit=Math.max(Math.min(floor,actualLong),(int)(Math.min(actualLong,longSideLimit)*.82));
                     if(old==longSideLimit||longSideLimit<=854)targetFps=Math.min(targetFps,30);
                 }else if(fps>targetFps*.94f&&++fastWindows>=4){
                     longSideLimit=Math.min(maximumLimit,longSideLimit+160);fastWindows=0;

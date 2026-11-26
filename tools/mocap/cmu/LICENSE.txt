@@ -1,0 +1,18 @@
+CMU Graphics Lab Motion Capture Database — original data terms
+
+Source and authoritative terms: http://mocap.cs.cmu.edu/
+Retrieved directly from the official server, 2026-11-26.
+
+CMU makes the motions freely usable, including in research and commercially
+sold products. The motion data itself must not be resold, even after conversion.
+This is a custom CMU data-use grant, not an MIT/CC0 software license.
+
+The project includes the original data as source inputs and a compact retargeted
+game animation as part of the game. No separate license is claimed over CMU's
+original motion data. The original terms remain applicable.
+
+CMU acknowledgment:
+The data used in this project was obtained from mocap.cs.cmu.edu.
+The database was created with funding from NSF EIA-0196217.
+
+NSF support: EIA-0196217.
