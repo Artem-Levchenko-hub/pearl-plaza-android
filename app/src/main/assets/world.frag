@@ -562,6 +562,13 @@ void main(){
     #endif
     #endif
     color*=mix(outdoorLight,interiorLight,indoor);
+    if(indoor>0.){
+        // Keep bright painted surfaces below display white so grout and trim remain visible.
+        float peak=max(color.r,max(color.g,color.b));
+        float excess=max(0.,peak-.80);
+        float shoulder=.80+excess/(1.+3.4*excess);
+        color*=mix(1.,min(1.,shoulder/max(peak,.001)),indoor);
+    }
     vec3 fogColor=mix(mix(vec3(.72,.81,.83),vec3(.090,.123,.185),night),vec3(.56,.32,.33),twilight*.57);
     float fog=vFog*mix(.86,1.08,night)*mix(1.,.28,indoor);
     gl_FragColor=vec4(mix(color,fogColor,fog),material==30.?.32:1.);

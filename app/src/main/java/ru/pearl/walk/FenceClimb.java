@@ -77,15 +77,24 @@ final class FenceClimb {
         railX=chosen.x+chosen.tx*gripStation;railZ=chosen.z+chosen.tz*gripStation;
         float railTop=chosen.solid.railTop(railX,railZ);
         railY=railTop-chosen.solid.height+chosen.gripHeight;
-        float safeSide=chosen.halfWidth+Runner.RADIUS+.070f;
-        approachX=railX-acrossX*safeSide;approachZ=railZ-acrossZ*safeSide;
-        landingX=railX+acrossX*safeSide;landingZ=railZ+acrossZ*safeSide;
-        approachY=world.floorNear(approachX,approachZ,startY);
-        landingY=world.floorNear(landingX,landingZ,startY);
-        liftY=railTop+.085f;
-        if(!(Math.abs(approachY-startY)<=.19f&&Math.abs(landingY-approachY)<=.58f&&
-                liftY-Math.max(approachY,landingY)>=.20f&&liftY-Math.min(approachY,landingY)<=1.49f))
+        float minimumSide=chosen.halfWidth+Runner.RADIUS+.070f;
+        obstruction=blocks;
+        // The rail can stand on a wider cheek or kerb. Look for clear feet on both sides.
+        if(!findStance(-acrossX,-acrossZ,minimumSide,startY,.19f)){
+            obstruction=null;
             return false;
+        }
+        approachX=nextX;approachY=nextY;approachZ=nextZ;
+        if(!findStance(acrossX,acrossZ,minimumSide,approachY,.58f)){
+            obstruction=null;
+            return false;
+        }
+        landingX=nextX;landingY=nextY;landingZ=nextZ;
+        liftY=railTop+.085f;
+        if(!(liftY-Math.max(approachY,landingY)>=.20f&&liftY-Math.min(approachY,landingY)<=1.49f)){
+            obstruction=null;
+            return false;
+        }
         float desired=(float)Math.atan2(acrossX,-acrossZ);
         turn=(float)Math.atan2(Math.sin(desired-startHeading),Math.cos(desired-startHeading));
 
@@ -95,7 +104,6 @@ final class FenceClimb {
                 ? Math.max(0f,Math.min(1.5f,(actor.vx*approachDX+actor.vz*approachDZ)*
                         (DURATION*APPROACH_END)/distance2))
                 : 0f;
-        obstruction=blocks;
         float previousX=startX,previousY=startY,previousZ=startZ;
         for(int i=1;i<=PATH_SAMPLES;i++){
             sample(i/(float)PATH_SAMPLES);
@@ -109,14 +117,31 @@ final class FenceClimb {
         return true;
     }
 
+    private boolean findStance(float nx,float nz,float minimumSide,float referenceY,float stepLimit){
+        for(float distance=minimumSide;distance<=.62f;distance+=.035f){
+            float x=railX+nx*distance,z=railZ+nz*distance;
+            float y=world.floorNear(x,z,referenceY);
+            if(Math.abs(y-referenceY)<=stepLimit&&
+                    clearBody(x,z,Runner.RADIUS+.021f,y,y+Runner.STANDING_HEIGHT)){
+                nextX=x;nextY=y;nextZ=z;
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** The same small swept volumes are checked in planning and while moving. */
     private boolean clearSweep(float fromX,float fromY,float fromZ){
         float midX=(fromX+nextX)*.5f,midZ=(fromZ+nextZ)*.5f;
         float radius=Runner.RADIUS+.5f*(float)Math.hypot(nextX-fromX,nextZ-fromZ);
         float sole=Math.min(fromY,nextY),head=Math.max(fromY,nextY)+Runner.STANDING_HEIGHT;
-        if(world.interiorAt(midX,midZ)||world.floor(midX,midZ)>sole+.028f||
-                obstruction!=null&&obstruction.blocked(midX,midZ,radius))return false;
-        return !world.contactHeight(midX,midZ,radius,sole+.028f,sole,head,contact)||contact.depth<=.002f;
+        return clearBody(midX,midZ,radius,sole,head);
+    }
+
+    private boolean clearBody(float x,float z,float radius,float sole,float head){
+        if(world.interiorAt(x,z)||world.floor(x,z)>sole+.028f||
+                obstruction!=null&&obstruction.blocked(x,z,radius))return false;
+        return !world.contactHeight(x,z,radius,sole+.028f,sole,head,contact)||contact.depth<=.002f;
     }
 
     void advance(Runner actor,float dt){

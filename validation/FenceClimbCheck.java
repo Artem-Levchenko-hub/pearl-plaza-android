@@ -21,12 +21,14 @@ public final class FenceClimbCheck {
         return values(values(x0,z0),values(x1,z0),values(x1,z1),values(x0,z1),values(x0,z0));
     }
 
-    private static World fixture(boolean metadata,boolean wall) throws Exception {
+    private static World fixture(boolean metadata,boolean wall,boolean cheek) throws Exception {
         JSONArray obstacles=wall?values(values(box(.045f,-1f,.055f,1f))):values();
+        JSONArray raised=values(values(values(box(-.03f,-1.7f,.03f,1.7f)),.96f,false));
+        if(cheek)raised.put(values(values(box(-.145f,-1.7f,.145f,1.7f)),.53f,true));
         JSONObject data=new JSONObject().put("play",box(-8,-8,8,8))
                 .put("spawn",values(-.73f,0)).put("yaw",Math.PI*.5)
                 .put("supports",values()).put("obstacles",obstacles)
-                .put("raised",values(values(values(box(-.03f,-1.7f,.03f,1.7f)),.96f,false)));
+                .put("raised",raised);
         if(metadata)data.put("climbFences",values(values(0,0,-1.7f,0,1.7f,.96f,.03f)));
         byte[] json=data.toString().getBytes(StandardCharsets.UTF_8);
         return new World(new Context(){
@@ -72,8 +74,9 @@ public final class FenceClimbCheck {
     }
 
     public static void main(String[] args) throws Exception {
-        World world=fixture(true,false);
+        World world=fixture(true,false,false);
         cross(world,0,0,0,1,"Fixture");
+        cross(fixture(true,false,true),0,0,0,1,"Rail with a wide support cheek");
         Runner stationary=at(world,-.64f,0,1,0);
         need(stationary.beginFenceClimb(0,0,null),"Facing with Space should climb");
         for(int i=0;i<70;i++)stationary.step(0,0,STEP);
@@ -88,12 +91,12 @@ public final class FenceClimbCheck {
         need(!wrong.beginFenceClimb(1,0,null),"Too close to end of rail");
         wrong=at(world,-.72f,0,1,0);
         need(!wrong.beginFenceClimb(1,0,(x,z,r)->x>.29f),"Parked vehicle on landing");
-        World blocked=fixture(true,true);
+        World blocked=fixture(true,true,false);
         need(blocked.walkable(.38f,0),"Thin-wall fixture keeps the landing free");
         wrong=at(blocked,-.72f,0,1,0);
         need(!wrong.beginFenceClimb(1,0,null),"Thin wall between the safe endpoints");
 
-        Runner legacy=at(fixture(false,false),-.72f,0,1,0);
+        Runner legacy=at(fixture(false,false,false),-.72f,0,1,0);
         need(!legacy.beginFenceClimb(1,0,null),"Unexpected climb without metadata");
         legacy.jump(1,0);
         need(legacy.jumps==1&&!legacy.grounded,"Ordinary jump on legacy maps");
