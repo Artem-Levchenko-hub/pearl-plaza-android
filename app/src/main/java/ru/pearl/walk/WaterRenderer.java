@@ -11,6 +11,7 @@ import java.nio.FloatBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.TreeSet;
 import static android.opengl.GLES20.*;
 
@@ -373,7 +374,7 @@ final class WaterRenderer {
                     float near=mix(ax,bx,(lo-az)/(bz-az)),far=mix(ax,bx,(hi-az)/(bz-az));
                     crossings.add(new float[]{(near+far)*.5f,near,far});
                 }
-                crossings.sort((a,b)->Float.compare(a[0],b[0]));
+                Collections.sort(crossings,(a,b)->Float.compare(a[0],b[0]));
                 if(crossings.size()%2!=0)return null;
                 // Even/odd pairs cover both the concave landing and holes under bridges.
                 for(int i=0;i<crossings.size();i+=2){
