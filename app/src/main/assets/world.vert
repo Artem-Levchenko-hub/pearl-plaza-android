@@ -20,6 +20,8 @@ uniform vec3 uEye;
 uniform mediump vec2 uWetness;
 uniform vec2 uWaterPose;
 uniform float uBikeRig;
+// Local palm XYZ and blend, indexed left then right.
+uniform vec4 uClimbHands[2];
 #endif
 varying mediump vec3 vReflect;
 varying mediump vec3 vFoot;
@@ -201,14 +203,20 @@ void main(){
             normal.yz=rotate2(normal.yz,lean);
             normal.xz=rotate2(normal.xz,yaw);
             normal.xy=rotate2(normal.xy,roll);
-            if(armPart&&uBikeRig>.5){
-                vec3 shoulder=vec3(side*.180,.565,0.);
-                shoulder.yz=rotate2(shoulder.yz,lean);
-                shoulder.xz=rotate2(shoulder.xz,yaw);
-                shoulder.xy=rotate2(shoulder.xy,roll);
-                shoulder+=vec3(uSkeleton[2].x,.90+uSkeleton[2].y+uSkeleton[7].z,uSkeleton[2].z);
-                vec3 palm=kind==45.?uSkeleton[4].xyz:uSkeleton[5].xyz;
-                bikeArm(side,palm,shoulder,p,normal);
+            if(armPart){
+                vec4 hand=kind==45.?uClimbHands[0]:uClimbHands[1];
+                if(uBikeRig>.5)hand=vec4(kind==45.?uSkeleton[4].xyz:uSkeleton[5].xyz,1.);
+                if(hand.w>0.){
+                    vec3 shoulder=vec3(side*.180,.565,0.);
+                    shoulder.yz=rotate2(shoulder.yz,lean);
+                    shoulder.xz=rotate2(shoulder.xz,yaw);
+                    shoulder.xy=rotate2(shoulder.xy,roll);
+                    shoulder+=vec3(uSkeleton[2].x,.90+uSkeleton[2].y+uSkeleton[7].z,uSkeleton[2].z);
+                    vec3 ikPoint=p,ikNormal=normal;
+                    bikeArm(side,hand.xyz,shoulder,ikPoint,ikNormal);
+                    p=mix(p,ikPoint,hand.w);
+                    normal=mix(normal,ikNormal,hand.w);
+                }
             }
         }
         if(uBikeRig<.5){
