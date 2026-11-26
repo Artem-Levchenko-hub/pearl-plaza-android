@@ -143,14 +143,14 @@ def _open_loggia(m, pt, left, right, levels, seed):
         _face(m, pt, high-.25, high, window_left, window_right, depth, back)
 
         rail_top, rail_bottom = low+.99, low+.942
-        front, back = -.049, -.093
-        _face(m, pt, rail_bottom, rail_top, left, right, front, rail)
-        m.quad(pt(right,rail_bottom,back), pt(left,rail_bottom,back),
-               pt(left,rail_top,back), pt(right,rail_top,back), rail)
-        m.quad(pt(left,rail_top,back), pt(right,rail_top,back),
-               pt(right,rail_top,front), pt(left,rail_top,front), rail)
-        m.quad(pt(left,rail_bottom,front), pt(right,rail_bottom,front),
-               pt(right,rail_bottom,back), pt(left,rail_bottom,back), rail)
+        rail_front, rail_back = -.049, -.093
+        _face(m, pt, rail_bottom, rail_top, left, right, rail_front, rail)
+        m.quad(pt(right,rail_bottom,rail_back), pt(left,rail_bottom,rail_back),
+               pt(left,rail_top,rail_back), pt(right,rail_top,rail_back), rail)
+        m.quad(pt(left,rail_top,rail_back), pt(right,rail_top,rail_back),
+               pt(right,rail_top,rail_front), pt(left,rail_top,rail_front), rail)
+        m.quad(pt(left,rail_bottom,rail_front), pt(right,rail_bottom,rail_front),
+               pt(right,rail_bottom,rail_back), pt(left,rail_bottom,rail_back), rail)
         count = max(2, round(width/.24))
         for i in range(1, count):
             s = left+width*i/count
