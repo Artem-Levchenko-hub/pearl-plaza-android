@@ -500,8 +500,13 @@ interior['walls'].extend(entry_lintels)
 plaza_north_portals.append_surfaces(interior)
 interior['portals']=plaza_portals.metadata()
 shell,*holes=interior['region']
-passable=Polygon(shell,holes).union(plaza_north_portals.openings())
-block(collision_footprint(mall_footprint).difference(passable))
+mall_shell=collision_footprint(mall_footprint).difference(Polygon(shell,holes))
+for portal in plaza_north_portals.ENTRANCES:
+    # The opening removes an unlimited-height solid. Restore the shell above each lintel.
+    for piece in polys(mall_shell.intersection(portal.aperture)):
+        rings=[list(r.coords) for r in (piece.exterior,*piece.interiors)]
+        interior['walls'].append([rings,portal.clear_height,plaza_interior.ROOF])
+block(mall_shell.difference(plaza_north_portals.openings()))
 print('Outer district:',outer_district.build(m,xml,local,scene,skyline,boundary,block,
                                               features=district_features,facade=katernikov.build_facade),flush=True)
 print('Outside the walking boundary:',outer_surroundings.build(m,xml,local,boundary,skyline,core=scene),flush=True)

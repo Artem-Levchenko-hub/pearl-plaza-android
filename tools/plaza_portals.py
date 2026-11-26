@@ -64,10 +64,10 @@ PORTALS = (
            1.80, 2.55),
     Portal('S_MAIN_DRUM_W', 'S_MAIN', 'revolving', None,
            ((-51.889, 459.75), (-51.889, 456.75), (-51.889, 450.75)),
-           1.65, 2.68),
+           1.65, 2.58),
     Portal('S_MAIN_DRUM_E', 'S_MAIN', 'revolving', None,
            ((-44.289, 459.79), (-44.289, 456.79), (-44.289, 450.79)),
-           1.65, 2.68),
+           1.65, 2.58),
 )
 BY_ID = {portal.id: portal for portal in PORTALS}
 _THROATS = tuple((portal, portal.throat()) for portal in PORTALS)

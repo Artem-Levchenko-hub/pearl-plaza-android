@@ -147,6 +147,19 @@ public final class PlazaExitsCheck {
                 label, approachSpeed, exitSpeed);
     }
 
+    private static void checkUpperNorthFacade(World world) {
+        float x = -48.094f, startZ = 381.2f, y = 5.1f;
+        require(world.walkable(x, startZ, y), "F2 north gallery approach is obstructed");
+        Runner runner = new Runner(world);
+        runner.x = x;
+        runner.z = startZ;
+        runner.y = y;
+        for (int i = 0; i < 180; i++) runner.step(0, -1, 1f / 120f);
+        require(runner.z < startZ - .18f && runner.z > 379.1f && runner.y > 5f,
+                "F2 north glazing must stop the runner above the F1 opening");
+        System.out.println("F2 north glazing stays closed above the F1 portal.");
+    }
+
     public static void main(String[] args) throws Exception {
         require(args.length == 1, "usage: PlazaExitsCheck <built APK>");
         byte[] data = readWorld(args[0]);
@@ -177,6 +190,7 @@ public final class PlazaExitsCheck {
             }
         }
         require(failures.isEmpty(), String.join(System.lineSeparator(), failures));
+        checkUpperNorthFacade(world);
         System.out.println("Pearl Plaza: 12 F1 crossings verified in assets/world.json.");
     }
 }
