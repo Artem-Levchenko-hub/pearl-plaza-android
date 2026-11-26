@@ -106,9 +106,12 @@ def decorate(m, areas, roads, block, shade, plaque):
         points = [line.interpolate(i * line.length / panels) for i in range(panels + 1)]
         # Follow the same chords as the rendered panels. Separate runs leave
         # the bus platform, side streets and pedestrian crossings open.
-        footprint = LineString([(p.x, p.y) for p in points]).buffer(
-            .0275, cap_style=3, join_style=2)
-        block(footprint, 1.06, step=False)
+        centres = [(p.x, p.y) for p in points]
+        half_width = .0275
+        footprint = LineString(centres).buffer(half_width, cap_style=3, join_style=2)
+        # Keep the visible top beam (.965 + half its section) distinct from the posts' collider.
+        grips = [(a, b, .9875, half_width) for a, b in zip(centres, centres[1:])]
+        block(footprint, 1.06, step=False, climb=grips)
         for p in points:
             m.box(p.x, .035, p.y, .055, 1.025, .055, steel)
             stats["posts"] += 1

@@ -118,7 +118,9 @@ def _ramp_cheek(m, start, end, block, shade):
     # submitting a full hidden-bottom box for each long rail.
     nx, nz = -(bz - az) / length * .027, (bx - ax) / length * .027
     low, high = .905, .960
-    block(line.buffer(.028,cap_style=2),high,step=False)
+    half_width = .028
+    block(line.buffer(half_width,cap_style=2),high,step=False,
+          climb=((start,end,high,half_width),))
     m.quad((ax - nx, low, az - nz), (bx - nx, low, bz - nz),
            (bx - nx, high, bz - nz), (ax - nx, high, az - nz),
            (131, 144, 136))
