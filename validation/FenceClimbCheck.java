@@ -22,9 +22,14 @@ public final class FenceClimbCheck {
     }
 
     private static World fixture(boolean metadata,boolean wall,boolean cheek) throws Exception {
+        return fixture(metadata,wall,cheek,false);
+    }
+
+    private static World fixture(boolean metadata,boolean wall,boolean cheek,boolean kerb) throws Exception {
         JSONArray obstacles=wall?values(values(box(.045f,-1f,.055f,1f))):values();
         JSONArray raised=values(values(values(box(-.03f,-1.7f,.03f,1.7f)),.96f,false));
         if(cheek)raised.put(values(values(box(-.145f,-1.7f,.145f,1.7f)),.53f,true));
+        if(kerb)raised.put(values(values(box(-.45f,-1.7f,-.18f,1.7f)),.13f,true));
         JSONObject data=new JSONObject().put("play",box(-8,-8,8,8))
                 .put("spawn",values(-.73f,0)).put("yaw",Math.PI*.5)
                 .put("supports",values()).put("obstacles",obstacles)
@@ -77,6 +82,7 @@ public final class FenceClimbCheck {
         World world=fixture(true,false,false);
         cross(world,0,0,0,1,"Fixture");
         cross(fixture(true,false,true),0,0,0,1,"Rail with a wide support cheek");
+        cross(fixture(true,false,false,true),0,0,0,1,"Rail beside a normal kerb");
         Runner stationary=at(world,-.64f,0,1,0);
         need(stationary.beginFenceClimb(0,0,null),"Facing with Space should climb");
         for(int i=0;i<70;i++)stationary.step(0,0,STEP);

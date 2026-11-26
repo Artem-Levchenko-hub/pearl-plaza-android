@@ -175,10 +175,15 @@ final class FenceClimb {
     private void sample(float time){
         if(time<=APPROACH_END){
             float ratio=time/APPROACH_END;
-            float remaining=1f-ratio;
-            float moved=smooth(ratio)+initialApproach*ratio*remaining*remaining;
-            nextX=mix(startX,approachX,moved);nextY=mix(startY,approachY,moved);
-            nextZ=mix(startZ,approachZ,moved);
+            boolean steppingUp=approachY-startY>.025f;
+            // Clear the riser before translating over a normal kerb.
+            float horizontal=steppingUp?Math.max(0f,(ratio-.27f)/.73f):ratio;
+            float remaining=1f-horizontal;
+            float moved=smooth(horizontal)+initialApproach*horizontal*remaining*remaining;
+            float step=steppingUp?smooth(Math.min(1f,ratio/.28f))
+                    :smooth(Math.max(0f,(ratio-.73f)/.27f));
+            nextX=mix(startX,approachX,moved);nextZ=mix(startZ,approachZ,moved);
+            nextY=mix(startY,approachY,step);
         }else if(time<=LIFT_END){
             nextX=approachX;nextZ=approachZ;
             nextY=mix(approachY,liftY,smooth((time-APPROACH_END)/(LIFT_END-APPROACH_END)));

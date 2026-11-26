@@ -10,7 +10,8 @@ uniform vec2 uSoles;
 // CPU-retargeted, world-contacted measured gait. All accesses are constant
 // indices for OpenGL ES 2 / GLSL ES 1.00 (including old Android ANGLE drivers).
 // 0/1 ankle xyz,pitch; 2 pelvis xyz,yaw; 3 chest lean,yaw,roll,movement;
-// 4/5 upper arm,elbow flex,abduction,head counter-yaw/roll; 6 shoe yaw L/R,contact L/R;
+// 4/5 upper arm,elbow flex,abduction,head counter-yaw/roll;
+// 6 shoe yaw L/R,contact L/R (negative values bend the climb knees outward);
 // 7 pelvic roll,head counter-pitch,spine displacement,fall guard.
 uniform vec4 uSkeleton[8];
 uniform float uShadow;
@@ -118,6 +119,9 @@ void main(){
             float along=(upperLength*upperLength-lowerLength*lowerLength+distance*distance)/(2.*distance);
             float opening=sqrt(max(.00001,upperLength*upperLength-along*along));
             vec3 pole=vec3(side*.055,0.,-1.);
+            float kneeSweep=kind==41.?uSkeleton[6].z:uSkeleton[6].w;
+            if(uBikeRig<.5&&kneeSweep<0.)
+                pole=mix(pole,vec3(side,0.,-.045),-kneeSweep);
             pole.xz=rotate2(pole.xz,uSkeleton[2].w*.55);
             pole=normalize(pole-direction*dot(pole,direction));
             vec3 knee=hip+direction*along+pole*opening;
