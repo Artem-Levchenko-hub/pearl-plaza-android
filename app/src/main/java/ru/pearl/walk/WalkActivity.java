@@ -360,11 +360,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             RideSystem.Kind riding=scene.riding;
             String actionLabel=scene.actionLabel;
             if(riding!=null){
-                String driveLabel=switch(riding){
-                    case BICYCLE -> "Педали";
-                    case SCOOTER -> "Толчок";
-                    case CAR -> "Газ";
-                };
+                String driveLabel=riding==RideSystem.Kind.BICYCLE?"Педали":
+                        riding==RideSystem.Kind.SCOOTER?"Толчок":"Газ";
                 drawPedal(c,backX(),"Назад",rideButtons.held(BACK));
                 drawPedal(c,brakeX(),"Тормоз",rideButtons.held(BRAKE));
                 drawPedal(c,jumpX,driveLabel,rideButtons.held(DRIVE));
