@@ -500,11 +500,11 @@ def _railing(mesh, walls, line, floor):
     rail = line.buffer(.042, cap_style='flat', join_style='mitre')
     _slab(mesh, rail, floor + 1.10, GRAPHITE)
     for section in _polygons(rail):
-        mesh.walls(section, floor + 1.045, floor + 1.10, GRAPHITE)
+        mesh.walls(section, floor + 1.045, floor + 1.10, GRAPHITE, INTERIOR)
     qty = math.ceil(line.length / 1.68)
     for i in range(qty):
         p = line.interpolate(i * line.length / qty)
-        mesh.box(p.x, floor + .13, p.y, .046, .94, .046, METAL)
+        mesh.box(p.x, floor + .13, p.y, .046, .94, .046, METAL, INTERIOR)
 
 
 def _rail_edging(mesh, rails, floor):
