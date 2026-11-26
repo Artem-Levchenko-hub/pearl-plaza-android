@@ -12,6 +12,8 @@ import numpy as np
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
+import plaza_south_forecourt
+
 
 REGION = box(-160.0, 480.0, -65.0, 526.0)
 _GROUND = (-340.0, 170.0, 560.0, 480.0)
@@ -215,6 +217,7 @@ def decorate(m, areas, roads, block, shade, plaque):
         _drain(m, x, z, along_x)
     _manhole(m, -105.54, 504.6)
 
+    forecourt_triangles = plaza_south_forecourt.decorate(m, areas, block)
     after = sum(len(part) // 72 for part in m.parts.values())
     return {'triangles': after - before, 'islands': island_count,
-            'ramp_cheeks': 2}
+            'ramp_cheeks': 2, 'forecourt_triangles': forecourt_triangles}
