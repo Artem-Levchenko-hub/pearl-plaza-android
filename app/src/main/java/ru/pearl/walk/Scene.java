@@ -401,15 +401,15 @@ final class Scene implements GLSurfaceView.Renderer {
             combat.advance(dt,inventory,canAttack(),runner.x,runner.y,runner.z,runner.heading,
                     runner.tip,skeleton.uniforms,bladeOcclusion,fantasyContact);
         }
+        boolean afloat=water.swimming()||water.riding();
+        boolean npcOnFoot=vehicle==null&&!water.ownsRunner()&&vitals.alive();
+        npcs.step(dt,runner.x,runner.y,runner.z,npcOnFoot,runner.fallen?0f:runner.speed,runner.phase,runner.grounded,zombieDamage);
         FenceClimb climb=runner.climb;
         boolean climbing=climb.active();
         if(climbing){
             fencePose.update(climb.progress(),skeleton.uniforms,runner.x,runner.y,runner.z,runner.heading,
                     climb.railX(),climb.railY(),climb.railZ(),climb.landingY());
         }else fencePose.clearHands();
-        boolean afloat=water.swimming()||water.riding();
-        boolean npcOnFoot=vehicle==null&&!water.ownsRunner()&&vitals.alive();
-        npcs.step(dt,runner.x,runner.y,runner.z,npcOnFoot,runner.fallen?0f:runner.speed,runner.phase,runner.grounded,zombieDamage);
         encounters.update(dt,runner,npcOnFoot&&vitals.alive(),scenario);
         voiceNearby=voiceDetectionEnabled&&npcOnFoot&&vitals.alive()&&encounters.hasVoiceListener(runner);
         if(voiceNearby&&utterance!=null)encounters.hearPlayer(runner,utterance);
