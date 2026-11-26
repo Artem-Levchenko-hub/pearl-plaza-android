@@ -220,6 +220,16 @@ final class WaterRenderer {
         mesh.tube(v(.093f,.079f,1.116f),v(.093f,.102f,1.116f),.040f,colors[5],HARDWARE,12);
         mesh.tube(v(.093f,.102f,1.116f),v(.093f,.109f,1.116f),.029f,0x293940,HARDWARE,12);
 
+        // A recessed rear leash attachment away from the seat and valve.
+        float leashZ=1.29f, leashY=padHeight(shape,leashZ);
+        mesh.tube(v(-.126f,leashY-.020f,leashZ),v(-.126f,leashY-.002f,leashZ),
+                  .035f,colors[4],HARDWARE,8);
+        V eyeLeft=v(-.147f,leashY-.004f,leashZ), eyeRight=v(-.105f,leashY-.004f,leashZ);
+        V eyeTopLeft=v(-.141f,leashY+.016f,leashZ), eyeTopRight=v(-.111f,leashY+.016f,leashZ);
+        mesh.tube(eyeLeft,eyeTopLeft,.006f,0x69797F,HARDWARE,6);
+        mesh.tube(eyeTopLeft,eyeTopRight,.006f,0x69797F,HARDWARE,6);
+        mesh.tube(eyeTopRight,eyeRight,.006f,0x69797F,HARDWARE,6);
+
         // The rear fin has its own swept profile, box and thickness below the hull.
         mesh.plate(new V[]{v(0,-.048f,.865f),v(0,-.217f,1.080f),v(0,-.257f,1.183f),
             v(0,-.242f,1.232f),v(0,-.146f,1.259f),v(0,-.043f,1.415f)},v(-.018f,0,0),colors[3],HARDWARE);
