@@ -401,6 +401,12 @@ final class Scene implements GLSurfaceView.Renderer {
             combat.advance(dt,inventory,canAttack(),runner.x,runner.y,runner.z,runner.heading,
                     runner.tip,skeleton.uniforms,bladeOcclusion,fantasyContact);
         }
+        FenceClimb climb=runner.climb;
+        boolean climbing=climb.active();
+        if(climbing){
+            fencePose.update(climb.progress(),skeleton.uniforms,runner.x,runner.y,runner.z,runner.heading,
+                    climb.railX(),climb.railY(),climb.railZ(),climb.landingY());
+        }else fencePose.clearHands();
         boolean afloat=water.swimming()||water.riding();
         boolean npcOnFoot=vehicle==null&&!water.ownsRunner()&&vitals.alive();
         npcs.step(dt,runner.x,runner.y,runner.z,npcOnFoot,runner.fallen?0f:runner.speed,runner.phase,runner.grounded,zombieDamage);
@@ -431,6 +437,7 @@ final class Scene implements GLSurfaceView.Renderer {
         float floor=water.ownsRunner()?runner.y:world.floorNear(runner.x,runner.z,runner.y);
         if(Float.isInfinite(floor))floor=runner.y;
         float target=1.1f+.53f*portrait+floor+(runner.y-floor)*.78f+runner.stepOffset-runner.tip*.32f;
+        if(climbing)target=runner.y+.90f+fencePose.uniforms[9]+.23f+.39f*portrait;
         if(afloat)target=water.level()+(water.riding()?1.0f:.58f)+.33f*portrait;
         if(vehicle!=null)target=runner.y+(inCar?1.57f:1.22f);
         cameraY+=(target-cameraY)*(float)-Math.expm1(-8.4f*dt);
@@ -448,19 +455,13 @@ final class Scene implements GLSurfaceView.Renderer {
         if(camera.distance>.001f)Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,pivotX,camera.targetY,pivotZ,0,1,0);
         else Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,eyeX-backX,eyeY-vertical,eyeZ-backZ,0,1,0);
         Matrix.multiplyMM(vp,0,proj,0,view,0);frustum();
-        FenceClimb climb=runner.climb;
-        boolean climbing=climb.active();
         boolean holding=!climbing&&vehicle==null&&!water.ownsRunner()&&scenario&&vitals.alive()&&inventory.isEquipped();
         combat.applyPose(skeleton.uniforms,combatPose,holding);
         swimPose.update(water,runner,dt,combatPose);
         float bodyTop=afloat?swimPose.bodyTop():ChaseCamera.STANDING_BODY_TOP;
         float coverage=camera.actorCoverage(runner.x,runner.y,runner.z,bodyTop);
         float[] rig=vehicle==null?swimPose.uniforms:rides.riderPose();
-        if(climbing){
-            fencePose.update(climb.progress(),skeleton.uniforms,runner.x,runner.y,runner.z,runner.heading,
-                    climb.railX(),climb.railY(),climb.railZ(),climb.landingY());
-            rig=fencePose.uniforms;
-        }else fencePose.clearHands();
+        if(climbing)rig=fencePose.uniforms;
         float tip=runner.tip, actorY=runner.y;
         glEnable(GL_DEPTH_TEST);glUseProgram(program);
         glUniform4fv(actorDay,1,lighting,0);glUniform2f(actorWetness,water.clothingWet(),water.hairWet());

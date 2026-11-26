@@ -45,6 +45,7 @@ final class FenceClimb {
     float safeX(){return beyondRail()?landingX:startX;}
     float safeY(){return beyondRail()?landingY:startY;}
     float safeZ(){return beyondRail()?landingZ:startZ;}
+    float safeHeading(){return beyondRail()?startHeading+turn:startHeading;}
 
     private boolean beyondRail(){return progress>=(LIFT_END+CROSS_END)*.5f;}
 
@@ -160,9 +161,8 @@ final class FenceClimb {
 
     void cancel(Runner actor){
         if(!active)return;
-        boolean far=beyondRail();
         actor.x=safeX();actor.y=safeY();actor.z=safeZ();
-        actor.heading=far?startHeading+turn:startHeading;
+        actor.heading=safeHeading();
         finish(actor);
     }
 

@@ -325,7 +325,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             b.putFloat("z",climbing?climb.safeZ():runner.z);
             b.putFloat("y",climbing?climb.safeY():runner.y);
             b.putFloat("yaw",scene.hudYaw);
-            b.putFloat("heading",runner.heading);
+            b.putFloat("heading",climbing?climb.safeHeading():runner.heading);
             b.putFloat("dayHour",scene.day.hour());
             b.putFloatArray("rides",scene.rides.snapshot());
             b.putFloatArray("water",scene.water.snapshot());
