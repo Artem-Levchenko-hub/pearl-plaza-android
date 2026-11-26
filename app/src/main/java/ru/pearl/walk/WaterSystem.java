@@ -568,6 +568,12 @@ final class WaterSystem {
         return true;
     }
 
+    boolean blocksFenceClimb(float x,float z,float radius){
+        if(areas.length==0)return false;
+        return inWater(x,z,0f)||inWater(x-radius,z,0f)||inWater(x+radius,z,0f)||
+                inWater(x,z-radius,0f)||inWater(x,z+radius,0f);
+    }
+
     private boolean inWater(float x, float z, float radius) {
         if (!World.inside(world.boundary, x, z) || World.near(world.boundary, x, z, radius)) return false;
         for (float[][] polygon : areas) {

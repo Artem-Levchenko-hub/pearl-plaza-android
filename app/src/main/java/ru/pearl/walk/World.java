@@ -17,6 +17,7 @@ final class World {
     final int columns,rows;
     final float originX,originZ;
     final float[][] supports;
+    final FenceClimb.Rail[] climbFences;
     final float spawnX, spawnZ, spawnYaw;
 
     World(Context context) throws Exception {
@@ -38,12 +39,15 @@ final class World {
         for(int j=0;j<supports.length;j++)for(int k=0;k<5;k++)supports[j][k]=(float)boxes.getJSONArray(j).getDouble(k);
         JSONArray obstaclesJson = scene.getJSONArray("obstacles");
         JSONArray raised=scene.optJSONArray("raised");
-        for(int i=0;i<obstaclesJson.length()+(raised==null?0:raised.length());i++){
+        Solid[] raisedSolids=new Solid[raised==null?0:raised.length()];
+        for(int i=0;i<obstaclesJson.length()+raisedSolids.length;i++){
             Solid s;
             if(i<obstaclesJson.length())s=new Solid(obstaclesJson.getJSONArray(i));
             else{
-                JSONArray entry=raised.getJSONArray(i-obstaclesJson.length());
+                int index=i-obstaclesJson.length();
+                JSONArray entry=raised.getJSONArray(index);
                 s=new Solid(entry.getJSONArray(0));s.height=(float)entry.getDouble(1);
+                raisedSolids[index]=s;
                 s.step=entry.optBoolean(2,true);
                 if(!s.step)s.railProfile();
             }
@@ -53,9 +57,31 @@ final class World {
             int bottom=Math.min(rows-1,(int)Math.floor((s.maxZ-originZ+1)/CELL));
             for(int z=top;z<=bottom;z++)for(int x=left;x<=right;x++)cells.get(z*columns+x).add(s);
         }
+        climbFences=readClimbFences(scene.optJSONArray("climbFences"),raisedSolids);
         JSONArray spawn = scene.getJSONArray("spawn");
         spawnX=(float)spawn.getDouble(0); spawnZ=(float)spawn.getDouble(1);
         spawnYaw=(float)scene.getDouble("yaw");
+    }
+
+    private static FenceClimb.Rail[] readClimbFences(JSONArray rows,Solid[] raised){
+        ArrayList<FenceClimb.Rail> result=new ArrayList<>();
+        if(rows!=null)for(int i=0;i<rows.length();i++){
+            JSONArray row=rows.optJSONArray(i);
+            if(row==null||row.length()!=7)continue;
+            int index=row.optInt(0,-1);
+            if(index<0||index>=raised.length)continue;
+            Solid rail=raised[index];
+            if(rail.step||!(rail.height>.3f&&rail.height<=1.50f))continue;
+            float ax=(float)row.optDouble(1),az=(float)row.optDouble(2);
+            float bx=(float)row.optDouble(3),bz=(float)row.optDouble(4);
+            float grip=(float)row.optDouble(5),halfWidth=(float)row.optDouble(6);
+            double length=Math.hypot(bx-ax,bz-az);
+            if(!(length>=1f&&length<=120f&&grip>.25f&&grip<=rail.height+.025f&&
+                    halfWidth>.009f&&halfWidth<=.18f))continue;
+            if(!rail.hit((ax+bx)*.5f,(az+bz)*.5f,.025f))continue;
+            result.add(new FenceClimb.Rail(rail,ax,az,bx,bz,grip,halfWidth));
+        }
+        return result.toArray(new FenceClimb.Rail[0]);
     }
 
     static String text(Context c,String asset) throws IOException {

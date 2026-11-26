@@ -9,7 +9,8 @@ package ru.pearl.walk;
  * The contact-driven gait, stair snap, input buffer and stumble model are local work.
  */
 final class Runner {
-    private static final float RADIUS=.28f,STEP_UP=.17f,SNAP_DOWN=.18f;
+    static final float RADIUS=.28f;
+    private static final float STEP_UP=.17f,SNAP_DOWN=.18f;
     private static final float GRAVITY=9.81f,JUMP_SPEED=4.8f,MAX_DT=1f/120;
     private static final float COYOTE_TIME=.10f,JUMP_BUFFER=.14f,JUMP_DEBOUNCE=.16f;
     private static final float BACKWARD_WALK_SPEED=1.45f,BACKWARD_RUN_SPEED=3.55f;
@@ -18,6 +19,7 @@ final class Runner {
     private static final float[] BODY_RADIUS={.20f,.23f,.24f,.18f};
     static final float STANDING_HEIGHT=1.85f;
     final World world;
+    final FenceClimb climb;
     float x,z,y,vx,vz,vy,heading,phase,stride,compression,tip,tipSpeed,downTime,guard;
     float speed,runBlend,turnRate,stepOffset,travel,landingImpact,backwardBlend;
     // y/grounded retain the terrain-adhesion and explicit jump contract. Tiny
@@ -36,14 +38,28 @@ final class Runner {
     private final World.Contact bodyContact=new World.Contact();
     private final StrideDynamics gait=new StrideDynamics();
 
-    Runner(World w){world=w;x=w.spawnX;z=w.spawnZ;y=w.floor(x,z);heading=w.spawnYaw;}
+    Runner(World w){
+        world=w;climb=new FenceClimb(w);
+        x=w.spawnX;z=w.spawnZ;y=w.floor(x,z);heading=w.spawnYaw;
+    }
+
+    boolean beginFenceClimb(float directionX,float directionZ,FenceClimb.Obstruction obstruction){
+        if(fallen||!grounded||jumpDebounce>0||!climb.begin(this,directionX,directionZ,obstruction))
+            return false;
+        clearBufferedJump();
+        resetBackwardRun();
+        gait.suspend();publishGait();
+        vx=vz=vy=speed=stride=runBlend=turnRate=stepOffset=0f;
+        grounded=false;coyote=0;
+        return true;
+    }
 
     void clearBufferedJump(){jumpBuffer=jumpDebounce=0;}
 
     /** One press event, not a held-button state. Duplicate touch events debounce. */
     void jump(){jump(0,0);}
     void jump(float aimX,float aimZ){
-        if(fallen||jumpDebounce>0)return;
+        if(fallen||climb.active()||jumpDebounce>0)return;
         jumpAimX=aimX;jumpAimZ=aimZ;
         jumpDebounce=JUMP_DEBOUNCE;jumpBuffer=JUMP_BUFFER;
         if(grounded?!strideAir:coyote>0)launchJump();
@@ -103,6 +119,17 @@ final class Runner {
     }
 
     private void integrate(float desiredX,float desiredZ,boolean backwards,float dt){
+        if(climb.active()){
+            climb.advance(this,dt);
+            speed=(float)Math.hypot(vx,vz);
+            if(!climb.active()){
+                coyote=COYOTE_TIME;jumpDebounce=JUMP_DEBOUNCE;
+                landingImpact=.34f;compression=.18f;
+                strideAir=false;leftSupport=rightSupport=true;
+                leftLoad=rightLoad=.5f;supportForce=1f;
+            }
+            return;
+        }
         guard=Math.max(0,guard-dt);jumpDebounce=Math.max(0,jumpDebounce-dt);
         jumpBuffer=Math.max(0,jumpBuffer-dt);
         if(grounded&&!strideAir)coyote=COYOTE_TIME;else coyote=Math.max(0,coyote-dt);
@@ -267,6 +294,7 @@ final class Runner {
     void collapseAwayFrom(float attackerX,float attackerZ){
         if(incapacitated)return;
         incapacitated=true;
+        climb.cancel(this);
         clearBufferedJump();
         if(fallen&&!recovering)return;
         float dx=x-attackerX,dz=z-attackerZ;

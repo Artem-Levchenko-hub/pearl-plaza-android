@@ -13,7 +13,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 JAVA = ROOT / 'app/src/main/java/ru/pearl/walk'
 SOURCES = [
-    'World.java', 'IndoorSupport.java', 'GroundRelief.java', 'Runner.java',
+    'World.java', 'IndoorSupport.java', 'GroundRelief.java', 'Runner.java', 'FenceClimb.java',
     'StrideDynamics.java', 'FootPlacement.java', 'GaitPose.java', 'RideSystem.java', 'BikeRig.java',
     'WaterSystem.java', 'SwimPose.java',
 ]

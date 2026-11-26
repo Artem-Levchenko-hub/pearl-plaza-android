@@ -51,6 +51,7 @@ import katernikov_odd
 import outer_surroundings
 import district_houses_west
 import west_landmark
+import climb_fences
 
 assets=Path(__file__).resolve().parents[1]/'app/src/main/assets'
 assets.mkdir(exist_ok=True,parents=True)
@@ -181,11 +182,18 @@ def shade(g,amount):
     for p in polys(g):
         sd.polygon([pix(*v) for v in p.exterior.coords],fill=amount)
 raised=[]
-def block(poly,height=None,*,step=True):
+fence_segments=[]
+def block(poly,height=None,*,step=True,climb=()):
+    if climb and (height is None or step):
+        raise ValueError('Climbable fences require a finite non-step solid')
     for p in polys(poly.intersection(collision_extent)):
         rings=[[list(v) for v in r.coords] for r in [p.exterior,*p.interiors]]
-        if height is None:obstacles.append(rings)
-        else:raised.append([rings,height] if step else [rings,height,False])
+        if height is None:
+            obstacles.append(rings)
+        else:
+            raised.append([rings,height] if step else [rings,height,False])
+            if climb:
+                climb_fences.register(fence_segments,len(raised)-1,p,height,climb)
 bridges = unary_union([p for _, t, _, p, _ in roads if t.get('bridge') not in (None, 'no')])
 shore_guards=[]
 for t, p, key in areas:
@@ -521,6 +529,10 @@ m.write(assets/'world.bin')
 skylights=[Polygon(ways[key][1]) for key in plaza_roof.SKYLIGHTS]
 district_light.bake(m,assets/'daylight.webp',gallery=(interior,skylights,boundary))
 if '--world-only' not in sys.argv:build_avatar(assets/'hero.bin')
-meta={'play':list(boundary.exterior.coords),'obstacles':obstacles,'raised':raised,'supports':supports,'spawn':[-53,518],'yaw':.115,'mall':list(mall_footprint.exterior.coords),'interior':interior,'water':water}
+fences=climb_fences.with_clear_approaches(fence_segments,boundary,water_mask.difference(decks),
+                                          obstacles,raised,supports,embankment.height)
+meta={'play':list(boundary.exterior.coords),'obstacles':obstacles,'raised':raised,'supports':supports,'spawn':[-53,518],'yaw':.115,'mall':list(mall_footprint.exterior.coords),'interior':interior,'water':water,
+      'climbFences':fences}
+print('Climbable fence segments',len(fences),'of',len(fence_segments))
 (assets/'world.json').write_text(json.dumps(meta,separators=(',',':')),encoding='utf8')
 print('Play area',boundary.bounds,'square metres',boundary.area,'world triangles',sum(len(b)//72 for b in m.parts.values()),'batches',len(m.parts),'obstacles',len(obstacles))

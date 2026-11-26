@@ -83,6 +83,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         surface.setRenderer(scene);surface.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
         ActivityManager memory=(ActivityManager)getSystemService(ACTIVITY_SERVICE);
         profile=new RenderProfile(memory.isLowRamDevice());
+        profile.setDetailMode(saved.getBoolean("detailGraphics",false));
         controls=new Controls(this,scene);
         voiceInput=new NpcVoiceInput(this,new NpcVoiceInput.Listener(){
             @Override public void onStatus(NpcVoiceInput.Status status){
@@ -176,7 +177,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         boolean online=getPreferences(MODE_PRIVATE).getBoolean("npcRemote",false);
         String voiceMode=voiceEnabled?"Голос рядом · автоматически":"Голос рядом · выключен";
         openPanel(new AlertDialog.Builder(this).setTitle("Денис · инвентарь")
-            .setItems(new String[]{item,mode,online?"Реплики AITunnel · включены":"Реплики AITunnel · выключены",voiceMode},(dialog,index)->{
+            .setItems(new String[]{item,mode,online?"Реплики AITunnel · включены":"Реплики AITunnel · выключены",voiceMode,"Графика"},(dialog,index)->{
                 if(index==0){
                     scene.inventory.setEquipped(!scene.inventory.isEquipped());
                     getPreferences(MODE_PRIVATE).edit().putInt("inventory",scene.inventory.saveState()).apply();
@@ -184,8 +185,30 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                     scene.setApocalypse(!scene.apocalypse());
                     getPreferences(MODE_PRIVATE).edit().putBoolean("apocalypse",scene.apocalypse()).apply();
                 }else if(index==2)showNpcSettings();
-                else showVoiceSettings();
+                else if(index==3)showVoiceSettings();
+                else showGraphics();
             }).setPositiveButton("К игре",null).create());
+    }
+
+    private void showGraphics(){
+        String fps=profile.measuredFps()>0f
+                ?String.format(new Locale("ru","RU"),"%.1f",profile.measuredFps()):"—";
+        String stats=String.format(Locale.ROOT,
+                "%s\n3D-буфер %d×%d · экран %d×%d\nРендер %s кадров/с · цель %d\n%s\n%s\nТекстуры до %d · глубина %d бит · сглаживание %d×",
+                profile.detailMode()?"Детализация":"Авто",scene.width,scene.height,
+                profile.displayWidth(),profile.displayHeight(),fps,profile.targetFps(),
+                scene.gpuName,scene.glVersion,scene.textureLimit,scene.depthBits,scene.samples);
+        openPanel(new AlertDialog.Builder(this).setTitle("Графика")
+                .setMessage(stats)
+                .setPositiveButton("Детализация",(dialog,id)->setDetailGraphics(true))
+                .setNegativeButton("Авто",(dialog,id)->setDetailGraphics(false))
+                .setNeutralButton("К игре",null).create());
+    }
+
+    private void setDetailGraphics(boolean enabled){
+        if(!profile.setDetailMode(enabled))return;
+        getPreferences(MODE_PRIVATE).edit().putBoolean("detailGraphics",enabled).apply();
+        applyProfile();
     }
 
     private void showVoiceSettings(){
@@ -295,14 +318,29 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     @Override protected void onSaveInstanceState(Bundle b){
         super.onSaveInstanceState(b);
         if(scene.ready)synchronized(scene.rides){
-            b.putFloat("x",scene.runner.x);b.putFloat("z",scene.runner.z);b.putFloat("yaw",scene.hudYaw);
-            b.putFloat("y",scene.runner.y);b.putFloat("heading",scene.runner.heading);b.putFloat("dayHour",scene.day.hour());
+            Runner runner=scene.runner;
+            FenceClimb climb=runner.climb;
+            boolean climbing=climb.active();
+            b.putFloat("x",climbing?climb.safeX():runner.x);
+            b.putFloat("z",climbing?climb.safeZ():runner.z);
+            b.putFloat("y",climbing?climb.safeY():runner.y);
+            b.putFloat("yaw",scene.hudYaw);
+            b.putFloat("heading",runner.heading);
+            b.putFloat("dayHour",scene.day.hour());
             b.putFloatArray("rides",scene.rides.snapshot());
             b.putFloatArray("water",scene.water.snapshot());
             b.putInt("inventory",scene.inventory.saveState());
             b.putInt("health",scene.vitals.health());
         }
     }
+    @Override public boolean onKeyDown(int keyCode,KeyEvent event){
+        if(keyCode==KeyEvent.KEYCODE_SPACE&&active&&hasSurface&&panel==null){
+            if(event.getRepeatCount()==0)scene.jump();
+            return true;
+        }
+        return super.onKeyDown(keyCode,event);
+    }
+
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
         if(focused){
