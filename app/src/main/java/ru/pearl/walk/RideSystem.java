@@ -59,6 +59,9 @@ final class RideSystem {
     private static final float MOTION_SAMPLE=.12f, PARK_CLEARANCE=.025f;
     private static final float KICK_STROKE=.40f, MIN_KICK_CYCLE=.78f;
     private static final float SCOOTER_DECK=.1625f;
+    private static final float[] RESTORE_NUDGE={.025f,.06f,.12f,.24f,.40f};
+    private static final float[] RESTORE_SEARCH={.45f,.90f,1.35f,1.80f,2.4f,3.2f,4.4f,6f};
+    private static final int INVALID_SEAT=-2, RESTORE_DIRECTIONS=8;
     private static final float[] EXIT_ACROSS={-1,1,-1,1,0,0};
     private static final float[] EXIT_ALONG={0,0,.32f,.32f,1,-1};
 
@@ -321,18 +324,94 @@ final class RideSystem {
         return state;
     }
     void restore(float[] state,Runner r){
-        if(state==null||state.length!=1+vehicles.length*3)return;
-        for(float v:state)if(Float.isNaN(v)||Float.isInfinite(v))return;
-        int occupied=(int)state[0];
-        if(occupied!=state[0]||occupied < -1||occupied>=vehicles.length)return;
-        float[] previous=snapshot();
-        setPositions(state);
-        for(Vehicle v:vehicles)if(!fits(v,v.x,v.z,v.heading)){
-            setPositions(previous);
+        int occupied=restoredSeat(state);
+        if(occupied==INVALID_SEAT){
+            if(active==null)restoreWalker(r);
             return;
         }
-        active=occupied<0?null:vehicles[occupied];
+        float[] previous=snapshot();
+        setPositions(state);
+        Vehicle seat=occupied<0?null:vehicles[occupied];
+        // A saved 0.5.1 convoy can be a few centimetres tighter than the new mirror clearance.
+        for(Vehicle v:vehicles){
+            if(v!=seat&&!fits(v))placeNear(v,v.x,v.z,v.heading,RESTORE_NUDGE);
+        }
+        if(seat!=null&&!fits(seat))placeNear(seat,seat.x,seat.z,seat.heading,RESTORE_NUDGE);
+        if(!recoverParking(seat,previous)){
+            // The previous fleet is the final fallback if no nearby parking is free.
+            setPositions(previous);
+            seat=null;
+        }else if(seat!=null&&!fits(seat)){
+            if(!placeAtPreviousParking(seat,previous))setPositions(previous);
+            seat=null;
+        }
+        active=seat;
         if(active!=null)follow(r);
+        else restoreWalker(r);
+    }
+    private int restoredSeat(float[] state){
+        if(state==null||state.length!=1+vehicles.length*3)return INVALID_SEAT;
+        for(float value:state)if(Float.isNaN(value)||Float.isInfinite(value))return INVALID_SEAT;
+        int occupied=(int)state[0];
+        return occupied==state[0]&&occupied>=-1&&occupied<vehicles.length?occupied:INVALID_SEAT;
+    }
+    private boolean fits(Vehicle v){
+        return fits(v,v.x,v.z,v.heading);
+    }
+    private boolean recoverParking(Vehicle seat,float[] previous){
+        for(Vehicle v:vehicles)if(v!=seat&&!fits(v)&&!placeAtPreviousParking(v,previous))return false;
+        return true;
+    }
+    private boolean placeAtPreviousParking(Vehicle v,float[] previous){
+        int at=1+v.kind.ordinal()*3;
+        float x=previous[at],z=previous[at+1],h=previous[at+2];
+        return placeIfClear(v,x,z,h)||placeNear(v,x,z,h,RESTORE_SEARCH);
+    }
+    private boolean placeNear(Vehicle v,float x,float z,float heading,float[] distances){
+        for(float distance:distances){
+            for(int i=0;i<RESTORE_DIRECTIONS;i++){
+                double direction=heading+i*(2*Math.PI/RESTORE_DIRECTIONS);
+                float dx=(float)Math.cos(direction)*distance,dz=(float)Math.sin(direction)*distance;
+                if(placeIfClear(v,x+dx,z+dz,heading))return true;
+            }
+        }
+        return false;
+    }
+    private boolean placeIfClear(Vehicle v,float x,float z,float heading){
+        float oldX=v.x,oldZ=v.z,oldHeading=v.heading;
+        v.x=x;v.z=z;v.heading=heading;v.settle(world);
+        if(fits(v))return true;
+        v.x=oldX;v.z=oldZ;v.heading=oldHeading;v.settle(world);
+        return false;
+    }
+    private void restoreWalker(Runner r){
+        if(walkerClear(r.x,r.z,r.y))return;
+        if(placeWalkerNear(r,r.x,r.z,r.y))return;
+        float spawnY=world.floor(world.spawnX,world.spawnZ);
+        if(!placeWalker(r,world.spawnX,world.spawnZ,spawnY))
+            placeWalkerNear(r,world.spawnX,world.spawnZ,spawnY);
+    }
+    private boolean placeWalkerNear(Runner r,float x,float z,float reference){
+        for(float distance:RESTORE_SEARCH){
+            for(int i=0;i<RESTORE_DIRECTIONS;i++){
+                double direction=i*(2*Math.PI/RESTORE_DIRECTIONS);
+                float dx=(float)Math.cos(direction)*distance,dz=(float)Math.sin(direction)*distance;
+                if(placeWalker(r,x+dx,z+dz,reference))return true;
+            }
+        }
+        return false;
+    }
+    private boolean placeWalker(Runner r,float x,float z,float reference){
+        float floor=world.floorNear(x,z,reference);
+        if(!walkerClear(x,z,floor))return false;
+        r.x=x;r.z=z;r.y=floor;r.grounded=true;
+        r.vx=r.vy=r.vz=r.speed=0;
+        return true;
+    }
+    private boolean walkerClear(float x,float z,float floor){
+        return !Float.isNaN(floor)&&!Float.isInfinite(floor)&&world.walkable(x,z,floor)&&
+                !world.contactHeight(x,z,.28f,floor+.17f,floor,floor+Runner.STANDING_HEIGHT,contact)&&
+                !overlapsParked(x,z,.28f);
     }
     private void setPositions(float[] data){
         for(int i=0;i<vehicles.length;i++){
