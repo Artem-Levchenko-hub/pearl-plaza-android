@@ -187,7 +187,10 @@ void main(){
     gl_Position=uVP*vec4(p,1.);
     if(kind==37.)gl_Position.z-=.000002*gl_Position.w;
     vFog=smoothstep(65.,290.,gl_Position.w)*.60;
-    vTile=vec4((p.xz-uActor.xy)/2.56+fract(uActor.xy/2.56),
+    // Wrap the local origin in groups of eight cells. This is an integer
+    // number of repeats for paving (8), grass (12) and asphalt (10).
+    // Moving over a cell boundary must not move the photographed grain.
+    vTile=vec4(p.xz/2.56-8.*floor(uActor.xy/20.48+.5),
                (p.xz-vec2(-340.,170.))/vec2(560.,480.));
     if(kind==26.||kind==27.){
         // Reflection and incident direction give the incidence cosine

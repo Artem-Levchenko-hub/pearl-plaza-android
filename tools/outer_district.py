@@ -5,6 +5,11 @@ as bake.py. Material 38 reuses the street grain atlas with a uniform column
 number in UV.x. All other surfaces use the existing renderer materials.
 """
 import math
+import katernikov_street
+import road_markings
+import block_e_school547
+import block_e_konovalova
+import block_n_clinic106
 import random
 import re
 from collections import defaultdict
@@ -18,6 +23,11 @@ from shapely.ops import polygonize, unary_union
 from shapely.strtree import STRtree
 
 import embankment
+import solunskiy_church
+import valaam_bridge
+import district_extra_tributsa
+import district_extra_east
+import west_guardhouse
 
 
 FOOTWAYS = frozenset(('footway', 'path', 'pedestrian', 'steps', 'cycleway', 'bridleway'))
@@ -116,7 +126,12 @@ def read_features(xml, local, boundary):
             if p.intersects(boundary):
                 areas.append((tags, p, 'r' + rel.get('id')))
         # Inner member ways occasionally represent a separate feature in a hole.
-        used.update(members['outer'])
+        # A building may also outline an independent underground parking area.
+        # A separately tagged part also retains its own height inside an outline.
+        used.update(key for key in members['outer']
+                    if not any(ways[key][0].get(k) not in (None, 'no')
+                               and tags.get(k) in (None, 'no')
+                               for k in ('building', 'building:part')))
     for key, (tags, line) in ways.items():
         if not tags:
             continue
@@ -143,7 +158,7 @@ def read_features(xml, local, boundary):
             continue
         for p in _components(_corridor(linear, width), 'Polygon'):
             areas.append(({**t, 'natural':'water', 'linear:water':'yes'}, p, key))
-    return areas, roads, points
+    return areas, katernikov_street.measured_widths(roads), points
 
 
 def _is_water(t):
@@ -161,9 +176,13 @@ def _corridor(line, width):
 def water_mask(areas, roads, boundary):
     """Return the water and bridge-deck footprints intersected with boundary."""
     water = unary_union([p for t, p, _ in areas if _is_water(t)]).intersection(boundary)
-    decks = [p for t, p, _ in areas if t.get('man_made') == 'bridge']
-    decks += [_corridor(line, width + .65) for t, line, width, _ in roads
-              if _is_bridge(t)]
+    named = valaam_bridge.find(areas,roads)
+    decks = [p for t, p, key in areas if t.get('man_made') == 'bridge'
+             and (named is None or key != valaam_bridge.DECK_ID)]
+    decks += [_corridor(line, width + .65) for t, line, width, key in roads
+              if _is_bridge(t) and (named is None or key not in valaam_bridge.WAYS)]
+    if named is not None:
+        decks.append(named.footprint)
     narrow = unary_union([p for t,p,_ in areas if t.get('linear:water')])
     decks += [_corridor(line,width+.4).intersection(narrow.buffer(.5)) for t,line,width,_ in roads
               if line.crosses(narrow) and not _is_bridge(t)]
@@ -365,6 +384,16 @@ def _roof(m,p,eave,t,kind,palette):
 
 
 def _building_mesh(m,p,key,t,base,eave,doors,facade):
+    if west_guardhouse.build(m, p, key):
+        return True
+    if (block_e_school547.build_facade(m,p,key,t,base,eave)
+            or block_e_konovalova.build_facade(m,p,key,t,base,eave)
+            or block_n_clinic106.build_facade(m,p,key,t,base,eave)):
+        return True
+    if district_extra_east.build_facade(m,p,key,t,base,eave):
+        return True
+    if solunskiy_church.build_facade(m,p,key,t,base,eave):
+        return True
     if facade and facade(m,p,key,t,base,eave):
         return True
     kind=t.get('building:part')
@@ -428,6 +457,10 @@ def _building_height(tags, inherited=None):
 
 
 def _buildings(m, areas, roads, points, boundary, old_skyline, block, facade, stats):
+    areas, retail_footprint = district_extra_tributsa.build(m, block, areas, old_skyline)
+    if retail_footprint is not None:
+        for category in ('buildings', 'building_parts', 'canopies', 'facades'):
+            stats[category] += 1
     parents = [(t,p,k) for t,p,k in areas if t.get('building') not in (None,'no','roof')
                and t.get('location') != 'underground' and not t.get('building:part')]
     parts = [(t,p,k) for t,p,k in areas if t.get('building:part') not in (None,'no','roof','carport')
@@ -446,7 +479,7 @@ def _buildings(m, areas, roads, points, boundary, old_skyline, block, facade, st
     door_index = STRtree(entrances)
     passages = [(_corridor(l,w+.30), _number(t.get('maxheight'),3.2))
                 for t,l,w,_ in roads if t.get('tunnel') == 'building_passage']
-    footprints = []
+    footprints = [] if retail_footprint is None else [retail_footprint]
 
     def volume(t, p, key, inherited=None, callback=facade):
         base,eave = _building_height(t,inherited)
@@ -464,7 +497,8 @@ def _buildings(m, areas, roads, points, boundary, old_skyline, block, facade, st
                 clearance = min(eave, max(h for _,h in local_passages))
                 for lower in _components(piece.difference(clear),'Polygon'):
                     if lower.area > .10:
-                        _building_mesh(m,lower,key,t,base,clearance,doors,None)
+                        if not block_e_school547.build_facade(m,lower,key,t,base,clearance,whole=piece):
+                            _building_mesh(m,lower,key,t,base,clearance,doors,None)
                 if clearance < eave:
                     stats['facades'] += bool(_building_mesh(m,piece,key,t,clearance,eave,[],callback))
                 stats['passages'] += 1
@@ -476,6 +510,8 @@ def _buildings(m, areas, roads, points, boundary, old_skyline, block, facade, st
         # them to the old central scene. Never double up those existing houses.
         if p.intersects(old_skyline):
             continue
+        if key == '594547881':
+            district_extra_east.build(m, block)
         stats['buildings'] += 1
         owned = children[i]
         inherited = _building_height(t)[1]
@@ -530,7 +566,7 @@ def _water_height(x,z):
     return -.16
 
 
-def _waterfront(m,water,decks,outer,boundary,block,stats):
+def _waterfront(m,water,decks,outer,boundary,block,stats,named=None):
     wet = water.intersection(outer)
     block(wet.difference(decks))
     for tile in _tile_cells(wet):
@@ -549,7 +585,8 @@ def _waterfront(m,water,decks,outer,boundary,block,stats):
             m.quad((a[0],_water_height(*a)-.28,a[1]),(b[0],_water_height(*b)-.28,b[1]),
                    (b[0],_bank_height(*b)+.025,b[1]),(a[0],_bank_height(*a)+.025,a[1]),(118,126,113))
     near_water = water.buffer(.6)
-    for p in _components(decks.intersection(outer),'Polygon'):
+    generic = decks.difference(named.footprint) if named is not None else decks
+    for p in _components(generic.intersection(outer),'Polygon'):
         m.walls(p,-.40,-.018,(129,137,130))
         # Long edges carry a rail. Short edges remain open at the abutments.
         rect = list(p.minimum_rotated_rectangle.exterior.coords)
@@ -580,13 +617,16 @@ def _paint_slab(m,shape,height=.026,color=(219,219,202)):
 
 
 def _street_edges(m,roads,outer,water,decks,block,stats):
+    paint=road_markings.Paint(m,outer=True)
     motor = [(t,l,w) for t,l,w,_ in roads if t['highway'] not in FOOTWAYS]
     drive = unary_union([_corridor(l,w) for _,l,w in motor]).intersection(outer)
     safe = outer.difference(water.difference(decks))
-    crossings = [l for t,l,_,_ in roads if t.get('footway')=='crossing' or t.get('crossing:markings')=='zebra']
-    cross_clear = unary_union([_corridor(l,3.8) for l in crossings])
+    crossings = [(t,l) for t,l,_,_ in roads if t.get('footway')=='crossing' or t.get('crossing:markings')=='zebra']
+    cross_clear = unary_union([_corridor(l,3.8) for _,l in crossings])
     kerb_roads = unary_union([_corridor(l,w) for t,l,w in motor if t['highway'] in MAJOR or t['highway']=='residential'])
-    kerb = kerb_roads.buffer(.15,quad_segs=2).difference(kerb_roads).intersection(safe).difference(cross_clear)
+    # A continuous kerb follows the edge of the carriageway. Cut its return at
+    # every joining driveway as well as at pedestrian crossings.
+    kerb = kerb_roads.buffer(.15,quad_segs=2).difference(drive).intersection(safe).difference(cross_clear)
     # Curbs are a step, not an impassable horizontal fence.
     for p in _components(kerb,'Polygon'):
         if p.area > .02:
@@ -606,11 +646,15 @@ def _street_edges(m,roads,outer,water,decks,block,stats):
                     a,b = line.interpolate(start),line.interpolate(min(start+3.,line.length-1.))
                     if a.distance(b)<.2:
                         continue
-                    mark=LineString([a,b]).buffer(.08,cap_style='flat').intersection(drive).difference(cross_clear)
-                    _paint_slab(m,mark)
-                    stats['lane_dashes'] += 1
+                    before=paint.count
+                    line_piece=LineString([a,b]).difference(cross_clear)
+                    for piece in _components(line_piece,'LineString'):
+                        paint.line(piece.coords[0],piece.coords[-1],.16)
+                    stats['lane_dashes'] += paint.count-before
     asphalt = drive.intersection(safe)
-    for path in crossings:
+    for tags,path in crossings:
+        if tags.get('crossing:markings')=='no' or tags.get('crossing')=='unmarked':
+            continue
         for line in _components(path.intersection(asphalt),'LineString'):
             for d in np.arange(.6,line.length-.2,1.):
                 q=line.interpolate(d)
@@ -621,10 +665,12 @@ def _street_edges(m,roads,outer,water,decks,block,stats):
                 a,b=line.interpolate(max(0.,d-.2)),line.interpolate(min(line.length,d+.2))
                 dx,dz=b.x-a.x,b.y-a.y
                 length=max(.001,math.hypot(dx,dz))
-                bar=LineString([(q.x-dz/length*1.55,q.y+dx/length*1.55),
-                                (q.x+dz/length*1.55,q.y-dx/length*1.55)]).buffer(.225,cap_style='flat')
-                _paint_slab(m,bar.intersection(asphalt),.030)
-                stats['zebra_bars'] += 1
+                start=(q.x-dz/length*1.55,q.y+dx/length*1.55)
+                end=(q.x+dz/length*1.55,q.y-dx/length*1.55)
+                before=paint.count
+                for piece in _components(LineString([start,end]).intersection(asphalt),'LineString'):
+                    paint.line(piece.coords[0],piece.coords[-1],.45)
+                stats['zebra_bars'] += paint.count-before
     return drive
 
 
@@ -805,9 +851,18 @@ def build(m,xml,local,core,old_skyline,boundary,block,*,facade=None,features=Non
                               and t.get('location')!='underground'])
     passage_floor=unary_union([_corridor(l,w+.30) for t,l,w,_ in roads if t.get('tunnel')=='building_passage'])
     ground=outer.difference(all_buildings.difference(passage_floor))
+    bridge=valaam_bridge.find(areas,roads)
+    street_ground=outer
+    if bridge is not None and outer.covers(bridge.footprint):
+        ground=ground.difference(bridge.footprint)
+        street_ground=outer.difference(bridge.footprint)
+        bridge.build(m,block)
+        stats['bridges']+=1
+    else:
+        bridge=None
     _terrain(m,areas,roads,ground,water,decks)
-    _waterfront(m,water,decks,outer,boundary,block,stats)
-    drive=_street_edges(m,roads,outer,water,decks,block,stats)
+    _waterfront(m,water,decks,outer,boundary,block,stats,bridge)
+    drive=_street_edges(m,roads,street_ground,water,decks,block,stats)
     mapped=_street_furniture(m,points,roads,areas,outer,all_buildings,water,block,stats)
     pavement=unary_union([_corridor(l,w+1.25) for _,l,w,_ in roads])
     occupied=all_buildings.buffer(1.2).union(pavement).union(water.buffer(1.1))

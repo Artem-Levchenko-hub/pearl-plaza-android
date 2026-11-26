@@ -2,11 +2,14 @@ package ru.pearl.walk;
 
 import android.content.Context;
 import android.opengl.GLES20;
+import android.opengl.GLES30;
 import java.io.*;
 import java.nio.*;
 
 final class Mesh {
     int vbo,indexBuffer,count;
+    MeshVisibility visibility;
+    private int vertexArray;
     float minX,minY,minZ,maxX,maxY,maxZ;
     static Mesh[] load(Context c,String name)throws IOException{
         String packed=name.substring(0,name.lastIndexOf('.'))+".pmesh";
@@ -46,12 +49,43 @@ final class Mesh {
     static float readFloat(DataInputStream in)throws IOException{
         return Float.intBitsToFloat(Integer.reverseBytes(in.readInt()));
     }
-    void draw(int p,int uv,int color){
+    void prepareVertexArray(int p,int uv,int color){
+        // Attribute locations are shared by the actor and environment programs.
+        // Recreated Mesh instances own new handles after EGL context loss.
+        if(vertexArray!=0)return;
+        int[] id=new int[1];
+        GLES30.glGenVertexArrays(1,id,0);vertexArray=id[0];
+        GLES30.glBindVertexArray(vertexArray);
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,vbo);
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER,indexBuffer);
         GLES20.glVertexAttribPointer(p,3,GLES20.GL_FLOAT,false,24,0);
         GLES20.glVertexAttribPointer(uv,2,GLES20.GL_FLOAT,false,24,12);
         GLES20.glVertexAttribPointer(color,4,GLES20.GL_UNSIGNED_BYTE,true,24,20);
+        GLES20.glEnableVertexAttribArray(p);GLES20.glEnableVertexAttribArray(uv);GLES20.glEnableVertexAttribArray(color);
+        GLES30.glBindVertexArray(0);
+    }
+    void draw(int p,int uv,int color){
+        bind(p,uv,color);
         GLES20.glDrawElements(GLES20.GL_TRIANGLES,count,GLES20.GL_UNSIGNED_SHORT,0);
+    }
+    void drawVisible(int p,int uv,int color,float[] planes){
+        if(visibility==null){draw(p,uv,color);return;}
+        int runs=visibility.collect(planes);
+        if(runs==0)return;
+        // Preserve triangle order, binding the immutable layout once for all runs.
+        bind(p,uv,color);
+        for(int i=0;i<runs;i++)
+            GLES20.glDrawElements(GLES20.GL_TRIANGLES,visibility.counts[i],GLES20.GL_UNSIGNED_SHORT,visibility.starts[i]*2);
+    }
+    private void bind(int p,int uv,int color){
+        if(vertexArray!=0){
+            GLES30.glBindVertexArray(vertexArray);
+            return;
+        }
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER,vbo);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER,indexBuffer);
+        GLES20.glVertexAttribPointer(p,3,GLES20.GL_FLOAT,false,24,0);
+        GLES20.glVertexAttribPointer(uv,2,GLES20.GL_FLOAT,false,24,12);
+        GLES20.glVertexAttribPointer(color,4,GLES20.GL_UNSIGNED_BYTE,true,24,20);
     }
 }

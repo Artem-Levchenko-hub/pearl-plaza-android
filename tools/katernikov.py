@@ -14,6 +14,7 @@ from shapely.ops import unary_union
 import urban_trees
 import street_materials
 import katernikov_odd
+import southeast_landmark
 
 STONE = (226, 207, 174)
 PALE = (237, 224, 197)
@@ -199,6 +200,8 @@ def terrace(m,p,top,y):
 
 
 def build_facade(m,p,key,t,base,eave):
+    if key in southeast_landmark.HOUSES and base<=.2:
+        return southeast_landmark.build_facade(m,p,base,eave,edges,polygons)
     if key==katernikov_odd.KEY:
         return katernikov_odd.build_facade(m,p,key,t,base,eave)
     if key not in HOUSES or base>.2 or p.area<38:

@@ -49,7 +49,10 @@ final class DistrictMap {
         return (bitmap.getPixel(ix,iz)&0xffffff)==0x4d7753;
     }
 
-    private void drawGround(Canvas canvas,float[] boundary,float lineWidth){
+    private void drawGround(Canvas canvas,float[] boundary,float lineWidth,boolean drawBoundary){
+        paint.setStyle(Paint.Style.FILL);paint.setColor(0xffffffff);
+        canvas.drawBitmap(bitmap,originX,originZ,paint);
+        if(!drawBoundary)return;
         if(tracedBoundary!=boundary){
             outline.rewind();
             outline.moveTo(boundary[0],boundary[1]);
@@ -59,8 +62,6 @@ final class DistrictMap {
             outside.addRect(originX,originZ,originX+bitmap.getWidth(),originZ+bitmap.getHeight(),Path.Direction.CW);
             outside.addPath(outline);
         }
-        paint.setStyle(Paint.Style.FILL);paint.setColor(0xffffffff);
-        canvas.drawBitmap(bitmap,originX,originZ,paint);
         paint.setColor(0x971c2828);canvas.drawPath(outside,paint);
         paint.setStyle(Paint.Style.STROKE);paint.setStrokeJoin(Paint.Join.ROUND);
         paint.setStrokeWidth(lineWidth*2.2f);paint.setColor(0xff4a5653);canvas.drawPath(outline,paint);
@@ -81,7 +82,10 @@ final class DistrictMap {
         canvas.save();clip.rewind();clip.addCircle(cx,cy,radius,Path.Direction.CW);canvas.clipPath(clip);
         canvas.translate(cx,cy);float scale=radius/52;canvas.scale(scale,scale);
         canvas.rotate(-(float)Math.toDegrees(yaw));canvas.translate(-x,-z);
-        drawGround(canvas,boundary,1.2f/scale);
+        // Include the antialiased outer stroke in the circular radar's reach.
+        // In the district interior the mask and both strokes are fully clipped.
+        boolean border=World.near(boundary,x,z,(radius+4)/scale)||!World.inside(boundary,x,z);
+        drawGround(canvas,boundary,1.2f/scale,border);
         drawPlayer(canvas,x,z,heading,5.1f,0xfffff5cc);
         canvas.restore();
     }
@@ -142,7 +146,7 @@ final class DistrictMap {
             float scale=fit*zoom,unit=density/scale;
             canvas.save();canvas.translate(getWidth()/2f,getHeight()/2f);canvas.scale(scale,scale);
             canvas.translate(-centreX,-centreZ);
-            drawGround(canvas,boundary,1.15f*unit);
+            drawGround(canvas,boundary,1.15f*unit,true);
             paint.setTypeface(Typeface.DEFAULT_BOLD);paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(10.5f*unit);
             paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2.3f*unit);paint.setColor(0xff283431);
             canvas.drawText("Плаза",-48,419,paint);

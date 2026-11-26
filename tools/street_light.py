@@ -26,13 +26,13 @@ class CanopyShadows:
         shadow.paste(ImageChops.lighter(shadow.crop((l,u,r,v)),patch),(l,u))
 
 
-def lamp(m,x,z,long_arm,block,shade):
+def lamp(m,x,z,long_arm,block,shade,direction=None):
     from shapely.geometry import Point,LineString
     height=7.4 if long_arm else 5.2
     reach=1.8 if long_arm else .81
     m.rings([(x,.01,z,.15,.15),(x,.20,z,.15,.15),(x,.37,z,.104,.104),
              (x,height*.79,z,.071,.071)],(112,122,122),n=8)
-    axis=1 if x<0 else -1
+    axis=(1 if x<0 else -1) if direction is None else direction
     levels=[]
     for j in range(9):
         t=j/8

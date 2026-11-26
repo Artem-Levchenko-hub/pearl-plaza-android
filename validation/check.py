@@ -11,7 +11,8 @@ import urllib.request
 root=Path(__file__).resolve().parents[1]
 sources=sorted((root/'validation').rglob('*.java'))
 sources.extend(root/'app/src/main/java/ru/pearl/walk'/name for name in (
-    'GroundRelief.java','World.java','Runner.java','StrideDynamics.java','FootPlacement.java','GaitPose.java','FrameClock.java'))
+    'GroundRelief.java','World.java','Runner.java','StrideDynamics.java','FootPlacement.java','GaitPose.java',
+    'FrameClock.java','RenderProfile.java','RideSystem.java'))
 def jdk(tool):
     if os.environ.get('JAVA_HOME'):
         return str(Path(os.environ['JAVA_HOME'])/'bin'/(tool+'.exe' if os.name=='nt' else tool))
@@ -25,6 +26,6 @@ with tempfile.TemporaryDirectory() as tmp:
     if hashlib.sha256(jar.read_bytes()).hexdigest()!='3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed':
         raise ValueError('Expected org.json:json:20240303')
     subprocess.run([jdk('javac'),'-encoding','UTF-8','-cp',str(jar),'-d',str(tmp),*map(str,sources)],cwd=root,check=True)
-    for test in ('Check','MotionCheck','StrideCheck','MotionMetrics','FootCheck','GaitCheck','FrameClockCheck',
-                 'RunReleaseCheck','RailContract','DistrictRoutes'):
+    for test in ('Check','MotionCheck','StrideCheck','MotionMetrics','FootCheck','GaitCheck','FrameClockCheck','RenderProfileCheck',
+                 'RunReleaseCheck','RideCheck','RailContract','DistrictRoutes'):
         subprocess.run([jdk('java'),'-cp',str(tmp)+os.pathsep+str(jar),'ru.pearl.walk.'+test],cwd=root,check=True)

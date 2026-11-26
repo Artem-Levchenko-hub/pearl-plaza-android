@@ -7,6 +7,7 @@ import math
 from shapely.geometry import box, LineString
 import numpy as np
 import mapbox_earcut
+import district_extra_matisov as pier
 
 WEST_TOP, WEST_FOOT = -81.915, -72.418
 EAST_FOOT, EAST_TOP = -25.747, -16.647
@@ -29,6 +30,7 @@ def height(x,z):
     centre=min(unit((x-WEST_FOOT)/15.8),unit((EAST_FOOT-x)/15.8))
     if -56.61<=x<=-41.55:
         lower=math.floor(lower*15+.000001)/15
+    centre=pier.landing_factor(x,z,centre)
     stairs=-1.70*across-1.95*lower*centre
     grass_bank=min(unit((x-WEST_TOP)/22.8),unit((EAST_TOP-x)/22.1))
     blend=unit((341.-z)/20.)
@@ -85,12 +87,13 @@ def terrain(mesh,scene,canal):
         for face in idx.reshape(-1,3):
             vs=[(x,base_y(x,z),z) for x,z in pts[face]]
             mesh.tri(*vs,(255,255,255),1,[uv(x,z) for x,y,z in vs])
+    cutouts=canal.union(pier.LANDING)
     cut=box(WEST_TOP,scene.bounds[1],EAST_TOP,RIM)
     slab(scene.difference(cut),lambda x,z:0.)
     xs=sorted(set([*np.linspace(WEST_TOP,WEST_FOOT,18),*np.linspace(EAST_FOOT,EAST_TOP,18),
-                   -64,-60,-56.618,-56.61,-49.,-41.55,-41.547,-38,-34,-30]))
+                   -64,-60.038,-60,-56.618,-56.61,-49.,-41.55,-41.547,-38,-37.297,-34,-30]))
     zs=sorted(set([scene.bounds[1],*np.arange(178,349,8),*np.linspace(BOTTOM,LANDING,16),
-                   360.24,RIM]))
+                   340.,345.8,350.8,358.1,360.24,RIM]))
     def side_height(x,z,mx,mz):
         return height(x+math.copysign(.00002,mx-x),z+math.copysign(.00002,mz-z))
     for x0,x1 in zip(xs,xs[1:]):
@@ -98,8 +101,8 @@ def terrain(mesh,scene,canal):
             mx,mz=(x0+x1)*.5,(z0+z1)*.5
             h=lambda x,z:side_height(x,z,mx,mz)
             cell=box(x0,z0,x1,z1)
-            if canal.intersects(cell):
-                slab(cell.difference(canal),h)
+            if cutouts.intersects(cell):
+                slab(cell.difference(cutouts),h)
             else:
                 top([(x0,h(x0,z1),z1),(x1,h(x1,z1),z1),(x1,h(x1,z0),z0),(x0,h(x0,z0),z0)])
             for (ax,az),(bx,bz),ox,oz in [((x0,z1),(x1,z1),0,.00008),((x1,z0),(x1,z1),.00008,0)]:
@@ -107,6 +110,8 @@ def terrain(mesh,scene,canal):
                 outside=lambda x,z:height(x+ox+math.copysign(.00002,mx-x),z+oz+math.copysign(.00002,mz-z))
                 skirt((ax,ya,az),(bx,yb,bz),(bx,outside(bx,bz),bz),(ax,outside(ax,az),az))
     for a,b in zip(canal.exterior.coords,list(canal.exterior.coords)[1:]):
+        if pier.LANDING.covers(LineString((a,b))):
+            continue
         length=math.dist(a,b)
         count=max(1,math.ceil(length/4))
         for i in range(count):

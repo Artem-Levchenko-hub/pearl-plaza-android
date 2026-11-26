@@ -14,12 +14,20 @@ import static android.opengl.GLES20.*;
 final class Scene implements GLSurfaceView.Renderer {
     final Context context;
     final World world;
-    final Runner runner;
+    Runner runner;
+    final RideSystem rides;
+    private final RideRenderer rideRenderer=new RideRenderer();
+    volatile RideSystem.Kind riding,nearRide;
+    volatile int rideKph;
+    volatile String rideNotice;
+    private boolean interactRequested,gasPressed,brakePressed;
+    private float lookHold,noticeTime;
     final DistrictMap map;
     final Footfalls footfalls;
     final GaitPose skeleton;
     final float[] proj=new float[16],view=new float[16],vp=new float[16],planes=new float[24];
-    final FloatBuffer skyVertices=ByteBuffer.allocateDirect(24).order(ByteOrder.nativeOrder()).asFloatBuffer();
+    private int skyBuffer,skyArray;
+    private boolean vertexArrays;
     private Mesh[] city,hero,heroShadow,grass;
     private int textureLimit,bodyTexture,shadowMap,shadowTarget,skeletonLocation,width,height;
     private static final int SHADOW_SIZE=256;
@@ -38,10 +46,9 @@ final class Scene implements GLSurfaceView.Renderer {
     private long previous,requestedFrame;
     volatile int frames;
     Scene(Context c,World w)throws java.io.IOException {
-        context=c;world=w;runner=new Runner(w);yaw=w.spawnYaw;
+        context=c;world=w;runner=new Runner(w);rides=new RideSystem(w);yaw=w.spawnYaw;
         map=new DistrictMap(c);footfalls=new Footfalls(c);
         try(InputStream in=c.getAssets().open("gait.bin")){skeleton=new GaitPose(in);}
-        skyVertices.put(new float[]{-1,-1,3,-1,-1,3}).position(0);
     }
     synchronized void stick(float x,float y){stickX=x;stickY=y;}
     synchronized void look(float x,float y){lookX+=x;lookY+=y;}
@@ -49,8 +56,10 @@ final class Scene implements GLSurfaceView.Renderer {
         if(ratio>.3f&&ratio<3)desiredDistance=Math.max(.88f,Math.min(5.65f,desiredDistance/ratio));
     }
     synchronized void jump(){jumpRequested=true;}
+    synchronized void interact(){interactRequested=true;}
+    synchronized void pedals(boolean gas,boolean brake){gasPressed=gas;brakePressed=brake;}
     synchronized void presentAt(long timestamp){requestedFrame=timestamp;}
-    synchronized void release(){stickX=stickY=lookX=lookY=0;jumpRequested=false;previous=requestedFrame=0;}
+    synchronized void release(){stickX=stickY=lookX=lookY=0;jumpRequested=interactRequested=gasPressed=brakePressed=false;previous=requestedFrame=0;}
     int shader(int kind,String source){
         int s=glCreateShader(kind);glShaderSource(s,source);glCompileShader(s);
         int[] ok=new int[1];glGetShaderiv(s,GL_COMPILE_STATUS,ok,0);
@@ -113,10 +122,28 @@ final class Scene implements GLSurfaceView.Renderer {
         glBindFramebuffer(GL_FRAMEBUFFER,0);glBindRenderbuffer(GL_RENDERBUFFER,0);
         glBindTexture(GL_TEXTURE_2D,bodyTexture);
     }
+    private void createVertexArrays(){
+        if(vertexArrays){
+            for(Mesh[] group:new Mesh[][]{city,hero,heroShadow,grass})
+                for(Mesh mesh:group)mesh.prepareVertexArray(p,uv,col);
+        }
+        FloatBuffer vertices=ByteBuffer.allocateDirect(24).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        vertices.put(new float[]{-1,-1,3,-1,-1,3}).position(0);
+        // ES3 disallows the client-array sky used by the original ES2 renderer.
+        int[] id=new int[1];glGenBuffers(1,id,0);skyBuffer=id[0];
+        glBindBuffer(GL_ARRAY_BUFFER,skyBuffer);glBufferData(GL_ARRAY_BUFFER,24,vertices,GL_STATIC_DRAW);
+        if(vertexArrays){
+            GLES30.glGenVertexArrays(1,id,0);skyArray=id[0];GLES30.glBindVertexArray(skyArray);
+            glEnableVertexAttribArray(skyPos);glVertexAttribPointer(skyPos,2,GL_FLOAT,false,8,0);
+            GLES30.glBindVertexArray(0);
+        }
+        glBindBuffer(GL_ARRAY_BUFFER,0);
+    }
     @Override public void onSurfaceCreated(GL10 unused,EGLConfig config){
         ready=false;
         try{
-            softwareGpu=glGetString(GL_RENDERER).toLowerCase(java.util.Locale.ROOT).contains("swiftshader");
+            vertexArrays=glGetString(GL_VERSION).startsWith("OpenGL ES 3.");
+            softwareGpu=RenderProfile.isSoftwareRenderer(glGetString(GL_RENDERER));
             int[] limit=new int[1];glGetIntegerv(GL_MAX_TEXTURE_SIZE,limit,0);
             textureLimit=Math.max(64,limit[0]);
             if(glGetString(GL_EXTENSIONS).contains("GL_EXT_texture_filter_anisotropic")){
@@ -152,13 +179,16 @@ final class Scene implements GLSurfaceView.Renderer {
             city=Mesh.load(context,"world.bin");hero=Mesh.load(context,"hero.bin");
             heroShadow=Mesh.load(context,"hero-lod.bin");
             grass=Mesh.load(context,"grass.bin");
+            MeshVisibility.load(context,city);
+            createVertexArrays();
+            rideRenderer.load(this,vertexArrays);
             createShadowTarget();
             glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glClearColor(.77f,.82f,.85f,1);
             int error=glGetError();
             if(error!=GL_NO_ERROR)throw new IllegalStateException("GL initialization "+error);
             synchronized(this){previous=0;}
             ready=true;
-            Log.i("PearlWalk","scene ready, batches="+city.length);
+            Log.i("PearlWalk","scene ready, batches="+city.length+", VAO="+vertexArrays);
         }catch(Exception e){throw new RuntimeException("Scene load",e);}
     }
     float aspect=1;
@@ -182,38 +212,73 @@ final class Scene implements GLSurfaceView.Renderer {
     }
     @Override public void onDrawFrame(GL10 gl){
         long now;float dt;
-        float sx,sy;boolean pressedJump;
+        float sx,sy;boolean pressedJump,interact,gas,brake;
         synchronized(this){
             // Coalesced GL draws consume the latest display timestamp once.
             // A late driver wakeup should not change the length of a stride.
             now=requestedFrame;
             dt=FrameClock.simulationSeconds(previous,now);previous=now;
             yaw+=lookX;pitch=Math.min(1.08f,Math.max(-.36f,pitch+lookY));
+            if(lookX!=0||lookY!=0)lookHold=1.4f;
             lookX=lookY=0;sx=stickX;sy=stickY;
             pressedJump=jumpRequested;jumpRequested=false;
+            interact=interactRequested;interactRequested=false;gas=gasPressed;brake=brakePressed;
         }
         float sn=(float)Math.sin(yaw),cs=(float)Math.cos(yaw);
         float dx=sx*cs+sy*sn,dz=sx*sn-sy*cs;
-        if(pressedJump)runner.jump(dx,dz);
         float priorSpeed=runner.speed;
         int steps=Math.max(1,(int)Math.ceil(dt*120));
-        for(int i=0;i<steps;i++){
-            runner.step(dx,dz,dt/steps);
-            skeleton.update(world,runner,dt/steps);
+        RideSystem.Vehicle vehicle;
+        synchronized(rides){
+            if(interact){
+                boolean wasRiding=rides.active!=null;
+                if(rides.interact(runner)){
+                    if(wasRiding){
+                        Runner fresh=new Runner(world);
+                        fresh.x=runner.x;fresh.z=runner.z;fresh.y=runner.y;fresh.heading=runner.heading;
+                        runner=fresh;skeleton.afterRide();
+                    }
+                    rideNotice=null;noticeTime=0;
+                }else if(wasRiding){
+                    rideNotice=Math.abs(rides.active.speed)>.4f?"Сначала остановитесь":"Для выхода нужно свободное место";
+                    noticeTime=1.6f;
+                }
+            }
+            vehicle=rides.active;
+            if(vehicle!=null){
+                for(int i=0;i<steps;i++)rides.step(runner,sx,gas?1:sy,brake,dt/steps);
+            }else{
+                if(pressedJump)runner.jump(dx,dz);
+                for(int i=0;i<steps;i++){
+                    float startX=runner.x,startZ=runner.z;
+                    runner.step(dx,dz,dt/steps);
+                    rides.guardWalker(runner,startX,startZ);
+                    skeleton.update(world,runner,dt/steps);
+                }
+            }
+        }
+        lookHold=Math.max(0,lookHold-dt);noticeTime=Math.max(0,noticeTime-dt);
+        if(noticeTime==0)rideNotice=null;
+        if(vehicle!=null&&lookHold==0&&Math.abs(vehicle.speed)>.35f){
+            float diff=vehicle.heading-yaw;
+            yaw+=(float)Math.atan2(Math.sin(diff),Math.cos(diff))*(float)-Math.expm1(-2.3f*dt);
+            sn=(float)Math.sin(yaw);cs=(float)Math.cos(yaw);
         }
         float response=(float)-Math.expm1(-11f*dt);
         float turn=Math.max(-1,Math.min(1,runner.turnRate/5f))*Math.min(1,runner.speed/5.8f);
         float drive=Math.max(-1,Math.min(1,(runner.speed-priorSpeed)/Math.max(.0001f,8f*dt)));
         turnWeight+=(turn-turnWeight)*response;driveWeight+=(drive-driveWeight)*response;
-        footfalls.update(runner,map);
-        float horizontal=(float)Math.cos(pitch),vertical=(float)Math.sin(pitch);
+        if(vehicle==null)footfalls.update(runner,map);
+        boolean inCar=vehicle!=null&&vehicle.kind==RideSystem.Kind.CAR;
+        float chasePitch=pitch+(inCar?.13f:vehicle!=null?.065f:0);
+        float horizontal=(float)Math.cos(chasePitch),vertical=(float)Math.sin(chasePitch);
         float leadResponse=(float)-Math.expm1(-5.8f*dt);
         float glance=desiredDistance<2.1f?0:.112f;
         leadX+=(runner.vx*glance-leadX)*leadResponse;
         leadZ+=(runner.vz*glance-leadZ)*leadResponse;
         float pivotX=runner.x+leadX,pivotZ=runner.z+leadZ;
         if(world.solid(pivotX,pivotZ,.20f)){pivotX=runner.x;pivotZ=runner.z;}
-        float distance=desiredDistance;
+        float distance=vehicle==null?desiredDistance:Math.max(inCar?4.4f:2.5f,desiredDistance+(inCar?2.15f:.65f));
         for(float d=.24f;d<=distance+.15f;d+=.15f){
             float test=Math.min(d,distance);
             if(world.solid(pivotX-sn*test*horizontal,pivotZ+cs*test*horizontal,.17f)){distance=Math.max(.12f,test-.17f);break;}
@@ -222,6 +287,7 @@ final class Scene implements GLSurfaceView.Renderer {
         float portrait=Math.max(0,Math.min(1,(2.6f-desiredDistance)/1.72f));
         float floor=world.floor(runner.x,runner.z);
         float target=1.1f+.53f*portrait+floor+(runner.y-floor)*.78f+runner.stepOffset-runner.tip*.32f;
+        if(vehicle!=null)target=runner.y+(inCar?1.57f:1.22f);
         cameraY+=(target-cameraY)*(float)-Math.expm1(-8.4f*dt);
         float eyeX=pivotX-sn*cameraDistance*horizontal,eyeZ=pivotZ+cs*cameraDistance*horizontal;
         float eyeY=Math.max(GroundRelief.height(eyeX,eyeZ)+.25f,cameraY+vertical*cameraDistance);
@@ -233,10 +299,10 @@ final class Scene implements GLSurfaceView.Renderer {
         glUniform4f(actor,runner.x,runner.z,runner.heading,runner.y);
         glUniform4f(gait,runner.phase,runner.stride,runner.runBlend,runner.grounded?0:1);
         glUniform2f(balance,turnWeight,driveWeight);
-        glUniform4fv(skeletonLocation,8,skeleton.uniforms,0);
+        glUniform4fv(skeletonLocation,8,vehicle==null?skeleton.uniforms:rides.riderPose(),0);
         float crouch=runner.compression+(runner.grounded?0:.48f)+runner.tip*.13f;
         glUniform3f(pose,runner.tip,crouch,floor);
-        glEnableVertexAttribArray(p);glEnableVertexAttribArray(uv);glEnableVertexAttribArray(col);
+        if(!vertexArrays){glEnableVertexAttribArray(p);glEnableVertexAttribArray(uv);glEnableVertexAttribArray(col);}
         glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,bodyTexture);
         glBindFramebuffer(GL_FRAMEBUFFER,shadowTarget);glViewport(0,0,SHADOW_SIZE,SHADOW_SIZE);
         glClearColor(0,0,0,0);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -246,18 +312,22 @@ final class Scene implements GLSurfaceView.Renderer {
         glClearColor(.77f,.82f,.85f,1);
         // Keep sky, streets and character in a single pass over the display tiles.
         glClear(GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
-        glDisable(GL_DEPTH_TEST);glUseProgram(sky);glBindBuffer(GL_ARRAY_BUFFER,0);
-        glEnableVertexAttribArray(skyPos);glVertexAttribPointer(skyPos,2,GL_FLOAT,false,0,skyVertices);
+        glDisable(GL_DEPTH_TEST);glUseProgram(sky);
+        if(vertexArrays)GLES30.glBindVertexArray(skyArray);
+        else{
+            glBindBuffer(GL_ARRAY_BUFFER,skyBuffer);glEnableVertexAttribArray(skyPos);
+            glVertexAttribPointer(skyPos,2,GL_FLOAT,false,8,0);
+        }
         float eyePitch=(float)Math.atan2(eyeY-cameraY,cameraDistance*horizontal);
         glUniform3f(skyAim,yaw,eyePitch,aspect);glDrawArrays(GL_TRIANGLES,0,3);
-        glDisableVertexAttribArray(skyPos);
+        if(!vertexArrays)glDisableVertexAttribArray(skyPos);
         glEnable(GL_DEPTH_TEST);glUseProgram(streetsProgram);
         glUniformMatrix4fv(streetsVP,1,false,vp,0);glUniform3f(streetsEye,eyeX,eyeY,eyeZ);
         glUniform4f(streetsActor,runner.x,runner.z,runner.heading,runner.y);
         glUniform1f(streetsTime,(now%128_000_000_000L)*1e-9f);
-        glEnableVertexAttribArray(p);glEnableVertexAttribArray(uv);glEnableVertexAttribArray(col);
+        if(!vertexArrays){glEnableVertexAttribArray(p);glEnableVertexAttribArray(uv);glEnableVertexAttribArray(col);}
         glBindTexture(GL_TEXTURE_2D,shadowMap);
-        for(Mesh m:city)if(visible(m))m.draw(p,uv,col);
+        for(Mesh m:city)if(visible(m))m.drawVisible(p,uv,col,planes);
         for(Mesh m:grass){
             float gx=Math.max(0,Math.max(m.minX-eyeX,eyeX-m.maxX));
             float gz=Math.max(0,Math.max(m.minZ-eyeZ,eyeZ-m.maxZ));
@@ -267,8 +337,12 @@ final class Scene implements GLSurfaceView.Renderer {
         glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
         for(Mesh m:hero)m.draw(p,uv,col);
         glDisable(GL_BLEND);
-        glDisableVertexAttribArray(p);glDisableVertexAttribArray(uv);glDisableVertexAttribArray(col);
+        rideRenderer.draw(this,eyeX,eyeY,eyeZ);
+        if(!vertexArrays){glDisableVertexAttribArray(p);glDisableVertexAttribArray(uv);glDisableVertexAttribArray(col);}
         hudX=runner.x;hudZ=runner.z;hudYaw=yaw;hudHeading=runner.heading;
+        RideSystem.Vehicle nearby=vehicle==null?rides.nearby(runner):null;
+        nearRide=nearby==null?null:nearby.kind;riding=vehicle==null?null:vehicle.kind;
+        rideKph=vehicle==null?0:Math.round(Math.abs(vehicle.speed)*3.6f);
         atEdge=!World.inside(world.boundary,runner.x+dx*1.4f,runner.z+dz*1.4f);
         if(++frames==2)Log.i("PearlWalk","first frames, GL error="+glGetError());
     }

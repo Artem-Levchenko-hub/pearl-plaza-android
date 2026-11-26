@@ -33,6 +33,41 @@ def source():
 
 
 class OuterSurroundingsTest(unittest.TestCase):
+    def test_elevated_part_keeps_parent_ground_floor(self):
+        module=importlib.import_module('outer_surroundings')
+        root=source()
+        way=ET.SubElement(root,'way',id='5')
+        for i,(x,z) in enumerate([(160,60),(170,60),(170,80),(160,80),(160,60)],1000):
+            ET.SubElement(root,'node',id=str(i),lon=str(x),lat=str(z))
+            ET.SubElement(way,'nd',ref=str(i))
+        for key,value in {'building:part':'yes','height':'24','min_height':'3.05'}.items():
+            ET.SubElement(way,'tag',k=key,v=value)
+        mesh=Mesh()
+        module.build(mesh,root,lambda x,z:(x,z),box(50,50,150,150),box(40,40,60,60))
+        dtype=np.dtype([('p','<f4',(3,)),('uv','<f4',(2,)),('c','u1',(4,))])
+        p=np.concatenate([np.frombuffer(buf,dtype)['p'] for buf in mesh.parts.values()]).reshape(-1,3,3)
+        west=p[np.max(np.abs(p[:,:,0]-160),axis=1)<.001]
+        self.assertTrue(np.any((west[:,:,1].min(axis=1)<.001)&(west[:,:,1].max(axis=1)>3.)))
+
+    def test_ground_parts_override_parent_height(self):
+        module=importlib.import_module('outer_surroundings')
+        for levels, expected in [('1',3.65),('0.5',2.125)]:
+            with self.subTest(levels=levels):
+                root=source()
+                way=ET.SubElement(root,'way',id='5')
+                for i,(x,z) in enumerate([(160,60),(170,60),(170,80),(160,80),(160,60)],1000):
+                    ET.SubElement(root,'node',id=str(i),lon=str(x),lat=str(z))
+                    ET.SubElement(way,'nd',ref=str(i))
+                ET.SubElement(way,'tag',k='building:part',v='yes')
+                ET.SubElement(way,'tag',k='building:levels',v=levels)
+                mesh=Mesh()
+                module.build(mesh,root,lambda x,z:(x,z),box(50,50,150,150),box(40,40,60,60))
+                dtype=np.dtype([('p','<f4',(3,)),('uv','<f4',(2,)),('c','u1',(4,))])
+                p=np.concatenate([np.frombuffer(buf,dtype)['p'] for buf in mesh.parts.values()]).reshape(-1,3,3)
+                centers=p.mean(axis=1)
+                interior=p[(centers[:,0]>161)&(centers[:,0]<169)&(centers[:,2]>61)&(centers[:,2]<79)]
+                self.assertAlmostEqual(float(interior[:,:,1].max()),expected,places=3)
+
     def build(self):
         self.assertIsNotNone(importlib.util.find_spec('outer_surroundings'),'missing outside scenery hook')
         module=importlib.import_module('outer_surroundings')

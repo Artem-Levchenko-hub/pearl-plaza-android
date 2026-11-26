@@ -59,12 +59,24 @@ def build(m,xml,local,boundary,old_skyline,*,core=None,margin=300.):
         base,eave=district._building_height(t,inherited)
         housing=t.get('building') in ('apartments','residential') or t.get('building:part')=='apartments'
         color=district._color(t.get('building:colour'),(201,193,169) if housing else (195,190,172))
-        m.walls(p,base,eave,color,2 if housing else 7)
-        if t.get('roof:shape') in ('mansard','hipped','gabled','pyramidal','dome'):
-            district._roof(m,p,eave,t,t.get('building'),color)
-        else:
-            m.slab(p,eave,district._color(t.get('roof:colour'),(141,148,145)))
-            m.walls(p,eave,eave+.20,(172,175,162))
+        shape=p
+        if building and not part:
+            # Ground-level parts own their mapped height, including detached
+            # service rooms in a multipart outline. Elevated parts leave the
+            # parent's lower volume intact rather than punching a ground hole.
+            ground_parts=[q for tt,q,_ in areas
+                          if tt.get('building:part') not in (None,'no','roof','carport')
+                          and tt.get('location')!='underground'
+                          and district._building_height(tt,eave)[0]<.1
+                          and p.intersection(q).area>q.area*.90]
+            shape=p.difference(unary_union(ground_parts))
+        for piece in district._components(shape,'Polygon'):
+            m.walls(piece,base,eave,color,2 if housing else 7)
+            if t.get('roof:shape') in ('mansard','hipped','gabled','pyramidal','dome'):
+                district._roof(m,piece,eave,t,t.get('building'),color)
+            else:
+                m.slab(piece,eave,district._color(t.get('roof:colour'),(141,148,145)))
+                m.walls(piece,eave,eave+.20,(172,175,162))
         stats['building_parts' if part else 'buildings']+=1
     ground=ring.difference(unary_union(masks))
     district._terrain(m,areas,roads,ground,water,decks)

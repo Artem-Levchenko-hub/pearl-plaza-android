@@ -7,7 +7,9 @@ import android.content.Context;
 import android.graphics.*;
 import android.hardware.display.DisplayManager;
 import android.opengl.GLSurfaceView;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.*;
 import android.widget.FrameLayout;
@@ -18,10 +20,11 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private Scene scene;
     private Controls controls;
     private AlertDialog panel;
-    private boolean active;
-    private int longSideLimit,maximumLimit,targetFps,lastCount,fastWindows;
+    private boolean active,hasSurface;
+    private RenderProfile profile;
     private int bufferWidth,bufferHeight;
-    private long sampleStart;
+    private int displayId=-1,hintedFps=-1;
+    private Runnable stopThermal;
     private final FrameClock frameClock=new FrameClock();
     private DisplayManager displayManager;
     private void immersive(){
@@ -37,50 +40,68 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             float x=state.getFloat("x",scene.world.spawnX),z=state.getFloat("z",scene.world.spawnZ);
             if(scene.world.walkable(x,z)){scene.runner.x=x;scene.runner.z=z;scene.runner.y=scene.world.floor(x,z);}
             scene.yaw=state.getFloat("yaw",scene.world.spawnYaw);
+            scene.rides.restore(state.getFloatArray("rides"),scene.runner);
         }
         FrameLayout root=new FrameLayout(this);
         surface=new GLSurfaceView(this);surface.setEGLContextClientVersion(2);
         surface.setEGLConfigChooser(new DepthConfig());
+        surface.setEGLContextFactory(new DepthConfig.ContextFactory());
         surface.setPreserveEGLContextOnPause(true);
         surface.setRenderer(scene);surface.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
         ActivityManager memory=(ActivityManager)getSystemService(ACTIVITY_SERVICE);
-        maximumLimit=memory.isLowRamDevice()?960:1920;
-        targetFps=memory.isLowRamDevice()?30:60;
-        longSideLimit=maximumLimit;
-        surface.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
-            int w=r-l,h=b-t;
-            if(w>0&&h>0&&(w!=or-ol||h!=ob-ot)){
-                fitSurface(w,h);
+        profile=new RenderProfile(memory.isLowRamDevice());
+        controls=new Controls(this,scene);
+        root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(profile.resize(r-l,b-t)){
+                resetInteraction();
+                applyProfile();
             }
         });
-        controls=new Controls(this,scene);
-        root.addView(surface);root.addView(controls);setContentView(root);
+        surface.getHolder().addCallback(new SurfaceHolder.Callback(){
+            @Override public void surfaceCreated(SurfaceHolder holder){
+                hasSurface=true;hintedFps=-1;
+                refreshDisplay();resetInteraction();applyProfile();nextFrame();
+            }
+            @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height){}
+            @Override public void surfaceDestroyed(SurfaceHolder holder){
+                hasSurface=false;hintedFps=-1;resetInteraction();nextFrame();
+            }
+        });
+        // Only the GL buffer is scaled. Input and the map use the entire window.
+        root.addView(surface,-1,-1);root.addView(controls,-1,-1);setContentView(root);
     }
-    private void fitSurface(int w,int h){
-        if(w<=0||h<=0)return;
-        float scale=Math.min(1f,longSideLimit/(float)Math.max(w,h));
-        int width=Math.max(1,Math.round(w*scale)),height=Math.max(1,Math.round(h*scale));
-        if(width==bufferWidth&&height==bufferHeight)return;
-        bufferWidth=width;bufferHeight=height;
-        surface.getHolder().setFixedSize(width,height);
+    private void resetInteraction(){
+        controls.reset();frameClock.reset();profile.resetSamples();
+    }
+    private void applyProfile(){
+        int width=profile.bufferWidth(),height=profile.bufferHeight();
+        if(width>0&&height>0&&(width!=bufferWidth||height!=bufferHeight)){
+            bufferWidth=width;bufferHeight=height;
+            surface.getHolder().setFixedSize(width,height);
+        }
+        int fps=active&&panel==null?profile.targetFps():0;
+        if(Build.VERSION.SDK_INT>=30&&hasSurface&&hintedFps!=fps){
+            Surface window=surface.getHolder().getSurface();
+            if(window.isValid()){
+                window.setFrameRate(fps,Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+                hintedFps=fps;
+            }
+        }
     }
     private void nextFrame(){
         Choreographer choreographer=Choreographer.getInstance();
         // Resume and dialog dismissal can both request the next callback.
         // Keep exactly one pending callback; GLSurfaceView coalesces draws while busy.
         choreographer.removeFrameCallback(this);
-        if(active&&panel==null)choreographer.postFrameCallback(this);
+        if(active&&hasSurface&&panel==null)choreographer.postFrameCallback(this);
     }
     private void openPanel(AlertDialog dialog){
         panel=dialog;
-        controls.reset();
-        Choreographer.getInstance().removeFrameCallback(this);
+        resetInteraction();applyProfile();nextFrame();
         dialog.setOnDismissListener(d->{
             if(panel!=dialog)return;
             panel=null;
-            scene.release();
-            sampleStart=0;frameClock.reset();
-            nextFrame();
+            resetInteraction();applyProfile();nextFrame();
             immersive();
         });
         dialog.show();
@@ -103,56 +124,64 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
     @Override protected void onSaveInstanceState(Bundle b){
         super.onSaveInstanceState(b);
-        if(scene.ready){b.putFloat("x",scene.hudX);b.putFloat("z",scene.hudZ);b.putFloat("yaw",scene.hudYaw);}
+        if(scene.ready)synchronized(scene.rides){
+            b.putFloat("x",scene.runner.x);b.putFloat("z",scene.runner.z);b.putFloat("yaw",scene.hudYaw);
+            b.putFloatArray("rides",scene.rides.snapshot());
+        }
     }
     @Override public void onWindowFocusChanged(boolean focused){super.onWindowFocusChanged(focused);if(focused)immersive();else if(controls!=null)controls.reset();}
-    @Override public void onDisplayAdded(int id){}
-    @Override public void onDisplayRemoved(int id){}
-    @Override public void onDisplayChanged(int id){
-        Display display=getWindowManager().getDefaultDisplay();
-        if(display.getDisplayId()==id)frameClock.setRefreshRate(display.getRefreshRate());
+    private void refreshDisplay(){
+        Display display=surface.getDisplay();
+        if(display==null)return;
+        if(displayId!=display.getDisplayId()){
+            displayId=display.getDisplayId();
+            resetInteraction();
+        }
+        float hz=display.getRefreshRate();
+        frameClock.setRefreshRate(hz);profile.setRefreshRate(hz);
+    }
+    @Override public void onDisplayAdded(int id){refreshDisplay();}
+    @Override public void onDisplayRemoved(int id){refreshDisplay();}
+    @Override public void onDisplayChanged(int id){refreshDisplay();}
+    // Keep the API 29 listener type outside the Activity's fields on older Android releases.
+    private static final class ThermalApi29 {
+        static Runnable start(WalkActivity activity){
+            PowerManager power=(PowerManager)activity.getSystemService(POWER_SERVICE);
+            PowerManager.OnThermalStatusChangedListener listener=status->{
+                if(!activity.active)return;
+                activity.profile.setThermalState(status>=PowerManager.THERMAL_STATUS_MODERATE,
+                        status>=PowerManager.THERMAL_STATUS_SEVERE);
+                activity.applyProfile();
+            };
+            listener.onThermalStatusChanged(power.getCurrentThermalStatus());
+            power.addThermalStatusListener(listener);
+            return ()->power.removeThermalStatusListener(listener);
+        }
     }
     @Override protected void onResume(){
-        super.onResume();surface.onResume();active=true;sampleStart=0;frameClock.reset();
+        super.onResume();surface.onResume();active=true;resetInteraction();
         displayManager.registerDisplayListener(this,null);
-        frameClock.setRefreshRate(getWindowManager().getDefaultDisplay().getRefreshRate());
-        nextFrame();
+        if(Build.VERSION.SDK_INT>=29)stopThermal=ThermalApi29.start(this);
+        refreshDisplay();applyProfile();nextFrame();
     }
     @Override protected void onPause(){
         active=false;displayManager.unregisterDisplayListener(this);
-        Choreographer.getInstance().removeFrameCallback(this);controls.reset();surface.onPause();scene.footfalls.pause();super.onPause();
+        if(stopThermal!=null){stopThermal.run();stopThermal=null;}
+        applyProfile();nextFrame();resetInteraction();surface.onPause();scene.footfalls.pause();super.onPause();
     }
     @Override protected void onDestroy(){if(scene!=null)scene.footfalls.release();super.onDestroy();}
     @Override public void doFrame(long now){
-        if(!active||panel!=null)return;
-        if(scene.softwareGpu&&maximumLimit>480){
-            maximumLimit=480;longSideLimit=Math.min(longSideLimit,maximumLimit);
-            targetFps=Math.min(targetFps,20);
-            fitSurface(surface.getWidth(),surface.getHeight());
-        }
-        if(frameClock.draw(now,targetFps)){
+        if(!active||!hasSurface||panel!=null)return;
+        if(scene.softwareGpu&&profile.useSoftwareRenderer())applyProfile();
+        if(frameClock.draw(now,profile.targetFps())){
             scene.presentAt(now);
             surface.requestRender();controls.invalidate();
+            if(scene.ready&&profile.record(now,scene.frames))applyProfile();
         }
-        if(scene.ready){
-            if(sampleStart==0){sampleStart=now;lastCount=scene.frames;}
-            if(now-sampleStart>3_000_000_000L){
-                float fps=(scene.frames-lastCount)*1_000_000_000f/(now-sampleStart);
-                int old=longSideLimit;
-                if(fps<targetFps*.76f){
-                    fastWindows=0;
-                    int actualLong=Math.max(surface.getWidth(),surface.getHeight());
-                    int floor=scene.softwareGpu?320:854;
-                    longSideLimit=Math.max(Math.min(floor,actualLong),(int)(Math.min(actualLong,longSideLimit)*.82));
-                    if(old==longSideLimit||longSideLimit<=854)targetFps=Math.min(targetFps,30);
-                }else if(fps>targetFps*.94f&&++fastWindows>=4){
-                    longSideLimit=Math.min(maximumLimit,longSideLimit+160);fastWindows=0;
-                }
-                if(old!=longSideLimit)fitSurface(surface.getWidth(),surface.getHeight());
-                sampleStart=now;lastCount=scene.frames;
-            }
-        }
-        Choreographer.getInstance().postFrameCallback(this);
+        Choreographer scheduler=Choreographer.getInstance();
+        long delay=profile.targetFps()<=30?frameClock.callbackDelayMillis(System.nanoTime()):0;
+        if(delay>0)scheduler.postFrameCallbackDelayed(this,delay);
+        else scheduler.postFrameCallback(this);
     }
 
     static final class Controls extends View{
@@ -164,6 +193,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         final float density;
         float baseX,baseY,kx,ky,lastX,lastY,stickRadius,jumpX,jumpY,jumpR;
         int moveId=-1,lookId=-1,jumpId=-1;
+        int interactId=-1,gasId=-1,brakeId=-1;
         int pinchId=-1;
         float previousSpan;
         long firstReady=-1;
@@ -174,7 +204,15 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             jumpX=w-1.43f*stickRadius;jumpY=h-1.29f*stickRadius;rest();
         }
         void rest(){kx=ky=0;baseX=stickRadius*1.62f;baseY=getHeight()-stickRadius*1.42f;}
-        void reset(){moveId=lookId=jumpId=pinchId=-1;previousSpan=0;rest();scene.release();}
+        void reset(){moveId=lookId=jumpId=pinchId=interactId=gasId=brakeId=-1;previousSpan=0;rest();scene.release();}
+        float actionY(){return jumpY-2.0f*jumpR;}
+        float actionX(){return getWidth()-2.10f*stickRadius;}
+        float brakeX(){return jumpX-2.16f*jumpR;}
+        void drawPedal(Canvas c,float x,String text,boolean down){
+            fill(down?0xd28a7352:0xaf34433e);c.drawCircle(x,jumpY,jumpR,paint);
+            ring(c,x,jumpY,jumpR,0xa4f4edcf,1.2f*density);
+            label(c,text,x,jumpY+3.4f*density,10*density,0xfffbf4df,true,true);
+        }
         void fill(int color){paint.setStyle(Paint.Style.FILL);paint.setColor(color);}
         void ring(Canvas c,float x,float y,float r,int colour,float width){
             paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(width);paint.setColor(colour);c.drawCircle(x,y,r,paint);paint.setStyle(Paint.Style.FILL);
@@ -196,14 +234,29 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             fill(0x63313d3c);c.drawCircle(baseX,baseY,stickRadius,paint);
             ring(c,baseX,baseY,stickRadius,0x94fff9df,1.25f*d);
             fill(0xb5f7f3e0);c.drawCircle(baseX+kx*stickRadius*.68f,baseY+ky*stickRadius*.68f,stickRadius*.31f,paint);
-            fill(jumpId>=0?0xb3a9986a:0x90364342);c.drawCircle(jumpX,jumpY,jumpR,paint);
-            ring(c,jumpX,jumpY,jumpR,0x9cf4edcf,1.2f*d);
-            float u=jumpR*.32f;
-            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2.5f*d);paint.setStrokeCap(Paint.Cap.ROUND);paint.setColor(0xfffbf4d9);
-            arrow.reset();arrow.moveTo(jumpX-u,jumpY+.16f*u);arrow.lineTo(jumpX,jumpY-.86f*u);arrow.lineTo(jumpX+u,jumpY+.16f*u);
-            c.drawPath(arrow,paint);c.drawLine(jumpX,jumpY-.72f*u,jumpX,jumpY+u,paint);paint.setStyle(Paint.Style.FILL);
-            if(scene.atEdge||(!touched&&SystemClock.uptimeMillis()-firstReady<9000)){
-                String hint=scene.atEdge?"Граница тестового участка":"Слева — бег     •     Справа — обзор     •     ↑ Прыжок";
+            RideSystem.Kind riding=scene.riding,nearby=scene.nearRide;
+            if(riding!=null){
+                drawPedal(c,brakeX(),"Тормоз",brakeId>=0);drawPedal(c,jumpX,"Газ",gasId>=0);
+                label(c,riding.label+"  ·  "+scene.rideKph+" км/ч",w/2,29*d,13*d,0xfffaf6e8,true,true);
+            }else{
+                fill(jumpId>=0?0xb3a9986a:0x90364342);c.drawCircle(jumpX,jumpY,jumpR,paint);
+                ring(c,jumpX,jumpY,jumpR,0x9cf4edcf,1.2f*d);
+                float u=jumpR*.32f;
+                paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2.5f*d);paint.setStrokeCap(Paint.Cap.ROUND);paint.setColor(0xfffbf4d9);
+                arrow.reset();arrow.moveTo(jumpX-u,jumpY+.16f*u);arrow.lineTo(jumpX,jumpY-.86f*u);arrow.lineTo(jumpX+u,jumpY+.16f*u);
+                c.drawPath(arrow,paint);c.drawLine(jumpX,jumpY-.72f*u,jumpX,jumpY+u,paint);paint.setStyle(Paint.Style.FILL);
+            }
+            if(riding!=null||nearby!=null){
+                float x=actionX(),y=actionY();
+                fill(interactId>=0?0xd28a7352:0xc3314945);
+                c.drawRoundRect(x-1.67f*jumpR,y-.55f*jumpR,x+1.67f*jumpR,y+.55f*jumpR,.45f*jumpR,.45f*jumpR,paint);
+                label(c,riding!=null?"Выйти":nearby.label+"  ›",x,y+3.5f*d,11*d,0xfffaf3dd,true,true);
+            }
+            String notice=scene.rideNotice;
+            long elapsed=SystemClock.uptimeMillis()-firstReady;
+            if(notice!=null||scene.atEdge||(riding==null&&!touched&&elapsed<9000)){
+                String hint=notice!=null?notice:scene.atEdge?"Граница тестового участка":elapsed<4500?
+                        "Слева — бег     •     Справа — обзор     •     ↑ Прыжок":"Подойдите к велосипеду или самокату рядом со стартом";
                 paint.setTypeface(plain);paint.setTextSize(12*d);float half=paint.measureText(hint)/2+12*d;
                 fill(0xb02c3939);c.drawRoundRect(w/2-half,h-38*d,w/2+half,h-12*d,12*d,12*d,paint);
                 label(c,hint,w/2,h-20*d,12*d,0xfffcf6e7,false,true);
@@ -223,7 +276,14 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 float radarR=Math.min(40*density,getHeight()*.095f);
                 boolean mapTap=Math.hypot(x-radarR-13*density,y-radarR-12*density)<=radarR;
                 if(action==MotionEvent.ACTION_DOWN&&(mapTap||x>getWidth()-125*density&&y<42*density)){reset();((WalkActivity)getContext()).showMap();return true;}
-                if(Math.hypot(x-jumpX,y-jumpY)<jumpR*1.24f&&jumpId==-1){jumpId=id;scene.jump();}
+                boolean riding=scene.riding!=null;
+                if((riding||scene.nearRide!=null)&&Math.abs(x-actionX())<=1.72f*jumpR&&Math.abs(y-actionY())<=.70f*jumpR){
+                    if(interactId<0){interactId=id;scene.interact();}
+                }else if(riding&&Math.hypot(x-brakeX(),y-jumpY)<=jumpR*1.08f){
+                    if(brakeId<0){brakeId=id;scene.pedals(gasId>=0,true);}
+                }else if(riding&&Math.hypot(x-jumpX,y-jumpY)<=jumpR*1.08f){
+                    if(gasId<0){gasId=id;scene.pedals(true,brakeId>=0);}
+                }else if(!riding&&Math.hypot(x-jumpX,y-jumpY)<jumpR*1.24f&&jumpId==-1){jumpId=id;scene.jump();}
                 else if(x<getWidth()*.47f&&moveId==-1){moveId=id;baseX=x;baseY=y;move(x,y);}
                 else if(lookId==-1){lookId=id;lastX=x;lastY=y;}
                 else if(x>=getWidth()*.47f&&pinchId==-1){
@@ -254,6 +314,12 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 }
                 if(id==pinchId)pinchId=-1;
                 if(id==jumpId)jumpId=-1;
+                if(id==interactId)interactId=-1;
+                if(id==gasId||id==brakeId){
+                    if(id==gasId)gasId=-1;
+                    if(id==brakeId)brakeId=-1;
+                    scene.pedals(gasId>=0,brakeId>=0);
+                }
             }
             return true;
         }

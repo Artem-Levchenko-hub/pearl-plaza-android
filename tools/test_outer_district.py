@@ -3,7 +3,7 @@ import unittest
 import xml.etree.ElementTree as ET
 
 import numpy as np
-from shapely.geometry import Point, Polygon, box
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
 from geometry import Mesh
@@ -54,6 +54,47 @@ def bake_fixture(facade=None, passage=False):
 
 
 class OuterDistrictTest(unittest.TestCase):
+    def test_building_outline_survives_shared_underground_parking_boundary(self):
+        xml = source()
+        rel = ET.SubElement(xml.getroot(), 'relation', id='90')
+        ET.SubElement(rel, 'member', type='way', ref='4', role='outer')
+        for key, value in {'type':'multipolygon', 'amenity':'parking',
+                           'parking':'underground', 'location':'underground'}.items():
+            ET.SubElement(rel, 'tag', k=key, v=value)
+        areas, _, _ = district.read_features(xml, lambda x,z:(x,z), box(0,0,100,100))
+        buildings = [(p, t) for t,p,k in areas if k == '4']
+        self.assertEqual(len(buildings), 1, 'independently tagged building must retain its ground floor')
+        self.assertAlmostEqual(buildings[0][0].area, 400)
+        self.assertEqual(buildings[0][1]['building'], 'apartments')
+
+    def test_building_relation_retains_separately_tagged_outer_part(self):
+        xml = source()
+        rel = ET.SubElement(xml.getroot(), 'relation', id='91')
+        ET.SubElement(rel, 'member', type='way', ref='5', role='outer')
+        for key, value in {'type':'multipolygon', 'building':'apartments', 'height':'62.85'}.items():
+            ET.SubElement(rel, 'tag', k=key, v=value)
+        areas, _, _ = district.read_features(xml, lambda x,z:(x,z), box(0,0,100,100))
+        parts = [(p,t) for t,p,k in areas if k == '5']
+        self.assertEqual(len(parts), 1, 'outer member has an independent building-part height')
+        self.assertEqual(parts[0][1]['height'], '21')
+
+    def test_driveway_opening_and_unmarked_crossing(self):
+        street=LineString([(0.,0.),(0.,45.)])
+        side=LineString([(0.,12.),(16.,12.)])
+        cross=LineString([(-4.,25.),(4.,25.)])
+        roads=[({'highway':'residential'},street,8.,'101'),
+               ({'highway':'service'},side,4.,'102'),
+               ({'highway':'footway','footway':'crossing','crossing:markings':'no'},cross,2.,'103')]
+        area=box(-10,-10,20,50)
+        kerbs=[]
+        counts={'lane_dashes':0,'zebra_bars':0}
+        district._street_edges(Mesh(),roads,area,Polygon(),Polygon(),lambda p,h:kerbs.append(p),counts)
+        edges=unary_union(kerbs)
+        self.assertFalse(edges.covers(Point(4.075,12.)))
+        self.assertFalse(edges.covers(Point(4.075,25.)))
+        self.assertTrue(edges.covers(Point(4.075,18.)))
+        self.assertEqual(counts['zebra_bars'],0)
+
     def require_builder(self):
         self.assertTrue(callable(getattr(district, 'build', None)), 'missing district build entry point')
 

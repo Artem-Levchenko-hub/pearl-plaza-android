@@ -22,9 +22,13 @@ import west_water
 import south_parking
 import plaza_roof
 import southeast_corner
+import block_w_grishchenko
+import block_w_petergof55
+import block_w_school509
 import east_housing as house_facades
 from pearl_centre import build_centre
 import embankment
+import district_extra_matisov
 import district_map
 import street_light
 import urban_trees
@@ -34,11 +38,13 @@ import canal_housing
 import road_markings
 import outer_district
 import katernikov
+import katernikov_street
 import district_light
 import katernikov_materials
 import katernikov_odd
 import outer_surroundings
 import district_houses_west
+import west_landmark
 
 assets=Path(__file__).resolve().parents[1]/'app/src/main/assets'
 assets.mkdir(exist_ok=True,parents=True)
@@ -179,7 +185,8 @@ for t,p,key in areas:
     mall=key=='168301122'
     h=16.4 if mall else h
     buildings.append((p,h))
-    block(collision_footprint(p) if mall else p)
+    if not block_w_grishchenko.add_site(m,p,key,scene,block):
+        block(collision_footprint(p) if mall else p)
     shade(affinity.translate(p,xoff=h*.31,yoff=-h*.32),54)
     color=rng.choice([(216,196,170),(191,168,148),(217,211,192),(205,173,148)])
     name=t.get('building:colour','').lower()
@@ -199,6 +206,13 @@ for t,p,key in areas:
             if south_replaces_wall(a,b):continue
             length=math.dist(a,b)
             m.quad((a[0],.02,a[1]),(b[0],.02,b[1]),(b[0],h,b[1]),(a[0],h,a[1]),(242,243,239),3,[(0,0),(length,0),(length,h),(0,h)])
+    elif key == west_landmark.OSM_ID:
+        west_landmark.build(m, p, ways)
+        continue
+    elif (block_w_school509.build_facade(m,p,key,t,0,h)
+          or block_w_grishchenko.build_facade(m,p,key,t,0,h)
+          or block_w_petergof55.build_facade(m,p,key,t,0,h)):
+        continue
     elif district_houses_west.build_facade(m,p,key,t,0,h):
         continue
     elif canal_housing.build_walls(m,p,key,h):
@@ -251,7 +265,9 @@ elevation_atlas=katernikov_materials.pack(canal_housing.add_to_signs(sign),
                           font_path if font_path.exists() else 'DejaVuSans-Bold.ttf')
 elevation_atlas.save(assets/'sign.png')
 with Image.open(Path(__file__).with_name('surfaces-base.jpg')) as surface_source:
-    katernikov_odd.pack_into(surface_source.convert('RGB')).save(assets/'surfaces.webp',lossless=True,method=4)
+    import asphalt_scan
+    atlas=asphalt_scan.pack_into(surface_source.convert('RGB'))
+    katernikov_odd.pack_into(atlas).save(assets/'surfaces.webp',lossless=True,method=4)
 def plaque(x,y,z,width,height,row):
     lo=row*.25+.004;hi=(row+1)*.25-.004
     m.quad((x-width/2,y,z),(x+width/2,y,z),(x+width/2,y+height,z),(x-width/2,y+height,z),(255,255,255),6,[(0,hi),(1,hi),(1,lo),(0,lo)])
@@ -435,7 +451,9 @@ district_features=outer_district.read_features(xml,local,boundary)
 district_map.render_full(assets,xml,local,boundary,district_features)
 canal=next(poly for _,poly,key in areas if key=='72064245')
 embankment.terrain(m,scene,canal)
+district_extra_matisov.build(m, block)
 district_features=katernikov.garden(m,district_features,block,grass_mesh)
+katernikov_street.decorate(m,district_features,block)
 grass_mesh.write(assets/'grass.bin')
 print('Outer district:',outer_district.build(m,xml,local,scene,skyline,boundary,block,
                                               features=district_features,facade=katernikov.build_facade),flush=True)

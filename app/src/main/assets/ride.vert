@@ -1,0 +1,57 @@
+attribute vec3 aPos;
+attribute vec4 aUv;  // signed normal xyz, moving part / 127
+attribute vec4 aColor;
+uniform mat4 uVP;
+uniform vec4 uBody;  // x, ground, z, heading
+uniform vec4 uMotion; // wheel rotation, steering, crank rotation, roll
+uniform vec3 uWheel;  // half wheelbase, radius, half track
+uniform vec3 uSurface; // longitudinal grade, crossfall and sprung chassis pitch
+uniform vec3 uEye;
+varying lowp vec4 vPaint;
+vec2 rot(vec2 v,float a){
+    float c=cos(a),s=sin(a);
+    return vec2(c*v.x-s*v.y,s*v.x+c*v.y);
+}
+void main(){
+    vec3 p=aPos,n=aUv.xyz;
+    float part=floor(aUv.w*127.+.5);
+    if(part>0.5 && part<3.5){
+        bool front=part>1.5;
+        vec3 hub=vec3(sign(p.x)*uWheel.z,uWheel.y,front?-uWheel.x:uWheel.x);
+        p-=hub;
+        if(part<2.5){p.yz=rot(p.yz,uMotion.x);n.yz=rot(n.yz,uMotion.x);}
+        if(front){p.xz=rot(p.xz,uMotion.y);n.xz=rot(n.xz,uMotion.y);}
+        p+=hub;
+    }else if(part>4.5){
+        vec3 pivot=vec3(-.37,1.018,-.54);
+        p-=pivot;
+        p.yz=rot(p.yz,.487);n.yz=rot(n.yz,.487);
+        p.xy=rot(p.xy,-uMotion.y*3.4);n.xy=rot(n.xy,-uMotion.y*3.4);
+        p.yz=rot(p.yz,-.487);n.yz=rot(n.yz,-.487);p+=pivot;
+    }else if(part>3.5){
+        vec2 crank=vec2(.325,-.09);
+        p.yz=rot(p.yz-crank,-uMotion.z)+crank;
+        n.yz=rot(n.yz,-uMotion.z);
+    }
+    bool car=uWheel.z>0.;
+    if((aColor.a>.90 || aColor.b>.45) && (!car || part<.5 || part>4.5)){
+        float pivot=car?.42:0.;
+        p.y-=pivot;
+        p.xy=rot(p.xy,uMotion.w);n.xy=rot(n.xy,uMotion.w);
+        p.yz=rot(p.yz,uSurface.z);n.yz=rot(n.yz,uSurface.z);
+        p.y+=pivot;
+    }
+    p.xy=rot(p.xy,uSurface.y);n.xy=rot(n.xy,uSurface.y);
+    p.yz=rot(p.yz,uSurface.x);n.yz=rot(n.yz,uSurface.x);
+    p.xz=rot(p.xz,uBody.w);n.xz=rot(n.xz,uBody.w);
+    gl_Position=uVP*vec4(p+uBody.xyz,1.);
+    float light=.82+.12*abs(n.y)+.13*dot(n,vec3(-.48,.816,.317));
+    vec3 lit=aColor.rgb*light;
+    if(uWheel.z>0. && (aColor.a<.6 && aColor.b>.45 || aColor.g-aColor.r>.15)){
+        vec3 eye=normalize(uEye-(p+uBody.xyz));
+        float grazing=1.-abs(dot(normalize(n),eye));
+        float sky=clamp(.5+.5*reflect(-eye,normalize(n)).y,0.,1.);
+        lit=mix(lit,vec3(.66,.74,.78)*(.70+.30*sky),.08+.23*grazing*grazing);
+    }
+    vPaint=vec4(mix(lit,vec3(.71,.77,.78),smoothstep(65.,205.,gl_Position.w)*.50),aColor.a);
+}

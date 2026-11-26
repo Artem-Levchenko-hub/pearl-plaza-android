@@ -176,9 +176,19 @@ final class Runner {
         }
         gait.advance(phase,speed,stride,runBlend,grounded,fallen,dt);
         publishGait();cadence=grounded&&!fallen?speed/strideLength:0;
+        float previousTurn=turnRate;
         turnRate=0;
-        if(speed>.12f&&!fallen){
+        if((speed>.12f||wishSpeed>.1f)&&!fallen){
             float desired=(float)Math.atan2(vx,-vz);
+            // Unweight the trailing leg and start facing the requested exit
+            // while the old momentum is being arrested. Waiting for velocity
+            // to cross zero makes a reversing runner accelerate backwards.
+            if(grounded&&wishSpeed>.1f&&speed<2.5f){
+                float intent=(float)Math.atan2(desiredX,-desiredZ);
+                float offset=(float)Math.atan2(Math.sin(intent-desired),Math.cos(intent-desired));
+                if(Math.abs(offset)>3.10f)offset=previousTurn<0?-(float)Math.PI:(float)Math.PI;
+                desired+=offset*smooth((2.5f-speed)/1.75f);
+            }
             float difference=(float)Math.atan2(Math.sin(desired-heading),Math.cos(desired-heading));
             float angle=difference*(1-(float)Math.exp(-12*dt));
             float limit=(8-3.8f*run)*dt;

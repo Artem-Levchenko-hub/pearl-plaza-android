@@ -10,6 +10,12 @@ final class GroundRelief {
         float lower=unit((361.314f-z)/10.562f);
         float centre=Math.min(unit((x+72.418f)/15.8f),unit((-25.747f-x)/15.8f));
         if(x>=-56.61f && x<=-41.55f) lower=(float)Math.floor(lower*15+1e-6f)/15;
+        // Locally widen the foot of the stairs into the flat Matisov pier.
+        if(z>340 && z<358.1f){
+            float blend=Math.min(1f,Math.min((z-340f)/5.8f,(358.1f-z)/7.3f));
+            float apron=unit(Math.min((x+72.418f)/12.38f,(-25.747f-x)/11.55f));
+            centre+=(apron-centre)*blend;
+        }
         float stairs=-1.70f*across-1.95f*lower*centre;
         float grassBank=Math.min(unit((x+81.915f)/22.8f),unit((-16.647f-x)/22.1f));
         float blend=unit((341f-z)/20f);

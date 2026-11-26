@@ -38,6 +38,9 @@ vec3 grainTile(float column,float row,vec2 cell){
 vec3 oldCladding(vec2 uv){
     return texture2D(uCladding,vec2(.001+.498*fract(uv.x),uv.y)).rgb;
 }
+vec2 streetCell(float type){
+    return vTile.xy*(type==1.?1.5:(type==3.?1.25:1.));
+}
 vec4 originalSign(vec2 uv){
     return texture2D(uSign,vec2(uv.x*.5,uv.y));
 }
@@ -66,7 +69,7 @@ void main(){
         color=ground.rgb;
         float type=min(3.,floor(ground.a*4.));
         vec3 ray=normalize(vReflect);
-        vec3 detail=reliefTile(type,0.,2.,vTile.xy*(type==1.?1.56:1.0),ray.xz,abs(ray.y),1.);
+        vec3 detail=reliefTile(type,0.,2.,streetCell(type),ray.xz,abs(ray.y),1.);
         color*=mix(vec3(1.),detail*1.97,.89);
         vec2 feet=vFoot.xy/vec2(.46,.37);
         float contact=1.-smoothstep(.16,1.48,length(feet));
@@ -76,7 +79,7 @@ void main(){
     else if(material==38.){
         float type=clamp(floor(vUv.x+.5),0.,3.);
         vec3 ray=normalize(vReflect);
-        vec3 detail=reliefTile(type,0.,2.,vTile.xy*(type==1.?1.56:1.0),ray.xz,abs(ray.y),1.);
+        vec3 detail=reliefTile(type,0.,2.,streetCell(type),ray.xz,abs(ray.y),1.);
         color*=mix(vec3(1.),detail*1.97,.89);
         vec2 feet=vFoot.xy/vec2(.46,.37);
         color*=1.-.18*(1.-smoothstep(.16,1.48,length(feet)))*(1.-smoothstep(.025,.7,abs(vFoot.z)));
@@ -85,6 +88,8 @@ void main(){
         // Local, dimensionless shape coordinates preserve metric paint widths.
         // Arrow UVs have y+4; their tail/head are one SDF, without interior seams.
         vec2 q=vUv;
+        bool outerPaint=q.y>6.;
+        if(outerPaint)q.y-=8.;
         bool arrow=q.y>2.;
         if(arrow)q.y-=4.;
         float edge=min(1.-abs(q.x),1.-abs(q.y));
@@ -106,13 +111,14 @@ void main(){
         coverage*=min(1.,2./max(footprint.x,footprint.y));
         coverage*=1.-smoothstep(85.,165.,length(vReflect));
         if(coverage<.002)discard;
-        vec4 ground=texture2D(uGround,vTile.zw);
+        vec4 ground=outerPaint?vec4(83./255.,87./255.,87./255.,1.):texture2D(uGround,vTile.zw);
         float type=min(3.,floor(ground.a*4.));
         vec3 ray=normalize(vReflect);
-        vec3 detail=reliefTile(type,0.,2.,vTile.xy*(type==1.?1.56:1.0),ray.xz,abs(ray.y),1.);
+        vec3 detail=reliefTile(type,0.,2.,streetCell(type),ray.xz,abs(ray.y),1.);
         vec3 below=ground.rgb*mix(vec3(1.),detail*1.97,.89);
         float light=clamp(dot(ground.rgb,vec3(.2126,.7152,.0722))/.43,.28,1.);
-        color=mix(below,vec3(.882,.886,.839)*light,coverage);
+        float aggregate=dot(detail,vec3(.2126,.7152,.0722));
+        color=mix(below,vec3(.882,.886,.839)*mix(light,1.,float(outerPaint))*(.92+.16*aggregate),coverage);
         vec2 feet=vFoot.xy/vec2(.46,.37);
         float contact=1.-smoothstep(.16,1.48,length(feet));
         color*=1.-.18*contact*(1.-smoothstep(.025,.7,abs(vFoot.z)));
@@ -360,7 +366,7 @@ void main(){
     if(material==1.||material==31.||material==37.||material==38.||material>=40.){
         vec2 uv=(vTile.zw*vec2(560.,480.)+vec2(460.,970.))/1664.;
         float shade=1.-texture2D(uDaylight,uv).a;
-        float strength=material==38.?1.:material>=40.?.86:.58;
+        float strength=material==38.||(material==37.&&vUv.y>6.)?1.:material>=40.?.86:.58;
         color*=vec3(1.)-vec3(.91,.82,.69)*shade*strength;
     }
     float luminance=dot(color,vec3(.2126,.7152,.0722));

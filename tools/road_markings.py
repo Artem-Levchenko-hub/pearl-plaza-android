@@ -22,8 +22,9 @@ def _lines(g):
 
 
 class Paint:
-    def __init__(self,mesh):
+    def __init__(self,mesh,outer=False):
         self.mesh=mesh;self.seen=set();self.count=0
+        self.outer=outer
 
     def line(self,a,b,width,clip=None):
         """One exact-width rectangle; reversed/shared borders are emitted once."""
@@ -46,7 +47,8 @@ class Paint:
             across=u*width*.5;along=v*length*.5
             return x-dz*across+dx*along,HEIGHT,z+dx*across+dz*along
         uv=[(-EXPAND,-EXPAND),(EXPAND,-EXPAND),(EXPAND,EXPAND),(-EXPAND,EXPAND)]
-        self.mesh.quad(*(pt(u,v) for u,v in uv),WHITE,MATERIAL,uv)
+        paint_uv=[(u,v+8.) for u,v in uv] if self.outer else uv
+        self.mesh.quad(*(pt(u,v) for u,v in uv),WHITE,MATERIAL,paint_uv)
         self.count+=1
 
     def arrow(self,x,z,dx,dz):
@@ -69,8 +71,8 @@ def decorate(mesh,areas,roads,stalls):
     stats={'lane_dashes':0,'zebra_bars':0,'stall_borders':0,'arrows':0,'triangles':0}
     motor=[r for r in roads if not r[0]]
     asphalt=unary_union([r[3] for r in motor])
-    crossings=[r[2] for r in roads if r[0] and (r[1].get('footway')=='crossing' or r[1].get('crossing:markings')=='zebra')]
-    cross_clear=unary_union([line.buffer(1.9,cap_style=2) for line in crossings])
+    crossings=[(r[1],r[2]) for r in roads if r[0] and (r[1].get('footway')=='crossing' or r[1].get('crossing:markings')=='zebra')]
+    cross_clear=unary_union([line.buffer(1.9,cap_style=2) for _,line in crossings])
     groups=defaultdict(list)
     group_roads=defaultdict(list)
     for foot,tags,line,surface,width in motor:
@@ -102,7 +104,8 @@ def decorate(mesh,areas,roads,stalls):
                         paint.line((a.x,a.y),(b.x,b.y),.16,family.difference(clear))
                         stats['lane_dashes']+=paint.count-before
 
-    for crossing in crossings:
+    for tags,crossing in crossings:
+        if tags.get('crossing:markings')=='no' or tags.get('crossing')=='unmarked':continue
         for line in _lines(crossing):
             for distance in range(1,int(line.length)):
                 p=line.interpolate(distance)

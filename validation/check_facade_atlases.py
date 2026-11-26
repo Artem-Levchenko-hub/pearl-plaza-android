@@ -6,7 +6,7 @@ Requires Pillow; no downloads or external reference files.
 """
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,12 +36,14 @@ def main():
     original = rgb(TOOLS / 'surfaces-base.jpg')
     surfaces = rgb(ASSETS / 'surfaces.webp')
     assert original.size == surfaces.size == (2048, 2048), 'Unexpected surface atlas dimensions'
-    changed = ImageChops.difference(surfaces, original)
-    ImageDraw.Draw(changed).rectangle((0, 1536, 511, 2047), fill=(0, 0, 0))
-    assert changed.getbbox() is None, f'Original surface pixels changed outside reserved tile: {changed.getbbox()}'
     photo = rgb(TOOLS / 'katernikov-odd.webp')
     assert photo.size == (512, 512), 'Unexpected Katernikov photo sheet dimensions'
-    same(surfaces.crop(PHOTO_BOX), photo, 'Registered Katernikov photo tile')
+    original.paste(photo, PHOTO_BOX)
+    asphalt = rgb(TOOLS / 'asphalt-scan.webp')
+    assert asphalt.size == (512,1024), 'Unexpected asphalt scan dimensions'
+    original.paste(asphalt.crop((0,0,512,512)),(1536,0))
+    original.paste(asphalt.crop((0,512,512,1024)),(1536,1024))
+    same(surfaces, original, 'Registered asphalt, relief and facade tiles')
 
     daylight_original = rgb(TOOLS / 'daylight-base.jpg')
     with Image.open(ASSETS / 'daylight.webp') as daylight:
@@ -52,8 +54,8 @@ def main():
         shadow, light = sum(histogram[:255]), histogram[255]
         assert shadow > 0 and light > 0, f'Empty shadow/light mask: shadow={shadow}, light={light}'
         low, high = alpha.getextrema()
-    print('Facade atlases passed: original shop/door pixels intact; surface pixels intact '
-          'outside (0,1536)-(512,2048); inserted photo exact; daylight RGB intact; '
+    print('Facade atlases passed: original shop/door pixels intact; asphalt scan, relief '
+          'and Katernikov photo exact; daylight RGB intact; '
           f'alpha {low}..{high}, {shadow:,} shadow and {light:,} lit pixels.')
 
 

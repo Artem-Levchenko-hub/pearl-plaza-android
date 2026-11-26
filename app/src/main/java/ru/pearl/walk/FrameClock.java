@@ -12,9 +12,18 @@ final class FrameClock {
     }
     void reset(){rate=0;}
     void setRefreshRate(float hz){
-        if(hz<=0)return;
-        long period=Math.round(1_000_000_000d/hz);
+        if(!(hz>0))return;
+        long period=Math.max(1,Math.round(1_000_000_000d/hz));
         if(period!=vsyncPeriod){vsyncPeriod=period;reset();}
+    }
+    // At low targets skip some intermediate callbacks, with a full refresh of
+    // lead time for the UI thread. Fractional refresh ratios keep every vsync.
+    long callbackDelayMillis(long currentTime){
+        if(rate<=0||rate>30)return 0;
+        long interval=1_000_000_000L/rate;
+        long stride=(interval+vsyncPeriod/2)/vsyncPeriod;
+        if(stride<3||Math.abs(stride*vsyncPeriod-interval)>TOLERANCE_NS)return 0;
+        return Math.max(0,(next-currentTime-vsyncPeriod-1_000_000L)/1_000_000L);
     }
     boolean draw(long now,int fps){
         fps=Math.max(1,fps);

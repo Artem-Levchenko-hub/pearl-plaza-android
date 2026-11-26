@@ -143,7 +143,7 @@ def _mark(m,bay,x,z,angle,reserved,motor,seen):
     return count
 
 
-def _place(m,bay,x,z,angle,key,clear,block,detailed):
+def place_car(m,bay,x,z,angle,key,clear,block,detailed):
     rng=random.Random(zlib.crc32(str(key).encode('utf8')))
     name=rng.choices(parked_cars.MODELS,(39,34,24,3))[0]
     triangles,colors,x0,x1,z0,z1=parked_cars.read_model(name,detailed)
@@ -188,7 +188,7 @@ def build(m,areas,roads,points,outer,block):
         if rng.random()>.47:
             continue
         detailed=stats['detailed_cars']<MAX_DETAILED and central.distance(Point(x,z))<32
-        placed=_place(m,bay,x,z,angle,key,clear,block,detailed)
+        placed=place_car(m,bay,x,z,angle,key,clear,block,detailed)
         if placed is None:
             continue
         name,triangles=placed
