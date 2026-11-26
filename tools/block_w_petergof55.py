@@ -1,4 +1,10 @@
-"""Zhemchuzhinka, Peterhof Highway 55k2, first building (2010).
+"""Address-specific geometry at Peterhof Highway 55.
+
+The two residential portals of 55k1 are referenced by the numbered entrances
+and the 2026 promenade panoramas on the Sosnovka side. Their depths, finishes
+and individual sash positions are interpreted from the photographs.
+
+Zhemchuzhinka, 55k2, first building (2010).
 
 OSM way 95495625 fixes the 1,387.1 m² outline, three floors and flat roof.
 Way 137033230 is the grounds; way 137036003 is the walk south of the entrance.
@@ -23,6 +29,16 @@ from shapely.ops import unary_union
 
 OSM_ID = '95495625'
 PARCEL_ID = '137033230'
+RESIDENTIAL_ID = '95495626'
+# Projected onto the OSM south wall from Yandex's 2026 street panoramas.
+# The second tuple member is the world X coordinate, in metres.
+RESIDENTIAL_ENTRANCES = (
+    (2, -378.72, ('clear', 'curtain', 'half curtain', 'clear', 'clear')),
+    (3, -396.44, ('curtain', 'half curtain', 'clear', 'tilted', 'curtain')),
+)
+PORTAL_STONE = (212, 206, 192)
+PORTAL_METAL = (68, 74, 78)
+PORTAL_GLAZING = (87, 110, 122)
 # Keep the brown brick distinct from the warmer buff bands.
 BRICK = (142, 108, 97)
 BRICK_VARIANTS = (BRICK, (146, 112, 100), (139, 104, 94))
@@ -382,8 +398,143 @@ def _arched_gallery(f):
                      (b,vb,depth),(stop,vs,depth)),WHITE)
 
 
+def _entrance_glazing(f, centre, head, sashes):
+    left, right = centre-1.80, centre+1.80
+    bottom, top = head+.035, head+1.81
+    glass_depth = -.105
+    f.face(left,right+.048,bottom,bottom+.22,PORTAL_METAL,depth=glass_depth,mat=0)
+    f.face(left,right+.048,top-.068,top,PORTAL_METAL,depth=glass_depth,mat=0)
+    pitch = (right-left)/len(sashes)
+    colors = {'clear': (89,117,132), 'curtain': (139,134,123)}
+    low, high = bottom+.22, top-.068
+    for i,state in enumerate(sashes):
+        jamb = left+i*pitch
+        a,b = jamb+.048, jamb+pitch
+        f.face(jamb,a,low,high,PORTAL_METAL,depth=glass_depth,mat=0)
+        if state == 'tilted':
+            f.face(a,b,low,high,(45,53,58),0,glass_depth)
+            hinge_depth, tilted_depth = glass_depth-.016, -.181
+            rise = high-.08-low
+            run = hinge_depth-tilted_depth
+            tilt_uv = [(math.atan2(f.dx,-f.dz),-run/math.hypot(rise,run))]*4
+            f.panel(((a,low,hinge_depth), (b,low,hinge_depth),
+                     (b,high-.08,tilted_depth), (a,high-.08,tilted_depth)), colors['clear'],26,tilt_uv)
+            f.panel(((a,high-.08,tilted_depth), (b,high-.08,tilted_depth),
+                     (b,high-.034,tilted_depth-.003), (a,high-.034,tilted_depth-.003)), PORTAL_METAL)
+        elif state == 'half curtain':
+            middle = a+(b-a)*.52
+            f.face(a,middle,low,high,colors['clear'],26,glass_depth)
+            f.face(middle,b,low,high,colors['curtain'],26,glass_depth)
+        else:
+            f.face(a,b,low,high,colors[state],26,glass_depth)
+    f.face(right,right+.048,low,high,PORTAL_METAL,depth=glass_depth,mat=0)
+
+
+def _entrance_canopy(f, centre):
+    # The slightly inclined glass is opaque in the mesh's opaque pass.
+    # Its narrow tinted edge and two steel ties read from below at street level.
+    left, right = centre-1.23, centre+1.23
+    front, back = -.99, -.058
+    lip, mount = 3.20, 3.296
+    lid = ((left,lip,front),(right,lip,front),(right,mount,back),(left,mount,back))
+    underside = tuple((u,y-.032,d) for u,y,d in lid)
+    angle = math.atan2(f.dx,-f.dz)
+    normal_y = (back-front)/math.hypot(back-front,mount-lip)
+    uv = [(angle,normal_y)]*4
+    f.panel(lid,(111,135,145),26,uv)
+    f.panel(underside[::-1],(99,122,135),26,uv)
+    for i in range(4):
+        j = (i+1)%4
+        f.panel((underside[i],underside[j],lid[j],lid[i]),(78,95,105))
+    for u in (left+.11,right-.11):
+        low, high = lip+.004, 4.34
+        f.panel(((u-.021,high,back),(u+.021,high,back),
+                 (u+.021,low,front+.045),(u-.021,low,front+.045)), PORTAL_METAL)
+        f.panel(((u-.021,high,back),(u-.021,high+.029,back),
+                 (u-.021,low+.029,front+.045),(u-.021,low,front+.045)), PORTAL_METAL)
+
+
+def _entrance_number(f, station, number, casing):
+    rows = ('111', '001', '111', '100', '111') if number == 2 else (
+            '111', '001', '111', '001', '111')
+    face = casing-.012
+    left, right = station-.088, station+.088
+    mark_l, mark_r = station-.051, station+.051
+    low, high, mark_top = 1.29, 1.51, 1.482
+    background, letter = (76, 86, 87), (225, 225, 212)
+    for a,b,lo,hi in ((left,mark_l,low,high),(mark_r,right,low,high),
+                       (mark_l,mark_r,mark_top,high),(mark_l,mark_r,low,mark_top-.175)):
+        f.face(a,b,lo,hi,background,0,face)
+    for row, pixels in enumerate(rows):
+        top = mark_top-row*.035
+        for col, pixel in enumerate(pixels):
+            a = mark_l+.034*col
+            ink = letter if pixel == '1' else background
+            f.face(a,a+.034,top-.035,top,ink,0,face)
+    f.side(left,low,high,face,casing,background,left=True)
+    f.side(right,low,high,face,casing,background,left=False)
+    f.ledge(left,right,high,face,casing,background)
+    f.ledge(left,right,low,face,casing,background,underside=True)
+
+
+def _residential_portal(f, number, centre, sashes):
+    left, right = centre-1.15, centre+1.15
+    outer_left, outer_right = centre-1.93, centre+1.93
+    head, top = 4.62, 6.13
+    front, back = -.247, .012
+    def stone(a, b, lo, hi):
+        # In the panorama the pale ceramic panels run in roughly .65 m courses.
+        uv = [((u-outer_left)*1.25/.65,y*1.05/.65)
+              for u,y in ((a,lo),(b,lo),(b,hi),(a,hi))]
+        f.face(a,b,lo,hi,PORTAL_STONE,28,front,uv)
+        for u, is_left in ((a,True),(b,False)):
+            f.side(u,lo,hi,front,back,PORTAL_STONE,left=is_left)
+    stone(outer_left,left,.02,head)
+    stone(right,outer_right,.02,head)
+    stone(outer_left,outer_right,head,top)
+    f.ledge(outer_left,outer_right,top,front,back,PORTAL_STONE)
+    f.ledge(left,right,head,front,back,PORTAL_STONE,underside=True)
+
+    inset = -.061
+    glass_left, glass_right = left+.083, right-.083
+    for a,b in ((left,glass_left),(glass_right,right),(centre-.048,centre+.048)):
+        f.face(a,b,.04,head,PORTAL_METAL,0,inset)
+    leaves = ((glass_left,centre-.048),(centre+.048,glass_right))
+    for i,(a,b) in enumerate(leaves):
+        f.face(a,b,.04,.33,PORTAL_METAL,0,inset)
+        f.face(a,b,.33,2.12,PORTAL_GLAZING,26,inset)
+        f.face(a,b,2.12,2.27,PORTAL_METAL,0,inset)
+        f.face(a,b,2.27,head-.09,PORTAL_GLAZING,26,inset)
+        f.face(a,b,head-.09,head,PORTAL_METAL,0,inset)
+        station = centre+(-.117 if i == 0 else .117)
+        f.solid(station-.014,station+.014,1.04,1.33,-.137,inset,
+                (166,168,164),back_face=False)
+    f.ledge(left,right,.041,-.20,inset,(85,89,91))
+    # The plaque sits on opposite inner jambs at the two entrances.
+    plaque = (left-.17) if number == 2 else (right+.17)
+    _entrance_number(f,plaque,number,front)
+    _entrance_canopy(f,centre)
+    _entrance_glazing(f,centre,top,sashes)
+
+
+def _residential_entrances(m, footprint):
+    ring = list(orient(footprint,sign=-1).exterior.coords)
+    frontage = [(a,b) for a,b in zip(ring,ring[1:]) if b[0]-a[0] > 4.]
+    if not frontage:
+        return
+    a,b = max(frontage,key=lambda edge:min(edge[0][1],edge[1][1]))
+    facade = _Facade(m,a,b)
+    for number, x, sashes in RESIDENTIAL_ENTRANCES:
+        station = (x-a[0])/facade.dx
+        if 2.0 < station < facade.length-2.0:
+            _residential_portal(facade,number,station,sashes)
+
+
 def build_facade(m, p, key, t, base, h):
-    """Return True only after replacing 55k2's entire original mesh."""
+    """Decorate 55k1's portals and return True only for the complete 55k2 mesh."""
+    if key == RESIDENTIAL_ID:
+        _residential_entrances(m,p)
+        return False  # Keep the standard facade, wall collision and roof hooks.
     if key != OSM_ID:
         return False
     # The long recessed edge between the projecting garden wings fixes the
