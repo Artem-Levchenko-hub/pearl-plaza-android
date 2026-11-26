@@ -45,20 +45,37 @@ final class NpcDialogue implements AutoCloseable {
     enum Intent { IDLE, STARTLE, RETREAT, FLEE, WARN }
 
     enum Event {
-        APPROACH("герой подошёл", "Добрый день!", Emotion.CALM, Intent.IDLE),
-        BUMP("герой случайно задел прохожего", "Ой! Осторожнее.", Emotion.SHOCK, Intent.STARTLE),
-        STARTLE("прохожий услышал внезапный громкий звук", "Что это было?", Emotion.SHOCK, Intent.RETREAT),
-        PANIC("прохожий сильно испугался громкого звука", "Лучше отойду отсюда.", Emotion.FEAR, Intent.FLEE),
-        DANGER("прохожий заметил зомби рядом с укрытием", "Они рядом! Уходим!", Emotion.FEAR, Intent.FLEE),
-        SHELTER("выживший заметил Дениса у входа в укрытие", "Денис, здесь пока тихо.", Emotion.CALM, Intent.IDLE),
-        RECOVER("прохожий успокаивается", "Кажется, всё спокойно.", Emotion.CALM, Intent.IDLE);
+        APPROACH("герой подошёл", Emotion.CALM, Intent.IDLE, "Добрый день!", "Привет.", "Здравствуйте."),
+        BUMP("герой случайно задел прохожего", Emotion.SHOCK, Intent.STARTLE,
+                "Ой! Осторожнее.", "Осторожно!", "Ой, смотрите куда идёте."),
+        STARTLE("Денис резко пробежал рядом", Emotion.SHOCK, Intent.RETREAT,
+                "Что это было?", "Напугал.", "Ой, чуть не столкнулись!"),
+        DANGER("выживший уже выбрал путь подальше от опасности", Emotion.FEAR, Intent.FLEE,
+                "Они рядом! Уходим!", "Сюда! Быстрее!", "Уходим отсюда."),
+        DANGER_RETREAT("выживший резко отступает от угрозы", Emotion.SHOCK, Intent.RETREAT,
+                "Назад, он рядом!", "Отойди, осторожно!", "Слишком близко! Назад."),
+        DANGER_WARN("выживший остановился и предупреждает об угрозе", Emotion.FEAR, Intent.WARN,
+                "Стой. Слышишь?", "Тихо. Там кто-то есть.", "Осторожно, он рядом."),
+        SHELTER("выживший дошёл до точки вне поля зрения зомби", Emotion.CALM, Intent.IDLE,
+                "Пока нас не видно.", "Здесь можно перевести дух.", "Постой. Кажется, нас не видно."),
+        RECOVER("выживший успокаивается и возвращается", Emotion.CALM, Intent.IDLE,
+                "Кажется, всё спокойно.", "Кажется, можно идти.", "Они ушли?");
 
         private final String description;
         private final Reply local;
+        private final String[] lines;
 
-        Event(String description, String line, Emotion emotion, Intent intent) {
+        Event(String description, Emotion emotion, Intent intent, String... lines) {
             this.description = description;
-            this.local = new Reply(line, emotion, intent);
+            this.lines = lines;
+            this.local = new Reply(lines[0], emotion, intent);
+        }
+
+        boolean permits(Reply reply) {
+            if (reply == null || reply.intent != local.intent ||
+                    (reply.emotion == Emotion.CALM) != (local.emotion == Emotion.CALM)) return false;
+            for (String line : lines) if (line.equals(reply.line)) return true;
+            return false;
         }
     }
 
@@ -104,8 +121,27 @@ final class NpcDialogue implements AutoCloseable {
         String complete(String key, byte[] payload) throws IOException;
     }
 
+    static final class Ticket {
+        private volatile boolean cancelled;
+
+        void cancel() { cancelled = true; }
+    }
+
+    interface Clock {
+        long nanoTime();
+    }
+
+    private interface IsCurrent {
+        boolean get();
+    }
+
+    private interface Exchange {
+        String complete(String key, byte[] payload, IsCurrent current) throws IOException;
+    }
+
     private final KeySource keySource;
-    private final Transport transport;
+    private final Exchange transport;
+    private final Clock clock;
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(MAX_WAITING), task -> new Thread(task, "npc-dialogue"));
 
@@ -113,16 +149,26 @@ final class NpcDialogue implements AutoCloseable {
     private boolean closed;
     private int generation;
     private int attempts;
-    private long lastQueued = System.nanoTime() - REQUEST_INTERVAL;
-    private long lastAttempt = lastQueued;
+    private long lastQueued;
+    private long lastAttempt;
 
     NpcDialogue(NpcKeyStore keyStore) {
-        this(keyStore::load, NpcDialogue::post);
+        this(keyStore::load, NpcDialogue::post, System::nanoTime);
     }
 
     NpcDialogue(KeySource keySource, Transport transport) {
+        this(keySource, transport, System::nanoTime);
+    }
+
+    NpcDialogue(KeySource keySource, Transport transport, Clock clock) {
+        this(keySource, (key, payload, current) -> current.get() ? transport.complete(key, payload) : null, clock);
+    }
+
+    private NpcDialogue(KeySource keySource, Exchange transport, Clock clock) {
         this.keySource = keySource;
         this.transport = transport;
+        this.clock = clock;
+        lastQueued = lastAttempt = clock.nanoTime() - REQUEST_INTERVAL;
     }
 
     static Reply fallback(Event event) {
@@ -137,15 +183,19 @@ final class NpcDialogue implements AutoCloseable {
     }
 
     /** Apply the returned local reply now. Apply a remote reply only if the event is still current. */
-    synchronized Reply request(Event event, Actor actor, Callback onRemoteReply) {
+    Reply request(Event event, Actor actor, Callback onRemoteReply) {
+        return request(event, actor, null, onRemoteReply);
+    }
+
+    synchronized Reply request(Event event, Actor actor, Ticket ticket, Callback onRemoteReply) {
         Reply local = fallback(event);
-        long now = System.nanoTime();
+        long now = clock.nanoTime();
         if (!enabled || closed || attempts >= MAX_ATTEMPTS || now - lastQueued < REQUEST_INTERVAL
-                || event == null || actor == null || onRemoteReply == null) return local;
+                || event == null || actor == null || onRemoteReply == null || cancelled(ticket)) return local;
 
         int requestGeneration = generation;
         try {
-            worker.execute(() -> fetch(event, actor, onRemoteReply, requestGeneration, now));
+            worker.execute(() -> fetch(event, actor, ticket, onRemoteReply, requestGeneration, now));
             lastQueued = now;
         } catch (RejectedExecutionException ignored) {
             // The bounded queue is full. The local reply still takes effect.
@@ -161,40 +211,49 @@ final class NpcDialogue implements AutoCloseable {
         worker.shutdownNow();
     }
 
-    private synchronized boolean current(int requestGeneration, long queuedAt) {
-        return enabled && !closed && generation == requestGeneration
-                && System.nanoTime() - queuedAt < REPLY_LIFETIME;
+    private static boolean cancelled(Ticket ticket) {
+        return ticket != null && ticket.cancelled;
     }
 
-    private synchronized boolean reserveAttempt(int requestGeneration, long queuedAt) {
-        long now = System.nanoTime();
-        if (!current(requestGeneration, queuedAt) || attempts >= MAX_ATTEMPTS
+    private synchronized boolean current(int requestGeneration, long queuedAt, Ticket ticket) {
+        return !cancelled(ticket) && enabled && !closed && generation == requestGeneration
+                && clock.nanoTime() - queuedAt < REPLY_LIFETIME;
+    }
+
+    private synchronized boolean reserveAttempt(int requestGeneration, long queuedAt, Ticket ticket) {
+        long now = clock.nanoTime();
+        if (!current(requestGeneration, queuedAt, ticket) || attempts >= MAX_ATTEMPTS
                 || now - lastAttempt < REQUEST_INTERVAL) return false;
         lastAttempt = now;
         attempts++;
         return true;
     }
 
-    private void fetch(Event event, Actor actor, Callback callback, int requestGeneration, long queuedAt) {
-        if (!current(requestGeneration, queuedAt)) return;
+    private void fetch(Event event, Actor actor, Ticket ticket, Callback callback, int requestGeneration, long queuedAt) {
+        IsCurrent active = () -> current(requestGeneration, queuedAt, ticket);
+        if (!active.get()) return;
         Reply reply;
         try {
             String key = keySource.load();
-            if (key == null) return;
+            if (key == null || key.isEmpty()) return;
             byte[] payload = requestBody(event, actor);
-            if (!reserveAttempt(requestGeneration, queuedAt)) return;
-            reply = parseReply(transport.complete(key, payload));
+            if (!reserveAttempt(requestGeneration, queuedAt, ticket)) return;
+            reply = parseReply(transport.complete(key, payload, active));
         } catch (IOException | JSONException | SecurityException ignored) {
             return;
         }
-        if (reply != null && current(requestGeneration, queuedAt)) callback.onReply(reply);
+        if (event.permits(reply) && active.get()) callback.onReply(reply);
     }
 
     private static byte[] requestBody(Event event, Actor actor) throws JSONException {
+        JSONArray lines = new JSONArray();
+        for (String line : event.lines) lines.put(line);
+        JSONArray emotions = event.local.emotion == Emotion.CALM ? new JSONArray().put("calm")
+                : new JSONArray().put("fear").put("shock");
         JSONObject properties = new JSONObject()
-                .put("line", new JSONObject().put("type", "string").put("description", "Одна короткая фраза на русском"))
-                .put("emotion", enumProperty(Emotion.values()))
-                .put("intent", enumProperty(Intent.values()));
+                .put("line", enumProperty(lines))
+                .put("emotion", enumProperty(emotions))
+                .put("intent", enumProperty(new JSONArray().put(event.local.intent.name().toLowerCase(Locale.ROOT))));
         JSONObject schema = new JSONObject().put("type", "object").put("properties", properties)
                 .put("required", new JSONArray().put("line").put("emotion").put("intent"))
                 .put("additionalProperties", false);
@@ -203,8 +262,7 @@ final class NpcDialogue implements AutoCloseable {
         JSONArray messages = new JSONArray()
                 .put(new JSONObject().put("role", "system").put("content",
                         "Ты вымышленный выживший в районе у торгового центра. В игровом мире появились зомби. Ответь по схеме. "
-                        + "Реплика по-русски, максимум 120 знаков, одной строкой, без угроз, брани и ссылок. "
-                        + "Выбери эмоцию и намерение, подходящие событию. flee означает отойти в безопасное место."))
+                        + "Движение уже выбрано. Выбери одну из предложенных реплик и разрешённую эмоцию для этого события."))
                 .put(new JSONObject().put("role", "user").put("content",
                         "Персонаж: " + actor.fictionalName + ". Событие: " + event.description + "."));
         return new JSONObject().put("model", MODEL).put("messages", messages).put("response_format", format)
@@ -212,10 +270,8 @@ final class NpcDialogue implements AutoCloseable {
                 .put("max_tokens", 96).put("stream", false).toString().getBytes(StandardCharsets.UTF_8);
     }
 
-    private static JSONObject enumProperty(Enum<?>[] options) throws JSONException {
-        JSONArray values = new JSONArray();
-        for (Enum<?> option : options) values.put(option.name().toLowerCase(Locale.ROOT));
-        return new JSONObject().put("type", "string").put("enum", values);
+    private static JSONObject enumProperty(JSONArray options) throws JSONException {
+        return new JSONObject().put("type", "string").put("enum", options);
     }
 
     static Reply parseReply(String response) {
@@ -268,7 +324,8 @@ final class NpcDialogue implements AutoCloseable {
         return hasRussianLetter;
     }
 
-    private static String post(String key, byte[] payload) throws IOException {
+    private static String post(String key, byte[] payload, IsCurrent current) throws IOException {
+        if (!current.get()) return null;
         HttpsURLConnection connection = (HttpsURLConnection) new URL(ENDPOINT).openConnection();
         try {
             connection.setInstanceFollowRedirects(false);
@@ -282,20 +339,21 @@ final class NpcDialogue implements AutoCloseable {
             connection.setRequestProperty("User-Agent", "PearlWalk-NPC/1");
             connection.setDoOutput(true);
             connection.setFixedLengthStreamingMode(payload.length);
+            if (!current.get()) return null;
             try (OutputStream output = connection.getOutputStream()) {
+                if (!current.get()) return null;
                 output.write(payload);
             }
-            if (connection.getResponseCode() != HttpsURLConnection.HTTP_OK) return null;
+            if (!current.get() || connection.getResponseCode() != HttpsURLConnection.HTTP_OK) return null;
             try (InputStream input = connection.getInputStream()) {
                 ByteArrayOutputStream body = new ByteArrayOutputStream();
                 byte[] buffer = new byte[1024];
-                long start = System.nanoTime();
                 int count;
-                while ((count = input.read(buffer)) != -1) {
-                    if (count > MAX_RESPONSE_BYTES - body.size() || System.nanoTime() - start >= REPLY_LIFETIME) return null;
+                while (current.get() && (count = input.read(buffer)) != -1) {
+                    if (count > MAX_RESPONSE_BYTES - body.size()) return null;
                     body.write(buffer, 0, count);
                 }
-                return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(body.toByteArray())).toString();
+                return current.get() ? StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(body.toByteArray())).toString() : null;
             }
         } finally {
             connection.disconnect();
