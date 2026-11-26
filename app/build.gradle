@@ -9,10 +9,86 @@ def packGameMeshes = tasks.register('packGameMeshes', Exec) {
     commandLine(new File(System.getProperty('java.home'), 'bin/java'), meshSource,
                 file('src/main/assets'), packedDir.get().asFile)
 }
+def speechModel = 'vosk-model-small-ru-0.22'
+def speechModelSha256 = '961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4'
+def speechModelUrls = [
+    "https://alphacephei.com/vosk/models/${speechModel}.zip",
+    "https://huggingface.co/rhasspy/vosk-models/resolve/e7ac2109d134b5f2404ba95389b2fb51916d4cab/ru/${speechModel}.zip"
+]
+def speechOffline = gradle.startParameter.offline
+def speechArchive = new File(gradle.gradleUserHomeDir, "caches/pearl-speech/${speechModelSha256}.zip")
+def speechAssets = layout.buildDirectory.dir('generated/speechAssets')
+def archiveSha256 = { File archive ->
+    def digest = java.security.MessageDigest.getInstance('SHA-256')
+    archive.withInputStream { input ->
+        byte[] buffer = new byte[64 * 1024]
+        int count
+        while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count)
+    }
+    digest.digest().encodeHex().toString()
+}
+
+def fetchSpeechModel = tasks.register('fetchSpeechModel') {
+    inputs.property('sources', speechModelUrls)
+    inputs.property('sha256', speechModelSha256)
+    outputs.file(speechArchive)
+    doLast {
+        if (speechArchive.isFile() && archiveSha256(speechArchive) == speechModelSha256) return
+        if (speechOffline) {
+            throw new GradleException("Missing verified offline speech model at ${speechArchive}")
+        }
+
+        java.nio.file.Files.createDirectories(speechArchive.parentFile.toPath())
+        def pending = java.nio.file.Files.createTempFile(
+                speechArchive.parentFile.toPath(), 'vosk-', '.zip')
+        try {
+            // Both locations must supply the same unmodified publisher archive.
+            def failures = []
+            def verified = speechModelUrls.any { url ->
+                try {
+                    def connection = URI.create(url).toURL().openConnection()
+                    connection.connectTimeout = 20_000
+                    connection.readTimeout = 120_000
+                    connection.inputStream.withCloseable { input ->
+                        pending.toFile().withOutputStream { output -> input.transferTo(output) }
+                    }
+                    if (archiveSha256(pending.toFile()) != speechModelSha256) {
+                        throw new IOException("SHA-256 mismatch from ${url}")
+                    }
+                    return true
+                } catch (IOException failure) {
+                    failures.add(failure.message)
+                    return false
+                }
+            }
+            if (!verified) {
+                throw new GradleException("Could not obtain ${speechModel}: ${failures.join(' | ')}")
+            }
+            java.nio.file.Files.move(pending, speechArchive.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            java.nio.file.Files.deleteIfExists(pending)
+        }
+    }
+}
+
+def packSpeechModel = tasks.register('packSpeechModel', Sync) {
+    dependsOn(fetchSpeechModel)
+    into(speechAssets)
+    includeEmptyDirs = false
+    from(zipTree(speechArchive)) {
+        include("${speechModel}/am/**", "${speechModel}/conf/**",
+                "${speechModel}/graph/**", "${speechModel}/ivector/**")
+        into 'voice'
+    }
+}
+
 android {
     namespace 'ru.pearl.walk'
     compileSdk 36
     sourceSets.main.assets.srcDir(packedDir)
+    sourceSets.main.assets.srcDir(speechAssets)
     androidResources.ignoreAssetsPatterns.addAll(meshNames)
     defaultConfig {
         applicationId 'ru.pearl.walk'
@@ -20,6 +96,13 @@ android {
         targetSdk 35
         versionCode 9
         versionName '0.5.1'
+        ndk {
+            abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
+        }
     }
 }
-tasks.named('preBuild').configure { dependsOn(packGameMeshes) }
+dependencies {
+    implementation 'com.alphacephei:vosk-android:0.3.75@aar'
+    implementation 'net.java.dev.jna:jna:5.18.1@aar'
+}
+tasks.named('preBuild').configure { dependsOn(packGameMeshes, packSpeechModel) }
