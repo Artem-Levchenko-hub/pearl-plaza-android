@@ -56,6 +56,7 @@ final class FenceClimbPose {
         // Retarget the visible hips independently of the collision pivot below them.
         blend(8, leadSide * (-.026f * load + .059f * transfer - .031f * settle), weight);
         blend(9, hipWorldY - actorY - HIP_REST_Y, weight);
+        uniforms[9] += (landingY - actorY) * ease(t, .875f, .90f) * (1 - weight);
         blend(10, -.061f * brace + .043f * settle, weight);
         blend(11, leadSide * (-.04f * brace + .22f * transfer - .035f * settle), weight);
         float lean = -.13f - .72f * brace - .45f * transfer - .22f * settle;
@@ -86,9 +87,9 @@ final class FenceClimbPose {
         // First gather the feet under the hands, then sweep across on staggered arcs.
         float forward = leading
                 ? -.44f + .285f * ease(t, .17f, .50f) + .625f * ease(t, .45f, .73f)
-                : -.47f + .29f * ease(t, .24f, .57f) + .56f * ease(t, .54f, .81f);
+                : -.47f + .29f * ease(t, .24f, .57f) + .56f * ease(t, .54f, .89f);
         float rise = leading ? ease(t, .152f, .437f) : ease(t, .25f, .548f);
-        float descent = leading ? ease(t, .68f, .897f) : ease(t, .765f, .947f);
+        float descent = leading ? ease(t, .68f, .897f) : ease(t, .705f, .94f);
         float soleY = mix(mix(takeoffY, railTopY + (leading ? .195f : .165f), rise),
                 landingY, descent);
         float tuck = leading ? pulse(t, .19f, .425f, .69f) : pulse(t, .27f, .55f, .80f);
@@ -97,14 +98,20 @@ final class FenceClimbPose {
         float yaw = side * (.043f + .12f * tuck - .07f * settle);
         float pivot = FootPlacement.roll(pitch);
         int ankle = leg * 4;
-        blend(ankle, railX + side * (.125f + .044f * tuck) - (float) Math.sin(yaw) * pivot, weight);
+        float width = (leading ? .125f : .164f) + .044f * tuck
+                + (leading ? .115f : .068f) * pulse(t, .227f, .392f, .548f)
+                + (leading ? .145f : .110f) * pulse(t, .55f, .748f, .90f);
+        blend(ankle, railX + side * width - (float) Math.sin(yaw) * pivot, weight);
         blend(ankle + 1, soleY - actorY + FootPlacement.sole(pitch), weight);
         // Keep the recovered gait on the landing floor as the collision pivot settles.
         uniforms[ankle + 1] += (landingY - actorY) * descent * (1 - weight);
         blend(ankle + 2, railZ - forward + (float) Math.cos(yaw) * pivot, weight);
         blend(ankle + 3, pitch, weight);
         blend(24 + leg, yaw, weight);
-        blend(26 + leg, Math.max(1 - rise, descent), weight);
+        // Bend to the side while the body is still below the bar.
+        float kneeOut = (leading ? .97f : .93f)
+                * ease(t, .085f, .18f) * (1 - ease(t, .46f, .74f));
+        blend(26 + leg, -kneeOut, weight);
     }
 
     private void balanceArm(int arm, float side, float brace, float transfer, float settle,
