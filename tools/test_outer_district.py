@@ -109,6 +109,23 @@ class OuterDistrictTest(unittest.TestCase):
         self.assertAlmostEqual(district._bank_height(-49, 164), embankment.height(-49, 164))
         self.assertEqual(district._bank_height(-49, 158), 0)
 
+    def test_matisov_stairs_use_local_stone_coordinates(self):
+        mesh = Mesh(tiled=False)
+        embankment.terrain(mesh, box(-91., 335., -11., 366.), Polygon())
+        triangles = np.frombuffer(mesh.parts[(0, 0)], VERTEX).reshape(-1, 3)
+        x, _, z = np.moveaxis(triangles['position'], -1, 0)
+        material = triangles['color'][:, 0, 3]
+        flights = ((embankment.WEST_TOP, embankment.WEST_FOOT, 360.24, embankment.RIM),
+                   (embankment.EAST_FOOT, embankment.EAST_TOP, 360.24, embankment.RIM),
+                   (-56.61, -41.55, embankment.BOTTOM, embankment.LANDING))
+        for left, right, low, high in flights:
+            stair = ((x >= left - .001) & (x <= right + .001) & (z >= low - .001)
+                     & (z <= high + .001)).all(axis=1)
+            for kind in (23, 24):
+                u = triangles['uv'][stair & (material == kind), :, 0]
+                self.assertTrue(u.size, f'Missing stair material {kind}')
+                self.assertLess(np.abs(u).max(), 8., 'The GPU must retain fractional stone UVs')
+
     def test_bridge_deck_opens_water_collision(self):
         self.require_builder()
         _, _, obstacles, stats = bake_fixture()

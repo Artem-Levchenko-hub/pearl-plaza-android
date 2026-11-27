@@ -88,6 +88,12 @@ def _triangles(poly):
         yield points[ids]
 
 
+def _stone_repeat_offset(first, last):
+    # Five mortar repeats match nine grain repeats in the GLES stone material.
+    # Subtract whole groups before mediump interpolation loses their fractions.
+    return 5. * round((first + last) / 10.)
+
+
 def _stone_band(mesh,a,b,lo,hi,color):
     # Keep stone UVs local to the strip for mediump precision on GLES 2.
     u0,u1 = [(z+.30*x)/1.22 for x,z in (a,b)]
@@ -211,13 +217,19 @@ def terrain(mesh,scene,canal):
         lateral=360.24<mz<RIM and (WEST_TOP<mx<WEST_FOOT or EAST_FOOT<mx<EAST_TOP)
         if central or lateral:
             run=(LANDING-BOTTOM)/15. if central else ((WEST_FOOT-WEST_TOP) if mx<WEST_FOOT else (EAST_TOP-EAST_FOOT))/17.
-            def coord(x,z):
-                along=x if central else z
+            centre=(mz-BOTTOM if central else WEST_FOOT-mx if mx<WEST_FOOT else mx-EAST_FOOT)/run
+            row=math.floor(centre)
+            stagger=(row%3)*.334
+            along_axis=0 if central else 2
+            u=[p[along_axis]/1.18+stagger for p in corners]
+            period=_stone_repeat_offset(min(u),max(u))
+
+            def coord(p,along):
+                x,_,z=p
                 towards=(z-BOTTOM if central else WEST_FOOT-x if mx<WEST_FOOT else x-EAST_FOOT)/run
-                centre=(mz-BOTTOM if central else WEST_FOOT-mx if mx<WEST_FOOT else mx-EAST_FOOT)/run
-                row=math.floor(centre)
-                return along/1.18+(row%3)*.334,towards-row
-            mesh.quad(*corners,(188,186,176),24,[coord(x,z) for x,y,z in corners])
+                return along-period,towards-row
+
+            mesh.quad(*corners,(188,186,176),24,[coord(p,along) for p,along in zip(corners,u)])
         else:
             ground(corners)
     def skirt(a,b,c,d):
@@ -242,6 +254,8 @@ def terrain(mesh,scene,canal):
                 axis=0 if abs(a[0]-b[0])>abs(a[2]-b[2]) else 2
                 row=round(max(hi0[1],hi1[1])/.13)
                 u0=hi0[axis]/1.18+(row%3)*.334;u1=hi1[axis]/1.18+(row%3)*.334
+                period = _stone_repeat_offset(u0, u1)
+                u0, u1 = u0-period, u1-period
                 lateral = (axis == 2 and min(a[2], b[2]) >= 360.24
                            and (WEST_TOP < a[0] <= WEST_FOOT or EAST_FOOT <= a[0] < EAST_TOP))
                 if lateral:
