@@ -10,9 +10,13 @@ from shapely.ops import unary_union
 
 from district_light import VERTEX
 from geometry import Mesh
-from plaza_floor import FINISHES, MATERIAL, add_floor, floor_zones
+from plaza_floor import FINISHES, MATERIAL, _LEGACY_PERIOD, _ORIGIN, add_floor, floor_zones
 from plaza_interior import FLOORS, INTERIOR, PUBLIC_APPROACHES, _furniture, _layouts, _ramp, build
-from plaza_north_portals import ENTRANCES as NORTH_ENTRANCES, floor_cut as north_floor_cut
+from plaza_north_portals import (
+    ENTRANCES as NORTH_ENTRANCES,
+    decorate as decorate_north_portal,
+    floor_cut as north_floor_cut,
+)
 
 
 WORLD_JSON = Path(__file__).resolve().parents[1] / 'app/src/main/assets/world.json'
@@ -82,6 +86,23 @@ class PlazaFloorTest(unittest.TestCase):
         floor = self.decks[0].difference(north_floor_cut())
         zones = floor_zones(floor, self.outlines[0], 0., 0, self.ramps, PUBLIC_APPROACHES)
         self.assertTrue(all(shape.disjoint(entrance) for finish, shape in zones if finish == 'mat'))
+
+    def test_main_north_ceramic_matches_the_first_floor_tile_grid(self):
+        portal = next(portal for portal in NORTH_ENTRANCES if portal.name == 'N_MAIN')
+        _, door, inner = portal.sections(portal.clear_width + .30)
+        first = min((a[2] + b[2]) / 2 for a, b in zip(door, inner))
+        mesh = Mesh(tiled=False)
+        decorate_north_portal(mesh, lambda *args, **kwargs: None, portal)
+        faces = np.frombuffer(mesh.parts[(0, 0)], VERTEX).reshape(-1, 3)
+        deck = faces[(faces['color'][:, :, 3] == MATERIAL).all(axis=1)
+                     & (faces['xyz'][:, :, 2] >= first - .0001).all(axis=1)]
+        self.assertGreater(len(deck), 0)
+        cell = deck['uv'] / _LEGACY_PERIOD
+        planar = deck['xyz'][:, :, [0, 2]]
+        # F1 chunks are centred on the eighth tile and repeat every 16 tiles.
+        expected = (planar - _ORIGIN) / FINISHES['ceramic'][1] - 8
+        residual = (cell - expected + 8) % 16 - 8
+        self.assertLess(np.abs(residual).max(), .0001)
 
     def test_floor_mesh_matches_dining_and_batch_budget(self):
         mesh = Mesh()

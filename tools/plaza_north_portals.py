@@ -4,9 +4,10 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from shapely.geometry import LineString, Polygon, box
+from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
-from plaza_floor import FINISHES, MATERIAL
+from plaza_floor import FINISHES, MATERIAL, _LEGACY_PERIOD, _tile_pieces
 
 
 @dataclass(frozen=True)
@@ -126,12 +127,37 @@ def append_surfaces(interior):
                                   portal.clear_height + LINTEL_HEIGHT])
 
 
-def _deck_piece(mesh, first, second, color, *, finish=None):
+def _aligned_tile_top(mesh, corners, color, pitch):
+    u_scale, v_scale = (scale / step for scale, step in zip(_LEGACY_PERIOD, pitch))
+    # Clip the original two planes independently. Each tile chunk uses the
+    # same origin as the F1 deck, including its grout and tile colour repeats.
+    for a, b, c in ((corners[0], corners[1], corners[2]),
+                    (corners[0], corners[2], corners[3])):
+        x0, y0, z0 = a
+        bx, bz = b[0] - x0, b[2] - z0
+        cx, cz = c[0] - x0, c[2] - z0
+        by, cy = b[1] - y0, c[1] - y0
+        det = bx * cz - bz * cx
+        slope_x = (by * cz - bz * cy) / det
+        slope_z = (bx * cy - by * cx) / det
+        outline = Polygon([(x, z) for x, _, z in (a, b, c)])
+        for piece, (xc, zc) in _tile_pieces(outline, pitch):
+            points = list(orient(piece, sign=math.copysign(1., det)).exterior.coords)[:-1]
+            vertices = [(x, y0 + slope_x * (x - x0) + slope_z * (z - z0), z) for x, z in points]
+            uv = [((x - xc) * u_scale, (z - zc) * v_scale) for x, z in points]
+            for i in range(1, len(points) - 1):
+                mesh.tri(vertices[0], vertices[i], vertices[i + 1], color, MATERIAL,
+                         (uv[0], uv[i], uv[i + 1]))
+
+
+def _deck_piece(mesh, first, second, color, *, finish=None, align_tiles=False):
     a, b = first
     c, d = second
     corners = (a, c, d, b)
     if finish is None:
         mesh.quad(*corners, color)
+    elif align_tiles:
+        _aligned_tile_top(mesh, corners, color, FINISHES[finish][1])
     else:
         _, pitch = FINISHES[finish]
         origin_x = sum(point[0] for point in corners) / 4
@@ -218,7 +244,8 @@ def decorate(mesh, block, portal):
     _deck_piece(mesh, previous, door, colors[(count - 1) % 2])
     mat_end = _between(door, inside, .50)
     _deck_piece(mesh, door, mat_end, FINISHES['mat'][0], finish='mat')
-    _deck_piece(mesh, mat_end, inside, FINISHES['ceramic'][0], finish='ceramic')
+    _deck_piece(mesh, mat_end, inside, FINISHES['ceramic'][0], finish='ceramic',
+                align_tiles=portal.name == 'N_MAIN')
     _reveals(mesh, portal)
     for poly, y in _supports(portal):
         block(poly, y)
