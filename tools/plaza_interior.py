@@ -481,8 +481,9 @@ def _storefronts(mesh, walls, outline, footprint, floor, ceiling, number, openin
                 else:
                     faces_east_bank = number == 1 and 5.08 < bx < 14.21 and abs(bz - 425.6) < .01
                     north_f3_bay = number == 2 and -13.03 < bx < -3.925 and abs(bz - 410.65) < .01
+                    west_f1_corner = number == 0 and -112. < bx < -104. and 406. < bz < 411.
                     _showcase(mesh, span, a, b, floor, palette[variant % len(palette)], food, back,
-                              both_display_sides=faces_east_bank, close_base=north_f3_bay)
+                              both_display_sides=faces_east_bank, close_base=north_f3_bay or west_f1_corner)
                 span.panel(mesh, a, b, floor + 4.3, ceiling, WHITE)
             else:
                 span.panel(mesh, a, b, floor, ceiling, PLASTER)
