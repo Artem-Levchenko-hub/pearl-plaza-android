@@ -10,6 +10,7 @@ import org.json.JSONObject;
 /** Canal movement in world metres. Scene and lifecycle callers share the rides lock. */
 final class WaterSystem {
     enum Action { NONE, MOUNT, DISMOUNT }
+    interface LandObstruction { boolean blocks(float x,float z,float radius,float floor); }
 
     private static final float RADIUS = .28f;
     private static final float SWIM_DEPTH = .80f;
@@ -21,9 +22,12 @@ final class WaterSystem {
     private static final int HULL_SLICES = 5;
     private static final float HULL_SLICE = BOARD_LENGTH / HULL_SLICES;
     private static final float HULL_RADIUS = .5f * (float) Math.hypot(BOARD_WIDTH, HULL_SLICE);
-    private static final int WORLD_CELL_METRES = 16; // Same grid as World.contact.
     private static final int SAVE_VERSION = 1, SAVE_HEADER = 22;
     private static final int LAND = 0, WADE = 1, SWIM = 2, SUP = 3, LEAVING_SUP = 4, BOARDING_SUP = 5;
+    private static final int ENTERING_BANK = 6, LEAVING_BANK = 7;
+    private static final float BANK_NEAR = .50f, BANK_REACH = 1.10f, BANK_SAMPLE = .075f;
+    private static final float MAX_BANK_DROP = 4.25f, MAX_BANK_EXIT = .60f, GRAVITY = 9.81f;
+    private static final byte SHORE_CELL = 1, DRY_CELL = 2, WET_CELL = 3;
     private static final float[] EXIT_SIDE = {-1, 1, -1, 1, 0, 0};
     private static final float[] EXIT_ALONG = {0, 0, .66f, .66f, 1.96f, -1.96f};
 
@@ -90,15 +94,31 @@ final class WaterSystem {
         float slopeFloor(float along) { return mix(edgeY, wetY, unit((along - rim) / (length - rim))); }
     }
 
+    /** A short swept passage between two fully clear player footprints. */
+    private static final class BankCrossing {
+        final boolean entering;
+        final float startX, startZ, x, z, speed;
+
+        BankCrossing(boolean entering,float startX,float startZ,float x,float z,float speed) {
+            this.entering = entering;
+            this.startX=startX; this.startZ=startZ;
+            this.x = x; this.z = z; this.speed = speed;
+        }
+    }
+
     private final World world;
+    private final LandObstruction landObstruction;
     private final float level;
-    private final float[][][] areas;
+    private final World.Solid[] areas;
+    private final boolean extendedShore;
+    private final byte[] shoreCells;
     private final Access[] accesses;
     private final Board[] boards;
     private final Set<World.Solid> shoreGuards = new HashSet<>();
     private final World.Contact contact = new World.Contact();
     private Runner player;
     private Access ramp;
+    private BankCrossing bank;
     private boolean floating;
     private int occupied = -1, departing = -1;
     private float stamina = 1, clothingWet, hairWet, swimWeight, stroke, phase, clock;
@@ -107,24 +127,34 @@ final class WaterSystem {
     private boolean haveDryAnchor, reentryLocked;
 
     WaterSystem(World world, JSONObject data) throws Exception {
+        this(world,data,(x,z,radius,floor)->false);
+    }
+
+    WaterSystem(World world,JSONObject data,LandObstruction landObstruction) throws Exception {
         this.world = world;
+        this.landObstruction=landObstruction;
         if (data == null) {
             level = 0;
-            areas = new float[0][][];
+            areas = new World.Solid[0];
+            extendedShore = false;
+            shoreCells = new byte[0];
             accesses = new Access[0];
             boards = new Board[0];
             return;
         }
         level = (float) data.getDouble("level");
+        extendedShore = data.optJSONArray("surfaceAreas") != null;
         if (!finite(level)) throw new IllegalArgumentException("Invalid canal level");
         JSONArray shapes = data.getJSONArray("areas");
-        areas = new float[shapes.length()][][];
+        areas = new World.Solid[shapes.length()];
         for (int i = 0; i < areas.length; i++) {
             JSONArray polygon = shapes.getJSONArray(i);
             if (polygon.length() == 0) throw new IllegalArgumentException("Empty canal polygon");
-            areas[i] = new float[polygon.length()][];
-            for (int j = 0; j < polygon.length(); j++) areas[i][j] = readRing(polygon.getJSONArray(j));
+            float[][] rings = new float[polygon.length()][];
+            for (int j = 0; j < polygon.length(); j++) rings[j] = readRing(polygon.getJSONArray(j));
+            areas[i] = new World.Solid(rings);
         }
+        shoreCells = extendedShore ? indexShoreCells() : new byte[0];
         JSONArray entries = data.getJSONArray("access");
         accesses = new Access[entries.length()];
         for (int i = 0; i < accesses.length; i++) accesses[i] = new Access(entries.getJSONObject(i), world, level);
@@ -155,7 +185,7 @@ final class WaterSystem {
     boolean wading() { return ramp != null; }
     float wadeFloor(float x, float z) { return wading() ? rampFloor(ramp, x, z) : world.floor(x, z); }
     boolean riding() { return occupied >= 0; }
-    boolean ownsRunner() { return floating || ramp != null || riding(); }
+    boolean ownsRunner() { return floating || ramp != null || bank != null || riding(); }
     float stamina() { return stamina; }
     float clothingWet() { return clothingWet; }
     float hairWet() { return hairWet; }
@@ -195,6 +225,30 @@ final class WaterSystem {
         return hitsCollider(x, z, radius, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY);
     }
 
+    float cameraFloor(float x,float z,float terrainFloor) {
+        if (!ownsRunner()) return terrainFloor;
+        if (!extendedShore || ramp!=null) return Math.max(terrainFloor,level);
+        return cameraWet(x,z) ? level : terrainFloor;
+    }
+
+    boolean cameraSolid(float x,float z,float radius,float eyeY) {
+        if (!ownsRunner()) return world.solidAt(x,z,radius,eyeY);
+        if (!extendedShore || ramp!=null) return cameraSolid(x,z,radius);
+        float floor=cameraWet(x,z)?level:world.interiorAt(x,z)?world.floorNear(x,z,eyeY):GroundRelief.height(x,z);
+        float underside=eyeY-radius;
+        return underside<floor || hitsCollider(x,z,radius,underside,underside);
+    }
+
+    private boolean cameraWet(float x,float z) {
+        int cell=localCell(x,z);
+        if (cell<0) return false;
+        byte state=shoreCells[cell];
+        if (state==SHORE_CELL) return inWater(x,z,0);
+        // No contour goes through this cell, so its first query classifies all of it.
+        if (state==0) shoreCells[cell]=state=inWater(x,z,0)?WET_CELL:DRY_CELL;
+        return state==WET_CELL;
+    }
+
     void dryOnLand(float dt) {
         if (ownsRunner() || !finite(dt) || dt <= 0 || areas.length == 0) return;
         timeStep(dt);
@@ -212,24 +266,33 @@ final class WaterSystem {
         if (drive > 0 && finite(raw)) { dx /= raw; dz /= raw; }
         else { dx = 0; dz = 0; drive = 0; }
 
-        if (!ownsRunner() && !startAccess(runner, dx * drive, dz * drive)) {
-            dryOnLand(dt);
-            return false;
+        if (!ownsRunner()) {
+            if (extendedShore && reentryLocked) {
+                if (drive > 0) { dryOnLand(dt); return false; }
+                reentryLocked = false;
+            }
+            if (!startAccess(runner, dx * drive, dz * drive) && !startBankEntry(runner, dx * drive, dz * drive)) {
+                dryOnLand(dt);
+                return false;
+            }
         }
         player = runner;
         timeStep(dt);
         if (riding()) stepBoard(runner, dx, dz, drive, dt);
         else if (departing >= 0) stepDismount(runner, dt);
+        else if (bank != null || startBankExit(runner, dx, dz, drive)) stepBank(runner, dt);
         else stepSwimmer(runner, dx, dz, drive, dt);
         return true;
     }
 
     Action action(Runner runner) {
+        if (bank != null) return Action.NONE;
         if (riding()) return findExit() ? Action.DISMOUNT : Action.NONE;
         return nearbyBoard(runner) >= 0 ? Action.MOUNT : Action.NONE;
     }
 
     boolean interact(Runner runner) {
+        if (bank != null) return false;
         if (riding()) {
             if (!findExit()) return false;
             boards[occupied].speed = 0;
@@ -271,6 +334,143 @@ final class WaterSystem {
             return true;
         }
         return false;
+    }
+
+    private boolean startBankEntry(Runner r, float dx, float dz) {
+        if (!extendedShore || r.fallen || r.tip > .12f || r.climb.active()) return false;
+        if (!r.grounded) { dx = r.vx; dz = r.vz; }
+        float direction = (float) Math.hypot(dx,dz);
+        if (direction < .10f || !nearShoreGuard(r.x,r.z) || !dryPoint(r.x,r.z)) return false;
+        float floor = world.floor(r.x,r.z);
+        if (floor - level > MAX_BANK_DROP || r.y < floor - .04f)
+            return false;
+        float speed = Math.max(1.25f, Math.min(3.1f, (float) Math.hypot(r.vx,r.vz)));
+        bank = findBank(r,dx/direction,dz/direction,true,speed);
+        if (bank == null) return false;
+        dryX = r.x; dryZ = r.z; haveDryAnchor = true;
+        return true;
+    }
+
+    private boolean startBankExit(Runner r, float dx, float dz, float drive) {
+        if (!extendedShore || !floating || drive < .10f || stamina <= 0 ||
+                inWater(r.x+dx*BANK_NEAR,r.z+dz*BANK_NEAR,0)) return false;
+        bank = findBank(r,dx,dz,false,1.40f);
+        return bank != null;
+    }
+
+    private boolean nearShoreGuard(float x, float z) {
+        int cell = localCell(x,z);
+        if (cell<0 || shoreCells[cell]!=SHORE_CELL) return false;
+        List<World.Solid> solids=world.cells.get(cell);
+        for (int i=0;i<solids.size();i++) {
+            World.Solid s=solids.get(i);
+            if (shoreGuards.contains(s) && s.hit(x,z,BANK_NEAR)) return true;
+        }
+        return false;
+    }
+
+    private byte[] indexShoreCells() {
+        byte[] marked=new byte[world.columns*world.rows];
+        for (World.Solid area:areas) for (float[] ring:area.rings) {
+            for (int i=2;i<ring.length;i+=2) {
+                int left=Math.max(0,column(Math.min(ring[i-2],ring[i])-BANK_NEAR));
+                int right=Math.min(world.columns-1,column(Math.max(ring[i-2],ring[i])+BANK_NEAR));
+                int top=Math.max(0,row(Math.min(ring[i-1],ring[i+1])-BANK_NEAR));
+                int bottom=Math.min(world.rows-1,row(Math.max(ring[i-1],ring[i+1])+BANK_NEAR));
+                for (int z=top;z<=bottom;z++) {
+                    for (int x=left;x<=right;x++) marked[z*world.columns+x]=SHORE_CELL;
+                }
+            }
+        }
+        return marked;
+    }
+
+    private BankCrossing findBank(Runner r, float dx, float dz, boolean entering, float speed) {
+        boolean across = false;
+        for (float distance = BANK_SAMPLE; distance <= BANK_REACH; distance += BANK_SAMPLE) {
+            float x = r.x + dx * distance, z = r.z + dz * distance;
+            if (inWater(x,z,0) != entering) {
+                if (across || distance >= BANK_NEAR) return null;
+                continue;
+            }
+            across = true;
+            if (entering ? !swimFits(boards,x,z,-1) : !dryPoint(x,z)) continue;
+            float landing = entering ? r.y : world.floor(x,z);
+            if (!entering && landing - level > MAX_BANK_EXIT) return null;
+            if (bankLineClear(r.x,r.z,x,z,landing) && (entering || bankClear(r.x,r.z,landing)))
+                return new BankCrossing(entering,r.x,r.z,x,z,speed);
+            return null;
+        }
+        return null;
+    }
+
+    private boolean bankLineClear(float x,float z,float endX,float endZ,float y) {
+        int count=Math.max(1,(int)Math.ceil(Math.hypot(endX-x,endZ-z)/BANK_SAMPLE));
+        for (int i=1;i<=count;i++) {
+            float t=(float)i/count;
+            if (!bankClear(mix(x,endX,t),mix(z,endZ,t),y)) return false;
+        }
+        return true;
+    }
+
+    private boolean bankClear(float x, float z, float y) {
+        return !landObstruction.blocks(x,z,RADIUS,y) &&
+                !world.contactHeightIgnoring(x,z,RADIUS,y+.17f,y,y+Runner.STANDING_HEIGHT,contact,shoreGuards);
+    }
+
+    private void stepBank(Runner r, float dt) {
+        BankCrossing crossing = bank;
+        float distance = (float) Math.hypot(crossing.x - r.x,crossing.z - r.z);
+        float t = distance == 0 ? 1 : Math.min(1, crossing.speed * dt / distance);
+        float y = r.y, vy = r.vy;
+        if (!crossing.entering) {
+            float floor = world.floor(crossing.x,crossing.z);
+            y = approach(r.y,floor,2.8f*dt);
+            if (y < floor) t = 0; // Pull up before moving over the dry rim.
+        }
+        float x = mix(r.x,crossing.x,t), z = mix(r.z,crossing.z,t);
+        boolean wet = inWater(x,z,0);
+        if (crossing.entering) {
+            if (wet || !r.grounded) {
+                y += vy*dt - .5f*GRAVITY*dt*dt;
+                vy -= GRAVITY*dt;
+            }
+            float support = wet ? level-SWIM_DEPTH : world.floor(x,z);
+            if (y <= support) { y = support; vy = 0; }
+        }
+        if (!bankClear(x,z,y) || (wet && t == 1 && crossing.entering && !swimFits(boards,x,z,-1))) {
+            if (crossing.entering) rescue(r);
+            else abortBankExit(r,crossing);
+            return;
+        }
+        r.vx=(x-r.x)/dt; r.vz=(z-r.z)/dt; r.vy=(y-r.y)/dt;
+        r.x=x; r.z=z; r.y=y;
+        if (crossing.entering) r.vy = vy;
+        r.grounded=!wet && Math.abs(y-world.floor(x,z))<.008f;
+        r.speed=(float)Math.hypot(r.vx,r.vz);
+        float turn=r.speed>.04f?turn(r.heading,yaw(r.vx,r.vz),3.6f,dt):0;
+        r.heading=wrap(r.heading+turn); r.turnRate=turn/dt;
+        publishStance(r);
+        swimWeight=approach(swimWeight,smooth((level-y-.13f)/.62f),dt*2.8f);
+        stroke=approach(stroke,0,dt*3.5f);
+        updateWetness(r,dt);
+        if (t == 1 && crossing.entering && y <= level-SWIM_DEPTH+.012f) {
+            bank=null; floating=true;
+        } else if (t == 1 && !crossing.entering) {
+            finishDry(r,x,z,true);
+        }
+    }
+
+    private void abortBankExit(Runner r,BankCrossing crossing) {
+        bank=null;
+        if (!swimFits(boards,r.x,r.z,-1)) {
+            if (!swimFits(boards,crossing.startX,crossing.startZ,-1)) { rescue(r); return; }
+            r.x=crossing.startX; r.z=crossing.startZ;
+        }
+        r.y=Math.min(r.y,level+.1f);
+        r.vx=r.vz=r.vy=r.speed=0;
+        r.grounded=false;
+        publishStance(r);
     }
 
     private void stepSwimmer(Runner r, float dx, float dz, float drive, float dt) {
@@ -575,16 +775,20 @@ final class WaterSystem {
     }
 
     private boolean inWater(float x, float z, float radius) {
-        if (!World.inside(world.boundary, x, z) || World.near(world.boundary, x, z, radius)) return false;
-        for (float[][] polygon : areas) {
-            if (!World.inside(polygon[0], x, z) || World.near(polygon[0], x, z, radius)) continue;
-            boolean hole = false;
-            for (int i = 1; i < polygon.length && !hole; i++) {
-                hole = World.inside(polygon[i], x, z) || World.near(polygon[i], x, z, radius);
+        return waterArea(x,z,radius) != null;
+    }
+
+    private World.Solid waterArea(float x, float z, float radius) {
+        if (!World.inside(world.boundary, x, z) || (radius>0&&World.near(world.boundary, x, z, radius))) return null;
+        for (World.Solid area : areas) {
+            if (!area.contains(x,z)) continue;
+            boolean edge = false;
+            if (radius>0) for (float[] ring : area.rings) {
+                if (World.near(ring,x,z,radius)) { edge = true; break; }
             }
-            if (!hole) return true;
+            if (!edge) return area;
         }
-        return false;
+        return null;
     }
 
     private Access wetAccess(float x, float z) {
@@ -612,6 +816,10 @@ final class WaterSystem {
     }
 
     private boolean dryPoint(float x, float z) {
+        return dryTerrain(x,z) && !landObstruction.blocks(x,z,RADIUS,world.floor(x,z));
+    }
+
+    private boolean dryTerrain(float x, float z) {
         if (!world.walkable(x, z)) return false;
         float y = world.floor(x, z);
         return y >= level + .015f && !world.contact(x, z, RADIUS, y + .17f, y, contact);
@@ -619,12 +827,16 @@ final class WaterSystem {
 
     private void rescue(Runner r) {
         float best = Float.POSITIVE_INFINITY, targetX = world.spawnX, targetZ = world.spawnZ;
-        if (haveDryAnchor && dryPoint(dryX, dryZ)) {
-            targetX = dryX;
-            targetZ = dryZ;
-            best = distanceSquared(r.x, r.z, dryX, dryZ);
+        World.Solid body=extendedShore?waterArea(r.x,r.z,0):null;
+        if (extendedShore && body==null && bank!=null && bank.entering) body=waterArea(bank.x,bank.z,0);
+        float[] anchor=safeAnchor(body);
+        if (anchor!=null) {
+            targetX = anchor[0];
+            targetZ = anchor[1];
+            best = distanceSquared(r.x, r.z, targetX, targetZ);
         }
         for (Access a : accesses) {
+            if (body!=null && body!=waterArea(a.xAt(a.length,0),a.zAt(a.length,0),0)) continue;
             float limit = a.width * .5f - RADIUS - .03f;
             float side = Math.max(-limit, Math.min(limit, a.side(r.x, r.z)));
             for (int i = 0; i < 2; i++) {
@@ -641,11 +853,48 @@ final class WaterSystem {
         if (best < Float.POSITIVE_INFINITY || dryPoint(targetX, targetZ)) {
             finishDry(r, targetX, targetZ, false);
             reentryLocked = true;
+            return;
         }
+        // A vehicle may have taken the usual fallback point since the swimmer entered.
+        for (float offset:new float[]{1,2,4,6}) {
+            for (int i=0;i<8;i++) {
+                double angle=i*(Math.PI/4);
+                float x=world.spawnX+offset*(float)Math.cos(angle),z=world.spawnZ+offset*(float)Math.sin(angle);
+                if (!dryPoint(x,z)) continue;
+                finishDry(r,x,z,false);
+                reentryLocked = true;
+                return;
+            }
+        }
+    }
+
+    private float[] safeAnchor(World.Solid body) {
+        if (!haveDryAnchor || (body!=null && !sharesBank(body,dryX,dryZ))) return null;
+        if (dryPoint(dryX,dryZ)) return new float[]{dryX,dryZ};
+        if (body==null) return null;
+        for (float offset:new float[]{.45f,.8f,1.25f,1.8f,2.6f,3.8f,5.4f}) {
+            for (int i=0;i<12;i++) {
+                double angle=i*(Math.PI/6);
+                float x=dryX+offset*(float)Math.cos(angle),z=dryZ+offset*(float)Math.sin(angle);
+                if (sharesBank(body,x,z) && dryPoint(x,z)) return new float[]{x,z};
+            }
+        }
+        return null;
+    }
+
+    private boolean sharesBank(World.Solid body, float x, float z) {
+        if (body==null || !nearShoreGuard(x,z) || !dryTerrain(x,z)) return false;
+        for (int i=0;i<12;i++) {
+            double heading=i*(Math.PI/6);
+            float px=x+.76f*(float)Math.cos(heading),pz=z+.76f*(float)Math.sin(heading);
+            if (body==waterArea(px,pz,0)) return true;
+        }
+        return false;
     }
 
     private void finishDry(Runner r, float x, float z, boolean walking) {
         ramp = null;
+        bank = null;
         floating = false;
         r.x = x;
         r.z = z;
@@ -667,11 +916,18 @@ final class WaterSystem {
         r.leftLoad = r.rightLoad = r.supportForce * .5f;
     }
 
+    private int column(float x) { return (int)Math.floor((x-world.originX)/World.CELL); }
+    private int row(float z) { return (int)Math.floor((z-world.originZ)/World.CELL); }
+
+    private int localCell(float x,float z) {
+        int cx=column(x),cz=row(z);
+        return cx>=0 && cx<world.columns && cz>=0 && cz<world.rows ? cz*world.columns+cx : -1;
+    }
+
     private boolean hitsCollider(float x, float z, float radius, float maxFloor, float sole) {
-        int cx = (int) Math.floor((x - world.originX) / WORLD_CELL_METRES);
-        int cz = (int) Math.floor((z - world.originZ) / WORLD_CELL_METRES);
-        if (cx >= 0 && cx < world.columns && cz >= 0 && cz < world.rows) {
-            List<World.Solid> solids = world.cells.get(cz * world.columns + cx);
+        int cell = localCell(x,z);
+        if (cell>=0) {
+            List<World.Solid> solids = world.cells.get(cell);
             for (int i = 0; i < solids.size(); i++) {
                 World.Solid s = solids.get(i);
                 if (Float.isInfinite(s.height)) {
@@ -727,7 +983,8 @@ final class WaterSystem {
         out[0] = SAVE_VERSION;
         boolean boarding = riding() && mountTime < MOUNT_SECONDS;
         out[1] = boarding ? BOARDING_SUP : riding() ? SUP :
-                departing >= 0 ? LEAVING_SUP : floating ? SWIM : ramp != null ? WADE : LAND;
+                departing >= 0 ? LEAVING_SUP : bank != null ? (bank.entering ? ENTERING_BANK : LEAVING_BANK) :
+                floating ? SWIM : ramp != null ? WADE : LAND;
         if (ownsRunner() && player != null) {
             out[2] = player.x; out[3] = player.z; out[4] = player.y; out[5] = player.heading;
             out[6] = player.vx; out[7] = player.vz; out[8] = player.vy;
@@ -739,6 +996,10 @@ final class WaterSystem {
             out[18] = mountTime; out[19] = mountX; out[20] = mountZ; out[21] = mountY;
         } else if (departing >= 0) {
             out[18] = dismountTime; out[19] = exitX; out[20] = exitZ;
+        } else if (bank != null) {
+            out[18] = bank.startX; out[19] = bank.x; out[20] = bank.z; out[21] = bank.startZ;
+        } else if (extendedShore && floating && haveDryAnchor) {
+            out[18] = dryX; out[19] = dryZ; out[21] = 1;
         } else if (!ownsRunner()) {
             out[21] = reentryLocked ? 1 : 0;
         }
@@ -759,7 +1020,8 @@ final class WaterSystem {
         int mode = (int) src[1], accessIndex = (int) src[15], boardIndex = (int) src[16];
         boolean boarding = mode == BOARDING_SUP;
         boolean onBoard = mode == SUP || boarding, leaving = mode == LEAVING_SUP;
-        if (src[1] != mode || mode < LAND || mode > BOARDING_SUP ||
+        boolean crossing = mode == ENTERING_BANK || mode == LEAVING_BANK;
+        if (src[1] != mode || mode < LAND || mode > LEAVING_BANK || (crossing && !extendedShore) ||
                 src[15] != accessIndex || src[16] != boardIndex ||
                 (mode == WADE ? accessIndex < 0 || accessIndex >= accesses.length : accessIndex != -1) ||
                 (onBoard || leaving ? boardIndex < 0 || boardIndex >= boards.length : boardIndex != -1)) return false;
@@ -780,6 +1042,8 @@ final class WaterSystem {
                 !rampFits(a, x, z, restored) || y < level - 1.1f ||
                 y > Math.max(a.edgeY, world.floor(x, z)) + .25f)) return false;
         if (mode == SWIM && (!swimFits(restored, x, z, -1) || y < level - 1.1f || y > level + .14f)) return false;
+        BankCrossing restoredBank = crossing ? restoreBank(src,restored,mode==ENTERING_BANK) : null;
+        if (crossing && restoredBank==null) return false;
         if (boarding) {
             Board b = restored[boardIndex];
             float fromX = src[19], fromZ = src[20], fromY = src[21];
@@ -813,11 +1077,17 @@ final class WaterSystem {
         swimWeight = unit(src[12]); stroke = unit(src[13]); phase = unitPhase(src[14]);
         clock = Math.max(0, Math.min(86400, src[17]));
         ramp = a;
-        floating = mode == SWIM || leaving;
+        bank = restoredBank;
+        floating = mode == SWIM || mode == LEAVING_BANK || leaving;
         occupied = onBoard ? boardIndex : -1;
         departing = leaving ? boardIndex : -1;
         dismountTime = src[18]; exitX = src[19]; exitZ = src[20];
         haveDryAnchor = false;
+        if (bank!=null) {
+            dryX=bank.entering?bank.startX:bank.x; dryZ=bank.entering?bank.startZ:bank.z; haveDryAnchor=true;
+        } else if (extendedShore && mode==SWIM && src[21]==1 && sharesBank(waterArea(x,z,0),src[18],src[19])) {
+            dryX=src[18]; dryZ=src[19]; haveDryAnchor=true;
+        }
         reentryLocked = mode == LAND && src[21] == 1;
         timeStep(0);
         if (mode == LAND) return false;
@@ -826,6 +1096,10 @@ final class WaterSystem {
         r.x = x; r.z = z; r.y = y; r.heading = wrap(src[5]);
         r.vx = clampSpeed(src[6]); r.vz = clampSpeed(src[7]); r.vy = clampSpeed(src[8]);
         r.grounded = a != null && level - rampFloor(a, r.x, r.z) < .18f;
+        if (bank!=null && bank.entering) {
+            r.vy=Math.max(-11,Math.min(5.3f,src[8]));
+            r.grounded=!inWater(x,z,0) && Math.abs(y-world.floor(x,z))<.008f && Math.abs(r.vy)<.01f;
+        }
         r.fallen = false;
         r.tip = r.tipSpeed = r.stride = r.turnRate = 0;
         if (boarding) {
@@ -844,6 +1118,29 @@ final class WaterSystem {
         r.speed = (float) Math.hypot(r.vx, r.vz);
         publishStance(r);
         return true;
+    }
+
+    private BankCrossing restoreBank(float[] src, Board[] fleet, boolean entering) {
+        float x=src[2],z=src[3],y=src[4],endX=src[19],endZ=src[20];
+        if (distanceSquared(x,z,endX,endZ)>BANK_REACH*BANK_REACH || !bankClear(x,z,y) ||
+                y<level-1.1f || y>level+MAX_BANK_DROP+1.6f || !nearShoreGuard(x,z))
+            return null;
+        float ax=src[18],az=src[21],dx=endX-ax,dz=endZ-az,d=(float)Math.hypot(dx,dz);
+        if (d<.40f || d>BANK_REACH) return null;
+        float along=((x-ax)*dx+(z-az)*dz)/d;
+        float sideways=((z-az)*dx-(x-ax)*dz)/d;
+        if (along<-.006f || along>d+.006f || Math.abs(sideways)>.012f) return null;
+        if (!entering) {
+            float landing=world.floor(endX,endZ);
+            if (!swimFits(fleet,ax,az,-1) || !dryPoint(endX,endZ) || landing-level>MAX_BANK_EXIT || y>landing+.01f ||
+                    (!inWater(x,z,0) && y<world.floor(x,z)-.05f) ||
+                    !bankLineClear(x,z,endX,endZ,landing)) return null;
+            return new BankCrossing(false,ax,az,endX,endZ,1.40f);
+        }
+        if (!dryTerrain(ax,az) || world.floor(ax,az)-level>MAX_BANK_DROP ||
+                !swimFits(fleet,endX,endZ,-1) || !bankLineClear(x,z,endX,endZ,y)) return null;
+        float speed=Math.max(1.25f,Math.min(3.1f,(float)Math.hypot(src[6],src[7])));
+        return new BankCrossing(true,ax,az,endX,endZ,speed);
     }
 
     private void timeStep(float dt) {

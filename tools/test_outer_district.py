@@ -150,6 +150,37 @@ class OuterDistrictTest(unittest.TestCase):
         self.assertFalse(obstacles.covers(Point(10, 10)), 'original core is owned by bake.py')
         self.assertGreater(stats['water_m2'], 1100)
 
+    def test_connected_water_uses_one_datum_across_bake_boundaries(self):
+        tags = {'natural': 'water'}
+        canal = box(-63, 160, -52, 205)
+        downstream = box(-63, 120, -52, 160)
+        pond = box(-46, 158.8, -42, 159.2)
+        areas = [(tags, canal, '72064245'), (tags, downstream, 'river'), (tags, pond, 'pond')]
+        connected = district.plaza_connected_water(areas)
+        self.assertTrue(connected.equals(canal.union(downstream)))
+        water = unary_union([p for _, p, _ in areas])
+        mesh = Mesh()
+        for extent in (box(-75, 105, -35, 170), box(-75, 170, -35, 220)):
+            # The imported river relation can already end along an extractor edge.
+            district._water_surfaces_and_banks(
+                mesh, water.intersection(extent), connected.intersection(extent), extent, extent.boundary)
+        vertices = np.concatenate([np.frombuffer(part, VERTEX) for part in mesh.parts.values()])
+        surface = vertices['position'][vertices['color'][:, 3] == 11]
+        for x, height in ((surface[:, 0] < -50, embankment.WATER_LEVEL),
+                          (surface[:, 0] > -50, -.16)):
+            self.assertTrue(np.any(x))
+            np.testing.assert_allclose(surface[x, 1], height)
+        bank = vertices['position'][vertices['color'][:, 3] == 0]
+        self.assertAlmostEqual(bank[bank[:, 0] < -50, 1].min(), embankment.WATER_LEVEL - .28, places=5)
+        self.assertAlmostEqual(bank[bank[:, 0] > -50, 1].min(), -.44, places=5)
+        for z in (158., 160., 162., 166., 170.):
+            edge = bank[np.isclose(bank[:, 0], -63.) & np.isclose(bank[:, 2], z)]
+            self.assertTrue(len(edge), f'bank top skips relief station {z}')
+            self.assertAlmostEqual(edge[:, 1].max(), embankment.height(-63., z) + .025, places=5)
+        faces = bank.reshape(-1, 3, 3)
+        self.assertFalse(np.isclose(faces[:, :, 2], 170.).all(axis=1).any(),
+                         'the scene cut cannot become a bank across the canal')
+
     def test_valaam_south_sidewalk_joins_the_deck_at_grade(self):
         tools = Path(__file__).resolve().parent
         with gzip.open(tools / 'sector.osm.gz', 'rb') as stream:

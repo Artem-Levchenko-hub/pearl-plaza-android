@@ -44,8 +44,12 @@ public final class WaterQualityCheck {
     private final float edgeX, edgeZ, dryZ, wetZ;
 
     private WaterQualityCheck(World world) throws Exception {
+        this(world, world.waterData);
+    }
+
+    private WaterQualityCheck(World world, JSONObject data) throws Exception {
         this.world = world;
-        data = world.waterData;
+        this.data = data;
         require(data != null, "the packaged map must contain water metadata");
         water = new WaterSystem(world, data);
         runner = new Runner(world);
@@ -267,8 +271,13 @@ public final class WaterQualityCheck {
         check.boardAndReturn(1, swimming);
         check.bowBoarding(swimming);
         check.fatigueAndDrying(swimming);
-        new WaterQualityCheck(world).barrier();
-        System.out.println("Canal route, off-axis barrier, fatigue and separate drying passed");
+        JSONObject legacy = new JSONObject(world.waterData.toString());
+        if (legacy.has("surfaceAreas")) {
+            legacy.put("areas", legacy.remove("surfaceAreas"));
+            if (legacy.has("surfaceShoreGuards")) legacy.put("shoreGuards", legacy.remove("surfaceShoreGuards"));
+        }
+        new WaterQualityCheck(world, legacy).barrier();
+        System.out.println("Canal route, legacy off-axis barrier, fatigue and separate drying passed");
     }
 }
 '''

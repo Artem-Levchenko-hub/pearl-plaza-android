@@ -5,6 +5,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.*;
 import java.util.ArrayList;
+import java.util.Set;
 
 /** Terrain and finite indoor collision in the same metre coordinates as the baked mesh. */
 final class World {
@@ -257,6 +258,9 @@ final class World {
         return contact(x,z,radius,maxFloor,maxFloor,out);
     }
     boolean contact(float x,float z,float radius,float maxFloor,float sole,Contact out){
+        return contact(x,z,radius,maxFloor,sole,out,null);
+    }
+    private boolean contact(float x,float z,float radius,float maxFloor,float sole,Contact out,Set<Solid> ignored){
         out.depth=0;out.obstacle=false;
         out.nearestReset();out.nearest(boundary,x,z);
         float nx=out.edgeZ,nz=-out.edgeX;
@@ -268,6 +272,7 @@ final class World {
             float localFloor=GroundRelief.height(x,z);
             for(int i=0;i<nearby.size();i++){
                 Solid s=nearby.get(i);
+                if(ignored!=null&&ignored.contains(s))continue;
                 if(Float.isInfinite(s.height))s.contact(x,z,radius,out);
                 else if(s.step){
                     if(localFloor+s.height>maxFloor+.001f)s.contact(x,z,radius,out);
@@ -325,7 +330,11 @@ final class World {
 
     /** Adds finite indoor contacts against the occupied body interval. */
     boolean contactHeight(float x,float z,float radius,float maxFloor,float bottom,float top,Contact out){
-        boolean legacy=contact(x,z,radius,maxFloor,bottom,out);
+        return contactHeightIgnoring(x,z,radius,maxFloor,bottom,top,out,null);
+    }
+    boolean contactHeightIgnoring(float x,float z,float radius,float maxFloor,float bottom,float top,
+                                  Contact out,Set<Solid> ignored){
+        boolean legacy=contact(x,z,radius,maxFloor,bottom,out,ignored);
         return interior!=null&&interior.contact(x,z,radius,maxFloor,bottom+CONTACT_SKIN,top-CONTACT_SKIN,out)||legacy;
     }
 

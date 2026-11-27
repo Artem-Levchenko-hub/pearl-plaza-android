@@ -198,16 +198,29 @@ def block(poly,height=None,*,step=True,climb=()):
             if climb:
                 climb_fences.register(fence_segments,len(raised)-1,p,height,climb)
 bridges = unary_union([p for _, t, _, p, _ in roads if t.get('bridge') not in (None, 'no')])
+district_features=outer_district.read_features(xml,local,boundary)
+connected_canal=outer_district.plaza_connected_water(district_features[0])
 shore_guards=[]
+surface_shore_guards=[]
+
+def block_water(wet):
+    first=len(obstacles)
+    block(wet)
+    for rings in obstacles[first:]:
+        sample=Polygon(rings[0],rings[1:]).representative_point()
+        if connected_canal.covers(sample):
+            shore_guards.append(rings[0])
+
+
 for t, p, key in areas:
     if t.get('natural') == 'water' and p.intersects(boundary):
         first=len(obstacles)
-        block(p.difference(bridges))
-        if key=='72064245':
-            shore_guards.extend(rings[0] for rings in obstacles[first:])
-        for pond in polys(p.intersection(scene).difference(bridges)):
-            m.slab(pond, .016, (72, 112, 113), 11)
-district_features=outer_district.read_features(xml,local,boundary)
+        block_water(p.difference(bridges))
+        if key == embankment.CANAL_WAY_ID:
+            surface_shore_guards.extend(rings[0] for rings in obstacles[first:])
+        else:
+            for pond in polys(p.intersection(scene).difference(bridges)):
+                m.slab(pond, .016, (72, 112, 113), 11)
 cherokova_passage=next((outer_district._corridor(line,width+.30)
                        for tags_,line,width,key_ in district_features[1]
                        if key_=='530405522' and tags_.get('tunnel')=='building_passage'),None)
@@ -478,7 +491,9 @@ ground.putalpha(Image.fromarray(surface))
 ground.save(assets/'ground.webp',quality=92,method=4)
 m.drape=None
 district_map.render_full(assets,xml,local,boundary,district_features)
-canal=next(poly for _,poly,key in areas if key=='72064245')
+canal=unary_union([poly for _,poly,key in areas if key==embankment.CANAL_WAY_ID])
+for part in polys(canal):
+    m.slab(part,embankment.WATER_LEVEL,(72,112,113),11)
 embankment.terrain(m,scene,canal)
 district_extra_matisov.build(m, block)
 district_features=katernikov.garden(m,district_features,block,grass_mesh)
@@ -499,13 +514,13 @@ for portal in plaza_north_portals.ENTRANCES:
         interior['walls'].append([rings,portal.clear_height,plaza_interior.ROOF])
 block(mall_shell.difference(plaza_north_portals.openings()))
 print('Outer district:',outer_district.build(m,xml,local,scene,skyline,boundary,block,
-                                              register_car=vehicle_spawns.car,features=district_features,
+                                              register_car=vehicle_spawns.car,features=district_features,block_water=block_water,
                                               facade=katernikov.build_facade),flush=True)
 print('Outside the walking boundary:',outer_surroundings.build(m,xml,local,boundary,skyline,core=scene),flush=True)
 water_mask,decks=outer_district.water_mask(*district_features[:2],boundary)
-water=plaza_water.build(m,water_mask,decks,boundary)
-if shore_guards:
-    water['shoreGuards']=shore_guards
+water=plaza_water.build(m,water_mask,decks,boundary,connected_canal)
+water['shoreGuards']=shore_guards
+water['surfaceShoreGuards']=surface_shore_guards
 for support in supports:
     x0,z0,x1,z1,y=support
     support[4]=y+embankment.height((x0+x1)*.5,(z0+z1)*.5)

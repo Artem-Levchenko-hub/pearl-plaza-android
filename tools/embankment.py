@@ -27,6 +27,7 @@ from matisov_detail import concrete_riser
 WEST_TOP, WEST_FOOT = -81.915, -72.418
 EAST_FOOT, EAST_TOP = -25.747, -16.647
 LANDING, BOTTOM, RIM = 361.314, 350.752, 362.66
+CANAL_WAY_ID = '72064245'
 WATER_LEVEL = -3.84
 WALK_WIDTH = 2.10
 COPING_WIDTH = .20
@@ -61,9 +62,7 @@ def height(x,z):
     return (stairs*(1.-blend)+(WATER_LEVEL+.05)*grass_bank*blend)*unit((z-158.)/12.)
 
 
-def drape(x,z,material):
-    if material==11 and -66<x<-32 and z<351:
-        return WATER_LEVEL-.016
+def drape(x,z,_material):
     return height(x,z)
 
 

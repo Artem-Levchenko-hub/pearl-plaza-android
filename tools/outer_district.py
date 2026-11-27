@@ -189,6 +189,17 @@ def water_mask(areas, roads, boundary):
     return water, unary_union(decks).intersection(boundary)
 
 
+def plaza_connected_water(areas):
+    """Resolve the Plaza canal's adjoining OSM water polygons before scene clipping."""
+    waterways = [(p, key) for tags, p, key in areas if _is_water(tags)]
+    canal = unary_union([p for p, key in waterways if key == embankment.CANAL_WAY_ID])
+    if canal.is_empty:
+        return canal
+    water = unary_union([p for p, _ in waterways])
+    return unary_union([p for p in _components(water, 'Polygon')
+                        if p.intersection(canal).area > 0.])
+
+
 # Sort order is also the drawing priority. All coincident land surfaces are
 # resolved as planar differences during the bake, independent of camera depth.
 _GROUND = {
@@ -245,6 +256,10 @@ def _bank_height(x,z):
     return embankment.height(x,z) if 158. < z <= 170.001 else 0.
 
 
+_RELIEF_X = (-82., -81.915, -71., -59.115, -49., -38.747, -27., -16.647, -16.)
+_RELIEF_Z = (158., 160., 162., 166., 170.)
+
+
 def _tile_cells(area):
     # Keep ground triangles in their visibility cell. Narrow stations sample the
     # only graded seam, along the canal where it leaves the detailed plaza.
@@ -254,9 +269,9 @@ def _tile_cells(area):
             tile = box(x,z,x+80,z+80).intersection(area)
             if tile.area < .002:
                 continue
-            if x < -16 and x+80 > -82 and z < 170 and z+80 > 158:
-                xs=sorted({x,x+80,*[i for i in (-82.,-81.915,-71.,-59.115,-49.,-38.747,-27.,-16.647,-16.) if x<i<x+80]})
-                zs=sorted({z,z+80,*[j for j in (158.,162.,166.,170.) if z<j<z+80]})
+            if x < _RELIEF_X[-1] and x+80 > _RELIEF_X[0] and z < _RELIEF_Z[-1] and z+80 > _RELIEF_Z[0]:
+                xs=[x,*[i for i in _RELIEF_X if x<i<x+80],x+80]
+                zs=[z,*[j for j in _RELIEF_Z if z<j<z+80],z+80]
                 for a,b in zip(xs,xs[1:]):
                     for c,d in zip(zs,zs[1:]):
                         small=tile.intersection(box(a,c,b,d))
@@ -575,31 +590,64 @@ def _buildings(m, areas, roads, points, boundary, old_skyline, block, facade, st
     return unary_union(footprints)
 
 
-def _water_height(x,z):
-    if -66. < x < -32. and 158. < z <= 170.001:
-        t = max(0.,min(1.,(z-158.)/12.))
-        return -.16 + (embankment.WATER_LEVEL+.16)*t
-    return -.16
+def _bank_segments(a, b):
+    # Subdivide mapped shore edges at the same grade changes as the land mesh.
+    grid = (_RELIEF_X, _RELIEF_Z)
+    if any(max(a[i], b[i]) < axis[0] or min(a[i], b[i]) > axis[-1] for i, axis in enumerate(grid)):
+        return [(a, b)]
+
+    stations = [a, b]
+    for i, axis in enumerate(grid):
+        other = 1 - i
+        span = b[i] - a[i]
+        if span == 0.:
+            continue
+        for station in axis:
+            t = (station - a[i]) / span
+            if 0. < t < 1.:
+                across = a[other] + (b[other] - a[other]) * t
+                if grid[other][0] <= across <= grid[other][-1]:
+                    stations.append((station, across) if i == 0 else (across, station))
+    stations.sort(key=lambda p: math.dist(a, p))
+    return zip(stations, stations[1:])
 
 
-def _waterfront(m,water,decks,outer,boundary,block,stats,named=None):
-    wet = water.intersection(outer)
-    block(wet.difference(decks))
+def _water_surfaces_and_banks(m, water, canal, extent, border, *, shore_trim=.03):
+    wet = water.intersection(extent)
+    if wet.is_empty:
+        return
     for tile in _tile_cells(wet):
         for p in _components(tile,'Polygon'):
             if p.area < .002:
                 continue
+            level = embankment.WATER_LEVEL if canal.covers(p.representative_point()) else -.16
             for tri in _triangulate(p):
-                m.tri(*[(x,_water_height(x,z),z) for x,z in tri],(72,112,113),11,
+                m.tri(*[(x,level,z) for x,z in tri],(72,112,113),11,
                       [(x,z) for x,z in tri])
-    # Only surveyed shores get a bank face: the district clipping edge is open.
-    shore = water.boundary.intersection(outer).difference(boundary.boundary.buffer(.03))
-    for line in _components(shore,'LineString'):
-        for a,b in zip(line.coords,list(line.coords)[1:]):
-            if math.dist(a,b) < .02:
-                continue
-            m.quad((a[0],_water_height(*a)-.28,a[1]),(b[0],_water_height(*b)-.28,b[1]),
-                   (b[0],_bank_height(*b)+.025,b[1]),(a[0],_bank_height(*a)+.025,a[1]),(118,126,113))
+    trim = border.buffer(shore_trim)
+    shores = [(part.boundary.intersection(extent).difference(trim), -.16)
+              for part in _components(water, 'Polygon') if not canal.covers(part.representative_point())]
+    clip_edges = border.buffer(1.e-7)
+    if not canal.is_empty:
+        # Clip the existing shore lines so they meet exactly at the scene and play edges.
+        shores.append((canal.boundary.intersection(extent), embankment.WATER_LEVEL))
+    for shore, level in shores:
+        for line in _components(shore, 'LineString'):
+            for start,end in zip(line.coords,list(line.coords)[1:]):
+                if math.dist(start,end) < .02:
+                    continue
+                # Partial OSM relations can close along the extraction edge.
+                if level == embankment.WATER_LEVEL and clip_edges.covers(LineString((start,end))):
+                    continue
+                for a,b in _bank_segments(start,end):
+                    if math.dist(a,b) < 1.e-7:
+                        continue
+                    m.quad((a[0],level-.28,a[1]),(b[0],level-.28,b[1]),
+                           (b[0],_bank_height(*b)+.025,b[1]),(a[0],_bank_height(*a)+.025,a[1]),(118,126,113))
+
+
+def _waterfront(m,water,decks,outer,boundary,canal,block,stats,named=None):
+    _water_surfaces_and_banks(m, water, canal, outer, boundary.boundary)
     near_water = water.buffer(.6)
     generic = decks.difference(named.footprint) if named is not None else decks
     for p in _components(generic.intersection(outer),'Polygon'):
@@ -623,7 +671,7 @@ def _waterfront(m,water,decks,outer,boundary,block,stats,named=None):
                     m.box(q.x,0,q.y,.065,.93,.065,(96,116,113))
                 block(rail.buffer(.075,quad_segs=1),.93,step=False)
         stats['bridges'] += 1
-    stats['water_m2'] = round(wet.area,1)
+    stats['water_m2'] = round(water.intersection(outer).area,1)
 
 
 def _paint_slab(m,shape,height=.026,color=(219,219,202)):
@@ -984,7 +1032,7 @@ def _playgrounds(m,areas,outer,occupied,block,stats):
             stats['playgrounds']+=1
 
 
-def build(m,xml,local,core,old_skyline,boundary,block,*,register_car=None,facade=None,features=None):
+def build(m,xml,local,core,old_skyline,boundary,block,*,register_car=None,facade=None,features=None,block_water=None):
     """Append the full OSM district without rebaking the detailed central scene.
 
     Geometry remains in the renderer's normal spatial batches. The callback can
@@ -1016,7 +1064,9 @@ def build(m,xml,local,core,old_skyline,boundary,block,*,register_car=None,facade
     else:
         bridge=None
     terrain=_terrain(m,areas,roads,ground,water,decks,bridge=bridge)
-    _waterfront(m,water,decks,outer,boundary,block,stats,bridge)
+    register_wet = block if block_water is None else block_water
+    register_wet(water.intersection(outer).difference(decks))
+    _waterfront(m,water,decks,outer,boundary,plaza_connected_water(areas),block,stats,bridge)
     drive=_street_edges(m,roads,street_ground,water,decks,block,stats)
     stats['tactile_pads']=_tactile_paving(m,points,roads,drive,ground.difference(water.difference(decks)))
     mapped,shelters=_street_furniture(m,points,roads,outer,all_buildings,water,drive,

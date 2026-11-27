@@ -14,6 +14,7 @@ import mapbox_earcut
 import numpy as np
 from shapely.geometry import LineString, Point, Polygon
 
+from embankment import WATER_LEVEL
 from matisov_detail import bridge_gullies, recessed_grate
 
 
@@ -342,19 +343,18 @@ class Bridge:
                        for along, side in ((-1,-1),(1,-1),(1,1),(-1,1)))
             return [(x, y, z) for x,z in corners]
         top = self.elevation(s)-.78
-        # Keep the original taper. Split the existing face at the modeled
-        # waterline and under the bearing where the exposed concrete darkens.
-        base = ring(-.42, .77, .91)
-        splash = ring(-.08, .80, .96)
+        # Extend the shaft's existing footprint below the modeled canal level.
+        # The upper taper and bearing remain fixed relative to the deck.
+        base = ring(WATER_LEVEL-.26, .77, .91)
+        wet = ring(WATER_LEVEL, .77, .91)
+        splash = ring(WATER_LEVEL+.08, .77, .91)
+        shaft = ring(-.42, .77, .91)
+        shoulder = ring(-.08, .80, .96)
         head = ring(top, .90, 1.06)
-        waterline = -.16
-        wet_fraction = (waterline - base[0][1]) / (splash[0][1] - base[0][1])
-        wet = [tuple(a + (b - a) * wet_fraction for a, b in zip(p, q))
-               for p, q in zip(base, splash)]
         bearing = [tuple(a + (b - a) * .82 for a, b in zip(p, q))
-                   for p, q in zip(splash, head)]
-        levels = (base, wet, splash, bearing, head)
-        colors = ((103, 112, 100), (125, 130, 116), CONCRETE, (133, 140, 135))
+                   for p, q in zip(shoulder, head)]
+        levels = (base, wet, splash, shaft, shoulder, bearing, head)
+        colors = ((103, 112, 100), (125, 130, 116), CONCRETE, CONCRETE, CONCRETE, (133, 140, 135))
         for lower, upper, color in zip(levels, levels[1:], colors):
             for i in range(4):
                 j = (i+1) % 4
@@ -496,9 +496,11 @@ class Bridge:
                 m.tri(*reversed(start), color)
                 m.tri(*end, color)
                 m.quad(start[1], end[1], end[2], start[2], color)
-        abutment = [(-EDGE+.58,-.64), (EDGE-.58,-.64), (EDGE-.58,-.24), (-EDGE+.58,-.24)]
         for s in (5.73, length-6.75):
-            self.solid(m, s-.57, s+.42, abutment, (148, 152, 146))
+            start, end = s-.57, s+.42
+            base = WATER_LEVEL - .26 - max(self.elevation(start),self.elevation(end))
+            abutment = [(-EDGE+.58,base), (EDGE-.58,base), (EDGE-.58,-.24), (-EDGE+.58,-.24)]
+            self.solid(m, start, end, abutment, (148, 152, 146))
         for s in (length/3, 2*length/3):
             for d in (-6.9, 0., 6.9):
                 self.pier(m, s, d)

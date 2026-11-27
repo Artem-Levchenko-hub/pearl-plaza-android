@@ -179,10 +179,18 @@ final class RideSystem {
     }
 
     private boolean overlapsParked(float x,float z,float radius,float floor){
+        return overlapsVehicles(x,z,radius,floor,active);
+    }
+
+    boolean overlapsVehicles(float x,float z,float radius,float floor){
+        return overlapsVehicles(x,z,radius,floor,null);
+    }
+
+    private boolean overlapsVehicles(float x,float z,float radius,float floor,Vehicle ignored){
         int count=collect(x,z,3+radius,neighbors);
         for(int i=0;i<count;i++){
             Vehicle v=neighbors[i];
-            if(v==active||Math.abs(v.y-floor)>.65f)continue;
+            if(v==ignored||Math.abs(v.y-floor)>.65f)continue;
             if(v.gap2(x,z)<radius*radius)return true;
         }
         return false;

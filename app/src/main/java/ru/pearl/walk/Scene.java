@@ -88,7 +88,7 @@ final class Scene implements GLSurfaceView.Renderer {
     volatile int frames;
     Scene(Context c,World w)throws Exception {
         context=c;world=w;runner=new Runner(w);rides=new RideSystem(w);yaw=w.spawnYaw;
-        water=new WaterSystem(w,w.waterData);
+        water=new WaterSystem(w,w.waterData,rides::overlapsVehicles);
         climbObstruction=(x,z,radius)->rides.overlapsParked(x,z,radius)||water.blocksFenceClimb(x,z,radius);
         NpcSystem.Environment npcGround=new NpcSystem.Environment(){
             @Override public float floor(float x,float z){return world.floorNear(x,z,0f);}
@@ -567,11 +567,11 @@ final class Scene implements GLSurfaceView.Renderer {
 
     private float cameraFloor(float x,float z){
         float floor=world.interiorAt(x,z)?world.floorNear(x,z,runner.y):GroundRelief.height(x,z);
-        return water.ownsRunner()?Math.max(floor,water.level()):floor;
+        return water.cameraFloor(x,z,floor);
     }
 
     private boolean cameraSolid(float x,float z,float radius,float y){
-        return (water.ownsRunner()?water.cameraSolid(x,z,radius):world.solidAt(x,z,radius,y))||
+        return water.cameraSolid(x,z,radius,y)||
                 rides.carSolidAt(x,z,radius,y);
     }
 

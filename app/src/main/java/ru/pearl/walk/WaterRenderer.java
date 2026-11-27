@@ -277,10 +277,12 @@ final class WaterRenderer {
         static Surface load(JSONObject water)throws JSONException{
             if(water==null)return null;
             ArrayList<float[]> rings=new ArrayList<>(), coast=new ArrayList<>();
-            JSONArray areas=array(water,"areas");
-            // WaterSystem already chose the connected reach from the stone slipway.
+            JSONArray areas=array(water,"surfaceAreas");
+            if(areas==null)areas=array(water,"areas");
+            // Keep the dynamic surface and wakes local to the stone slipway.
             if(areas!=null&&areas.length()>0)readRings(areas.getJSONArray(0),rings);
-            readRings(array(water,"shoreGuards"),coast);
+            JSONArray guards=array(water,"surfaceShoreGuards");
+            readRings(guards==null?array(water,"shoreGuards"):guards,coast);
             float edgeZ=readEdgeZ(array(water,"access"));
             if(rings.isEmpty())return null;
             float[] vertices=slice(rings,coast.isEmpty()?rings:coast,edgeZ);

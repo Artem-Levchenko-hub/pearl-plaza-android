@@ -1,4 +1,4 @@
-"""Playable reach of the Matisov Canal at the Pearl Plaza landing."""
+"""Water footprints and stone access ramp at the Pearl Plaza landing."""
 
 import math
 
@@ -77,12 +77,18 @@ def _ramp_mesh(mesh, lip, toe, toe_y, level):
 
 
 
-def build(mesh, water, decks, boundary):
+def _rings(p):
+    return [list(map(list, ring.coords)) for ring in (p.exterior, *p.interiors)]
+
+
+def build(mesh, water, decks, boundary, canal):
     """Append the stone descent and return the JSON value for world['water'].
 
     Pass the absolute-height Mesh and the footprints from outer_district.water_mask.
     Access sections have X/Z centres and a full width in metres. Board headings
     are radians clockwise from north. The ramp floor goes from edgeY to wetY.
+    Gameplay uses the connected canal inside the map, with bridge decks cut
+    out. The animated surface still covers the local reach around the ramp.
     Area polygons contain closed rings.
     """
     if mesh.drape is not None:
@@ -124,9 +130,11 @@ def build(mesh, water, decks, boundary):
 
     toe_y = level - TOE_DEPTH
     _ramp_mesh(mesh, lip, toe, toe_y, level)
+    playable = canal.intersection(boundary).difference(decks)
     return {
         'level': level,
-        'areas': [[list(map(list, ring.coords)) for ring in (area.exterior, *area.interiors)]],
+        'areas': [_rings(p) for p in _components(playable, 'Polygon')],
+        'surfaceAreas': [_rings(area)],
         'access': [{'dry': list(dry), 'edge': list(edge), 'wet': list(wet), 'width': WIDTH,
                     'edgeY': pier.DECK, 'wetY': toe_y}],
         'boards': [list(board) for board in BOARDS],
