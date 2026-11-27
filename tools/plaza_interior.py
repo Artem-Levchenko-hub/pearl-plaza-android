@@ -269,7 +269,7 @@ def _display_shelf(mesh, span, left, right, y, depth, lamp_y, color, objects):
     _slab(mesh, span.rectangle(cursor, right, front, depth), y, color)
 
 
-def _showcase(mesh, span, a, b, floor, color, food, back):
+def _showcase(mesh, span, a, b, floor, color, food, back, *, both_display_sides=False):
     center = (a + b) * .5
     left, right = a + .14, b - .14
     warm = food or color[0] > color[2]
@@ -322,10 +322,17 @@ def _showcase(mesh, span, a, b, floor, color, food, back):
         tint = ((196, 182, 154), (87, 106, 113), (177, 130, 111))[j]
         span.panel(mesh, s - .175, s + .175, display, display + height, tint, .68)
         _slab(mesh, span.rectangle(s - .175, s + .175, .68, 1.01), display + height, tint)
-        side = s + (.175 if j == 2 else -.175)
+        offset = .175 if j == 2 else -.175
+        side = s + offset
         mesh.quad(span.point(side, display, .68), span.point(side, display, 1.01),
                   span.point(side, display + height, 1.01), span.point(side, display + height, .68),
                   tint, INTERIOR)
+        if both_display_sides:
+            opposite = s - offset
+            first, last = (1.01, .68) if offset > 0. else (.68, 1.01)
+            mesh.quad(span.point(opposite, display, first), span.point(opposite, display, last),
+                      span.point(opposite, display + height, last),
+                      span.point(opposite, display + height, first), tint, INTERIOR)
 
 
 def _entry_showcase(mesh, span, a, b, floor, back, west):
@@ -465,7 +472,9 @@ def _storefronts(mesh, walls, outline, footprint, floor, ceiling, number, openin
                 if south_entry:
                     _entry_showcase(mesh, span, a, b, floor, back, west=bx < -48.)
                 else:
-                    _showcase(mesh, span, a, b, floor, palette[variant % len(palette)], food, back)
+                    faces_east_bank = number == 1 and 5.08 < bx < 14.21 and abs(bz - 425.6) < .01
+                    _showcase(mesh, span, a, b, floor, palette[variant % len(palette)], food, back,
+                              both_display_sides=faces_east_bank)
                 span.panel(mesh, a, b, floor + 4.3, ceiling, WHITE)
             else:
                 span.panel(mesh, a, b, floor, ceiling, PLASTER)
