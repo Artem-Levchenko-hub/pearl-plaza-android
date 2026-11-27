@@ -3,6 +3,7 @@ from pathlib import Path
 import math
 import numpy as np
 from PIL import Image, ImageDraw
+from shapely import get_parts
 from shapely.geometry import LineString, Point, Polygon, box
 
 
@@ -208,6 +209,7 @@ def height(p,key,default):
 
 
 WEST_LOWER = 3.20
+WEST_PASSAGE_LIGHT_DEPTHS = (1.75, 5.5)
 
 
 def covered_passage(footprint, key, ways):
@@ -224,10 +226,38 @@ def covered_passage(footprint, key, ways):
     return opening if opening.intersects(footprint) else None
 
 
+def _passage_light(boundary, ambient):
+    def shade(x, y, z):
+        # In this straight passage the nearest facade is at one of the two mouths.
+        depth = boundary.distance(Point(x, z))
+        daylight = np.interp(depth, (0., *WEST_PASSAGE_LIGHT_DEPTHS), (1., .38, 0.))
+        return ambient + (1. - ambient) * daylight
+
+    return shade
+
+
+def _passage_wall(m, edge, insets, light):
+    a, b = edge.coords
+    stations = {a, b}
+    for inset in insets:
+        stations.update(point.coords[0] for point in get_parts(edge.intersection(inset.boundary))
+                        if point.geom_type == 'Point')
+    stations = sorted(stations, key=lambda point: math.dist(a, point))
+    for left, right in zip(stations, stations[1:]):
+        m.quad((left[0],.52,left[1]),(right[0],.52,right[1]),
+               (right[0],WEST_LOWER,right[1]),(left[0],WEST_LOWER,left[1]),(174,170,158),
+               light_scale=light)
+
+
 def _west_ground_floor(m, p, tile, module, passage):
     lower = p if passage is None else p.difference(passage)
     parts = [lower] if lower.geom_type == 'Polygon' else lower.geoms
     street = p.boundary.buffer(.02)
+    if passage is not None:
+        # Lighting stops are artistic, with the actual passage outline kept intact.
+        near, deep = insets = [p.buffer(-depth, join_style=2) for depth in WEST_PASSAGE_LIGHT_DEPTHS]
+        wall_light = _passage_light(p.boundary, .72)
+        soffit_light = _passage_light(p.boundary, .64)
     for part in parts:
         if part.geom_type != 'Polygon' or part.area < .01:
             continue
@@ -236,18 +266,20 @@ def _west_ground_floor(m, p, tile, module, passage):
         for ring in (part.exterior, *part.interiors):
             for a,b in zip(ring.coords,list(ring.coords)[1:]):
                 edge = LineString([a,b])
-                if street.covers(edge):
+                if passage is None or street.covers(edge):
                     wall(m,a,b,.52,WEST_LOWER,tile,module,part)
                 else:
-                    m.quad((a[0],.52,a[1]),(b[0],.52,b[1]),
-                           (b[0],WEST_LOWER,b[1]),(a[0],WEST_LOWER,a[1]),(174,170,158))
+                    _passage_wall(m, edge, insets, wall_light)
     if passage is not None:
         opening = p.intersection(passage)
         floor_sections = [opening] if opening.geom_type == 'Polygon' else opening.geoms
         for floor in floor_sections:
             if floor.geom_type == 'Polygon' and floor.area >= .01:
                 m.slab(floor,0.,(172,170,159),38,lambda x,z:(2.,0.))
-                m.slab(floor,WEST_LOWER,(162,160,148))
+                for band in (p.difference(near), near.difference(deep), deep):
+                    for soffit in get_parts(floor.intersection(band)):
+                        if soffit.geom_type == 'Polygon' and not soffit.is_empty:
+                            m.slab(soffit,WEST_LOWER,(162,160,148),light_scale=soffit_light)
 
 
 def building(m,p,h,key,*,passage=None):

@@ -10,6 +10,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
 from geometry import Mesh
+import east_housing
 import embankment
 import katernikov_street
 import outer_district as district
@@ -206,6 +207,35 @@ class OuterDistrictTest(unittest.TestCase):
         wall = unary_union(east)
         self.assertFalse(wall.covers(Point(20, 1.5)))
         self.assertTrue(wall.covers(Point(20, 6)))
+
+    def test_peterhof_57_covered_passage_loses_daylight_toward_its_centre(self):
+        footprint = box(0., 0., 16., 18.)
+        passage = east_housing.covered_passage(footprint, '95495627', {
+            '139724970': ({'covered': 'yes'}, [(0., 9.), (16., 9.)]),
+        })
+        mesh = Mesh(tiled=False)
+        east_housing.building(mesh, footprint, 28., '95495627', passage=passage)
+        vertices = np.frombuffer(mesh.parts[(0, 0)], VERTEX).reshape(-1, 3)
+        plain = vertices[(vertices['color'][:, :, 3] == 0).all(axis=1)]
+        ceiling = plain[np.isclose(plain['position'][:, :, 1], east_housing.WEST_LOWER).all(axis=1)]
+        projection = unary_union([Polygon(face[:, [0, 2]]) for face in ceiling['position']])
+        self.assertAlmostEqual(projection.symmetric_difference(footprint.intersection(passage)).area,
+                               0., places=4)
+        surfaces = [ceiling]
+        for z in (7.8, 10.2):
+            surfaces.append(plain[np.isclose(plain['position'][:, :, 2], z).all(axis=1)])
+        for surface in surfaces:
+            x = surface['position'][:, :, 0]
+            tone = surface['color'][:, :, :3].mean(axis=2)
+            deep = tone[(x > 5.) & (x < 11.)]
+            self.assertTrue(deep.size, 'The shaded centre must have vertices of its own')
+            for depth in (x, 16. - x):
+                mouth = tone[np.isclose(depth, 0.)]
+                near = tone[(depth > 0.) & (depth < 4.)]
+                self.assertAlmostEqual(mouth.min(), mouth.max())
+                self.assertGreater(mouth.min() * .94, near.max())
+                self.assertGreater(near.min(), deep.max())
+                self.assertGreater(deep.min(), mouth.max() * .55)
 
     def test_a_shared_feature_snapshot_can_be_used_for_the_bake(self):
         self.require_builder()

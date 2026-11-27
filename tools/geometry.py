@@ -13,7 +13,7 @@ class Mesh:
         self.drape = None
         self.cell = cell
 
-    def tri(self, a, b, c, rgb, material=0, uv=None):
+    def tri(self, a, b, c, rgb, material=0, uv=None, *, light_scale=None):
         if self.drape is not None:
             a,b,c=((x,y+self.drape(x,z,material),z) for x,y,z in (a,b,c))
         normal = np.cross(np.subtract(b, a), np.subtract(c, a))
@@ -28,21 +28,28 @@ class Mesh:
         size=3*self.cell
         key = (math.floor((a[0]+b[0]+c[0])/size),math.floor((a[2]+b[2]+c[2])/size)) if self.tiled else (0, 0)
         target = self.parts[key]
-        for pt, tex in zip((a, b, c), uv or ((0,0),(1,0),(1,1))):
-            target.extend(struct.pack('<5f4B', *pt, *tex, *color, material))
+        points = (a, b, c)
+        colors = (color,) * 3
+        if light_scale is not None:
+            # On color materials, interpolate the baked illumination across the face.
+            colors = [tuple(round(channel * scale) for channel in color)
+                      for scale in (light_scale(*pt) for pt in points)]
+        for pt, tex, lit in zip(points, uv or ((0,0),(1,0),(1,1)), colors):
+            target.extend(struct.pack('<5f4B', *pt, *tex, *lit, material))
 
-    def quad(self, a, b, c, d, color, mat=0, uv=None):
+    def quad(self, a, b, c, d, color, mat=0, uv=None, *, light_scale=None):
         u = uv or ((0,1),(1,1),(1,0),(0,0))
-        self.tri(a,b,c,color,mat,(u[0],u[1],u[2]))
-        self.tri(a,c,d,color,mat,(u[0],u[2],u[3]))
+        self.tri(a,b,c,color,mat,(u[0],u[1],u[2]),light_scale=light_scale)
+        self.tri(a,c,d,color,mat,(u[0],u[2],u[3]),light_scale=light_scale)
 
-    def slab(self, poly, height, color, mat=0,uv_project=None):
+    def slab(self, poly, height, color, mat=0,uv_project=None, *, light_scale=None):
         rings=[list(r.coords)[:-1] for r in [poly.exterior,*poly.interiors]]
         points=np.array([v for ring in rings for v in ring],dtype=np.float64)
         ends=np.cumsum([len(r) for r in rings],dtype=np.uint32)
         for ids in mapbox_earcut.triangulate_float64(points,ends).reshape(-1,3):
             vertices=[(float(points[i,0]),height,float(points[i,1])) for i in ids]
-            self.tri(*vertices,color,mat,[uv_project(x,z) if uv_project else (x,z) for x,_,z in vertices])
+            self.tri(*vertices,color,mat,[uv_project(x,z) if uv_project else (x,z) for x,_,z in vertices],
+                     light_scale=light_scale)
 
     def walls(self, poly, lo, hi, color, mat=0):
         for ring in [poly.exterior,*poly.interiors]:
