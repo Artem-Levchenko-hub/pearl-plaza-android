@@ -61,6 +61,23 @@ def bake_fixture(facade=None, passage=False):
 
 
 class OuterDistrictTest(unittest.TestCase):
+    def test_bus_stop_shelter_can_clear_the_mapped_sidewalk(self):
+        road = LineString([(-12., -6.), (12., -6.)])
+        sidewalk = box(-11., .50, 11., 3.50)
+        clear = box(-12., -9., 12., 7.).difference(sidewalk)
+        blocks = []
+
+        def block(shape, height=None):
+            blocks.append((shape, height))
+
+        self.assertIsNone(district._bus_shelter(Mesh(), Point(0., 0.), road, clear, block))
+        site = district._bus_shelter(Mesh(), Point(0., 0.), road, clear, block, sidewalk=sidewalk)
+        self.assertIsNotNone(site)
+        self.assertTrue(clear.covers(site))
+        self.assertAlmostEqual(site.bounds[1], sidewalk.bounds[3], places=5)
+        self.assertEqual(len(blocks), 6)
+        self.assertTrue(all(shape.within(site) for shape, _ in blocks))
+
     def test_building_outline_survives_shared_underground_parking_boundary(self):
         xml = source()
         rel = ET.SubElement(xml.getroot(), 'relation', id='90')

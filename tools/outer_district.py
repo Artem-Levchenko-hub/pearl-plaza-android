@@ -33,6 +33,7 @@ import west_guardhouse
 FOOTWAYS = frozenset(('footway', 'path', 'pedestrian', 'steps', 'cycleway', 'bridleway'))
 MAJOR = frozenset(('trunk', 'primary', 'secondary', 'tertiary', 'trunk_link', 'primary_link',
                    'secondary_link', 'tertiary_link'))
+NORTH_KATERNIKOV_SHELTER = '4185176350'
 _ROAD_WIDTH = {
     'service': 4.3, 'residential': 6.4, 'unclassified': 6., 'living_street': 4.8,
     'path': 1.65, 'cycleway': 2.6, 'footway': 2.1, 'pedestrian': 4.2, 'steps': 2.1,
@@ -830,7 +831,7 @@ def _bench(m,x,z,angle,tags):
             _oriented_box(m,x+nx*.228,height+y,z+nz*.228,1.74,.097,.042,angle,color)
 
 
-def _bus_shelter(m,q,road,clear,block):
+def _bus_shelter(m,q,road,clear,block,*,sidewalk=None):
     """Place a mapped shelter behind the walkway, facing the carriageway."""
     s=road.project(q)
     a,b=road.interpolate(max(0.,s-1.2)),road.interpolate(min(road.length,s+1.2))
@@ -845,9 +846,17 @@ def _bus_shelter(m,q,road,clear,block):
         shape=box(along-width/2,depth-length/2,along+width/2,depth+length/2)
         return affinity.translate(affinity.rotate(shape,angle,origin=(0,0),use_radians=True),x,z)
 
-    for offset in (1.55,2.75,3.95):
+    canopy_width,canopy_depth=4.48,1.54
+    offsets=(1.55,2.75,3.95)
+    if sidewalk is not None:
+        # Find the far edge of the protected sidewalk across the canopy's span.
+        local=affinity.rotate(affinity.translate(sidewalk,-q.x,-q.y),-angle,origin=(0,0),use_radians=True)
+        span=local.intersection(box(-canopy_width/2,local.bounds[1],canopy_width/2,local.bounds[3]))
+        if not span.is_empty:
+            offsets+=(span.bounds[3]+canopy_depth/2+1e-6,)
+    for offset in offsets:
         x,z=q.x+nx*offset,q.y+nz*offset
-        site=footprint(0.,0.,4.48,1.54)
+        site=footprint(0.,0.,canopy_width,canopy_depth)
         if clear.covers(site):
             break
     else:
@@ -862,7 +871,7 @@ def _bus_shelter(m,q,road,clear,block):
         _oriented_box(m,x+dx*along+nx*depth,base+y,z+dz*along+nz*depth,w,height,d,angle,color)
 
     part(0.,.006,0.,4.40,.022,1.48,(162,165,151))
-    part(0.,roof,0.,4.48,.095,1.54,(151,162,155))
+    part(0.,roof,0.,canopy_width,.095,canopy_depth,(151,162,155))
     part(0.,roof,-.738,4.48,.064,.06,frame)
     for side in (-2.06,2.06):
         for depth in (-.59,.62):
@@ -913,9 +922,9 @@ def _street_furniture(m,points,roads,outer,blocked,water,drive,sidewalks,block,s
     street_index=STRtree(streets)
     blocked=blocked.buffer(.10)
     # Preserve the full walkable width and room for the runner around the edge.
-    clearance=[_corridor(l,w+1.40) for l,w in footways]
-    clearance.extend(Point(pos).buffer(1.,quad_segs=3) for t,pos,_ in points
-                     if t.get('natural')=='tree' or t.get('amenity')=='bench' or t.get('highway')=='street_lamp')
+    walk_clearance=[_corridor(l,w+1.40) for l,w in footways]
+    clearance=walk_clearance+[Point(pos).buffer(1.,quad_segs=3) for t,pos,_ in points
+                              if t.get('natural')=='tree' or t.get('amenity')=='bench' or t.get('highway')=='street_lamp']
     shelter_sites=outer.difference(unary_union([blocked,water,drive.buffer(.22),sidewalks.buffer(.7),*clearance]))
     no_shade=lambda *args:None
     import street_light
@@ -966,7 +975,8 @@ def _street_furniture(m,points,roads,outer,blocked,water,drive,sidewalks,block,s
             stats['bus_stops']+=1
             if t.get('shelter')=='yes' and streets:
                 street=streets[int(street_index.nearest(q))]
-                site=_bus_shelter(m,q,street,shelter_sites,block)
+                sidewalk=walk_clearance[nearest] if key==NORTH_KATERNIKOV_SHELTER and nearest is not None else None
+                site=_bus_shelter(m,q,street,shelter_sites,block,sidewalk=sidewalk)
                 if site is not None:
                     shelters.append(site)
                     shelter_sites=shelter_sites.difference(site.buffer(.25))
