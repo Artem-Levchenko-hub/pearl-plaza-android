@@ -264,6 +264,8 @@ void main(){
         vec3 ray=normalize(vReflect);
         vec3 detail=reliefTile(type,0.,2.,streetCell(type),ray.xz,abs(ray.y),1.,type==2.);
         color*=mix(vec3(1.),detail*1.97,.89);
+        // Retain the baked ground tint when filtered relief is non-finite.
+        if(!all(lessThanEqual(abs(color),vec3(3.))))color=vColor;
         vec2 feet=vFoot.xy/vec2(.46,.37);
         color*=1.-.18*(1.-smoothstep(.16,1.48,length(feet)))*(1.-smoothstep(.025,.7,abs(vFoot.z)));
     }
