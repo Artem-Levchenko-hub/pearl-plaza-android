@@ -156,6 +156,29 @@ class OuterDistrictTest(unittest.TestCase):
         self.assertTrue(np.allclose(np.unique(east['position'][:, :, 2]), expected))
         self.assertGreater(len(np.unique(east['uv'][:, :, 0].astype(int))), 4)
 
+    def test_nautilus_renders_one_door_for_each_mapped_entrance_node(self):
+        with gzip.open(Path(__file__).with_name('sector.osm.gz'), 'rb') as stream:
+            xml = ET.parse(stream)
+
+        def local(lon, lat):
+            return (lon - 30.145) * 55995., (59.853 - lat) * 111410.
+
+        areas, _, points = district.read_features(xml, local, box(145., -273., 269., -193.))
+        tags, outline, key = next(area for area in areas if area[2] == '594547873')
+        entrances = [Point(pos) for _, pos, node in points
+                     if node in ('11624952888', '11624952887')]
+        self.assertEqual(len(entrances), 2)
+        mesh = Mesh(tiled=False)
+        base, eave = district._building_height(tags)
+        district._building_mesh(mesh, outline, key, tags, base, eave, entrances, None)
+        faces = np.frombuffer(mesh.parts[(0, 0)], VERTEX).reshape(-1, 3)
+        x, y, _ = np.moveaxis(faces['position'], -1, 0)
+        leaves = np.isclose(y.min(axis=1), .06) & np.isclose(y.max(axis=1), 2.24)
+        centers = .5 * (x[leaves].min(axis=1) + x[leaves].max(axis=1))
+        self.assertEqual(len(centers), 2 * len(entrances))
+        self.assertTrue(np.allclose(sorted(centers), sorted(door.x for door in entrances for _ in range(2)),
+                                    rtol=0., atol=.02))
+
     def test_bridge_deck_opens_water_collision(self):
         self.require_builder()
         _, _, obstacles, stats = bake_fixture()

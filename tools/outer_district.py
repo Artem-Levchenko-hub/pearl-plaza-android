@@ -382,6 +382,16 @@ def _bay(m,a,b,lo,hi,depth,color,mat):
         m.quad(*[(x,h,z) for x,z in (a,b,c,d)],(167,165,151))
 
 
+def _door_mesh(m, edge, door, *, margin=.84):
+    length = edge.length
+    mid = max(margin, min(length - margin, edge.project(door)))
+    side = lambda offset: edge.interpolate(mid + offset).coords[0]
+    _facade_quad(m, side(-.78), side(.78), .06, 2.24, (63, 76, 77), 0, .045)
+    _facade_quad(m, side(-.58), side(.58), .87, 2.04, (122, 150, 155), 0, .05)
+    if length > 2.5:
+        _bay(m, side(-1.02), side(1.02), 2.38, 2.56, .73, (128, 128, 115), 0)
+
+
 def _roof(m,p,eave,t,kind,palette):
     shape = t.get('roof:shape','flat')
     tint = _color(t.get('roof:colour'), (113,121,122) if shape=='mansard' else (141,148,145))
@@ -435,6 +445,17 @@ def _building_mesh(m,p,key,t,base,eave,doors,facade,*,roads=(),block=None):
     if school:
         color=_mix(color,(200,179,145),.45)
     p=orient(p,sign=1)
+    if key == '594547873' and base <= .1 and doors:
+        # At Nautilus, entrance nodes subdivide straight walls. Join those spans
+        # for entrance placement only and render each mapped node on one span.
+        outline = p.simplify(.02, preserve_topology=True)
+        walls = [LineString((a, b)) for ring in (outline.exterior, *outline.interiors)
+                 for a, b in zip(ring.coords, list(ring.coords)[1:]) if math.dist(a, b) > 1.8]
+        for door in doors:
+            wall = min(walls, key=door.distance, default=None)
+            if wall is not None and wall.distance(door) <= .28:
+                _door_mesh(m, wall, door, margin=1.02 if wall.length > 2.5 else .84)
+        doors = ()
     tall=eave-base>7. and p.area>60
     for ring in (p.exterior,*p.interiors):
         for a,b in zip(ring.coords,list(ring.coords)[1:]):
@@ -468,12 +489,7 @@ def _building_mesh(m,p,key,t,base,eave,doors,facade,*,roads=(),block=None):
                 for door in doors:
                     if edge.distance(door)>.28:
                         continue
-                    mid=max(.84,min(length-.84,edge.project(door)))
-                    side=lambda off:edge.interpolate(mid+off).coords[0]
-                    _facade_quad(m,side(-.78),side(.78),.06,2.24,(63,76,77),0,.045)
-                    _facade_quad(m,side(-.58),side(.58),.87,2.04,(122,150,155),0,.05)
-                    if length>2.5:
-                        _bay(m,side(-1.02),side(1.02),2.38,2.56,.73,(128,128,115),0)
+                    _door_mesh(m, edge, door)
     _roof(m,p,eave,t,kind,color)
     return False
 
