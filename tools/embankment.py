@@ -29,7 +29,9 @@ EAST_FOOT, EAST_TOP = -25.747, -16.647
 LANDING, BOTTOM, RIM = 361.314, 350.752, 362.66
 CANAL_WAY_ID = '72064245'
 WATER_LEVEL = -3.84
+WEST_WALK_ID = '440700688'
 WALK_WIDTH = 2.10
+WALK_STONE = (184, 178, 161)
 COPING_WIDTH = .20
 
 # The mapped paths sit halfway up the banks. Coordinates use bake.local.
@@ -91,6 +93,13 @@ def _stone_repeat_offset(first, last):
     # Five mortar repeats match nine grain repeats in the GLES stone material.
     # Subtract whole groups before mediump interpolation loses their fractions.
     return 5. * round((first + last) / 10.)
+
+
+def promenade_uv(line, x, z, origin_z):
+    # Keep whole repeats of both the slab joints and the grain across tiles.
+    origin = 5. * math.floor(origin_z / (.72 * 5.))
+    center = line.interpolate(line.project(Point(x, z)))
+    return (z / .72 - origin, .5 + (x - center.x) / WALK_WIDTH)
 
 
 def _stone_band(mesh,a,b,lo,hi,color):
@@ -208,20 +217,16 @@ def terrain(mesh,scene,canal):
                 mesh.tri(*points,color,material,[coords(x,z) for x,z in face])
 
         s0 = 5.*math.floor((a[2]+.30*a[0])/(1.22*5.))
-        w0 = 5.*math.floor(a[2]/(.72*5.))
 
         def stone(x,z):
             return ((z+.30*x)/1.22-s0,shore.distance(Point(x,z))/COPING_WIDTH)
 
         def walk(x,z):
-            line = walks[0 if x < -49. else 1]
-            pos = Point(x,z)
-            center = line.interpolate(line.project(pos))
-            return (z/.72-w0,.5+(x-center.x)/WALK_WIDTH)
+            return promenade_uv(walks[0 if x < -49. else 1], x, z, a[2])
 
         draw(footprint.difference(paving),(255,255,255),1,uv)
         draw(footprint.intersection(coping),(154,154,141),24,stone)
-        draw(footprint.intersection(walkway),(184,178,161),24,walk)
+        draw(footprint.intersection(walkway),WALK_STONE,24,walk)
 
     def top(corners):
         mx=sum(p[0] for p in corners)*.25;mz=sum(p[2] for p in corners)*.25

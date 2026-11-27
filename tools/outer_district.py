@@ -284,9 +284,21 @@ def _tile_cells(area):
                 yield tile
 
 
+def _promenade_sections(paving):
+    x0, z0, x1, z1 = paving.bounds
+    # Short UV ranges preserve the slab joints on mediump mobile shaders.
+    if z1 - z0 <= 7.2:
+        yield from _components(paving, 'Polygon')
+        return
+    for index in range(math.floor(z0 / 7.2), math.ceil(z1 / 7.2)):
+        section = box(x0, index * 7.2, x1, (index + 1) * 7.2)
+        yield from _components(paving.intersection(section), 'Polygon')
+
+
 def _terrain(m,areas,roads,outer,water,decks,*,bridge=None):
     layers = defaultdict(list)
     unsealed_corridors = []
+    west_promenade = None
     for t,p,_ in areas:
         style = _area_style(t)
         if style:
@@ -296,6 +308,8 @@ def _terrain(m,areas,roads,outer,water,decks,*,bridge=None):
     for t,l,w,key in roads:
         style = _road_style(t)
         corridor = _corridor(l,w)
+        if key == embankment.WEST_WALK_ID and style == 'brick':
+            west_promenade = l, corridor, corridor.buffer(1.e-6)
         if style == 'soil' and key in GEROYEV_31_GROUND_PATHS and t.get('surface') == 'ground':
             unsealed_corridors.append(corridor)
         if key == valaam_bridge.SOUTH_EAST_FOOTWAY and style == 'walk_asphalt' and bridge is not None:
@@ -338,15 +352,29 @@ def _terrain(m,areas,roads,outer,water,decks,*,bridge=None):
             if region is None or not left.intersects(region):
                 continue
             top = left if kind=='earth' else left.intersection(region)
-            for p in _components(top,'Polygon'):
+            for p in _components(top, 'Polygon'):
                 if p.area < .002:
                     continue
-                column = 1 if kind == 'soil' and unsealed.covers(p) else grain
-                if near_seam:
-                    for face in _triangulate(p):
-                        m.tri(*[(x,_bank_height(x,z),z) for x,z in face],rgb,38,[(column,0)]*3)
-                else:
-                    m.slab(p,0.,rgb,38,lambda x,z: (column,0.))
+                pieces = (p,)
+                if kind == 'brick' and west_promenade is not None:
+                    line, corridor, coverage = west_promenade
+                    stone = p if coverage.covers(p) else p.intersection(corridor)
+                    if stone.area > .002:
+                        # Continue the same mapped promenade across the terrain boundary.
+                        for section in _promenade_sections(stone):
+                            origin_z = section.bounds[1]
+                            for face in _triangulate(section):
+                                points = [(x, _bank_height(x, z) if near_seam else 0., z) for x, z in face]
+                                uv = [embankment.promenade_uv(line, x, z, origin_z) for x, z in face]
+                                m.tri(*points, embankment.WALK_STONE, 24, uv)
+                        pieces = _components(p.difference(stone), 'Polygon')
+                for part in pieces:
+                    column = 1 if kind == 'soil' and unsealed.covers(part) else grain
+                    if near_seam:
+                        for face in _triangulate(part):
+                            m.tri(*[(x,_bank_height(x,z),z) for x,z in face],rgb,38,[(column,0)]*3)
+                    else:
+                        m.slab(part,0.,rgb,38,lambda x,z: (column,0.))
             if kind=='earth':
                 break
             left = left.difference(region)
