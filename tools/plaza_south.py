@@ -6,6 +6,8 @@ The passage widths, module and fitting sizes are estimates from those views.
 """
 import math
 
+import mapbox_earcut
+import numpy as np
 from shapely.geometry import LineString, Point, box
 from shapely.ops import unary_union
 
@@ -173,13 +175,31 @@ def recessed_light(mesh, x, z, soffit):
 def entrance_indicator(mesh, x, z, head):
     """An unbranded arrow fixed to the exterior face above the aperture."""
     bottom = head + .115
-    mesh.box(x, bottom, z, .37, .21, .030, (64, 85, 89))
-    face = z + .016
-    white = (232, 233, 221)
-    mesh.quad((x - .024, bottom + .035, face), (x + .024, bottom + .035, face),
-              (x + .024, bottom + .100, face), (x - .024, bottom + .100, face), white)
-    mesh.tri((x - .077, bottom + .100, face), (x + .077, bottom + .100, face),
-             (x, bottom + .169, face), white)
+    half_width, height, half_depth = .185, .21, .015
+    face = z + half_depth
+    case_color, arrow_color = (64, 85, 89), (232, 233, 221)
+    base = tuple((x + dx, bottom, z + dz) for dx, dz in (
+        (-half_width, -half_depth), (half_width, -half_depth),
+        (half_width, half_depth), (-half_width, half_depth)))
+    lid = tuple((px, bottom + height, pz) for px, _, pz in base)
+    mesh.quad(*lid, case_color)
+    mesh.quad(*reversed(base), case_color)
+    for a, b in ((0, 1), (1, 2), (3, 0)):
+        mesh.quad(base[a], base[b], lid[b], lid[a], case_color)
+
+    # The arrow and its background share the face without overlapping.
+    outline = ((-half_width, 0.), (half_width, 0.),
+               (half_width, height), (-half_width, height))
+    arrow = ((-.024, .035), (.024, .035), (.024, .100), (.077, .100),
+             (0., .169), (-.077, .100), (-.024, .100))
+    positions = [(x + dx, bottom + dy, face) for dx, dy in (*outline, *arrow)]
+    ring_ends = np.array((len(outline), len(positions)), dtype=np.uint32)
+    faces = mapbox_earcut.triangulate_float64(np.asarray((*outline, *arrow)), ring_ends)
+    for a, b, c in faces.reshape(-1, 3):
+        mesh.tri(positions[c], positions[b], positions[a], case_color)
+    glyph = positions[len(outline):]
+    mesh.quad(glyph[0], glyph[1], glyph[2], glyph[6], arrow_color)
+    mesh.tri(glyph[5], glyph[3], glyph[4], arrow_color)
 
 
 def revolving_bay(mesh, x, z, through):
