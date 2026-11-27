@@ -108,6 +108,22 @@ class Bridge:
         crest = max(0., run-(self.length/2.-10.))
         return .024*(run - crest*crest/20.)
 
+    def shadow_heights(self, xyz):
+        """Project bridge casters onto the sloping deck instead of level ground."""
+        x, z = xyz[:, :, 0] - self.x, xyz[:, :, 2] - self.z
+        station = x*self.dx + z*self.dz
+        offset = -x*self.dz + z*self.dx - (self.centre + station*self.skew)
+        # Allow for the float32 coordinates in the baked mesh at the edges.
+        on_deck = ((station >= -.001) & (station <= self.length + .001)
+                   & (abs(offset) <= EDGE + .001)).all(axis=1)
+        heights = xyz[:, :, 1]
+        if not on_deck.any():
+            return heights
+        deck = np.fromiter((self.elevation(s) for s in station[on_deck].flat), dtype=np.float32)
+        heights = heights.copy()
+        heights[on_deck] -= deck.reshape(-1, 3)
+        return heights
+
     def kerb(self, s):
         return .13 * min(1., max(0., min(s, self.length-s)/3.))
 

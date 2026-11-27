@@ -53,6 +53,13 @@ def main():
         histogram = alpha.histogram()
         shadow, light = sum(histogram[:255]), histogram[255]
         assert shadow > 0 and light > 0, f'Empty shadow/light mask: shadow={shadow}, light={light}'
+        # On the Valaam bridge the slab underside must not darken the road or
+        # footway above it. These probes sit between the rail shadows.
+        for x, z in ((610., -354.), (618.2, -369.)):
+            texel = (int((x + 800.) * alpha.width / 1664.),
+                     int((z + 800.) * alpha.height / 1664.))
+            value = alpha.getpixel(texel)
+            assert value >= 205, f'Bridge deck self-shadow at {(x, z)}: alpha {value}'
         low, high = alpha.getextrema()
     print('Facade atlases passed: original shop/door pixels intact; asphalt scan, relief '
           'and Katernikov photo exact; daylight RGB intact; '

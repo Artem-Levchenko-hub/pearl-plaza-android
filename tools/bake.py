@@ -47,6 +47,7 @@ import outer_district
 import katernikov
 import katernikov_street
 import district_light
+import valaam_bridge
 import katernikov_materials
 import katernikov_odd
 import outer_surroundings
@@ -511,7 +512,10 @@ for support in supports:
 vehicles=vehicle_spawns.finish(boundary,water_mask,*district_features,obstacles,raised,supports,mall_footprint)
 m.write(assets/'world.bin')
 skylights=[Polygon(ways[key][1]) for key in plaza_roof.SKYLIGHTS]
-district_light.bake(m,assets/'daylight.webp',gallery=(interior,skylights,boundary))
+bridge=valaam_bridge.find(*district_features[:2])
+if bridge is not None and not boundary.difference(scene).covers(bridge.footprint):
+    bridge=None
+district_light.bake(m,assets/'daylight.webp',gallery=(interior,skylights,boundary),bridge=bridge)
 if '--world-only' not in sys.argv:build_avatar(assets/'hero.bin')
 fences=climb_fences.with_clear_approaches(fence_segments,boundary,water_mask.difference(decks),
                                           obstacles,raised,supports,embankment.height)
