@@ -6,6 +6,7 @@ import random
 import numpy as np
 import sys
 import xml.etree.ElementTree as ET
+from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -111,20 +112,22 @@ for key,(t,pts) in ways.items():
 m=Mesh()
 m.drape=embankment.drape
 ground=Image.new('RGB',(2048,2048),(157,166,127))
-draw=ImageDraw.Draw(ground)
 sx0,sz0,sx1,sz1=scene.bounds
 def pix(x,z):return (round((x-sx0)/(sx1-sx0)*2047),round((z-sz0)/(sz1-sz0)*2047))
-def paint(g,col):
+def paint(g,col,*,target=ground):
+    draw=ImageDraw.Draw(target)
     for p in polys(g):
         if not p.interiors:
             draw.polygon([pix(*v) for v in p.exterior.coords],fill=col)
         else:
-            mask=Image.new('1',ground.size)
+            mask=Image.new('1',target.size)
             pencil=ImageDraw.Draw(mask)
             for j,r in enumerate([p.exterior,*p.interiors]):
                 pencil.polygon([pix(*v) for v in r.coords],fill=j==0)
-            ground.paste(col,(0,0,*ground.size),mask)
+            target.paste(col,(0,0,*target.size),mask)
 roads=[]
+east_sidewalk_asphalt = None
+asphalt_walk_color = (108, 110, 110)
 west_surface_ways = {'245346021', '661847587', '661847588', '1188332263', '1188332390'}
 
 
@@ -142,7 +145,10 @@ for t,l,key in lines:
         # The north sidewalk ends at the asphalt crossing 1002818259.
         t = {**t, '_preserve_asphalt': True}
     cap = 2 if key in ('661847587', '661847588') else 1
-    roads.append((foot,t,l,l.buffer(width/2,cap_style=cap),width))
+    pavement = l.buffer(width/2,cap_style=cap)
+    roads.append((foot,t,l,pavement,width))
+    if foot and key == '236510901' and t.get('surface') == 'asphalt':
+        east_sidewalk_asphalt = pavement
 for t,p,key in areas:
     if t.get('landuse') in ['residential','retail','commercial','industrial'] or 'building' in t:paint(p,(192,190,178))
     if t.get('natural')=='water':paint(p,(96,153,155))
@@ -159,7 +165,7 @@ for foot,t,l,p,w in sorted(roads,key=lambda r:r[0]):
     if west_surface == 'paving_stones':
         color = (171, 128, 111)
     elif west_surface == 'asphalt':
-        color = (108, 110, 110)
+        color = asphalt_walk_color
     asphalt_crossing = t.get('footway')=='crossing' and t.get('surface','asphalt')=='asphalt'
     if foot and (west_surface or asphalt_crossing or t.get('_preserve_asphalt')):
         border=border.difference(driveways)
@@ -490,9 +496,25 @@ red,green,blue=base_rgb.transpose(2,0,1)
 # Keep surface identity independent of baked illumination. Alpha carries
 # the mipmapped material index in the existing ground texture fetch.
 surface=np.select([red-green>19,green-blue>27,red>153],[32,96,160],default=224).astype(np.uint8)
-ground=Image.composite(Image.new('RGB',ground.size,(37,51,64)),ground,soft_shadow.point(lambda v:min(255,round(v*1.54))))
+shadow_tint = Image.new('RGB',ground.size,(37,51,64))
+shadow_mask = soft_shadow.point(lambda v:min(255,round(v*1.54)))
+ground = Image.composite(shadow_tint,ground,shadow_mask)
 ground.putalpha(Image.fromarray(surface))
-ground.save(assets/'ground.webp',quality=92,method=4)
+ground_path = assets/'ground.webp'
+if east_sidewalk_asphalt is None:
+    ground.save(ground_path,quality=92,method=4)
+else:
+    # Preserve the original decoded atlas outside the mapped asphalt.
+    pavement = Image.new('L',ground.size)
+    paint(east_sidewalk_asphalt.difference(driveways),255,target=pavement)
+    selected = Image.fromarray((np.asarray(pavement)>0)&(surface==160))
+    asphalt = Image.composite(shadow_tint,Image.new('RGB',ground.size,asphalt_walk_color),shadow_mask)
+    asphalt.putalpha(224)
+    original = BytesIO()
+    ground.save(original,format='WEBP',quality=92,method=4)
+    with Image.open(original) as decoded:
+        decoded.paste(asphalt,(0,0),selected)
+        decoded.save(ground_path,lossless=True,method=6)
 m.drape=None
 district_map.render_full(assets,xml,local,boundary,district_features)
 canal=unary_union([poly for _,poly,key in areas if key==embankment.CANAL_WAY_ID])
