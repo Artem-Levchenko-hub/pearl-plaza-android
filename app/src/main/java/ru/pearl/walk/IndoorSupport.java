@@ -1,5 +1,6 @@
 package ru.pearl.walk;
 
+import java.util.ArrayList;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -8,9 +9,14 @@ final class IndoorSupport {
     private static final float THICKNESS = .21f;
     private static final float STEP_SKIN = .001f;
     private static final float EDGE_SKIN = .0001f;
+    private static final float COLUMN_WIDTH = 8f;
+    private static final float INDEX_RADIUS = 1f;
+    private static final int MAX_COLUMNS = 128;
 
     private final World.Solid region;
-    private final Slab[] decks, walls;
+    private final SlabSet slabs;
+    private final SlabSet[] columns;
+    private final int firstColumn;
     private final Ramp[] ramps;
     private float minX, minZ, maxX, maxZ;
 
@@ -20,14 +26,15 @@ final class IndoorSupport {
         maxX = region.maxX;
         minZ = region.minZ;
         maxZ = region.maxZ;
-        decks = readSlabs(data.getJSONArray("decks"), true);
-        walls = readSlabs(data.getJSONArray("walls"), false);
+        slabs = new SlabSet(readSlabs(data.getJSONArray("decks"), true), readSlabs(data.getJSONArray("walls"), false));
         JSONArray entries = data.getJSONArray("ramps");
         ramps = new Ramp[entries.length()];
         for (int i = 0; i < ramps.length; i++) {
             ramps[i] = new Ramp(entries.getJSONArray(i));
             include(ramps[i].shape);
         }
+        firstColumn = column(minX - INDEX_RADIUS);
+        columns = buildColumns();
     }
 
     private Slab[] readSlabs(JSONArray entries, boolean walkable) throws Exception {
@@ -58,9 +65,44 @@ final class IndoorSupport {
         return region.hit(x, z, radius);
     }
 
+    private static int column(float x) {
+        return (int) Math.floor(x / COLUMN_WIDTH);
+    }
+
+    private SlabSet[] buildColumns() {
+        if (!(minX >= -Float.MAX_VALUE && maxX <= Float.MAX_VALUE && minX <= maxX)) return null;
+        long count = (long) column(maxX + INDEX_RADIUS) - firstColumn + 1;
+        if (count > MAX_COLUMNS) return null;
+        SlabSet[] result = new SlabSet[(int) count];
+        for (int i = 0; i < result.length; i++) {
+            int index = firstColumn + i;
+            result[i] = new SlabSet(inColumn(slabs.decks, index), inColumn(slabs.walls, index));
+        }
+        return result;
+    }
+
+    private static Slab[] inColumn(Slab[] slabs, int index) {
+        ArrayList<Slab> local = new ArrayList<>();
+        for (Slab slab : slabs) {
+            // Use the same rounded bounds as Solid.hit/contact, with the largest indexed radius.
+            if (index >= column(slab.shape.minX - INDEX_RADIUS) && index <= column(slab.shape.maxX + INDEX_RADIUS))
+                local.add(slab);
+        }
+        return local.size() == slabs.length ? slabs : local.toArray(new Slab[0]);
+    }
+
+    private SlabSet slabsNear(float x, float radius) {
+        if (columns == null || !(radius >= 0 && radius <= INDEX_RADIUS) || !(Math.abs(x) <= Float.MAX_VALUE))
+            return slabs;
+        long index = (long) column(x) - firstColumn;
+        return index >= 0 && index < columns.length ? columns[(int) index] : slabs;
+    }
+
     float floorBelow(float x, float z, float maxY, float radius) {
-        float floor = flatFloor(decks, x, z, maxY, EDGE_SKIN, Float.NEGATIVE_INFINITY);
-        floor = flatFloor(walls, x, z, maxY, Math.max(radius, EDGE_SKIN), floor);
+        float wallRadius = Math.max(radius, EDGE_SKIN);
+        SlabSet local = slabsNear(x, wallRadius);
+        float floor = flatFloor(local.decks, x, z, maxY, EDGE_SKIN, Float.NEGATIVE_INFINITY);
+        floor = flatFloor(local.walls, x, z, maxY, wallRadius, floor);
         for (Ramp ramp : ramps) {
             float along = ramp.along(x, z);
             if (!ramp.contains(x, z, along)) continue;
@@ -79,10 +121,11 @@ final class IndoorSupport {
 
     boolean contact(float x, float z, float radius, float maxFloor, float bottom, float top, World.Contact out) {
         if (!inBounds(x, z, radius)) return false;
-        for (Slab wall : walls) {
+        SlabSet local = slabsNear(x, radius);
+        for (Slab wall : local.walls) {
             if (wall.top > bottom && wall.bottom < top && hit(wall.shape, x, z, radius, out)) return true;
         }
-        for (Slab deck : decks) {
+        for (Slab deck : local.decks) {
             if (deck.top > maxFloor + STEP_SKIN && deck.top > bottom && deck.bottom < top
                     && hit(deck.shape, x, z, radius, out)) return true;
         }
@@ -110,8 +153,9 @@ final class IndoorSupport {
 
     float ceilingAbove(float x, float z, float radius, float fromY) {
         if (!inBounds(x, z, radius)) return Float.POSITIVE_INFINITY;
-        float ceiling = flatCeiling(decks, x, z, radius, fromY, Float.POSITIVE_INFINITY);
-        ceiling = flatCeiling(walls, x, z, radius, fromY, ceiling);
+        SlabSet local = slabsNear(x, radius);
+        float ceiling = flatCeiling(local.decks, x, z, radius, fromY, Float.POSITIVE_INFINITY);
+        ceiling = flatCeiling(local.walls, x, z, radius, fromY, ceiling);
         for (Ramp ramp : ramps) {
             float along = ramp.along(x, z);
             float reach = ramp.alongReach(x, z, radius);
@@ -134,6 +178,15 @@ final class IndoorSupport {
 
     private boolean inBounds(float x, float z, float radius) {
         return x >= minX - radius && x <= maxX + radius && z >= minZ - radius && z <= maxZ + radius;
+    }
+
+    private static final class SlabSet {
+        final Slab[] decks, walls;
+
+        SlabSet(Slab[] decks, Slab[] walls) {
+            this.decks = decks;
+            this.walls = walls;
+        }
     }
 
     private static final class Slab {
