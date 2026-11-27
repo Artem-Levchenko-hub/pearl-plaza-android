@@ -11,6 +11,7 @@ from shapely.ops import unary_union
 
 from geometry import Mesh
 import embankment
+import katernikov_street
 import outer_district as district
 
 
@@ -136,6 +137,26 @@ class OuterDistrictTest(unittest.TestCase):
         for point in (Point(617.65, -295.45), Point(618.92, -293.45), Point(621.18, -291.4)):
             self.assertTrue(at_grade.covers(point), f'Missing at-grade asphalt at {point}')
         self.assertFalse(at_grade.covers(Point(622.50, -294.)))
+
+    def test_katernikov_platform_meets_the_crossing_approach(self):
+        with gzip.open(Path(__file__).with_name('sector.osm.gz'), 'rb') as stream:
+            osm = ET.parse(stream)
+        areas, roads, points = district.read_features(
+            osm, lambda lon, lat: ((lon - 30.145) * 55995., (59.853 - lat) * 111410.),
+            box(586., 52., 637., 105.))
+        roads = katernikov_street.measured_widths(roads)
+        platform = []
+
+        def block(shape, height=None, **options):
+            if height == katernikov_street.PLATFORM_HEIGHT:
+                platform.append(shape)
+
+        katernikov_street.decorate(Mesh(), (areas, roads, points), block, lambda *args: None)
+        deck = unary_union(platform)
+        self.assertTrue(deck.covers(Point(617.35, 71.70)), 'gap between asphalt and boarding bricks')
+        roadway = unary_union([district._corridor(line, width) for tags, line, width, _ in roads
+                                if tags['highway'] not in district.FOOTWAYS])
+        self.assertTrue(deck.disjoint(roadway))
 
     def test_building_parts_keep_their_mapped_heights_and_collision(self):
         self.require_builder()

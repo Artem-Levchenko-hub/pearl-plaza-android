@@ -17,7 +17,8 @@ import valaam_bridge
 CROSSING = '1185663429'
 STOP_NODE = '11013618876'
 SHELTER_STOP = '9796751567'
-APPROACHES = ('1185663427', '1185663428')
+EAST_APPROACH = '1185663427'
+APPROACHES = (EAST_APPROACH, '1185663428')
 DRIVEWAY_CROSSINGS = ('965943199', '965943204', '965943208')
 BUMPS = ('11013618877', '11013618878')
 EAST_SIDEWALK = '965943200'
@@ -215,6 +216,9 @@ def _ramp(m, start, end, stations, block):
             plan = (pt(start_s,0.,-start_w), pt(end_s,0.,-end_w),
                     pt(end_s,0.,end_w), pt(start_s,0.,start_w))
             block(Polygon([(x,z) for x,_,z in plan]), h+(k-h)*(u+j)*.5)
+    left = [pt(s, 0., -w)[::2] for s, _, w, _, _ in stations]
+    right = [pt(s, 0., w)[::2] for s, _, w, _, _ in reversed(stations)]
+    return Polygon(left + right)
 
 
 def dropped_approach(m, line, kerb, width, block):
@@ -230,7 +234,7 @@ def dropped_approach(m, line, kerb, width, block):
                 (taper,.112,half,(116,118,110),3.),
                 (length-taper,.112,half,(111,115,109),3.),
                 (length,.012,half,None,None))
-    _ramp(m, start, end, stations, block)
+    return _ramp(m, start, end, stations, block), half
 
 
 def _driveway_approach(m, line, width, block):
@@ -255,14 +259,20 @@ def _boarding_strip(road_x, start, end, near, far, stations=()):
                    [(road_x(z) + far, z) for z in reversed(stations)])
 
 
-def _platform(m, road_x, crossing_z, stop_z, sidewalk, block):
+def _platform(m, road_x, crossing_z, stop_z, sidewalk, block, *, approach=None):
     from outer_district import _components
 
     end_z = stop_z+21.78
-    start_z = crossing_z+1.26
+    edge_origin = crossing_z+1.26
+    start_z = min(edge_origin, crossing_z+approach[1]) if approach is not None else edge_origin
     stations = sorted({start_z, end_z, *(z for z in range(math.floor(start_z)+1, math.ceil(end_z), 2))})
     edge = _boarding_strip(road_x, start_z, end_z, .150, .30, stations)
     footprint = _boarding_strip(road_x, start_z, end_z, .150, 1.78, stations)
+    if approach is not None:
+        # Join the existing raised areas along the asphalt taper. Keep the
+        # full curb opening and cut the brick top at the shared outline.
+        footprint = footprint.difference(approach[0])
+        edge = edge.intersection(footprint)
     if sidewalk is not None:
         tie = end_z-2.0
         along = sidewalk.project(Point(road_x(tie), tie))
@@ -280,8 +290,9 @@ def _platform(m, road_x, crossing_z, stop_z, sidewalk, block):
     # an independent joint pitch, in metres along the platform.
     for part in _components(footprint.difference(edge), 'Polygon'):
         m.slab(part, PLATFORM_HEIGHT, (158,113,96), GRAIN, lambda *_: (0.,0.))
-    m.slab(edge, PLATFORM_HEIGHT, (158,156,143), 28,
-           lambda x,z: (.06 + (x - road_x(z) - .15) * 7., (z - start_z) * 1.05))
+    for part in _components(edge, 'Polygon'):
+        m.slab(part, PLATFORM_HEIGHT, (158,156,143), 28,
+               lambda x,z: (.06 + (x - road_x(z) - .15) * 7., (z - edge_origin) * 1.05))
     for part in _components(footprint, 'Polygon'):
         m.walls(part, 0., PLATFORM_HEIGHT, (122,106,96))
         block(part, PLATFORM_HEIGHT)
@@ -557,10 +568,13 @@ def decorate(m,features,block,register_car):
     def road_east(s):
         return edges(s)[1]
 
+    east_approach = None
     for key in APPROACHES:
         if key in by_road:
             line,width = by_road[key]
-            dropped_approach(m,line,crossing,width,block)
+            approach = dropped_approach(m,line,crossing,width,block)
+            if key == EAST_APPROACH:
+                east_approach = approach
     for key in DRIVEWAY_CROSSINGS:
         if key in by_road:
             _driveway_approach(m,*by_road[key],block)
@@ -575,7 +589,7 @@ def decorate(m,features,block,register_car):
     if STOP_NODE in by_point:
         bx,bz = by_point[STOP_NODE]
         sidewalk, _ = by_road.get(EAST_SIDEWALK,(None,None))
-        end_z = _platform(m,road_east,z,bz,sidewalk,block)
+        end_z = _platform(m,road_east,z,bz,sidewalk,block,approach=east_approach)
         _concrete_ball(m,east[0]+.43,z+1.61,PLATFORM_HEIGHT,(154,153,133),block)
         # The platform node locates the stop. On the 2026 view the timetable
         # pole stands a few metres farther along the same brick strip.
