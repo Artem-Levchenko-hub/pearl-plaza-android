@@ -135,7 +135,7 @@ def pack(target):
     atlas.save(target,quality=95,subsampling=0)
 
 
-def wall(m,a,b,lo,hi,tile,module,p=None,loggia_depth=None):
+def wall(m,a,b,lo,hi,tile,module,p=None,loggia_depth=None,*,base_at_grade=False):
     length=math.dist(a,b)
     if length<.04:return
     count=max(1,round(length/module))
@@ -192,6 +192,13 @@ def wall(m,a,b,lo,hi,tile,module,p=None,loggia_depth=None):
                     if row in (0,6):
                         y=y2 if row==0 else y1
                         m.quad(at(s,y,0),at(e,y,0),at(e,y,depth),at(s,y,depth),(147,155,154))
+            if base_at_grade and floor==0:
+                # Continue the first cladding row to grade once per atlas repeat.
+                seam=(upper+row*64+63.)/2048
+                ground=seam+(62./2048)*y1/(y2-y1)
+                a0,b0=j/count,(j+1)/count
+                m.quad(at(a0,0.,0.),at(b0,0.,0.),at(b0,y1,0.),at(a0,y1,0.),
+                       (250,250,248),34,[(u0,ground),(u1,ground),(u1,seam),(u0,seam)])
 
 
 def skin(m,p,lo,hi,tile,module,loggia_depth=None):
@@ -311,13 +318,13 @@ def building(m,p,h,key,*,passage=None):
                 for a,b in zip(ring.coords,list(ring.coords)[1:]):
                     x,z=(a[0]+b[0])/2,(a[1]+b[1])/2
                     if levels==21 and x<=cx and z>=cz and abs(math.hypot(x-cx,z-cz)-rad)<.08:
-                        wall(m,a,b,.02,8*STOREYS,0,6.)
+                        wall(m,a,b,.02,8*STOREYS,0,6.,base_at_grade=True)
                         continue
                     if abs(a[0]-b[0])<.002 and any(abs(a[0]-edge)<.002 for edge in (181,239,323)):
                         neighbour={181:16,239:11,323:11}[round(a[0])]
                         if levels<=neighbour:continue
                         wall(m,a,b,neighbour*STOREYS+.60,cap,tile,module)
-                    else:wall(m,a,b,.02,cap,tile,module,part)
+                    else:wall(m,a,b,.02,cap,tile,module,part,base_at_grade=True)
             m.slab(part,cap,(145,146,137))
             m.walls(part,cap,cap+.22,(208,206,196))
     # The upper glazed corner faces the intersection. Horizontal spandrels and
