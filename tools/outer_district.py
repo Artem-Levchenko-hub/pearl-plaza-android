@@ -448,7 +448,9 @@ def _building_mesh(m,p,key,t,base,eave,doors,facade,*,roads=(),block=None):
                 plinth = .64 if key == district_extra_east.BACK_BLOCK else base
                 if plinth > base:
                     _facade_quad(m,a,b,base,plinth,district_extra_east.PLINTH)
-                _facade_quad(m,a,b,plinth,lower,_mix(color,(137,131,118),.40),7)
+                lower_color = _mix(color, (137,131,118), .40)
+                if not district_extra_east.geroyev_30_ground_floor(m,key,a,b,plinth,lower,lower_color):
+                    _facade_quad(m,a,b,plinth,lower,lower_color,7)
                 _facade_quad(m,a,b,lower,min(eave,lower+.23),_mix(color,(130,126,118),.34))
                 _facade_quad(m,a,b,lower+.23,eave,color,mat)
             else:

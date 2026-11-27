@@ -141,6 +141,21 @@ class OuterDistrictTest(unittest.TestCase):
         blades = triangles[aperture & np.isclose(z, 17.5).all(axis=1)]
         self.assertEqual(len(blades), 20, 'The ten existing blade lips stay separated')
 
+    def test_geroyev_30_ground_floor_keeps_its_bay_grid_with_recessed_glazing(self):
+        mesh = Mesh(tiled=False)
+        tags = {'building': 'apartments', 'building:colour': '#7b3f00'}
+        district._building_mesh(mesh, box(0., 0., 10., 33.), '594547877', tags, 0., 12.8, [], None)
+        vertices = np.frombuffer(mesh.parts[(0, 0)], VERTEX).reshape(-1, 3)
+        glass = vertices[(vertices['color'][:, :, 3] == 39).all(axis=1)]
+        x, y, z = np.moveaxis(glass['position'], -1, 0)
+        self.assertEqual(len(glass), 40, 'Ten existing bays on each longitudinal face')
+        self.assertTrue(((x > 0.) & (x < 10.)).all(), 'Window panes stay inside the wall envelope')
+        self.assertTrue(np.allclose(np.unique(y), (.24 * 3.05, .81 * 3.05)))
+        east = glass[(x > 9.).all(axis=1)]
+        expected = sorted(3.25 * (bay + edge) for bay in range(10) for edge in (.18, .77))
+        self.assertTrue(np.allclose(np.unique(east['position'][:, :, 2]), expected))
+        self.assertGreater(len(np.unique(east['uv'][:, :, 0].astype(int))), 4)
+
     def test_bridge_deck_opens_water_collision(self):
         self.require_builder()
         _, _, obstacles, stats = bake_fixture()

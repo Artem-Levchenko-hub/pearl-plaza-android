@@ -1,4 +1,4 @@
-"""The taller street block of Zhemchuzhny Bereg at Prospekt Geroev 32.
+"""Street facades of Zhemchuzhny Bereg at Prospekt Geroev 30 and 32.
 
 Plan and stepped 10/11/12 storeys: © OpenStreetMap contributors, ODbL.
 https://www.openstreetmap.org/way/594547881
@@ -32,6 +32,7 @@ from katernikov import Wall
 
 SECTIONS = {'594547881': 10, '864178456': 11, '864178457': 12}
 BACK_BLOCK = '594547875'
+GEROYEV_30_LOW_WING = frozenset(('594547877', '860296465'))
 ENTRY = (346.69402, -486.82352)
 # Two OSM nodes at the ends of the northern wall of the twelve-storey part.
 FRONT = ((306.796605, -475.88795), (353.418, -488.667))
@@ -43,6 +44,36 @@ MULLION = (78, 82, 84)
 GLASS = (118, 144, 151)
 ROOF = (111, 116, 116)
 PITCH = 3.05
+
+
+def geroyev_30_ground_floor(mesh, key, a, b, low, high, color):
+    """Ground-floor glazing on the mapped street and courtyard faces of no. 30."""
+    if key not in GEROYEV_30_LOW_WING:
+        return False
+    length = math.dist(a, b)
+    # Select the two long runs as they cross the mapped building-part join.
+    if length < 20. or abs(b[1] - a[1]) <= .8 * length:
+        return False
+    wall = Wall(mesh, a, b)
+    # Material 7's existing bay grid supplies the opening positions and sizes.
+    pitch = 3.25
+    sill, head = max(low, .24 * PITCH), min(high, .81 * PITCH)
+    if head - sill < .003:
+        return False
+    wall.face(0., wall.length, low, sill, 0., color)
+    wall.face(0., wall.length, head, high, 0., color)
+    variant = round(a[0]) + 3 * round(a[1])
+    cursor = 0.
+    for bay in range(math.ceil(wall.length / pitch)):
+        left = pitch * (bay + .18)
+        right = min(wall.length, pitch * (bay + .77))
+        if right - left < .003:
+            break
+        wall.face(cursor, left, sill, head, 0., color)
+        wall.window(left, right, sill, head, .10, variant + 5 * bay, sill_overhang=0.)
+        cursor = right
+    wall.face(cursor, wall.length, sill, head, 0., color)
+    return True
 
 
 def _window_band(wall, left, right, lo, hi, color, floor_zero):

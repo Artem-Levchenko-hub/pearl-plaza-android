@@ -77,12 +77,12 @@ class Wall:
     def jamb(self,s,lo,hi,back,front,color):
         self.m.quad(self.pt(s,lo,front),self.pt(s,lo,back),self.pt(s,hi,back),self.pt(s,hi,front),color)
 
-    def window(self,s,t,lo,hi,depth,variant,shop=False):
+    def window(self,s,t,lo,hi,depth,variant,shop=False,*,sill_overhang=.065):
         # Explicit reveal thickness and a separate sill give oblique views parallax.
         self.jamb(s,lo,hi,-depth,0,(158,154,143))
         self.jamb(t,lo,hi,-depth,0,(170,166,154))
         self.shelf(s,t,hi,-depth,0,UNDER)
-        self.shelf(s,t,lo,-depth,.065,(175,175,165))
+        self.shelf(s,t,lo,-depth,sill_overhang,(175,175,165))
         # UV.x stores a photographed pane variant plus position within its frame.
         u=8+variant%3 if shop else variant%8
         self.face(s,t,lo,hi,-depth,(255,255,255),39,
