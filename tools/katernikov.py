@@ -215,6 +215,7 @@ def walls(m,p,base,h,floors,key,shop=False,penthouse=False):
             wall.face(0,length,base,h,0,STONE,16)
             continue
         west = wall.dz < -.95
+        close_head = key == '307080838' or (west and key in ('307080839', '307080842'))
         retail = shop and west and length > 22.
         market = retail and key == '307080836'
         if key == '176817700':
@@ -286,7 +287,7 @@ def walls(m,p,base,h,floors,key,shop=False,penthouse=False):
                     wall.framed_glass(a, c, sill, lintel, inset, 2 if market or shop_entry else 3,
                                       (sill + (lintel - sill) * .65,) if market else ())
                 elif balcony:
-                    wall.loggia(a,c,sill,lintel,variant,close_head=key=='307080838')
+                    wall.loggia(a,c,sill,lintel,variant,close_head=close_head)
                 elif not (shop or horizontal_slot or penthouse) and c-a>2.06 and (index+b)%4!=0:
                     middle=(a+c)/2
                     wall.window(a,middle-.18,sill,lintel,inset,variant)
