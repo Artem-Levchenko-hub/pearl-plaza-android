@@ -282,6 +282,11 @@ class Bridge:
             for start, end in zip(stations, stations[1:]):
                 self.ribbon(m, start, end, section_at(start), GREEN,
                             end_section=section_at(end), close=True)
+            # Close the exposed tube ends at the south landing.
+            if a == 0.:
+                rim = [self.pt(a, across, height) for across, height in section_at(a)]
+                for j in range(1, len(rim) - 1):
+                    m.tri(rim[0], rim[j], rim[j + 1], GREEN)
         guard = side*(KERB+.18)
         # Two cold-formed lower beams and one squared, sloping end rail.
         for h in (.22, .42):
