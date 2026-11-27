@@ -576,7 +576,9 @@ def _buildings(m, areas, roads, points, boundary, old_skyline, block, facade, st
         if p.intersects(old_skyline):
             continue
         if key == '594547881':
-            district_extra_east.build(m, block)
+            sidewalk = next((_corridor(line, width) for tags, line, width, way in roads
+                             if way == district_extra_east.SIDEWALK and tags.get('surface') == 'asphalt'), None)
+            district_extra_east.build(m, block, sidewalk)
         stats['buildings'] += 1
         owned = children[i]
         inherited = _building_height(t)[1]

@@ -24,7 +24,7 @@ and parapet dimensions are estimates. The public sidewalk stays at grade.
 """
 import math
 
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
 from shapely.geometry.polygon import orient
 
 from katernikov import Wall
@@ -32,6 +32,7 @@ from katernikov import Wall
 
 SECTIONS = {'594547881': 10, '864178456': 11, '864178457': 12}
 BACK_BLOCK = '594547875'
+SIDEWALK = '242538969'
 GEROYEV_30_LOW_WING = frozenset(('594547877', '860296465'))
 ENTRY = (346.69402, -486.82352)
 # Two OSM nodes at the ends of the northern wall of the twelve-storey part.
@@ -213,7 +214,7 @@ def build_facade(m, p, key, tags, base, eave):
     return True
 
 
-def build(m, obstacles):
+def build(m, obstacles, sidewalk=None):
     """Add the photographed short entrance approach; obstacles is bake.block."""
     wall = Wall(m,*FRONT)
     mid = (ENTRY[0]-wall.a[0])*wall.dx + (ENTRY[1]-wall.a[1])*wall.dz
@@ -225,19 +226,36 @@ def build(m, obstacles):
     # Two-toned interlocking paving lies between the door and existing
     # asphalt footway. Keep the original through route completely clear.
     paving = strip(-2.56,2.56,0,4.03,.024)
+    border = (139, 139, 130)
+    riser = (119, 116, 109)
     # The border and field share the same walked surface and support.
     strips = (
         (-2.56, 2.28, 0., 3.86, (162, 153, 141)),
-        (-2.56, 2.28, 3.86, 4.03, (139, 139, 130)),
-        (2.28, 2.56, 0., 4.03, (139, 139, 130)),
+        (-2.56, 2.28, 3.86, 4.03, border),
+        (2.28, 2.56, 0., 4.03, border),
     )
     for left, right, back, front, tint in strips:
         m.slab(strip(left,right,back,front,.024),.024,tint,38,lambda x,z:(0.,0.))
+    if sidewalk is not None:
+        # Close the narrow grass seam using the mapped edge of the footway.
+        seam = strip(-2.56, 2.56, 4.03, 4.13, .024)
+        infill = seam.difference(sidewalk)
+        joined = paving.union(infill)
+        if isinstance(infill, Polygon) and 0. < infill.area < seam.area and isinstance(joined, Polygon):
+            m.slab(infill, .024, border, 38, lambda x,z: (0.,0.))
+            # Close the exposed lip against the lower asphalt surface.
+            edge = list(orient(infill, sign=-1).exterior.coords)
+            for a, b in zip(edge, edge[1:]):
+                centre = Point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+                if sidewalk.distance(centre) < 1.e-7:
+                    trim = Wall(m, a, b)
+                    trim.face(0., trim.length, 0., .024, 0., riser)
+            paving = joined
     obstacles(paving,.024)
     # A short stair on the west half, beside the flush eastern doorway.
     # Use one polygon per terrace for both its visible top and walk support.
     for back,front,top in ((1.00,1.34,.17),(.66,1.00,.32),(0,.66,.47)):
         tread = strip(-2.26,-.13,back,front,top)
-        m.walls(tread,.024,top,(119,116,109))
+        m.walls(tread,.024,top,riser)
         m.slab(tread,top,(164,159,147),38,lambda x,z:(2.,0.))
         obstacles(tread,top)
