@@ -446,9 +446,16 @@ def _building_mesh(m,p,key,t,base,eave,doors,facade,*,roads=(),block=None):
     if school:
         color=_mix(color,(200,179,145),.45)
     p=orient(p,sign=1)
-    if key == '594547873' and base <= .1 and doors:
-        # At Nautilus, entrance nodes subdivide straight walls. Join those spans
-        # for entrance placement only and render each mapped node on one span.
+    if key == '871939409' and base <= .1:
+        # The mapped approach shares an untagged wall node at 4 k2.
+        approach = next((line for _, line, _, path in roads if path == '1572318465'), None)
+        if approach is not None:
+            ends = (Point(approach.coords[0]), Point(approach.coords[-1]))
+            threshold = next((end for end in ends if p.boundary.covers(end)), None)
+            if threshold is not None and all(door.distance(threshold) > .28 for door in doors):
+                doors = [*doors, threshold]
+    if key in ('594547873', '871939409') and base <= .1 and doors:
+        # Join the straight wall spans for entrance placement so each door is drawn once.
         outline = p.simplify(.02, preserve_topology=True)
         walls = [LineString((a, b)) for ring in (outline.exterior, *outline.interiors)
                  for a, b in zip(ring.coords, list(ring.coords)[1:]) if math.dist(a, b) > 1.8]

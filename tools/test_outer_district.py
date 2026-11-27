@@ -196,6 +196,32 @@ class OuterDistrictTest(unittest.TestCase):
         self.assertTrue(np.allclose(sorted(centers), sorted(door.x for door in entrances for _ in range(2)),
                                     rtol=0., atol=.02))
 
+    def test_duderhof_4k2_uses_one_door_on_the_mapped_approach(self):
+        with gzip.open(Path(__file__).with_name('sector.osm.gz'), 'rb') as stream:
+            xml = ET.parse(stream)
+
+        def local(lon, lat):
+            return (lon - 30.145) * 55995., (59.853 - lat) * 111410.
+
+        areas, roads, _ = district.read_features(xml, local, box(300., -730., 350., -680.))
+        tags, outline, key = next(area for area in areas if area[2] == '871939409')
+        approach = next(line for _, line, _, path in roads if path == '1572318465')
+        threshold = Point(approach.coords[-1])
+        self.assertTrue(outline.boundary.covers(threshold))
+        base, eave = district._building_height(tags)
+
+        for entrances in ([], [threshold]):
+            with self.subTest(tagged=bool(entrances)):
+                mesh = Mesh(tiled=False)
+                district._building_mesh(mesh, outline, key, tags, base, eave, entrances, None, roads=roads)
+                faces = np.frombuffer(mesh.parts[(0, 0)], VERTEX).reshape(-1, 3)
+                x, y, z = np.moveaxis(faces['position'], -1, 0)
+                leaves = np.isclose(y.min(axis=1), .06) & np.isclose(y.max(axis=1), 2.24)
+                self.assertEqual(leaves.sum(), 2)
+                self.assertTrue(np.allclose(.5 * (x[leaves].min(axis=1) + x[leaves].max(axis=1)),
+                                            threshold.x, rtol=0., atol=.02))
+                self.assertTrue((z[leaves] > threshold.y).all())
+
     def test_bridge_deck_opens_water_collision(self):
         self.require_builder()
         _, _, obstacles, stats = bake_fixture()
