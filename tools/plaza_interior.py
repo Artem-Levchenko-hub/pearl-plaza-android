@@ -21,6 +21,7 @@ import plaza_south
 FLOORS = (0., 5.1, 10.2)
 ROOF = 16.4
 PORTAL = box(-49.9, 454.7, -46.3, 457.1)
+WEST_ESCALATOR_WELL = (-117.6, 414.05, -101.6, 421.7)
 
 # F1 axes also register the entry mats.
 PUBLIC_APPROACHES = tuple((portal.id, *portal.axis) for portal in plaza_portals.PORTALS)
@@ -114,7 +115,7 @@ def _layouts(footprint, *, ground_portals=()):
 def _shafts():
     south = _rounded(-54.05, 427.2, -42.0, 447.7, 1.1)
     north = _rounded(-54.05, 389.65, -42.0, 406.2, 1.1)
-    west = _rounded(-117.6, 414.05, -101.6, 421.7, .8)
+    west = _rounded(*WEST_ESCALATOR_WELL, .8)
     east = _rounded(-3.8, 414.05, 13.15, 421.7, .8)
     west_upper = _rounded(-99.65, 414.05, -83.2, 421.7, .8)
     east_upper = _rounded(-21.6, 414.05, -5.8, 421.7, .8)
@@ -497,7 +498,15 @@ def _canal_front(mesh, walls, span, floor, ceiling, number):
         mesh.box(x, floor + .34, z, .063, ceiling - floor - .46, .10, METAL)
 
 
-def _railing(mesh, walls, line, floor):
+def _handrail(mesh, rails, floor):
+    path = linemerge(rails) if rails.geom_type == 'MultiLineString' else rails
+    rail = path.buffer(.042, cap_style='flat', join_style='mitre')
+    _slab(mesh, rail, floor + 1.10, GRAPHITE)
+    for section in _polygons(rail):
+        mesh.walls(section, floor + 1.045, floor + 1.10, GRAPHITE, INTERIOR)
+
+
+def _railing(mesh, walls, line, floor, *, handrail=True):
     _wall(walls, line.buffer(.092, cap_style='square', join_style='mitre'), floor, floor + 1.21)
     for start, end in zip(line.coords, list(line.coords)[1:]):
         if math.dist(start, end) < .015:
@@ -505,11 +514,8 @@ def _railing(mesh, walls, line, floor):
         span = _Span(start, end)
         span.panel(mesh, 0., span.length, floor - .292, floor + .018, WHITE)
         span.panel(mesh, 0., span.length, floor + .115, floor + .164, METAL)
-    # A continuous tabletop profile avoids seams in the visible handrail.
-    rail = line.buffer(.042, cap_style='flat', join_style='mitre')
-    _slab(mesh, rail, floor + 1.10, GRAPHITE)
-    for section in _polygons(rail):
-        mesh.walls(section, floor + 1.045, floor + 1.10, GRAPHITE, INTERIOR)
+    if handrail:
+        _handrail(mesh, line, floor)
     qty = math.ceil(line.length / 1.68)
     for i in range(qty):
         p = line.interpolate(i * line.length / qty)
@@ -752,8 +758,11 @@ def build(mesh, footprint):
         gates = unary_union(gates)
         for well in deck.interiors:
             rails = LineString(well.coords).difference(gates)
+            join_handrail = i == 1 and well.bounds == WEST_ESCALATOR_WELL
             for line in (rails,) if rails.geom_type == 'LineString' else rails.geoms:
-                _railing(mesh, walls, line, y)
+                _railing(mesh, walls, line, y, handrail=not join_handrail)
+            if join_handrail:
+                _handrail(mesh, rails, y)
             _rail_edging(mesh, rails, y)
     for ramp in ramps:
         _ramp(mesh, walls, ramp)
