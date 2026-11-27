@@ -170,11 +170,11 @@ for t,p,key in areas:
     if t.get('landuse') in ('grass','meadow') or t.get('leisure') in ('garden','park') or t.get('natural') in ('wood','scrub','grassland'):
         paint(p,(131,151,92));grass.append(p)
 # Red brick follows the full storefront up to the drop-off lane in the
-# 2025/26 panoramas. The short landing under the canopy is grey paving.
+# 2025/26 panoramas. The grey landing is emitted as geometry above this
+# paving so the filtered ground texture keeps a clean edge.
 south_mall=next(poly for _,poly,key in areas if key=='168301122')
 front_walk=box(-151,456.8,41,476.8).difference(south_mall).difference(unary_union(grass))
 paint(front_walk.difference(driveways),(163,112,96))
-paint(box(-57.65,456.8,-38.51,461.15).difference(south_mall),(169,167,158))
 # Crossings are emitted once, clipped to the actual carriageways, below.
 
 obstacles=[]
