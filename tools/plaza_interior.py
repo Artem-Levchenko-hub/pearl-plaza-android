@@ -22,6 +22,7 @@ FLOORS = (0., 5.1, 10.2)
 ROOF = 16.4
 PORTAL = box(-49.9, 454.7, -46.3, 457.1)
 WEST_ESCALATOR_WELL = (-117.6, 414.05, -101.6, 421.7)
+WEST_UPPER_ESCALATOR_WELL = (-99.65, 414.05, -83.2, 421.7)
 
 # F1 axes also register the entry mats.
 PUBLIC_APPROACHES = tuple((portal.id, *portal.axis) for portal in plaza_portals.PORTALS)
@@ -117,7 +118,7 @@ def _shafts():
     north = _rounded(-54.05, 389.65, -42.0, 406.2, 1.1)
     west = _rounded(*WEST_ESCALATOR_WELL, .8)
     east = _rounded(-3.8, 414.05, 13.15, 421.7, .8)
-    west_upper = _rounded(-99.65, 414.05, -83.2, 421.7, .8)
+    west_upper = _rounded(*WEST_UPPER_ESCALATOR_WELL, .8)
     east_upper = _rounded(-21.6, 414.05, -5.8, 421.7, .8)
     openings = [(), (south, north, west, east), (south, north, west, west_upper, east_upper, east)]
     # Two independent lanes at each public escalator bank. The ends meet
@@ -766,7 +767,8 @@ def build(mesh, footprint):
         gates = unary_union(gates)
         for well in deck.interiors:
             rails = LineString(well.coords).difference(gates)
-            join_handrail = i == 1 and well.bounds == WEST_ESCALATOR_WELL
+            join_handrail = (i, well.bounds) in (
+                (1, WEST_ESCALATOR_WELL), (2, WEST_UPPER_ESCALATOR_WELL))
             for line in (rails,) if rails.geom_type == 'LineString' else rails.geoms:
                 _railing(mesh, walls, line, y, handrail=not join_handrail)
             if join_handrail:
