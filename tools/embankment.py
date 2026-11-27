@@ -163,14 +163,27 @@ def terrain(mesh,scene,canal):
     walkway = walkway.difference(coping)
     paving = coping.union(walkway)
     paving_cut = prep(paving)
+    stair_join = prep(box(-56.61, pier.LANDING.bounds[1], -41.55, BOTTOM)
+                      .difference(cutouts).buffer(1.e-8))
+    west, east = pier.BACK_WEST, pier.BACK_EAST
 
     def uv(x,z):
         return ((x-scene.bounds[0])/560,(z-scene.bounds[1])/480)
 
     def ground(corners):
         footprint = Polygon([(x,z) for x,y,z in corners])
+        emit = mesh.quad if len(corners) == 4 else mesh.tri
+        if stair_join.covers(footprint):
+            # Continue the grey slabs across the dry strip below the last tread.
+            along = [x / 1.18 for x, _, _ in corners]
+            period = _stone_repeat_offset(min(along), max(along))
+            coords = []
+            for (x, _, z), u in zip(corners, along):
+                edge = west[1] + (east[1] - west[1]) * (x - west[0]) / (east[0] - west[0])
+                coords.append((u - period, .055 + .885 * (z - edge) / (BOTTOM - edge)))
+            emit(*corners, (181, 179, 174), 24, coords)
+            return
         if not paving_cut.intersects(footprint) or footprint.area < 1.e-8:
-            emit = mesh.quad if len(corners) == 4 else mesh.tri
             emit(*corners,(255,255,255),1,[uv(x,z) for x,y,z in corners])
             return
 
