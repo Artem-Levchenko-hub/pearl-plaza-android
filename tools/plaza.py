@@ -65,7 +65,8 @@ def west_side(m, a, b, top_a, top_b):
         m.quad((a[0],lo_a,a[1]), (b[0],lo_b,b[1]),
                (b[0],hi_b,b[1]), (a[0],hi_a,a[1]), color, material, uv)
 
-    band(.02,.02,.47,.47,(119,119,113),20)
+    # Close the western plinth against the paving datum.
+    band(0.,0.,.47,.47,(119,119,113),20)
     band(.47,.47,3.72,3.72,(200,201,194),28)
     band(3.72,3.72,3.83,3.83,(71,76,73))
     # Align the sign-bay grid to the same station as the cassettes.
