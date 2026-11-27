@@ -127,6 +127,8 @@ def paint(g,col,*,target=ground):
             target.paste(col,(0,0,*target.size),mask)
 roads=[]
 east_sidewalk_asphalt = None
+matisov_compacted_spur = None
+matisov_paved_links = []
 asphalt_walk_color = (108, 110, 110)
 west_surface_ways = {'245346021', '661847587', '661847588', '1188332263', '1188332390'}
 
@@ -149,6 +151,10 @@ for t,l,key in lines:
     roads.append((foot,t,l,pavement,width))
     if foot and key == '236510901' and t.get('surface') == 'asphalt':
         east_sidewalk_asphalt = pavement
+    elif foot and key == '440700686' and t.get('surface') == 'compacted':
+        matisov_compacted_spur = pavement
+    elif foot and key in ('440700688', '978966762') and t.get('surface') == 'paving_stones':
+        matisov_paved_links.append(pavement)
 for t,p,key in areas:
     if t.get('landuse') in ['residential','retail','commercial','industrial'] or 'building' in t:paint(p,(192,190,178))
     if t.get('natural')=='water':paint(p,(96,153,155))
@@ -501,19 +507,26 @@ shadow_mask = soft_shadow.point(lambda v:min(255,round(v*1.54)))
 ground = Image.composite(shadow_tint,ground,shadow_mask)
 ground.putalpha(Image.fromarray(surface))
 ground_path = assets/'ground.webp'
-if east_sidewalk_asphalt is None:
+mapped_walk_surfaces = []
+if east_sidewalk_asphalt is not None:
+    mapped_walk_surfaces.append((east_sidewalk_asphalt, asphalt_walk_color, 224))
+if matisov_compacted_spur is not None:
+    spur = matisov_compacted_spur.difference(unary_union(matisov_paved_links))
+    mapped_walk_surfaces.append((spur, (166, 153, 123), 96))
+if not mapped_walk_surfaces:
     ground.save(ground_path,quality=92,method=4)
 else:
-    # Preserve the original decoded atlas outside the mapped asphalt.
-    pavement = Image.new('L',ground.size)
-    paint(east_sidewalk_asphalt.difference(driveways),255,target=pavement)
-    selected = Image.fromarray((np.asarray(pavement)>0)&(surface==160))
-    asphalt = Image.composite(shadow_tint,Image.new('RGB',ground.size,asphalt_walk_color),shadow_mask)
-    asphalt.putalpha(224)
+    # Preserve the decoded atlas outside the mapped paths.
     original = BytesIO()
     ground.save(original,format='WEBP',quality=92,method=4)
     with Image.open(original) as decoded:
-        decoded.paste(asphalt,(0,0),selected)
+        for shape, color, material in mapped_walk_surfaces:
+            pavement = Image.new('L',ground.size)
+            paint(shape.difference(driveways),255,target=pavement)
+            selected = Image.fromarray((np.asarray(pavement) > 0) & (surface == 160))
+            finish = Image.composite(shadow_tint,Image.new('RGB',ground.size,color),shadow_mask)
+            finish.putalpha(material)
+            decoded.paste(finish,(0,0),selected)
         decoded.save(ground_path,lossless=True,method=6)
 m.drape=None
 district_map.render_full(assets,xml,local,boundary,district_features)
