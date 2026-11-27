@@ -406,22 +406,37 @@ def decorate(m, areas, roads, block, shade, plaque, *, paint=None, open_portals=
         m.box(x, .958, rail_z, .055, .044, .05, (175, 181, 174))
     block(box(left, rail_z - .048, right, rail_z + .048), 1.002, step=False)
 
-    def rail_run(x0, x1, z):
+    def rail_run(x0, x1, z, *, fit_lower_posts=False):
         # Handrails belong only on the two mapped side stairs (17 steps each).
-        for j in range(5):
-            x = x0 + (x1 - x0) * j / 4
-            m.box(x, .02, z, .055, .86, .055, metal)
         width = .055
         left, right = x0 - .035, x1 + .035
+        for j in range(5):
+            x = x0 + (x1 - x0) * j / 4
+            if not fit_lower_posts or j < 3 or m.drape is None:
+                m.box(x, .02, z, width, .86, width, metal)
+                continue
+            # Keep the feet on their treads and fit the tops inside the straight beam.
+            base = tuple((x + dx * width / 2, .02, z + dz * width / 2)
+                         for dx, dz in ((-1, -1), (1, -1), (1, 1), (-1, 1)))
+            top = []
+            for px, _, pz in base:
+                t = (px - left) / (right - left)
+                beam = (1 - t) * m.drape(left, pz, 0) + t * m.drape(right, pz, 0)
+                top.append((px, .88 + width / 2 + beam - m.drape(px, pz, 0), pz))
+            m.quad(*top, metal)
+            m.quad(*reversed(base), metal)
+            for i in range(4):
+                k = (i + 1) % 4
+                m.quad(base[i], base[k], top[k], top[i], metal)
         m.box((left + right) * .5, .88, z, right - left, width, width, metal)
         # A finite beam is not a curb: keep the STEP_UP allowance from letting
         # a descending shoe enter its side, while a clear jump stays possible.
         block(box(left, z - width / 2, right, z + width / 2), .88 + width, step=False)
 
-    for x0, x1, z in ((-81.915, -72.418, 361.235),
-                      (-25.747, -16.647, 361.381)):
+    for x0, x1, z, west in ((-81.915, -72.418, 361.235, True),
+                            (-25.747, -16.647, 361.381, False)):
         rail_run(x0, x1, z - 1.03)
-        rail_run(x0, x1, z + 1.03)
+        rail_run(x0, x1, z + 1.03, fit_lower_posts=west)
 
     def cycle_loop(x, z):
         # Capacity 15 at node 3166441135 is eight two-sided wall loops.
