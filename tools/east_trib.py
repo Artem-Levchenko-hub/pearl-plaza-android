@@ -60,7 +60,17 @@ def plaza_wall(mesh, path, a, b, top_a, top_b):
             panel(.02, .46, .46, (153, 157, 151), left=left, right=right)
             panel(.46, 3.68, 3.68, (214, 216, 211), 28, left, right)
     panel(3.68, 3.82, 3.82, (128, 135, 133))
-    panel(3.82, top_a, top_b, (234, 235, 230), 28)
+    # Carry the three shadow bands of the curved wing across the straight
+    # cassettes. Heights are in the existing south-facade atlas projection
+    # at the join (z=445.79). Use the same UV grid through the bands.
+    cassette = (234, 235, 230)
+    shadow = (117, 126, 132)
+    bottom = 3.82
+    for low, high in ((6.9, 7.8), (10.2, 11.1), (14.1, 15.1)):
+        panel(bottom, low, low, cassette, 28)
+        panel(low, high, high, shadow, 28)
+        bottom = high
+    panel(bottom, top_a, top_b, cassette, 28)
 
 
 def _tributsa_10_approach(m, areas, block):
