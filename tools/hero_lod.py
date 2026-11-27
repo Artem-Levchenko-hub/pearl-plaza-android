@@ -10,22 +10,36 @@ VERTEX = np.dtype([('position', '<f4', (3,)), ('uv', '<f4', (2,)), ('color', 'u1
 SHADOW_CELL_METRES = .012
 
 
-def shadow_batch(vertices, cell_size):
-    positions = vertices['position']
-    kinds = vertices['color'][:, 3].astype(np.int32)
+def locked_vertices(batches):
+    sizes = [len(batch) for batch in batches]
+    positions = np.concatenate([batch['position'] for batch in batches])
+    kinds = np.concatenate([batch['color'][:, 3] for batch in batches])
     if not np.isfinite(positions).all() or np.any(kinds < 40):
         raise ValueError('The hero shadow pass requires finite skinned character vertices')
 
-    # Keep both sides of a joint on the exact shared position. Bone IDs drive
-    # different deformations even where the rest mesh meets without a gap.
+    # Keep the exact positions of vertices shared by deformation groups or
+    # raw batches. Otherwise separate representatives can open a visible seam.
     unique_positions, welded = np.unique(positions, axis=0, return_inverse=True)
     welded = welded.reshape(-1)
-    low = np.full(len(unique_positions), 255, dtype=np.int32)
-    high = np.zeros(len(unique_positions), dtype=np.int32)
-    np.minimum.at(low, welded, kinds)
-    np.maximum.at(high, welded, kinds)
-    pinned = np.where(low[welded] == high[welded], -1, welded)
+    count = len(unique_positions)
+    low_kind = np.full(count, 255, dtype=np.uint8)
+    high_kind = np.zeros(count, dtype=np.uint8)
+    np.minimum.at(low_kind, welded, kinds)
+    np.maximum.at(high_kind, welded, kinds)
+    seam = low_kind != high_kind
+    if len(batches) > 1:
+        batch_ids = np.repeat(np.arange(len(batches), dtype=np.int32), sizes)
+        low_batch = np.full(count, len(batches), dtype=np.int32)
+        high_batch = np.zeros(count, dtype=np.int32)
+        np.minimum.at(low_batch, welded, batch_ids)
+        np.maximum.at(high_batch, welded, batch_ids)
+        seam |= low_batch != high_batch
+    return np.split(np.where(seam[welded], welded, -1), np.cumsum(sizes)[:-1])
 
+
+def shadow_batch(vertices, pinned, cell_size):
+    positions = vertices['position']
+    kinds = vertices['color'][:, 3]
     max_coordinate = float(np.max(np.abs(positions)))
     if max_coordinate / cell_size >= np.iinfo(np.int32).max - 1:
         raise ValueError('Shadow cell size is too small for the mesh coordinates')
@@ -66,7 +80,7 @@ def build_lod(source, output=None, cell_size=SHADOW_CELL_METRES):
         raise ValueError('Invalid hero mesh header')
     batch_count, = struct.unpack_from('<I', data)
     offset = 4
-    result = bytearray(data[:4])
+    batches = []
     for _ in range(batch_count):
         if offset + 28 > len(data):
             raise ValueError('Truncated hero batch header')
@@ -77,12 +91,17 @@ def build_lod(source, output=None, cell_size=SHADOW_CELL_METRES):
             raise ValueError('Invalid hero triangle batch')
 
         vertices = np.frombuffer(data, dtype=VERTEX, count=count, offset=offset)
-        lod = shadow_batch(vertices, cell_size)
-        result += struct.pack('<6fI', *bounds, len(lod))
-        result += lod.tobytes()
+        batches.append((bounds, vertices))
         offset = end
     if offset != len(data):
         raise ValueError('Trailing hero mesh data')
+
+    result = bytearray(data[:4])
+    pins = locked_vertices([vertices for _, vertices in batches]) if batches else ()
+    for (bounds, vertices), pinned in zip(batches, pins):
+        lod = shadow_batch(vertices, pinned, cell_size)
+        result += struct.pack('<6fI', *bounds, len(lod))
+        result += lod.tobytes()
     output.write_bytes(result)
 
 
