@@ -270,7 +270,8 @@ def _display_shelf(mesh, span, left, right, y, depth, lamp_y, color, objects):
     _slab(mesh, span.rectangle(cursor, right, front, depth), y, color)
 
 
-def _showcase(mesh, span, a, b, floor, color, food, back, *, both_display_sides=False):
+def _showcase(mesh, span, a, b, floor, color, food, back, *,
+              both_display_sides=False, close_base=False):
     center = (a + b) * .5
     left, right = a + .14, b - .14
     warm = food or color[0] > color[2]
@@ -278,14 +279,19 @@ def _showcase(mesh, span, a, b, floor, color, food, back, *, both_display_sides=
     shelf = (221, 207, 175) if warm else (204, 207, 195)
     soffit = (209, 191, 157) if warm else (192, 197, 191)
     lamp_y = floor + 3.562
-    span.panel(mesh, left, right, floor + .12, floor + 3.28, color, back)
+    plinth_y = floor + .025
+    rear_base = plinth_y if close_base else floor + .12
+    side_start, side_top = floor + .08, floor + 3.56
+    side_base = plinth_y if close_base else side_start
+    span.panel(mesh, left, right, rear_base, floor + 3.28, color, back)
     span.panel(mesh, left, right, floor + 3.28, floor + 3.6,
                tuple(round(value * .82) for value in color), back)
     for s, d in ((left, .015), (right, -.015)):
-        mesh.quad(span.point(s, floor + .08), span.point(s, floor + .08, back),
-                  span.point(s + d, floor + 3.56, back), span.point(s + d, floor + 3.56),
+        bottom = s + d * (side_base - side_start) / (side_top - side_start)
+        mesh.quad(span.point(bottom, side_base), span.point(bottom, side_base, back),
+                  span.point(s + d, side_top, back), span.point(s + d, side_top),
                   (171, 164, 143) if warm else (153, 161, 158), INTERIOR)
-    _slab(mesh, span.rectangle(left, right, 0., back), floor + .025, (159, 151, 134))
+    _slab(mesh, span.rectangle(left, right, 0., back), plinth_y, (159, 151, 134))
     _slab(mesh, span.rectangle(left, right, 0., back), floor + 3.57, soffit)
     _slab(mesh, span.rectangle(left + .18, right - .18, .27, .34), lamp_y, LAMP, EMISSIVE)
     for s in (left, right, center):
@@ -474,8 +480,9 @@ def _storefronts(mesh, walls, outline, footprint, floor, ceiling, number, openin
                     _entry_showcase(mesh, span, a, b, floor, back, west=bx < -48.)
                 else:
                     faces_east_bank = number == 1 and 5.08 < bx < 14.21 and abs(bz - 425.6) < .01
+                    north_f3_bay = number == 2 and -13.03 < bx < -3.925 and abs(bz - 410.65) < .01
                     _showcase(mesh, span, a, b, floor, palette[variant % len(palette)], food, back,
-                              both_display_sides=faces_east_bank)
+                              both_display_sides=faces_east_bank, close_base=north_f3_bay)
                 span.panel(mesh, a, b, floor + 4.3, ceiling, WHITE)
             else:
                 span.panel(mesh, a, b, floor, ceiling, PLASTER)
