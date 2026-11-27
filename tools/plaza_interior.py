@@ -240,13 +240,13 @@ def _label(mesh, span, center, y, word, max_width, color, depth):
                        y + (7 - top) * pixel, color, depth)
 
 
-def _sign(mesh, span, y, ceiling, word):
+def _sign(mesh, span, y, ceiling, word, *, material=0):
     start, end = (span.point(s, y + .64, .03) for s in (0., span.length))
-    _beam(mesh, start, end, .07, .64, GRAPHITE)
+    _beam(mesh, start, end, .07, .64, GRAPHITE, material=material)
     _label(mesh, span, span.length * .5, y + .088, word, span.length - .48, WHITE, -.014)
     for s in (.30, span.length - .30):
         x, _, z = span.point(s, y, .03)
-        mesh.box(x, y + .64, z, .038, ceiling - y - .64, .038, METAL)
+        mesh.box(x, y + .64, z, .038, ceiling - y - .64, .038, METAL, material)
 
 
 def _display_shelf(mesh, span, left, right, y, depth, lamp_y, color, objects):
@@ -777,7 +777,8 @@ def build(mesh, footprint):
     _roof_structure(mesh)
     _furniture(mesh, walls, decks)
     _sign(mesh, _Span((-51.41, 454.45), (-44.77, 454.45)), 3.19, 4.78, '1  ИНФО')
-    _sign(mesh, _Span((-52.25, 425.95), (-43.92, 425.95)), 8.43, 9.88, '2  ГАЛЕРЕЯ')
+    _sign(mesh, _Span((-52.25, 425.95), (-43.92, 425.95)), 8.43, 9.88, '2  ГАЛЕРЕЯ',
+          material=INTERIOR)
     _sign(mesh, _Span((-70.5, 412.75), (-61.1, 412.75)), 13.53, 16.26, '3  ФУДКОРТ')
     return {'decks': [[_rings(deck), y] for deck, y in zip(decks, FLOORS)],
             'ramps': ramps, 'walls': walls, 'region': _rings(region)}
