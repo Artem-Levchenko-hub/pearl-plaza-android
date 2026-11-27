@@ -257,7 +257,10 @@ void main(){
     vTile=vec4(p.xz/2.56-8.*floor(uActor.xy/20.48+.5),
                (p.xz-vec2(-340.,170.))/vec2(560.,480.));
     #ifdef ENVIRONMENT_PASS
-    if(kind==50.||kind==52.)
+    // Use local metres for floor contacts before mediump interpolation.
+    if(kind==52.)
+        vTile.xyz=vec3(p.xz-vec2(-48.075,441.6),p.y);
+    else if(kind==50.)
         vTile.xyz=vec3((p.xz-vec2(-170.,366.))/vec2(230.,110.),p.y);
     #else
     if(kind>=40.)vTile.x=uActor.w;

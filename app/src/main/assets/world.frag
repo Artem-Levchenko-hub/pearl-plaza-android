@@ -70,7 +70,7 @@ vec3 plazaFirstFloor(vec3 tint,vec2 cell,vec2 pixel,vec3 view,float viewLength,f
     float joint=gx+gz-gx*gz;
     vec2 chamfer=max(vec2(0.),vec2(bx-gx,bz-gz));
     chamfer*=vec2(1.-gz,1.-gx)*sign(.5-fract(bond));
-    float edgeShade=dot(chamfer,vec2(-.22,.16))*detail;
+    float edgeShade=clamp(dot(chamfer,vec2(-.22,.16)),-.22,.16)*detail;
 
     // The 16-cell UV chunks contain whole repeats of the bond, grain and finish variation.
     vec2 slab=mod(floor(bond),16.);
@@ -83,7 +83,7 @@ vec3 plazaFirstFloor(vec3 tint,vec2 cell,vec2 pixel,vec3 view,float viewLength,f
     diffuse=mix(diffuse,tint*vec3(.58,.56,.53),.94*joint);
 
     // The centre of the south gallery and the base of its escalators anchor this metric frame.
-    vec2 hall=(vTile.xy-vec2((121.925/230.),(75.6/110.)))*vec2(230.,110.);
+    vec2 hall=vTile.xy;
     vec2 source=hall-view.xz*(4.74/max(view.y,.18*viewLength))+slope*vec2(1.8,1.0)*detail;
     float stripDistance=min(abs(source.x+6.825),abs(source.x-6.795));
     float strips=(1.-smoothstep(.18,1.86,stripDistance))*
@@ -606,7 +606,8 @@ void main(){
     #else
     if(indoor>0.){
         float floorIndex=clamp(floor((vTile.z+.075)/5.10),0.,2.);
-        interiorLight=galleryLight(vTile.xy,floorIndex,night);
+        vec2 position=material==52.?(vTile.xy+vec2(121.925,75.6))/vec2(230.,110.):vTile.xy;
+        interiorLight=galleryLight(position,floorIndex,night);
     }
     #ifdef GL_OES_standard_derivatives
     if(material==3.||material==19.||material==20.||material==28.||material==34.||material==35.||material==36.)
