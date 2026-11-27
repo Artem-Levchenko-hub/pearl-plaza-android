@@ -138,6 +138,9 @@ for t,l,key in lines:
     width=clean_num(t.get('width'),(2.1 if foot else 4.6 if typ=='service' else 6.4 if typ=='residential' else max(6.8,clean_num(t.get('lanes'),2)*3.25)))
     if key in west_surface_ways:
         t = {**t, '_west_surface': t.get('surface')}
+    elif key == '1002818258':
+        # The north sidewalk ends at the asphalt crossing 1002818259.
+        t = {**t, '_preserve_asphalt': True}
     cap = 2 if key in ('661847587', '661847588') else 1
     roads.append((foot,t,l,l.buffer(width/2,cap_style=cap),width))
 for t,p,key in areas:
@@ -157,7 +160,8 @@ for foot,t,l,p,w in sorted(roads,key=lambda r:r[0]):
         color = (171, 128, 111)
     elif west_surface == 'asphalt':
         color = (108, 110, 110)
-    if foot and (west_surface or t.get('footway')=='crossing' and t.get('surface','asphalt')=='asphalt'):
+    asphalt_crossing = t.get('footway')=='crossing' and t.get('surface','asphalt')=='asphalt'
+    if foot and (west_surface or asphalt_crossing or t.get('_preserve_asphalt')):
         border=border.difference(driveways)
         p=p.difference(driveways)
     paint(border,(171,170,156))
