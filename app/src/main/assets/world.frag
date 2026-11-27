@@ -52,7 +52,57 @@ float plazaFloorLine(float cell,float pixel,float halfWidth){
     return clamp((plazaFloorInk(phase+halfPixel,halfWidth)-
                   plazaFloorInk(phase-halfPixel,halfWidth))/(2.*halfPixel),0.,1.);
 }
-vec3 plazaFloorFinish(vec3 tint){
+// F1 regular porcelain and the darker perimeter finish share a metric bond.
+vec3 plazaFirstFloor(vec3 tint,vec2 cell,vec2 pixel,vec3 view,float viewLength,float facing,float night){
+    float border=1.-step(.46,max(tint.r,max(tint.g,tint.b)));
+    vec2 pitch=mix(vec2(.66,.38),vec2(.68,.40),border);
+    vec2 groutWidth=.004/pitch, shoulderWidth=.009/pitch;
+    float rowShift=.5*mod(floor(cell.y),2.);
+    vec2 bond=cell+vec2(rowShift,0.);
+    float pixelSize=max(pixel.x,pixel.y);
+    float rowDetail=1.-smoothstep(.20,.49,pixel.y);
+    float detail=1.-smoothstep(.045,.26,pixelSize);
+    float tileDetail=1.-smoothstep(.16,.58,pixelSize);
+    float gx=mix(2.*groutWidth.x,plazaFloorLine(bond.x,pixel.x,groutWidth.x),rowDetail);
+    float gz=plazaFloorLine(bond.y,pixel.y,groutWidth.y);
+    float bx=mix(2.*shoulderWidth.x,plazaFloorLine(bond.x,pixel.x,shoulderWidth.x),rowDetail);
+    float bz=plazaFloorLine(bond.y,pixel.y,shoulderWidth.y);
+    float joint=gx+gz-gx*gz;
+    vec2 chamfer=max(vec2(0.),vec2(bx-gx,bz-gz));
+    chamfer*=vec2(1.-gz,1.-gx)*sign(.5-fract(bond));
+    float edgeShade=dot(chamfer,vec2(-.22,.16))*detail;
+
+    // The 16-cell UV chunks contain whole repeats of the bond, grain and finish variation.
+    vec2 slab=mod(floor(bond),16.);
+    float tone=2.*fract(dot(slab,vec2(.75488,.56984))+.069*slab.x*slab.y)-1.;
+    vec3 micro=grainTile(3.,3.,cell*vec2(1.8125,1.375));
+    vec2 slope=micro.rg-.5;
+    float grain=.11*(micro.b-.5)+dot(slope,vec2(.14,-.09));
+    vec3 diffuse=tint*(.914+.053*tone*tileDetail+grain*detail+edgeShade);
+    diffuse+=tone*tileDetail*mix(vec3(.015,.001,-.012),vec3(.007,.001,-.006),border);
+    diffuse=mix(diffuse,tint*vec3(.58,.56,.53),.94*joint);
+
+    // The centre of the south gallery and the base of its escalators anchor this metric frame.
+    vec2 hall=(vTile.xy-vec2((121.925/230.),(75.6/110.)))*vec2(230.,110.);
+    vec2 source=hall-view.xz*(4.74/max(view.y,.18*viewLength))+slope*vec2(1.8,1.0)*detail;
+    float stripDistance=min(abs(source.x+6.825),abs(source.x-6.795));
+    float strips=(1.-smoothstep(.18,1.86,stripDistance))*
+                 smoothstep(-10.8,-7.8,source.y)*(1.-smoothstep(11.4,14.6,source.y));
+    float lantern=(1.-smoothstep(2.15,6.10,abs(source.x+.095)))*
+                  smoothstep(-60.,-47.,source.y)*(1.-smoothstep(8.4,15.2,source.y))*(1.-night);
+    float grazing=1.-facing;
+    float glaze=(.045+max(.30*lantern,.26*strips))*grazing*grazing*(1.-joint);
+    glaze*=mix(1.,.71,border)*step(0.,view.y);
+    vec3 reflection=mix(vec3(.84,.80,.73),vec3(.84,.88,.90),lantern);
+    vec3 color=mix(diffuse,reflection,glaze);
+
+    // Contact falls off across the tile band and rounds off at both storefront ends.
+    float setback=9.325-abs(hall.x);
+    float wallRange=smoothstep(-14.63,-13.25,hall.y)*(1.-smoothstep(10.80,12.24,hall.y));
+    float contact=wallRange*smoothstep(-.18,.04,setback)*(1.-smoothstep(.045,.92,setback));
+    return color*(1.-.22*contact);
+}
+vec3 plazaFloorFinish(vec3 tint,float night){
     vec2 cell=vUv/vec2(1.25,1.05);
     float viewScale=max(1.,max(abs(vReflect.x),max(abs(vReflect.y),abs(vReflect.z))));
     vec3 view=vReflect/viewScale;
@@ -63,9 +113,11 @@ vec3 plazaFloorFinish(vec3 tint){
     #else
     vec2 pixel=vec2(.004+.0027*viewScale*viewLength/max(facing,.30));
     #endif
+    float brightness=max(tint.r,max(tint.g,tint.b));
+    if(vTile.z<.08&&(brightness>.75||(brightness>.34&&brightness<.46)))
+        return plazaFirstFloor(tint,cell,pixel,view,viewLength,facing,night);
     float detail=1.-smoothstep(.032,.26,max(pixel.x,pixel.y));
     float grain=dot(grainTile(3.,1.,cell*1.625),vec3(.27,.59,.14))-.5;
-    float brightness=max(tint.r,max(tint.g,tint.b));
     if(brightness<.34){
         float carpet=1.-step(.25,brightness);
         float rib=plazaFloorLine(cell.y*8.,pixel.y*8.,mix(.11,.18,carpet));
@@ -281,7 +333,7 @@ void main(){
         }else color=vColor*(.76+.27*dot(ceramic,vec3(.24,.60,.16))-.12*grout);
     }
     else if(material==52.&&abs(vUv.x)<10.125&&abs(vUv.y)<8.525){
-        color=plazaFloorFinish(vColor);
+        color=plazaFloorFinish(vColor,night);
     }
     else if(material==28.){
         vec2 cell=vUv/vec2(1.25,1.05);
