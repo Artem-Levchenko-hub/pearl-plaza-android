@@ -12,7 +12,6 @@ from shapely import affinity
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import nearest_points, unary_union
 
-import embankment
 import parked_cars
 
 
@@ -143,10 +142,10 @@ def _mark(m,bay,x,z,angle,reserved,motor,seen):
     return count
 
 
-def place_car(m,bay,x,z,angle,key,clear,block,detailed):
+def place_car(bay,x,z,angle,key,clear,register,detailed):
     rng=random.Random(zlib.crc32(str(key).encode('utf8')))
     name=rng.choices(parked_cars.MODELS,(39,34,24,3))[0]
-    triangles,colors,x0,x1,z0,z1=parked_cars.read_model(name,detailed)
+    _,_,x0,x1,z0,z1=parked_cars.read_model(name,detailed)
     angle+=rng.choice((0.,math.pi))+rng.uniform(-.012,.012)
     x+=rng.uniform(-.025,.025)
     z+=rng.uniform(-.035,.035)
@@ -154,28 +153,20 @@ def place_car(m,bay,x,z,angle,key,clear,block,detailed):
     hull=Polygon([(x+co*a-si*b,z+si*a+co*b) for a,b in ((x0,z0),(x1,z0),(x1,z1),(x0,z1))])
     if not bay.buffer(-.025).covers(hull) or clear.intersects(hull):
         return None
-    y=embankment.height(x,z) if 158.<z<=170.001 else 0.
-    for p in _parts(hull.buffer(.10,join_style='mitre')):
-        m.slab(p,y+.012,(66,74,68),38,lambda x,z:(3.,0.))
     paint=rng.choice(parked_cars.PAINTS)
-    height=0.
-    for face,(nx,ny,nz),material in triangles:
-        vertices=[(x+co*a-si*c,y+b,z+si*a+co*c) for a,b,c in face]
-        height=max(height,max(b for _,b,_ in face))
-        kind={'Paint':26,'Glass':27,'Mirror':27}.get(material,0)
-        uv=(math.atan2(si*nx+co*nz,co*nx-si*nz),ny)
-        m.tri(*vertices,paint if material=='Paint' else colors[material],kind,[uv]*3)
-    block(hull,height,step=False)
-    return name,len(triangles)
+    if register is not None:
+        register(f'outer-bay:{key}',name,x,z,angle+math.pi,paint,hull,bay)
+    return name
 
 
-def build(m,areas,roads,points,outer,block):
-    """Return a deterministic parking profile; append only exterior geometry."""
+def build(m,areas,roads,points,outer,register):
+    """Bake surveyed stall markings and register the occupied stalls."""
     bays,motor,clear=_plan(areas,roads,points,outer)
     stats={'stalls':len(bays),'reserved_stalls':sum(reserved for _,_,_,_,reserved,_ in bays),
-           'stall_markings':0,'cars':0,'detailed_cars':0,'vehicle_triangles':0,'models':{}}
+           'stall_markings':0,'cars':0,'models':{}}
     seen=set()
     models=Counter()
+    detailed_cars=0
     for bay,x,z,angle,reserved,key in bays:
         stats['stall_markings']+=_mark(m,bay,x,z,angle,reserved,motor,seen)
     # Stable shuffling spreads a capped fleet across the entire district.
@@ -187,14 +178,12 @@ def build(m,areas,roads,points,outer,block):
         rng=random.Random(zlib.crc32((key+':occupied').encode('utf8')))
         if rng.random()>.47:
             continue
-        detailed=stats['detailed_cars']<MAX_DETAILED and central.distance(Point(x,z))<32
-        placed=place_car(m,bay,x,z,angle,key,clear,block,detailed)
-        if placed is None:
+        detailed=detailed_cars<MAX_DETAILED and central.distance(Point(x,z))<32
+        name=place_car(bay,x,z,angle,key,clear,register,detailed)
+        if name is None:
             continue
-        name,triangles=placed
         models[name]+=1
         stats['cars']+=1
-        stats['detailed_cars']+=bool(detailed)
-        stats['vehicle_triangles']+=triangles
+        detailed_cars+=bool(detailed)
     stats['models']=dict(models)
     return stats

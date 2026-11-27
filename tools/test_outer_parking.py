@@ -28,22 +28,21 @@ class OuterParkingTest(unittest.TestCase):
         mesh=Mesh()
         cars=[]
 
-        def block(shape,height=None,*,step=True):
-            if height is not None:
-                cars.append((shape,height,step))
+        def register(key,name,x,z,heading,paint,hull,bay):
+            cars.append((key,name,paint,hull))
 
-        stats=parking.build(mesh,*self.fixture(),box(0,0,70,30),block)
+        stats=parking.build(mesh,*self.fixture(),box(0,0,70,30),register)
         self.assertGreater(stats['cars'],0)
         self.assertGreater(stats['stall_markings'],0)
         self.assertEqual(stats['reserved_stalls'],1)
         forbidden=[box(0,11.5,70,18.5),box(33.5,0,36.5,30),box(10,1,12.7,6.3),
                    Point(50,0).buffer(2.5),box(60,0,70,8),box(0,20,8,30)]
-        for hull,height,step in cars:
+        self.assertEqual(len(cars),len({key for key,*_ in cars}))
+        for _,name,paint,hull in cars:
             self.assertTrue(box(0,0,70,30).covers(hull))
             self.assertFalse(any(hull.intersects(g) for g in forbidden))
-            self.assertFalse(step)
-            self.assertGreater(height,1.)
-            self.assertLess(height,2.4)
+            self.assertIn(name,parking.parked_cars.MODELS)
+            self.assertIn(paint,parking.parked_cars.PAINTS)
 
     def test_parking_placement_and_mesh_are_repeatable(self):
         parking=self.parking()
@@ -58,8 +57,7 @@ class OuterParkingTest(unittest.TestCase):
         bay=affinity.rotate(box(-1.4,-2.8,1.4,2.8),32,origin=(0,0))
         areas=[({'amenity':'parking_space'},affinity.translate(bay,xoff=i*8.),str(i+10)) for i in range(8)]
         hulls=[]
-        stats=parking.build(Mesh(),areas,[],[],box(-5,-5,65,5),
-                            lambda shape,height=None,**kwargs:hulls.append(shape))
+        stats=parking.build(Mesh(),areas,[],[],box(-5,-5,65,5),lambda *car:hulls.append(car[-2]))
         self.assertGreater(stats['cars'],0)
         for hull in hulls:
             self.assertTrue(any(p.covers(hull) for _,p,_ in areas))

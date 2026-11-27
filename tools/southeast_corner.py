@@ -9,7 +9,7 @@ import math
 from shapely.geometry import Point, box
 
 
-def decorate(m, areas, roads, block, shade, plaque):
+def decorate(m, areas, roads, block, shade, plaque, register_bike):
     """Enrich the southeast kiosks, without adding another shell or sign."""
     by_id = {str(key): (tags, poly) for tags, poly, key in areas}
     cafe = by_id.get('1002818254')
@@ -171,29 +171,7 @@ def decorate(m, areas, roads, block, shade, plaque):
     # East-side bicycle display: a single bike leaves a broad apron beside the
     # mapped parking aisle, unlike a row of display stock across the entrance.
     bike_x, bike_z = vx1 + .72, vz0 + 4.5
-    wheels = [(bike_x, .37, bike_z - .60), (bike_x, .37, bike_z + .60)]
-    for x, y, z in wheels:
-        for i in range(12):
-            a, b = i * math.tau / 12, (i + 1) * math.tau / 12
-            def rim(radius, angle):
-                return (x, y + radius * math.sin(angle), z + radius * math.cos(angle))
-            m.quad(rim(.35, a), rim(.35, b), rim(.292, b), rim(.292, a), (39, 43, 42))
-            if i % 3 == 0:
-                tube((x, y, z), rim(.295, a), .005, (163, 167, 157))
-    crank = (bike_x, .34, bike_z - .04)
-    saddle = (bike_x, .83, bike_z - .22)
-    head = (bike_x, .80, bike_z + .36)
-    for a, b in ((wheels[0], crank), (wheels[0], saddle), (saddle, crank),
-                 (saddle, head), (crank, head), (head, wheels[1])):
-        tube(a, b, .024, (145, 78, 59))
-    tube(head, (bike_x, 1.0, bike_z + .34), .021, trim)
-    m.box(bike_x, .985, bike_z + .34, .42, .035, .045, metal)
-    m.box(bike_x, .83, bike_z - .22, .18, .055, .25, (43, 47, 43))
-    tube(crank, (bike_x + .13, .23, bike_z + .03), .018, trim)
-    m.box(bike_x + .13, .22, bike_z + .03, .13, .025, .07, metal)
-    tube((bike_x, .35, bike_z - .18), (bike_x + .22, .03, bike_z - .28), .014, metal)
-    block(box(bike_x - .25, bike_z - 1, bike_x + .25, bike_z + 1))
-    shadow(box(bike_x - .21, bike_z - .96, bike_x + .42, bike_z + .88), 56)
+    register_bike('velomarka-display',bike_x,bike_z,math.pi,(145,78,59))
 
     # OSM explicitly maps service:bicycle:pump=yes.  Its hanging hose stays
     # next to the shop wall instead of trailing across a pedestrian route.

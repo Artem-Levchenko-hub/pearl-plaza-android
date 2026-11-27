@@ -1,10 +1,12 @@
-"""Build the three original, metre-scale rideable models. Python standard library only.
+"""Build the metre-scale rideable models from the original rigs and CC0 car meshes.
 Local axes are +X right, +Y up, -Z forward. Part IDs match ride.vert.
-No downloaded vehicle models, textures, animation or GTA assets are used here.
+The parked car source meshes and their license live in tools/vehicles.
 """
 import math
 from pathlib import Path
 import struct
+
+import parked_cars
 
 TYRE = (35, 38, 41)
 RUBBER = (47, 52, 54)
@@ -37,8 +39,9 @@ class Model:
         norm = tuple(round(127*v) for v in unit(n))
         color = color if len(color)==4 else (*color,255)
         dst = self.blend if color[3]<255 else self.solid
+        part = self.part + (8 if color[:3] in (BLUE, RED, PAINT) else 0)
         for point in (a,b,c):
-            dst.extend(struct.pack('<3f4b4B', *point, *norm, self.part, *color))
+            dst.extend(struct.pack('<3f4b4B', *point, *norm, part, *color))
 
     def quad(self, a,b,c,d, color):
         self.tri(a,b,c,color)
@@ -185,6 +188,7 @@ def scooter():
     for front,z in [(False,.425),(True,-.425)]:m.wheel(0,.12,z,.12,.069,front)
     m.hull([m.ring(0,.095,.04,.085,.39,.038),m.ring(0,.154,.04,.092,.39,.041)],RED)
     m.box(0,.158,.057,.147,.009,.61,RUBBER)
+    m.box(0,.090,.052,.171,.080,.57,DARK)
     m.tube((0,.15,-.30),(0,.39,-.383),.034,RED)
     m.part=3
     m.tube((0,.14,-.425),(0,1.16,-.39),.030,DARK,8)
@@ -192,8 +196,11 @@ def scooter():
     for side in (-1,1):
         m.tube((side*.14,1.16,-.39),(side*.248,1.16,-.39),.028,RUBBER)
     m.box(0,1.178,-.391,.074,.020,.07,DARK)
+    m.box(0,1.189,-.391,.044,.004,.032,(129,201,186))
+    m.box(0,1.131,-.427,.054,.033,.018,(228,230,197))
     m.part=0
     m.box(0,.225,.424,.085,.023,.15,RED)
+    m.box(0,.225,.504,.048,.019,.013,(199,59,41))
     return m
 
 def car():
@@ -229,14 +236,7 @@ def car():
     m.hull([body(1.514,.65,.612,.085,.069),body(1.56,.621,.58,.09,.069)],PAINT)
     # Dashboard and upper seat backs are visible through the windows.
     m.box(0,.94,-.72,1.40,.11,.25,DARK)
-    m.tube((-.37,.87,-.72),(-.37,1.018,-.54),.034,RUBBER)
-    m.part=5
-    centre=(-.37,1.018,-.54)
-    rim=[(centre[0]+.18*math.cos(t*math.tau/16),centre[1]+.157*math.sin(t*math.tau/16),
-          centre[2]-.083*math.sin(t*math.tau/16)) for t in range(16)]
-    for a,b in zip(rim,rim[1:]+rim[:1]):m.tube(a,b,.018,RUBBER,5)
-    for idx in (0,8,12):m.tube(centre,rim[idx],.019,DARK,5)
-    m.part=0
+    steering_wheel(m,0.)
     for s in (-1,1):
         m.box(s*.37,.91,.11,.51,.37,.14,RUBBER)
         m.box(s*.37,1.15,.14,.235,.17,.103,DARK)
@@ -245,10 +245,41 @@ def car():
         for side in (-1,1):m.wheel(side*.79,.32,z,.32,.18,front)
     return m
 
+def steering_wheel(m, height):
+    centre=(-.37,1.018+height,-.54)
+    m.tube((-.37,.87+height,-.72),centre,.034,RUBBER)
+    m.part=5
+    rim=[(centre[0]+.18*math.cos(t*math.tau/16),centre[1]+.157*math.sin(t*math.tau/16),
+          centre[2]-.083*math.sin(t*math.tau/16)) for t in range(16)]
+    for a,b in zip(rim,rim[1:]+rim[:1]):m.tube(a,b,.018,RUBBER,5)
+    for idx in (0,8,12):m.tube(centre,rim[idx],.019,DARK,5)
+    m.part=0
+
+def parking_car(name, seat_height):
+    m=Model()
+    faces,colors,x0,x1,z0,z1=parked_cars.read_model(name)
+    _,width,radius,_,_,_=parked_cars.SPECS[name]
+    m.shadow((x1-x0)*.47,(z1-z0)*.498)
+    for face,_,material in faces+parked_cars._plate_marks(name,190166):
+        # The four local car profiles keep their own wheel centres and trim.
+        is_wheel=(material in ('Tyre','Brake','Rim','RimEdge') and
+                  max(p[1] for p in face)<radius*2.05 and
+                  abs(sum(p[0] for p in face)/3)>width*.33)
+        m.part=(2 if face[0][2]>0 else 1) if is_wheel else 0
+        color={'Paint':PAINT,'Glass':GLASS}.get(material,colors[material])
+        m.tri(*[(-x,y,-z) for x,y,z in face],color)
+    m.part=0
+    steering_wheel(m,seat_height)
+    for side in (-1,1):
+        m.box(side*.37,1.045+seat_height,.11,.36,.34,.13,RUBBER)
+        m.box(side*.37,1.234+seat_height,.13,.19,.11,.09,DARK)
+    return m
+
 def build(path):
     meshes=[bicycle(),scooter(),car()]
+    meshes.extend(parking_car(name,seat) for name,seat in zip(parked_cars.MODELS,(-.08,-.07,.16,-.31)))
     with path.open('wb') as out:
-        out.write(b'RID1')
+        out.write(b'RID2')
         for m in meshes:
             out.write(struct.pack('<2I',len(m.solid)//20,len(m.blend)//20))
             out.write(m.solid);out.write(m.blend)
@@ -256,4 +287,4 @@ def build(path):
 
 if __name__=='__main__':
     target=Path(__file__).resolve().parents[1]/'app/src/main/assets/ride.bin'
-    print('Bicycle, scooter, car triangle counts',build(target))
+    print('Bicycle, scooter and five car model triangle counts',build(target))

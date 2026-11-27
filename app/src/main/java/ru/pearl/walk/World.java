@@ -10,7 +10,7 @@ import java.util.ArrayList;
 final class World {
     final float[] boundary;
     final JSONObject waterData;
-    private static final int CELL=16;
+    static final int CELL=16;
     private static final float WALK_RADIUS=.28f, STEP_UP=.17f, CONTACT_SKIN=.001f;
     private final IndoorSupport interior;
     final ArrayList<ArrayList<Solid>> cells = new ArrayList<>();
@@ -18,6 +18,7 @@ final class World {
     final float originX,originZ;
     final float[][] supports;
     final FenceClimb.Rail[] climbFences;
+    final VehicleSpawn[] vehicleSpawns;
     final float spawnX, spawnZ, spawnYaw;
 
     World(Context context) throws Exception {
@@ -58,9 +59,27 @@ final class World {
             for(int z=top;z<=bottom;z++)for(int x=left;x<=right;x++)cells.get(z*columns+x).add(s);
         }
         climbFences=readClimbFences(scene.optJSONArray("climbFences"),raisedSolids);
+        JSONArray parking=scene.optJSONArray("vehicles");
+        vehicleSpawns=new VehicleSpawn[parking==null?0:parking.length()];
+        for(int i=0;i<vehicleSpawns.length;i++)vehicleSpawns[i]=new VehicleSpawn(parking.getJSONArray(i));
         JSONArray spawn = scene.getJSONArray("spawn");
         spawnX=(float)spawn.getDouble(0); spawnZ=(float)spawn.getDouble(1);
         spawnYaw=(float)scene.getDouble("yaw");
+    }
+
+    static final class VehicleSpawn {
+        final int id, paint;
+        final String model;
+        final float x,z,heading;
+
+        VehicleSpawn(JSONArray row)throws Exception{
+            id=row.getInt(0);model=row.getString(1);paint=row.getInt(2);
+            x=(float)row.getDouble(3);z=(float)row.getDouble(4);heading=(float)row.getDouble(5);
+            if(id<4||id>0xFFFFFF||paint<0||paint>0xFFFFFF||!finite(x)||!finite(z)||!finite(heading))
+                throw new IOException("Invalid parked vehicle "+id);
+        }
+
+        private static boolean finite(float value){return !Float.isNaN(value)&&!Float.isInfinite(value);}
     }
 
     private static FenceClimb.Rail[] readClimbFences(JSONArray rows,Solid[] raised){

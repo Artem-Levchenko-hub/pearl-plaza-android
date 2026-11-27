@@ -530,7 +530,7 @@ def _driveway_island_kerb(m, island, roads, block):
         block(footprint, KERB_HEIGHT)
 
 
-def decorate(m,features,block):
+def decorate(m,features,block,register_car):
     areas, roads, points = features
     by_road = {key:(line,width) for _,line,width,key in roads}
     _crossing_kerbs(m, roads, by_road, block)
@@ -600,4 +600,4 @@ def decorate(m,features,block):
     for i,s in enumerate((88.8,95.5,102.3,109.2,116.8)):
         xx = edges(s)[0]+1.27
         bay = box(xx-1.22,s-3.05,xx+1.22,s+3.05)
-        outer_parking.place_car(m,bay,xx,s,0.,f'katernikov-kerb-{i}',GeometryCollection(),block,False)
+        outer_parking.place_car(bay,xx,s,0.,f'katernikov-kerb-{i}',GeometryCollection(),register_car,False)

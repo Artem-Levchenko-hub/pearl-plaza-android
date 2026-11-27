@@ -40,6 +40,7 @@ import street_light
 import urban_trees
 import street_materials
 import parked_cars
+from vehicle_spawns import VehicleSpawns
 import canal_housing
 import road_markings
 import outer_district
@@ -177,6 +178,7 @@ paint(box(-57.65,456.8,-38.51,461.15).difference(south_mall),(169,167,158))
 
 obstacles=[]
 supports=[]
+vehicle_spawns=VehicleSpawns()
 shadow=Image.new('L',ground.size);sd=ImageDraw.Draw(shadow)
 def shade(g,amount):
     for p in polys(g):
@@ -336,29 +338,8 @@ for xx in np.arange(-35.8,-30.7,.8):
     for zz in (466.8,467.55):m.box(xx,0,zz,.065,.78,.065,(157,163,158))
     m.box(xx,.76,467.175,.065,.065,.80,(180,183,172))
     block(box(xx-.065,466.76,xx+.065,467.59))
-def cycle_tube(a,b,width,color):
-    start=np.asarray(a);end=np.asarray(b);direction=end-start
-    direction=direction/max(.001,np.linalg.norm(direction))
-    side=np.cross(direction,[0.,1.,0.])
-    if np.linalg.norm(side)<.001:side=np.cross(direction,[1.,0.,0.])
-    side=side/np.linalg.norm(side)*width;other=np.cross(direction,side)
-    for i in range(5):
-        angle=i*math.tau/5;after=(i+1)*math.tau/5
-        v=side*math.cos(angle)+other*math.sin(angle);w=side*math.cos(after)+other*math.sin(after)
-        m.quad(start+v,start+w,end+w,end+v,color)
-def bicycle(x,z,paint):
-    wheels=[(x-.55,.35,z),(x+.55,.35,z)]
-    for xx,yy,zz in wheels:
-        for i in range(16):
-            a=i*math.tau/16;b=(i+1)*math.tau/16
-            def point(r,ang):return (xx+r*math.cos(ang),yy+r*math.sin(ang),zz)
-            m.quad(point(.35,a),point(.35,b),point(.298,b),point(.298,a),(40,44,44))
-            if i%2==0:cycle_tube((xx,yy,zz),point(.302,a),.006,(154,163,159))
-    crank=(x-.06,.31,z);seat=(x-.19,.82,z);head=(x+.34,.78,z)
-    for a,b in [(wheels[0],crank),(wheels[0],seat),(seat,crank),(seat,head),(crank,head),(head,wheels[1])]:cycle_tube(a,b,.025,paint)
-    m.box(x-.19,.82,z,.23,.065,.14,(49,48,45));cycle_tube(head,(x+.32,.94,z),.02,(127,134,132))
-    m.box(x+.32,.931,z,.045,.04,.38,(69,75,71))
-for j,(xx,zz) in enumerate([(-34.5,467.8),(-33.4,468.1),(-30.4,467.9)]):bicycle(xx,zz,[(68,99,108),(149,66,52),(114,126,75)][j])
+for j,(x,bike_paint) in enumerate([(-34.5,(68,99,108)),(-33.2,(149,66,52)),(-30.4,(114,126,75))]):
+    vehicle_spawns.bike(f'plaza-bike-rack:{j}',x,468.75,0,bike_paint)
 # Pale concrete hemispheres divide the drop-off lane from the red pedestrian square.
 for xx in np.arange(-86,-7,3.2):
     if abs(xx+48)<3.6:continue
@@ -473,7 +454,8 @@ for t,p,key in areas:
             if not p.contains(stall) or road_surface.intersects(stall) or greens.intersects(stall):continue
             parking_stalls.append((x,z,p))
             if vehicle_rng.random()<.58:
-                name=parked_cars.park(m,x,z,vehicle_rng,block,shade,p,road_surface,greens,near_plaza.distance(Point(x,z))<38)
+                name=parked_cars.park(x,z,vehicle_rng,vehicle_spawns.car,f'central-bay:{key}:{x}:{z}',
+                                      p,road_surface,greens,near_plaza.distance(Point(x,z))<38)
                 if name:parked[name]=parked.get(name,0)+1
 print('Parked vehicles:',parked,flush=True)
 east_trib.decorate(m,areas,roads,block,shade,plaque)
@@ -482,7 +464,7 @@ supports.extend(north_walk.decorate(m,areas,roads,block,shade,plaque,paint=paint
 west_water.decorate(m,areas,roads,block,shade,plaque)
 south_parking.decorate(m,areas,roads,block,shade,plaque)
 plaza_south.drainage(m,areas)
-southeast_corner.decorate(m,areas,roads,block,shade,plaque)
+southeast_corner.decorate(m,areas,roads,block,shade,plaque,vehicle_spawns.bike)
 print('Geometric road paint:',road_markings.decorate(m,areas,roads,parking_stalls),flush=True)
 soft_shadow=Image.blend(shadow.filter(ImageFilter.GaussianBlur(3.1)),shadow,.64)
 base_rgb=np.asarray(ground,dtype=np.int16)
@@ -499,7 +481,7 @@ canal=next(poly for _,poly,key in areas if key=='72064245')
 embankment.terrain(m,scene,canal)
 district_extra_matisov.build(m, block)
 district_features=katernikov.garden(m,district_features,block,grass_mesh)
-katernikov_street.decorate(m,district_features,block)
+katernikov_street.decorate(m,district_features,block,vehicle_spawns.car)
 grass_mesh.write(assets/'grass.bin')
 interior=plaza_interior.build(m,mall_footprint)
 entry_steps,entry_lintels=entry_surfaces(open_drums=True)
@@ -516,7 +498,8 @@ for portal in plaza_north_portals.ENTRANCES:
         interior['walls'].append([rings,portal.clear_height,plaza_interior.ROOF])
 block(mall_shell.difference(plaza_north_portals.openings()))
 print('Outer district:',outer_district.build(m,xml,local,scene,skyline,boundary,block,
-                                              features=district_features,facade=katernikov.build_facade),flush=True)
+                                              register_car=vehicle_spawns.car,features=district_features,
+                                              facade=katernikov.build_facade),flush=True)
 print('Outside the walking boundary:',outer_surroundings.build(m,xml,local,boundary,skyline,core=scene),flush=True)
 water_mask,decks=outer_district.water_mask(*district_features[:2],boundary)
 water=plaza_water.build(m,water_mask,decks,boundary)
@@ -525,6 +508,7 @@ if shore_guards:
 for support in supports:
     x0,z0,x1,z1,y=support
     support[4]=y+embankment.height((x0+x1)*.5,(z0+z1)*.5)
+vehicles=vehicle_spawns.finish(boundary,water_mask,*district_features,obstacles,raised,supports,mall_footprint)
 m.write(assets/'world.bin')
 skylights=[Polygon(ways[key][1]) for key in plaza_roof.SKYLIGHTS]
 district_light.bake(m,assets/'daylight.webp',gallery=(interior,skylights,boundary))
@@ -532,7 +516,8 @@ if '--world-only' not in sys.argv:build_avatar(assets/'hero.bin')
 fences=climb_fences.with_clear_approaches(fence_segments,boundary,water_mask.difference(decks),
                                           obstacles,raised,supports,embankment.height)
 meta={'play':list(boundary.exterior.coords),'obstacles':obstacles,'raised':raised,'supports':supports,'spawn':[-53,518],'yaw':.115,'mall':list(mall_footprint.exterior.coords),'interior':interior,'water':water,
-      'climbFences':fences}
+      'climbFences':fences,'vehicles':vehicles}
 print('Climbable fence segments',len(fences),'of',len(fence_segments))
+print('Rideable district fleet',len(vehicles),'vehicles')
 (assets/'world.json').write_text(json.dumps(meta,separators=(',',':')),encoding='utf8')
 print('Play area',boundary.bounds,'square metres',boundary.area,'world triangles',sum(len(b)//72 for b in m.parts.values()),'batches',len(m.parts),'obstacles',len(obstacles))

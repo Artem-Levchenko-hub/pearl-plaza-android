@@ -982,7 +982,7 @@ def _playgrounds(m,areas,outer,occupied,block,stats):
             stats['playgrounds']+=1
 
 
-def build(m,xml,local,core,old_skyline,boundary,block,*,facade=None,features=None):
+def build(m,xml,local,core,old_skyline,boundary,block,*,register_car=None,facade=None,features=None):
     """Append the full OSM district without rebaking the detailed central scene.
 
     Geometry remains in the renderer's normal spatial batches. The callback can
@@ -1024,7 +1024,7 @@ def build(m,xml,local,core,old_skyline,boundary,block,*,facade=None,features=Non
     _planting(m,areas,outer,occupied,mapped,block,stats)
     _playgrounds(m,areas,outer,all_buildings.union(pavement),block,stats)
     import outer_parking
-    stats['parking']=outer_parking.build(m,areas,roads,points,outer,block)
+    stats['parking']=outer_parking.build(m,areas,roads,points,outer,register_car)
     stats.update(areas=len(areas),road_segments=len(roads),tagged_nodes=len(points),
                  terrain_m2=round(ground.difference(water.difference(decks)).area,1),
                  road_m=round(sum(l.intersection(boundary).length for t,l,_,_ in roads if t['highway'] not in FOOTWAYS),1),

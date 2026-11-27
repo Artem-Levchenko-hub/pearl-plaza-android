@@ -41,7 +41,7 @@ public final class RideCheck {
         check(v.speed<-.5f&&v.speed>=-v.kind.reverseSpeed,"explicit Back on "+v.kind);
         for(int t=0;t<120;t++)fleet.step(r,0,0,true,DT);
         for(int t=0;t<120;t++)fleet.step(r,0,-1,false,DT);
-        check(i==2?v.speed<-.5f:v.speed==0,"rear stick only reverses the car");
+        check(i==1?v.speed==0:v.speed<-.5f,"rear stick reverses the bicycle and car");
         v.heading=0;v.z=8;v.x=0;v.speed=speed;
         for(int t=0;t<600;t++)fleet.step(r,0,1,false,DT);
         check(v.z>v.kind.length*.5f&&v.z<v.kind.length*.5f+1,"thin wall traversal "+v.z);
@@ -76,9 +76,8 @@ public final class RideCheck {
         for(int i=0;i<60;i++){
             safeStep(rides,r,0,0,false,true,true);
             safeStep(rides,r,0,0,true,false,true);
-            safeStep(rides,r,0,-1,false,false,false);
         }
-        check(bike.z==front&&bike.speed==0,"brake, both buttons and negative stick hold the bicycle at rest");
+        check(bike.z==front&&bike.speed==0,"brake and both buttons hold the bicycle at rest");
         float reverseDistance=0, reverseSpin=0;
         for(int i=0;i<950;i++){
             float oldZ=bike.z, oldSpin=bike.spin;
@@ -354,6 +353,8 @@ public final class RideCheck {
             check(Math.abs(rig[5]-deck)<.001f&&rig[1]>=sole-.001f,"scooter stance shoe stays on deck");
         }
         check(contact&&swing,"scooter kick cycles through contact and swing");
+        check(scooter.speed>1&&Math.abs(rig[1]-deck)<.001f&&Math.abs(rig[5]-deck)<.001f,
+                "both scooter shoes stay on the deck under electric power");
         for(int i=0;i<48;i++)safeStep(rides,r,0,0,false,false,false);
         rig=rides.riderPose();
         check(scooter.speed>1&&Math.abs(rig[1]-deck)<.001f&&Math.abs(rig[5]-deck)<.001f,
@@ -406,8 +407,161 @@ public final class RideCheck {
         System.out.println("Ride button pointer ownership, release, cancel/pause reset and vehicle change OK");
     }
 
+    private static void mappedCurb(World w){
+        RideSystem rides=new RideSystem(w);
+        RideSystem.Vehicle bike=rides.vehicles[0];
+        Runner r=new Runner(w);
+        bike.x=-41.7f;bike.z=500;bike.heading=(float)Math.PI*.5f;bike.settle(w);
+        rides.active=bike;
+        check(w.floor(-40.56f,500)<.025f&&w.floor(-39.95f,500)>.10f,"real forecourt curb");
+        for(int i=0;i<360&&bike.x<=-39.6f;i++)safeStep(rides,r,0,.45f,false,false,false);
+        check(bike.x>-39.6f&&bike.y>.10f,"bicycle climbs the baked 11 cm curb, x="+bike.x);
+        for(int i=0;i<580;i++)safeStep(rides,r,0,-1,false,false,false);
+        check(bike.x<-41.2f&&bike.y<.025f,"bicycle comes back down the same curb using rear stick");
+    }
+
+    private static void plazaEntry(World w){
+        RideSystem rides=new RideSystem(w);
+        RideSystem.Vehicle bike=rides.vehicles[0];
+        Runner r=new Runner(w);
+        bike.x=-48.10f;bike.z=463.27f;bike.heading=0;bike.settle(w);
+        atDoor(w,r,bike);
+        check(rides.interact(r)&&rides.active==bike,"mount at Plaza south sliding doors");
+        for(int i=0;i<1200&&bike.z>450.75f;i++)safeStep(rides,r,0,.38f,false,false,false);
+        check(bike.z<=450.75f&&w.interiorAt(bike.x,bike.z),"reach F1 through the baked south portal, z="+bike.z);
+        for(int i=0;i<120;i++)safeStep(rides,r,0,0,false,true,false);
+        float[] save=rides.snapshot();
+        RideSystem restored=new RideSystem(w);
+        restored.restore(save,r);
+        check(restored.active==restored.vehicles[0]&&w.interiorAt(r.x,r.z),"restore a mounted bicycle indoors");
+        check(restored.interact(r)&&restored.active==null&&w.interiorAt(r.x,r.z),"dismount on F1");
+        check(restored.interact(r)&&restored.active==restored.vehicles[0],"remount on F1");
+        for(int i=0;i<2200&&r.z<463f;i++)safeStep(restored,r,0,-1,false,false,false);
+        check(r.z>=463&&!w.interiorAt(r.x,r.z),"back out the south sliding doors");
+    }
+
+    private static void districtFleet(World w){
+        RideSystem rides=new RideSystem(w);
+        RideSystem same=new RideSystem(w);
+        check(java.util.Arrays.equals(rides.snapshot(),same.snapshot()),"district fleet has repeatable parking");
+        int[] kinds=new int[3], sectors=new int[2];
+        for(RideSystem.Vehicle v:rides.vehicles){
+            int kind=v.kind.ordinal();
+            kinds[kind]++;
+            int sector=(v.x<0?1:2)*(v.z<200?1:4);
+            if(kind<2)sectors[kind]|=sector;
+        }
+        check(kinds[0]>=24&&kinds[1]>=24&&kinds[2]>=50,"baked cars and both two-wheelers across the district: "+java.util.Arrays.toString(kinds));
+        check(sectors[0]==15&&sectors[1]==15,"both two-wheelers appear in all four district sectors");
+        Runner r=new Runner(w);
+        RideSystem.Vehicle[] candidates=new RideSystem.Vehicle[rides.vehicles.length];
+        int queried=0,maxQuery=0;
+        for(RideSystem.Vehicle v:rides.vehicles){
+            String position=v.model+" at "+v.x+", "+v.z;
+            int count=rides.collect(v.x,v.z,5.5f,candidates);
+            int linear=0;
+            for(RideSystem.Vehicle other:rides.vehicles){
+                if(Math.abs(v.x-other.x)<=5.5f&&Math.abs(v.z-other.z)<=5.5f)linear++;
+            }
+            check(count==linear,"spatial query matches a full fleet scan at "+position);
+            queried+=count;maxQuery=Math.max(maxQuery,count);
+            check(rides.fits(v,v.x,v.z,v.heading),"valid parking for "+position);
+            check(approachParking(rides,r,v),"reachable seat for "+position);
+            check(rides.interact(r)&&rides.active==v,"mount "+position);
+            rides.active=null;
+        }
+        courierBikes(rides,r);
+        savedDistrictCar(w);
+        int box=rides.collect(w.spawnX,w.spawnZ,120,candidates), circle=0;
+        for(int i=0;i<box;i++)if(Math.hypot(w.spawnX-candidates[i].x,w.spawnZ-candidates[i].z)<=120)circle++;
+        System.out.println("All "+rides.vehicles.length+" baked district parking positions fit and mount, counts "+java.util.Arrays.toString(kinds));
+        System.out.printf(java.util.Locale.ROOT,"5.5 m fleet query: average %.2f, max %d; 120 m from start: %d square, %d radius before frustum%n",
+                (double)queried/rides.vehicles.length,maxQuery,box,circle);
+    }
+
+    private static void savedDistrictCar(World w){
+        RideSystem moved=new RideSystem(w);
+        Runner r=new Runner(w);
+        RideSystem.Vehicle chosen=null;
+        for(RideSystem.Vehicle v:moved.vehicles){
+            if(v.model.ordinal()<=RideSystem.Model.CAR.ordinal()||!approachParking(moved,r,v))continue;
+            float x=v.x+(float)Math.sin(v.heading),z=v.z-(float)Math.cos(v.heading);
+            if(moved.fits(v,x,z,v.heading)){chosen=v;break;}
+        }
+        check(chosen!=null&&moved.interact(r)&&moved.active==chosen,"mount a formerly baked parking car");
+        float x=chosen.x,z=chosen.z;
+        for(int i=0;i<58;i++)safeStep(moved,r,0,.38f,false,false,false);
+        check(Math.hypot(chosen.x-x,chosen.z-z)>.1f,"formerly baked car moves");
+        float[] save=moved.snapshot();
+        RideSystem reloaded=new RideSystem(w);
+        RideSystem.Vehicle tmp=reloaded.vehicles[3];
+        reloaded.vehicles[3]=reloaded.vehicles[4];reloaded.vehicles[4]=tmp;
+        reloaded.restore(save,r);
+        check(reloaded.active!=null&&reloaded.active.id==chosen.id&&r.x==chosen.x&&r.z==chosen.z,
+                "active nonstarter car survives ordering change");
+        reloaded.restore(new float[]{-41,chosen.id,chosen.id,Float.NaN,0,0,0},r);
+        check(reloaded.active!=null&&r.x==chosen.x&&r.z==chosen.z,"corrupt save cannot replace the live vehicle");
+        RideSystem swimmerFleet=new RideSystem(w);
+        swimmerFleet.restoreParked(save);
+        RideSystem.Vehicle parked=swimmerFleet.vehicles[java.util.Arrays.asList(moved.vehicles).indexOf(chosen)];
+        check(swimmerFleet.active==null&&parked.id==chosen.id&&parked.x==chosen.x&&parked.z==chosen.z,
+                "loading parking for a swimmer preserves moves without taking over the player");
+        for(int i=0;i<reloaded.vehicles.length;i++){
+            RideSystem.Vehicle v=reloaded.vehicles[i];
+            RideSystem.Vehicle original=moved.vehicles[i==3?4:i==4?3:i];
+            check(v.id==original.id&&v.x==original.x&&v.z==original.z&&v.heading==original.heading,
+                    "stable identity of parked vehicle "+v.id);
+        }
+    }
+
+    private static boolean approachParking(RideSystem rides,Runner r,RideSystem.Vehicle v){
+        float c=(float)Math.cos(v.heading),s=(float)Math.sin(v.heading);
+        for(int side:new int[]{1,-1}){
+            for(float along:new float[]{0,-.6f,.6f,-1.2f,1.2f}){
+                float across=side*(v.model.width*.5f+.45f);
+                if(canMountFrom(rides,r,v,v.x+c*across-s*along,v.z+s*across+c*along))return true;
+            }
+            for(float across:new float[]{0,-.5f,.5f}){
+                float along=side*(v.model.length*.5f+.45f);
+                if(canMountFrom(rides,r,v,v.x+c*across-s*along,v.z+s*across+c*along))return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean canMountFrom(RideSystem rides,Runner r,RideSystem.Vehicle v,float x,float z){
+        r.x=x;r.z=z;r.y=rides.world.floorNear(x,z,v.y);
+        return rides.world.walkable(x,z,r.y)&&!rides.overlapsParked(x,z,.28f)&&rides.nearby(r)==v;
+    }
+
+    private static void courierBikes(RideSystem rides,Runner r){
+        for(float[] centre:new float[][]{{-49,505},{-344,541},{490,473}}){
+            RideSystem.Vehicle bike=rides.reserveCourierBike(centre[0],centre[1],9.f);
+            check(bike!=null&&Math.hypot(bike.x-centre[0],bike.z-centre[1])>=3,"available bike near fictional sign at "+centre[0]);
+            check(!approachParking(rides,r,bike),"occupied courier bike cannot be mounted");
+            float spin=bike.spin,pedal=bike.pedal,cos=(float)Math.cos(bike.heading),sin=(float)Math.sin(bike.heading);
+            check(rides.moveCourierBike(bike,bike.x+sin*.05f,bike.z-cos*.05f,bike.heading,DT),"courier bike can roll");
+            check(bike.speed>0&&bike.spin!=spin&&bike.pedal!=pedal,"courier bike wheel/crank animation");
+            check(!rides.moveCourierBike(bike,bike.x,bike.z+80,bike.heading,DT),"courier cannot teleport bike");
+            rides.releaseCourierBike(bike);
+            check(bike.speed==0&&approachParking(rides,r,bike)&&rides.interact(r)&&rides.active==bike,
+                    "vacated courier bike is mountable");
+            rides.active=null;
+        }
+    }
+
     public static void main(String[] args)throws Exception{
         World w=new World(new android.content.Context());
+        if(args.length>0){
+            switch(args[0]){
+                case "curb": mappedCurb(w); return;
+                case "entry": plazaEntry(w); return;
+                case "fleet": districtFleet(w); return;
+                case "scooter": check(Math.abs(RideSystem.Kind.SCOOTER.topSpeed*3.6f-35)<.001f,"35 km/h scooter cap"); return;
+                case "reverse": exerciseDynamics(0); return;
+                default: throw new IllegalArgumentException(args[0]);
+            }
+        }
         for(int i=0;i<3;i++){
             Runner r=new Runner(w);
             RideSystem fleet=new RideSystem(w);
@@ -447,5 +601,9 @@ public final class RideCheck {
         scooterPose();
         bicyclePose();
         buttonOwnership();
+        mappedCurb(w);
+        plazaEntry(w);
+        districtFleet(w);
+        check(Math.abs(RideSystem.Kind.SCOOTER.topSpeed*3.6f-35)<.001f,"35 km/h scooter cap");
     }
 }
