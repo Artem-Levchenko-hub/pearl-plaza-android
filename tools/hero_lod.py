@@ -26,7 +26,10 @@ def shadow_batch(vertices, cell_size):
     np.maximum.at(high, welded, kinds)
     pinned = np.where(low[welded] == high[welded], -1, welded)
 
-    cells = np.rint(positions / cell_size).astype(np.int32)
+    max_coordinate = float(np.max(np.abs(positions)))
+    if max_coordinate / cell_size >= np.iinfo(np.int32).max - 1:
+        raise ValueError('Shadow cell size is too small for the mesh coordinates')
+    cells = np.rint(positions.astype(np.float64) / cell_size).astype(np.int32)
     keys = np.column_stack((cells, kinds, pinned))
     _, groups = np.unique(keys, axis=0, return_inverse=True)
     groups = groups.reshape(-1)
