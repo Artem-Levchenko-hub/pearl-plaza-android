@@ -35,6 +35,7 @@ MAJOR = frozenset(('trunk', 'primary', 'secondary', 'tertiary', 'trunk_link', 'p
                    'secondary_link', 'tertiary_link'))
 NORTH_KATERNIKOV_SHELTER = '4185176350'
 GEROYEV_31_GROUND_PATHS = frozenset(('1583954422', '1583954423'))
+ZUBKOV_DECK = '800523610'
 _ROAD_WIDTH = {
     'service': 4.3, 'residential': 6.4, 'unclassified': 6., 'living_street': 4.8,
     'path': 1.65, 'cycleway': 2.6, 'footway': 2.1, 'pedestrian': 4.2, 'steps': 2.1,
@@ -679,12 +680,14 @@ def _water_surfaces_and_banks(m, water, canal, extent, border, *, shore_trim=.03
                            (b[0],_bank_height(*b)+.025,b[1]),(a[0],_bank_height(*a)+.025,a[1]),(118,126,113))
 
 
-def _waterfront(m,water,decks,outer,boundary,canal,block,stats,named=None):
+def _waterfront(m,water,decks,outer,boundary,canal,block,stats,named=None,*,zubkov=None):
     _water_surfaces_and_banks(m, water, canal, outer, boundary.boundary)
     near_water = water.buffer(.6)
     generic = decks.difference(named.footprint) if named is not None else decks
+    zubkov_anchor = zubkov.representative_point() if zubkov is not None else None
     for p in _components(generic.intersection(outer),'Polygon'):
         m.walls(p,-.40,-.018,(129,137,130))
+        finish_rail = zubkov_anchor is not None and p.covers(zubkov_anchor)
         # Long edges carry a rail. Short edges remain open at the abutments.
         rect = list(p.minimum_rotated_rectangle.exterior.coords)
         segments = list(zip(rect,rect[1:]))
@@ -699,7 +702,11 @@ def _waterfront(m,water,decks,outer,boundary,canal,block,stats,named=None):
                 for c,d in zip(rail.coords,list(rail.coords)[1:]):
                     _facade_quad(m,c,d,.84,.90,(91,111,109))
                     _facade_quad(m,c,d,.37,.41,(110,128,124))
-                for distance in np.arange(0.,rail.length+.01,2.8):
+                stations = np.arange(0., rail.length+.01, 2.8)
+                if finish_rail and rail.length - stations[-1] > .065:
+                    # Support the existing rail end beyond the final regularly spaced post.
+                    stations = np.append(stations, rail.length)
+                for distance in stations:
                     q = rail.interpolate(distance)
                     m.box(q.x,0,q.y,.065,.93,.065,(96,116,113))
                 block(rail.buffer(.075,quad_segs=1),.93,step=False)
@@ -1108,7 +1115,8 @@ def build(m,xml,local,core,old_skyline,boundary,block,*,register_car=None,facade
     terrain=_terrain(m,areas,roads,ground,water,decks,bridge=bridge)
     register_wet = block if block_water is None else block_water
     register_wet(water.intersection(outer).difference(decks))
-    _waterfront(m,water,decks,outer,boundary,plaza_connected_water(areas),block,stats,bridge)
+    zubkov = next((p for _,p,key in areas if key == ZUBKOV_DECK), None)
+    _waterfront(m,water,decks,outer,boundary,plaza_connected_water(areas),block,stats,bridge,zubkov=zubkov)
     drive=_street_edges(m,roads,street_ground,water,decks,block,stats)
     stats['tactile_pads']=_tactile_paving(m,points,roads,drive,ground.difference(water.difference(decks)))
     mapped,shelters=_street_furniture(m,points,roads,outer,all_buildings,water,drive,
