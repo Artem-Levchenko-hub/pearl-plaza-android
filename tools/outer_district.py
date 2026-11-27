@@ -756,7 +756,10 @@ def _street_edges(m,roads,outer,water,decks,block,stats):
     drive = unary_union([_corridor(l,w) for _,l,w in motor]).intersection(outer)
     safe = outer.difference(water.difference(decks))
     crossings = [(t,l) for t,l,_,_ in roads if t.get('footway')=='crossing' or t.get('crossing:markings')=='zebra']
-    cross_clear = unary_union([_corridor(l,3.8) for _,l in crossings])
+    cut_width = 3.8
+    cross_clear = unary_union([_corridor(l,cut_width) for _,l in crossings])
+    short_dash_cut = next((_corridor(l,cut_width) for t,l,_,key in roads
+                           if key=='782564089' and t.get('footway')=='crossing'), Polygon())
     kerb_roads = unary_union([_corridor(l,w) for t,l,w in motor if t['highway'] in MAJOR or t['highway']=='residential'])
     # A continuous kerb follows the edge of the carriageway. Cut its return at
     # every joining driveway as well as at pedestrian crossings.
@@ -768,6 +771,7 @@ def _street_edges(m,roads,outer,water,decks,block,stats):
             m.walls(p,0,.105,(154,158,143))
             block(p,.105)
     seen = set()
+    dash_width = .16
     for t,l,w in motor:
         if w < 6.2 or t.get('lane_markings')=='no' or t['highway']=='service':
             continue
@@ -781,9 +785,13 @@ def _street_edges(m,roads,outer,water,decks,block,stats):
                     if a.distance(b)<.2:
                         continue
                     before=paint.count
-                    line_piece=LineString([a,b]).difference(cross_clear)
+                    dash = LineString((a,b))
+                    line_piece=dash.difference(cross_clear)
                     for piece in _components(line_piece,'LineString'):
-                        paint.line(piece.coords[0],piece.coords[-1],.16)
+                        # Keep the middle Katernikov crossing clear of the nearly square dash tail.
+                        if piece.length < 2*dash_width and dash.intersects(short_dash_cut):
+                            continue
+                        paint.line(piece.coords[0],piece.coords[-1],dash_width)
                     stats['lane_dashes'] += paint.count-before
     asphalt = drive.intersection(safe)
     for tags,path in crossings:
