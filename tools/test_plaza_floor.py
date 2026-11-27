@@ -4,12 +4,14 @@ import math
 from pathlib import Path
 import unittest
 
+import numpy as np
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
+from district_light import VERTEX
 from geometry import Mesh
 from plaza_floor import FINISHES, MATERIAL, add_floor, floor_zones
-from plaza_interior import FLOORS, PUBLIC_APPROACHES, _layouts, build
+from plaza_interior import FLOORS, INTERIOR, PUBLIC_APPROACHES, _layouts, _ramp, build
 
 
 WORLD_JSON = Path(__file__).resolve().parents[1] / 'app/src/main/assets/world.json'
@@ -93,6 +95,16 @@ class PlazaFloorTest(unittest.TestCase):
                                          abs_tol=.001))
         self.assertTrue(any(abs(lo - 16.26) < .001 and abs(hi - 16.4) < .001
                             for _, lo, hi in meta['walls']))
+
+    def test_south_escalator_uses_the_gallery_light_on_its_frame(self):
+        ramp = next(ramp for ramp in self.ramps if ramp[0] == [-51.6, 441.6])
+        mesh = Mesh(tiled=False)
+        _ramp(mesh, [], ramp)
+        vertices = np.frombuffer(mesh.parts[(0, 0)], VERTEX)
+        # Emit the same indoor lighting for the treads and adjacent structure.
+        materials = set(vertices['color'][:, 3])
+        self.assertIn(INTERIOR, materials)
+        self.assertNotIn(0, materials, 'escalator frame uses outdoor day/night lighting')
 
 
 if __name__ == '__main__':

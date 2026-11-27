@@ -160,7 +160,7 @@ class _Span:
         return Polygon([(x, z) for x, _, z in corners])
 
 
-def _beam(mesh, start, end, width, depth, color, *, caps=True):
+def _beam(mesh, start, end, width, depth, color, *, caps=True, material=0):
     span = _Span((start[0], start[2]), (end[0], end[2]))
     corners = [(width * -.5, 0.), (width * .5, 0.),
                (width * .5, -depth), (width * -.5, -depth)]
@@ -168,10 +168,10 @@ def _beam(mesh, start, end, width, depth, color, *, caps=True):
     b = [span.point(span.length, end[1] + h, d) for d, h in corners]
     for j in range(4):
         k = (j + 1) % 4
-        mesh.quad(a[j], b[j], b[k], a[k], color)
+        mesh.quad(a[j], b[j], b[k], a[k], color, material)
     if caps:
-        mesh.quad(*a, color)
-        mesh.quad(*reversed(b), color)
+        mesh.quad(*a, color, material)
+        mesh.quad(*reversed(b), color, material)
 
 
 def _wall(walls, polygon, low, high):
@@ -526,11 +526,11 @@ def _ramp(mesh, walls, ramp):
         p = lambda s, h: span.point(s * span.length, lower + s * rise + h, edge)
         for y, w, h, color in ((-.035, .165, .25, WHITE), (.16, .135, .13, METAL),
                                (1.02, .095, .09, GRAPHITE), (.213, .038, .019, (108, 196, 220))):
-            _beam(mesh, p(0., y), p(1., y), w, h, color)
+            _beam(mesh, p(0., y), p(1., y), w, h, color, material=INTERIOR)
         for i in range(9):
             t = i / 8
             x, by, z = p(t, .12)
-            mesh.box(x, by, z, .057, .83, .057, METAL)
+            mesh.box(x, by, z, .057, .83, .057, METAL, INTERIOR)
         for j in range(8):
             a, b = j / 8, (j + 1) / 8
             barrier = span.rectangle(a * span.length, b * span.length, edge - .075, edge + .075)
@@ -557,7 +557,7 @@ def _ramp(mesh, walls, ramp):
               span.point(landing, last_tread, half), span.point(landing, last_tread, -half),
               (101, 112, 113), INTERIOR)
     _beam(mesh, span.point(0., lower - .10), span.point(span.length, upper - .10),
-          width + .18, .19, (168, 177, 176))
+          width + .18, .19, (168, 177, 176), material=INTERIOR)
 
 
 def _disk(mesh, x, y, z, r, housing=GRAPHITE):
