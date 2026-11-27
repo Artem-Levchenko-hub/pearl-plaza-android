@@ -126,7 +126,7 @@ def paint(g,col,*,target=ground):
                 pencil.polygon([pix(*v) for v in r.coords],fill=j==0)
             target.paste(col,(0,0,*target.size),mask)
 roads=[]
-east_sidewalk_asphalt = None
+asphalt_sidewalks = []
 matisov_compacted_spur = None
 matisov_paved_links = []
 asphalt_walk_color = (108, 110, 110)
@@ -149,8 +149,8 @@ for t,l,key in lines:
     cap = 2 if key in ('661847587', '661847588') else 1
     pavement = l.buffer(width/2,cap_style=cap)
     roads.append((foot,t,l,pavement,width))
-    if foot and key == '236510901' and t.get('surface') == 'asphalt':
-        east_sidewalk_asphalt = pavement
+    if foot and key in ('236510901', '373599089') and t.get('surface') == 'asphalt':
+        asphalt_sidewalks.append(pavement)
     elif foot and key == '440700686' and t.get('surface') == 'compacted':
         matisov_compacted_spur = pavement
     elif foot and key in ('440700688', '978966762') and t.get('surface') == 'paving_stones':
@@ -510,8 +510,8 @@ ground = Image.composite(shadow_tint,ground,shadow_mask)
 ground.putalpha(Image.fromarray(surface))
 ground_path = assets/'ground.webp'
 mapped_walk_surfaces = []
-if east_sidewalk_asphalt is not None:
-    mapped_walk_surfaces.append((east_sidewalk_asphalt, asphalt_walk_color, 224))
+for sidewalk in asphalt_sidewalks:
+    mapped_walk_surfaces.append((sidewalk, asphalt_walk_color, 224))
 if matisov_compacted_spur is not None:
     spur = matisov_compacted_spur.difference(unary_union(matisov_paved_links))
     mapped_walk_surfaces.append((spur, (166, 153, 123), 96))
