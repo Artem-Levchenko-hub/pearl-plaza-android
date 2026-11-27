@@ -316,10 +316,12 @@ def decorate(m, areas, roads, block, shade, plaque):
     for tags, poly, key in areas:
         if str(key) not in islands or not poly.intersects(REGION):
             continue
+        # Close the curb at the paving level around the western approach island.
+        bottom = 0. if str(key) == '1002995426' else .008
         for edge in _lines(poly.boundary.intersection(REGION)):
             strip = edge.buffer(.075, cap_style=2, join_style=2).intersection(REGION).difference(drives)
             for kerb in _polys(strip):
-                m.walls(kerb, .008, .135, (181, 183, 165))
+                m.walls(kerb, bottom, .135, (181, 183, 165))
                 m.slab(kerb, .135, (199, 199, 181))
                 block(kerb, .135)
         bed = poly.buffer(-.085).intersection(REGION).difference(drives)
