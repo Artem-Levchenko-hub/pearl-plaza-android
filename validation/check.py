@@ -12,7 +12,8 @@ root=Path(__file__).resolve().parents[1]
 sources=sorted((root/'validation').rglob('*.java'))
 sources.extend(root/'app/src/main/java/ru/pearl/walk'/name for name in (
     'GroundRelief.java','World.java','IndoorSupport.java','Runner.java','FenceClimb.java','StrideDynamics.java','FootPlacement.java','GaitPose.java',
-    'FrameClock.java','RenderProfile.java','RideSystem.java','RideButtons.java','BikeRig.java','ChaseCamera.java','HeroVitals.java'))
+    'FrameClock.java','RenderProfile.java','RideSystem.java','RideButtons.java','BikeRig.java','ChaseCamera.java','HeroVitals.java',
+    'NpcSystem.java','TerritorySystem.java','CourierCyclist.java','CourierTerritories.java'))
 def jdk(tool):
     if os.environ.get('JAVA_HOME'):
         return str(Path(os.environ['JAVA_HOME'])/'bin'/(tool+'.exe' if os.name=='nt' else tool))
@@ -27,5 +28,6 @@ with tempfile.TemporaryDirectory() as tmp:
         raise ValueError('Expected org.json:json:20240303')
     subprocess.run([jdk('javac'),'-encoding','UTF-8','-cp',str(jar),'-d',str(tmp),*map(str,sources)],cwd=root,check=True)
     for test in ('Check','MotionCheck','StrideCheck','MotionMetrics','FootCheck','GaitCheck','FrameClockCheck','RenderProfileCheck',
-                 'RunReleaseCheck','RideCheck','CameraCheck','HeroVitalsCheck','InteriorCheck','RailContract','FenceClimbCheck','DistrictRoutes'):
+                 'RunReleaseCheck','RideCheck','CameraCheck','HeroVitalsCheck','InteriorCheck','RailContract','FenceClimbCheck',
+                 'TerritoryCheck','DistrictRoutes'):
         subprocess.run([jdk('java'),'-cp',str(tmp)+os.pathsep+str(jar),'ru.pearl.walk.'+test],cwd=root,check=True)

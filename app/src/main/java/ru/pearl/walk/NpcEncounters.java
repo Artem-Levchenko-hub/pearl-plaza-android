@@ -78,7 +78,7 @@ final class NpcEncounters implements AutoCloseable {
     private volatile Speech speech;
     private volatile boolean closed;
     private int serial, currentActorId = -1, currentCue;
-    private boolean apocalypse;
+    private boolean territoryMode;
     private float remaining, thinkIn;
     private NpcSystem.Actor currentActor;
     private NpcDialogue.Event currentEvent;
@@ -138,7 +138,7 @@ final class NpcEncounters implements AutoCloseable {
     private static VoiceIntent classify(String phrase) {
         String words = phrase.substring(0, Math.min(phrase.length(), 240)).trim().toLowerCase(Locale.ROOT);
         if (words.isEmpty()) return null;
-        if (words.contains("зомби") || words.contains("опасн") || words.contains("осторож")) return VoiceIntent.WARN;
+        if (words.contains("курьер") || words.contains("опасн") || words.contains("осторож")) return VoiceIntent.WARN;
         if (words.contains("помо") || words.contains("укры") || words.contains("выход")) return VoiceIntent.HELP;
         if (words.contains("привет") || words.contains("здравств") || words.contains("добрый")) return VoiceIntent.GREET;
         return VoiceIntent.OTHER;
@@ -167,19 +167,19 @@ final class NpcEncounters implements AutoCloseable {
         dialogue.close();
     }
 
-    void update(float dt, Runner hero, boolean onFoot, boolean apocalypse) {
-        update(dt, hero.x, hero.y, hero.z, hero.speed, onFoot, apocalypse);
+    void update(float dt, Runner hero, boolean onFoot, boolean territoryMode) {
+        update(dt, hero.x, hero.y, hero.z, hero.speed, onFoot, territoryMode);
     }
 
-    void update(float dt, float heroX, float heroY, float heroZ, float heroSpeed, boolean onFoot, boolean apocalypse) {
+    void update(float dt, float heroX, float heroY, float heroZ, float heroSpeed, boolean onFoot, boolean territoryMode) {
         if (closed || !(dt > 0f) || Float.isInfinite(dt)) return;
         voiceCooldown = Math.max(0f, voiceCooldown - dt);
         if (voiceCount > 0) {
             voiceLifetime -= dt;
             if (voiceLifetime <= 0f || !onFoot) clearVoice();
         }
-        if (apocalypse != this.apocalypse) {
-            this.apocalypse = apocalypse;
+        if (territoryMode != this.territoryMode) {
+            this.territoryMode = territoryMode;
             dismiss();
             thinkIn = 0f;
         }
@@ -237,7 +237,7 @@ final class NpcEncounters implements AutoCloseable {
             }
             NpcDialogue.Event candidate = null;
             boolean playerCue = actor.cue == NpcSystem.Cue.BUMP || actor.cue == NpcSystem.Cue.STARTLE;
-            if ((apocalypse || playerCue) && actor.cueRevision != spokenRevisions[slot] && actor.cueAge < 3.4f) {
+            if ((territoryMode || playerCue) && actor.cueRevision != spokenRevisions[slot] && actor.cueAge < 3.4f) {
                 candidate = eventFor(actor.cue);
             }
             if (candidate == null && relaxed && canGreet && reactIn[slot] == 0f) candidate = NpcDialogue.Event.APPROACH;

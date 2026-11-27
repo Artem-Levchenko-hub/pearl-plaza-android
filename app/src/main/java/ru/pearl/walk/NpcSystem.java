@@ -2,7 +2,7 @@ package ru.pearl.walk;
 
 /** Local pedestrian simulation. Positions and distances use the world's metre coordinates. */
 final class NpcSystem {
-    enum Kind { HUMAN, ZOMBIE }
+    enum Kind { HUMAN, RIVAL }
     enum State { PAUSE, TURN, WALK, STARTLED, RETREAT, HOLD, LURK, ALERT, CHASE, SEARCH, RETURN, WINDUP, RECOVERY, STAGGER, FALL, DOWN }
     enum Cue { NONE, BUMP, STARTLE, RETREAT, FLEE, WARN, SHELTER, RECOVER }
 
@@ -18,8 +18,8 @@ final class NpcSystem {
     }
 
     static final int MAX_HUMANS = 6;
-    static final int MAX_ZOMBIES = 3;
-    static final int CAPACITY = MAX_HUMANS + MAX_ZOMBIES;
+    static final int MAX_COURIERS = 3;
+    static final int CAPACITY = MAX_HUMANS + MAX_COURIERS;
     static final float RADIUS = .30f;
     static final float FALL_ANGLE = 1.53f;
     private static final float PI = (float) Math.PI;
@@ -39,7 +39,7 @@ final class NpcSystem {
     private static final int NO_TARGET = -1;
     private static final int HERO_TARGET = -2;
     private static final int SURVIVOR_HEALTH = 100;
-    private static final int ZOMBIE_DAMAGE = 25;
+    private static final int RIVAL_DAMAGE = 25;
     private static final float TARGET_HYSTERESIS = 1.15f;
     private static final float CHASE_GAP = .83f;
     private static final float GOAL_TOLERANCE = .025f;
@@ -63,6 +63,7 @@ final class NpcSystem {
         float phase, swing, aggression, elapsed, recoil, fall, kneel;
         float impactX, impactZ;
         float startle, guard, running, lookYaw, stepClearance, attackPose;
+        boolean onBicycle;
         Cue cue = Cue.NONE;
         int cueRevision;
         float cueAge;
@@ -84,6 +85,10 @@ final class NpcSystem {
         }
 
         int health() { return health; }
+
+        boolean defeated() { return kind == Kind.RIVAL && contactsLeft == 0; }
+
+        boolean canRide() { return kind == Kind.RIVAL && !defeated() && state != State.STAGGER; }
 
         private float nextFloat() {
             random ^= random << 13;
@@ -117,7 +122,7 @@ final class NpcSystem {
                 count++;
             }
         }
-        if (slot == null || count >= (kind == Kind.HUMAN ? MAX_HUMANS : MAX_ZOMBIES)) return -1;
+        if (slot == null || count >= (kind == Kind.HUMAN ? MAX_HUMANS : MAX_COURIERS)) return -1;
         float y = environment.floor(x, z);
         if (!finite(y) || !environment.canOccupy(x, z, RADIUS, y) || occupied(null, x, y, z, RADIUS)) return -1;
 
@@ -133,6 +138,7 @@ final class NpcSystem {
         slot.phase = slot.nextFloat();
         slot.elapsed = 10f * slot.nextFloat();
         slot.speed = slot.swing = slot.aggression = slot.running = slot.lookYaw = 0f;
+        slot.onBicycle = false;
         slot.unseen = 10f;
         slot.detourTime = slot.stalled = slot.retrySight = slot.detourRetry = 0f;
         slot.progressX = x;
@@ -155,19 +161,40 @@ final class NpcSystem {
         slot.cueAge = 0f;
         slot.senseIn = slot.nextFloat() * .17f;
         slot.pace = 1.18f + ((appearance & 3) * .22f) + slot.nextFloat() * .12f;
-        slot.contactsLeft = kind == Kind.ZOMBIE ? 2 : 0;
+        slot.contactsLeft = kind == Kind.RIVAL ? 2 : 0;
         slot.state = kind == Kind.HUMAN ? State.PAUSE : State.LURK;
         slot.timer = .32f + slot.nextFloat() * .73f;
         return slot.id;
     }
 
-    void clearZombies() {
-        for (Actor actor : actors) if (actor.kind == Kind.ZOMBIE) actor.id = -1;
+    void clearRivals() {
+        for (Actor actor : actors) if (actor.kind == Kind.RIVAL) actor.id = -1;
     }
 
     Actor actorAt(int slot) {
         Actor actor = actors[slot];
         return actor.id >= 0 ? actor : null;
+    }
+
+    Actor find(int id) {
+        if (id >= 0) for (Actor a : actors) if (a.id == id) return a;
+        return null;
+    }
+
+    void leaveBicycle(Actor a, float x, float y, float z, float heading, boolean pursue, float heroX, float heroZ) {
+        a.onBicycle = false;
+        a.x = x;
+        a.y = y;
+        a.z = z;
+        a.heading = heading;
+        a.speed = a.swing = a.running = 0f;
+        if (pursue && a.canRide()) {
+            a.targetId = HERO_TARGET;
+            a.goalX = heroX;
+            a.goalZ = heroZ;
+            a.unseen = a.senseIn = 0f;
+            alert(a);
+        }
     }
 
     /** A close encounter with the player is secondary to a survivor's own danger response. */
@@ -208,12 +235,13 @@ final class NpcSystem {
             a.elapsed += dt;
             if (a.elapsed >= 10f) a.elapsed -= 10f;
             a.cueAge += dt;
-            if (a.kind == Kind.ZOMBIE) tickZombie(a, dt, heroX, heroY, heroZ, heroTargetable, heroDamage);
+            if (a.onBicycle) continue;
+            if (a.kind == Kind.RIVAL) tickRival(a, dt, heroX, heroY, heroZ, heroTargetable, heroDamage);
             else if (a.livingHuman()) tickHuman(a, dt, heroX, heroY, heroZ);
             else react(a, dt, heroX, heroY, heroZ);
             float normalSpeed = a.kind == Kind.HUMAN ? 1.12f : 1.52f;
             a.swing = approach(a.swing, Math.min(1f, a.speed / normalSpeed), dt * (a.speed > 0f ? 5.5f : 10f));
-            float run = a.kind == Kind.HUMAN ? clampUnit((a.speed - 1.18f) / 1.28f) : 0f;
+            float run = clampUnit((a.speed - 1.18f) / 1.28f);
             a.running = approach(a.running, run, dt * 5f);
             float threat = a.state == State.CHASE || a.state == State.WINDUP || a.state == State.RECOVERY
                     ? 1f : a.state == State.ALERT ? .58f
@@ -315,7 +343,7 @@ final class NpcSystem {
         a.visibleDangers = 0;
         for (int slot = 0; slot < CAPACITY; slot++) {
             Actor other = actors[slot];
-            if (!uprightZombie(other) || Math.abs(other.y - a.y) > 1.1f) continue;
+            if (!uprightRival(other) || Math.abs(other.y - a.y) > 1.1f) continue;
             float d = distance2(a.x, a.z, other.x, other.z);
             if (d >= SURVIVOR_SIGHT * SURVIVOR_SIGHT ||
                     !environment.lineClear(a.x, a.y + 1.22f, a.z, other.x, other.y + 1.2f, other.z)) continue;
@@ -476,7 +504,7 @@ final class NpcSystem {
         for (int slot = 0; slot < CAPACITY; slot++) {
             if ((a.visibleDangers & (1 << slot)) == 0) continue;
             Actor danger = actors[slot];
-            if (!uprightZombie(danger)) continue;
+            if (!uprightRival(danger)) continue;
             float t = clampUnit(((danger.x - a.x) * dx + (danger.z - a.z) * dz) / squared);
             float nearest = distance2(a.x + t * dx, a.z + t * dz, danger.x, danger.z);
             float initial = distance2(a.x, a.z, danger.x, danger.z);
@@ -490,7 +518,7 @@ final class NpcSystem {
         for (int slot = 0; slot < CAPACITY; slot++) {
             if ((a.visibleDangers & (1 << slot)) == 0) continue;
             Actor danger = actors[slot];
-            if (danger.id != a.dangerId && uprightZombie(danger) &&
+            if (danger.id != a.dangerId && uprightRival(danger) &&
                     environment.lineClear(danger.x, danger.y + 1.20f, danger.z, x, y + 1.18f, z)) return false;
         }
         return true;
@@ -501,15 +529,15 @@ final class NpcSystem {
         float y = environment.floor(a.escapeX, a.escapeZ);
         if (!finite(y)) return false;
         for (Actor danger : actors) {
-            if (!uprightZombie(danger) || Math.abs(danger.y - y) > 1.1f) continue;
+            if (!uprightRival(danger) || Math.abs(danger.y - y) > 1.1f) continue;
             if (distance2(danger.x, danger.z, a.escapeX, a.escapeZ) < SURVIVOR_SIGHT * SURVIVOR_SIGHT &&
                     environment.lineClear(danger.x, danger.y + 1.2f, danger.z, a.escapeX, y + 1.22f, a.escapeZ)) return true;
         }
         return false;
     }
 
-    private static boolean uprightZombie(Actor a) {
-        return a.id >= 0 && a.kind == Kind.ZOMBIE && a.state != State.FALL && a.state != State.DOWN;
+    private static boolean uprightRival(Actor a) {
+        return a.id >= 0 && a.kind == Kind.RIVAL && a.state != State.FALL && a.state != State.DOWN;
     }
 
     private boolean walkablePath(Actor a, float x, float z) {
@@ -553,7 +581,7 @@ final class NpcSystem {
         a.speed = 0f;
     }
 
-    private void tickZombie(Actor a, float dt, float heroX, float heroY, float heroZ, boolean heroTargetable,
+    private void tickRival(Actor a, float dt, float heroX, float heroY, float heroZ, boolean heroTargetable,
                             HeroDamage heroDamage) {
         if (a.state == State.STAGGER || a.state == State.FALL || a.state == State.DOWN) {
             react(a, dt, heroX, heroY, heroZ);
@@ -604,7 +632,8 @@ final class NpcSystem {
                 // Use the collision/detour path if a visible barrier blocks a strike inside the stopping radius.
                 float stop = CHASE_GAP + GOAL_TOLERANCE;
                 float gap = contactFresh && distance2(a.x, a.z, a.goalX, a.goalZ) <= stop * stop ? .22f : CHASE_GAP;
-                follow(a, dt, a.pace, gap, heroX, heroY, heroZ);
+                float pace = a.pace + (survival ? 1.25f : 0f);
+                follow(a, dt, pace, gap, heroX, heroY, heroZ);
                 if (a.stalled > 3.1f && (a.detourTime == 0f || a.stalled > 4.5f)) {
                     a.retrySight = 2.8f;
                     a.blockedTargetId = a.targetId;
@@ -783,7 +812,7 @@ final class NpcSystem {
         a.timer = recoverySeconds(a);
         a.attackPose = 1f;
         if (a.targetId == HERO_TARGET) {
-            if (heroTargetable && strikable(a, hx, hy, hz, ATTACK_REACH, .62f)) heroDamage.hit(ZOMBIE_DAMAGE, a.x, a.z);
+            if (heroTargetable && strikable(a, hx, hy, hz, ATTACK_REACH, .62f)) heroDamage.hit(RIVAL_DAMAGE, a.x, a.z);
         } else {
             Actor target = livingHuman(a.targetId);
             if (target != null && strikable(a, target.x, target.y, target.z, ATTACK_REACH, .62f)) hurtHuman(target, a);
@@ -803,7 +832,7 @@ final class NpcSystem {
     }
 
     private void hurtHuman(Actor a, Actor attacker) {
-        a.health = Math.max(0, a.health - ZOMBIE_DAMAGE);
+        a.health = Math.max(0, a.health - RIVAL_DAMAGE);
         if (a.health == 0) {
             setImpact(a, attacker.x, attacker.z);
             beginFall(a);
@@ -875,7 +904,7 @@ final class NpcSystem {
         float dx = (detour ? a.detourX : a.goalX) - a.x;
         float dz = (detour ? a.detourZ : a.goalZ) - a.z;
         float bearing = bearing(dx, dz);
-        if (turn(a, bearing, (a.kind == Kind.ZOMBIE ? 4.4f : 3.3f) * dt) > (detour ? .12f : .61f)) {
+        if (turn(a, bearing, (a.kind == Kind.RIVAL ? 4.4f : 3.3f) * dt) > (detour ? .12f : .61f)) {
             a.speed = 0f;
             a.stalled += dt;
             return;
@@ -903,7 +932,7 @@ final class NpcSystem {
                 for (float turn : DETOUR_ANGLES) {
                     float heading = bearing + side * turn;
                     float x = a.x + sine(heading) * length, z = a.z - cosine(heading) * length;
-                    if (a.kind == Kind.ZOMBIE && !withinLeash(a, x, z)) continue;
+                    if (a.kind == Kind.RIVAL && !withinLeash(a, x, z)) continue;
                     if (!walkablePath(a, x, z)) continue;
                     a.detourX = x;
                     a.detourZ = z;
@@ -952,7 +981,7 @@ final class NpcSystem {
         boolean clear = environment.canOccupy(a.x + forwardX * probe, a.z + forwardZ * probe, RADIUS, a.y);
         a.stepClearance = clear ? approach(a.stepClearance, 1f, 7f * dt) : 0f;
         float stride = a.kind == Kind.HUMAN ? 1.19f + .45f * clampUnit((a.speed - 1.18f) / 1.28f)
-                : 1.18f + .15f * (a.appearance & 3);
+                : 1.18f + .15f * (a.appearance & 3) + .32f * clampUnit((a.speed - 1.72f) / 1.25f);
         a.phase += traveled / stride;
         if (a.phase >= 1f) a.phase -= 1f;
         return traveled > .00001f;
@@ -963,7 +992,7 @@ final class NpcSystem {
         if (Math.abs(a.y - heroY) < 1.45f
                 && distance2(x, z, heroX, heroZ) < .61f * .61f
                 && distance2(x, z, heroX, heroZ) <= distance2(a.x, a.z, heroX, heroZ)) return false;
-        if (a.kind == Kind.ZOMBIE && !withinLeash(a, x, z) &&
+        if (a.kind == Kind.RIVAL && !withinLeash(a, x, z) &&
                 distance2(x, z, a.homeX, a.homeZ) >= distance2(a.x, a.z, a.homeX, a.homeZ)) return false;
         float y = environment.floor(x, z);
         if (!validStep(x, z, a.y, y) || occupied(a, x, y, z, RADIUS)) return false;
@@ -1045,7 +1074,7 @@ final class NpcSystem {
     }
 
     private static boolean canReact(Actor a) {
-        return a.id >= 0 && a.kind == Kind.ZOMBIE && a.contactsLeft > 0 && a.state != State.STAGGER;
+        return a.id >= 0 && a.kind == Kind.RIVAL && a.contactsLeft > 0 && a.state != State.STAGGER;
     }
 
     private float fallExtent(Actor a) {

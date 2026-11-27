@@ -550,6 +550,39 @@ public final class RideCheck {
         }
     }
 
+    private static void parkedOcclusionAndJump() throws Exception {
+        World world = fixture("");
+        RideSystem rides = new RideSystem(world);
+        RideSystem.Vehicle car = rides.vehicles[2];
+        check(rides.carSolidAt(car.x,car.z,.08f,car.y+.72f),"parked car occludes a low ray");
+        check(!rides.carSolidAt(car.x,car.z,.08f,car.y+car.model.height+.1f),"ray clears roof");
+        rides.active=car;
+        check(!rides.carSolidAt(car.x,car.z,.08f,car.y+.72f),"camera can pivot inside Denis's car");
+        rides.active=null;
+
+        RideSystem.Vehicle bike=rides.vehicles[0];
+        Runner hero=new Runner(world);
+        hero.x=bike.x+1.65f;hero.z=bike.z;hero.y=world.floor(hero.x,hero.z);
+        hero.jump(-1f,0f);
+        float peak=hero.y;
+        for(int t=0;t<120;t++){
+            float x=hero.x,z=hero.z;
+            hero.stepOnFoot(-1f,0f,-1f,0f,DT);
+            rides.guardWalker(hero,x,z);
+            peak=Math.max(peak,hero.y);
+        }
+        check(peak>bike.y+.65f&&hero.grounded&&!rides.overlapsParked(hero.x,hero.z,.28f),
+                "a jump cannot strand Denis inside the parked bike");
+        float from=hero.x;
+        for(int t=0;t<150;t++){
+            float x=hero.x,z=hero.z;
+            hero.stepOnFoot(1f,0f,1f,0f,DT);
+            rides.guardWalker(hero,x,z);
+        }
+        check(hero.x-from>1f,"Denis walks away after landing at the bike");
+        System.out.println("Roof-aware car occlusion and free pedestrian retreat after a bike jump OK");
+    }
+
     public static void main(String[] args)throws Exception{
         World w=new World(new android.content.Context());
         if(args.length>0){
@@ -601,6 +634,7 @@ public final class RideCheck {
         scooterPose();
         bicyclePose();
         buttonOwnership();
+        parkedOcclusionAndJump();
         mappedCurb(w);
         plazaEntry(w);
         districtFleet(w);

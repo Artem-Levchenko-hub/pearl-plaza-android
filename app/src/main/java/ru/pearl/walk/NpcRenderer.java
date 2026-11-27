@@ -14,7 +14,7 @@ final class NpcRenderer {
     private static final float TOE_REACH = .170f;
     private static final float PI = (float) Math.PI;
     private static final int TORSO = 0, LEFT_THIGH = 1, RIGHT_THIGH = 4, LEFT_ARM = 7, RIGHT_ARM = 9, HEAD = 11;
-    private static final int COAT = 0, TROUSERS = 1, SKIN = 2, HAIR = 3, PAINT = 4, EYES = 5;
+    private static final int COAT = 0, TROUSERS = 1, SKIN = 2, HAIR = 3, PAINT = 4;
     private static final int WHITE = 0xffffff;
 
     private static final Style[] HUMANS = {
@@ -25,10 +25,16 @@ final class NpcRenderer {
         new Style(0xb09668, 0x52504c, 0xc6a597, 0x535251, 1.02f, 1.05f),
         new Style(0x68848a, 0x4b4648, 0x9a7264, 0x463933, .96f, .94f)
     };
-    private static final Style[] ZOMBIES = {
-        new Style(0x606a52, 0x51574b, 0x92afa0, 0x323e39, 1.00f, 1.00f),
-        new Style(0x6e5c49, 0x474d55, 0x7c9793, 0x4a4938, 1.04f, .95f),
-        new Style(0x495a63, 0x585b4b, 0x9eaaa0, 0x343c3b, .97f, 1.02f)
+    private static final Style[] COURIERS = {
+        new Style(0x598b59, 0x414c48, 0xbd896d, 0x383d3e, 1.00f, 1.00f),
+        new Style(0x46754c, 0x414744, 0x8f624f, 0x333b40, .97f, .97f),
+        new Style(0x639360, 0x45514b, 0xd8ab90, 0x465144, 1.04f, 1.05f),
+        new Style(0xbc537a, 0x3d3f4b, 0xc89477, 0x4a4147, 1.00f, 1.00f),
+        new Style(0xa44067, 0x494650, 0xb48271, 0x5c4a51, 1.05f, .96f),
+        new Style(0xd36b8b, 0x443941, 0xd3a085, 0x4d3943, .95f, 1.02f),
+        new Style(0x4884be, 0x313e50, 0xcf9f83, 0x3d4855, 1.00f, 1.00f),
+        new Style(0x4677ad, 0x394752, 0xa36d58, 0x333b4b, 1.02f, 1.05f),
+        new Style(0x5795c7, 0x414b59, 0xc28f77, 0x45505a, .98f, .97f)
     };
 
     private static final class Style {
@@ -49,8 +55,9 @@ final class NpcRenderer {
 
     private final int[] buffers = new int[2], vao = new int[1];
     private final float[] pose = new float[32];
+    private final float[] grips = new float[32];
     private int program, matrix, poseUniform, paletteUniform, lightingUniform, sunUniform, eyeUniform;
-    private int humanIndices, zombieIndices;
+    private int humanIndices, rivalIndices;
 
     /** Recreates handles in the current context, including after GLSurfaceView context loss. */
     void load(Scene scene, boolean useVao) {
@@ -58,7 +65,7 @@ final class NpcRenderer {
         try {
             MeshData mesh = new MeshData();
             humanIndices = mesh.humanIndices;
-            zombieIndices = mesh.zombieIndices;
+            rivalIndices = mesh.rivalIndices;
             program = scene.link(VERTEX, FRAGMENT);
             matrix = glGetUniformLocation(program, "uVP");
             poseUniform = glGetUniformLocation(program, "uPose[0]");
@@ -138,15 +145,17 @@ final class NpcRenderer {
                 }
                 lightingZone = zone;
             }
-            boolean zombie = a.kind == NpcSystem.Kind.ZOMBIE;
-            Style[] styles = zombie ? ZOMBIES : HUMANS;
+            boolean rival = a.kind == NpcSystem.Kind.RIVAL;
+            Style[] styles = rival ? COURIERS : HUMANS;
             int index = a.appearance % styles.length;
             Style style = styles[index < 0 ? index + styles.length : index];
-            setPose(a, zombie, style.height, style.width);
+            setPose(a, rival, style.height, style.width);
+            RideSystem.Vehicle bicycle = scene.couriers.bicycleFor(a);
+            if (bicycle != null) setBicyclePose(bicycle, scene.world, style);
             glUniform4fv(poseUniform, 8, pose, 0);
             glUniform3fv(paletteUniform, 4, style.palette, 0);
-            glDrawElements(GL_TRIANGLES, zombie ? zombieIndices : humanIndices, GL_UNSIGNED_SHORT,
-                           zombie ? humanIndices * 2 : 0);
+            glDrawElements(GL_TRIANGLES, rival ? rivalIndices : humanIndices, GL_UNSIGNED_SHORT,
+                           rival ? humanIndices * 2 : 0);
         }
         if (lightingZone < 0) return;
         if (vao[0] != 0) GLES30.glBindVertexArray(0);
@@ -171,7 +180,7 @@ final class NpcRenderer {
         return true;
     }
 
-    private void setPose(NpcSystem.Actor a, boolean zombie, float height, float width) {
+    private void setPose(NpcSystem.Actor a, boolean rival, float height, float width) {
         float swing = a.swing * (1f - a.fall);
         float wave = (float) Math.cos(a.phase * 2f * PI);
         float bob = (float) Math.cos(a.phase * 4f * PI);
@@ -187,29 +196,29 @@ final class NpcRenderer {
         pose[4] = (float) Math.sin(a.heading);
         pose[5] = drop;
         float breathing = .018f * (float) Math.sin(a.elapsed * .6f * PI);
-        float lean = zombie ? -.12f - .17f * a.aggression + .36f * a.recoil - .20f * drawBack + .51f * extension
+        float lean = rival ? -.05f - .16f * run - .07f * a.aggression + .36f * a.recoil - .20f * drawBack + .45f * extension
                 : -.02f - .045f * swing - .13f * run + .23f * a.startle - .08f * a.guard;
         rotation(6, (lean + breathing) * (1f - a.fall));
-        float stance = zombie ? .52f : .55f - .075f * run;
+        float stance = .55f - .075f * run;
         // NpcSystem advances the phase by actual travel divided by this cycle length.
-        float cycleDistance = zombie ? 1.18f + .15f * (a.appearance & 3) : 1.19f + .45f * run;
+        float cycleDistance = rival ? 1.18f + .15f * (a.appearance & 3) + .32f * run : 1.19f + .45f * run;
         float halfTravel = .5f * stance * cycleDistance / width;
         // Keep the shoe inside the forward clearance probed by NpcSystem.
-        float clearReach = (zombie ? .455f : .55f) / width - TOE_REACH;
+        float clearReach = (rival ? .455f : .55f) / width - TOE_REACH;
         float fullReach = Math.min(.285f + .095f * run, clearReach);
         float envelope = (.115f + a.stepClearance * (fullReach - .115f)) * swing;
         float vertical = HIP - drop - ANKLE;
         float length = HIP - ANKLE;
         float legReach = (float) Math.sqrt(Math.max(0f, length * length - vertical * vertical));
         float reach = Math.min(halfTravel, Math.min(envelope, legReach));
-        leg(8, a.phase, stance, drop, halfTravel, reach, swing * (zombie ? .090f : .116f + .09f * run));
+        leg(8, a.phase, stance, drop, halfTravel, reach, swing * (.116f + .09f * run));
         leg(12, a.phase < .5f ? a.phase + .5f : a.phase - .5f, stance, drop, halfTravel, reach,
-                swing * (zombie ? .14f : .116f + .09f * run));
+                swing * (.116f + .09f * run));
 
-        float armSwing = wave * swing * (zombie ? .18f : .43f + .14f * run);
-        float left = zombie ? .31f + a.aggression * 1.08f - armSwing : -.04f - armSwing + .48f * a.startle;
-        float right = zombie ? .45f + a.aggression * .79f + armSwing : -.04f + armSwing + .61f * a.startle;
-        float elbow = zombie ? .27f + a.recoil * .35f + .31f * drawBack - .19f * extension
+        float armSwing = wave * swing * (.43f + .14f * run);
+        float left = rival ? .05f + a.aggression * .36f - armSwing : -.04f - armSwing + .48f * a.startle;
+        float right = rival ? .08f + a.aggression * .29f + armSwing : -.04f + armSwing + .61f * a.startle;
+        float elbow = rival ? .27f + a.recoil * .35f + .31f * drawBack - .19f * extension
                 : .18f + .53f * a.guard;
         left += -.74f * drawBack + .10f * extension;
         right += -1.56f * drawBack + .31f * extension;
@@ -223,6 +232,28 @@ final class NpcRenderer {
         pose[28] = width;
         pose[29] = height;
         rotation(30, a.lookYaw);
+    }
+
+    private void setBicyclePose(RideSystem.Vehicle bicycle, World world, Style style) {
+        BikeRig.pose(bicycle, world, grips);
+        float seat = grips[9] + .90f;
+        float rear = grips[10];
+        pose[0] -= rear * pose[4];
+        pose[2] += rear * pose[3];
+        pose[5] = HIP - seat / style.height;
+        float lean = grips[12];
+        rotation(6, lean);
+        float c = pose[6], s = pose[7];
+        for (int side = 0; side < 2; side++) {
+            int foot = (1 - side) * 4, hand = 16 + foot;
+            float footY = (seat - grips[foot + 1] - .033f) / style.height;
+            solveLimb(8 + side * 4, -(grips[foot + 2] - rear) / style.width, footY, HIP - KNEE, KNEE - ANKLE, 1f);
+            float handleY = (grips[hand + 1] - seat) / style.height, handleZ = (grips[hand + 2] - rear) / style.width;
+            float forward = s * handleY - c * handleZ;
+            float down = SHOULDER - HIP - c * handleY - s * handleZ;
+            solveLimb(16 + side * 4, forward, down, SHOULDER - ELBOW, .271f, -1f);
+        }
+        rotation(30, 0f);
     }
 
     private void rotation(int at, float angle) {
@@ -240,14 +271,14 @@ final class NpcRenderer {
             forward = reach * (-1f + 2f * t * t * (3f - 2f * t));
             ankleY += lift * (float) Math.sin(PI * t);
         }
-        float vertical = HIP - drop - ankleY;
-        float thigh = HIP - KNEE, shin = KNEE - ANKLE;
-        float distance = Math.min((float) Math.hypot(forward, vertical), thigh + shin);
+        solveLimb(at, forward, HIP - drop - ankleY, HIP - KNEE, KNEE - ANKLE, 1f);
+    }
+
+    private void solveLimb(int at, float forward, float vertical, float upper, float lower, float bend) {
+        float distance = Math.max(.001f, Math.min((float) Math.hypot(forward, vertical), upper + lower));
         float axis = (float) Math.atan2(forward, vertical);
-        float thighBend = angleBetween(thigh, distance, shin);
-        float shinBend = angleBetween(shin, distance, thigh);
-        rotation(at, axis + thighBend);
-        rotation(at + 2, axis - shinBend);
+        rotation(at, axis + bend * angleBetween(upper, distance, lower));
+        rotation(at + 2, axis - bend * angleBetween(lower, distance, upper));
     }
 
     private static float plantedForward(float position, float halfTravel, float reach) {
@@ -266,18 +297,18 @@ final class NpcRenderer {
     private static final class MeshData {
         final ByteBuffer vertices = ByteBuffer.allocateDirect(81_920).order(ByteOrder.nativeOrder());
         final ByteBuffer indices = ByteBuffer.allocateDirect(24_576).order(ByteOrder.nativeOrder());
-        final int humanIndices, zombieIndices;
+        final int humanIndices, rivalIndices;
 
         MeshData() {
             person(false);
             humanIndices = indices.position() / 2;
             person(true);
-            zombieIndices = indices.position() / 2 - humanIndices;
+            rivalIndices = indices.position() / 2 - humanIndices;
             vertices.flip();
             indices.flip();
         }
 
-        private void person(boolean zombie) {
+        private void person(boolean rival) {
             profile(TORSO, TROUSERS, WHITE, 8, 0f,
                     .79f,.007f,.116f,.064f, .86f,.01f,.158f,.085f, .98f,.005f,.137f,.09f);
             profile(TORSO, COAT, WHITE, 10, 0f,
@@ -287,7 +318,15 @@ final class NpcRenderer {
                     1.422f,.003f,.082f,.067f, 1.474f,.003f,.066f,.062f);
             profile(TORSO, SKIN, WHITE, 6, 0f,
                     1.449f,0f,.052f,.046f, 1.531f,-.01f,.052f,.052f);
-            int zipper = zombie ? 0x9b8b65 : 0x95a2a3;
+            if (rival) {
+                profile(TORSO, COAT, 0xe0e4e7, 8, 0f,
+                        1.02f,.197f,.157f,.098f, 1.05f,.204f,.181f,.115f, 1.30f,.206f,.181f,.115f,
+                        1.35f,.196f,.170f,.103f);
+                strip(TORSO, PAINT, 0xe8ddd0, -.14f,1.22f,.309f,.14f,1.22f,.309f,.018f);
+                for (int side = -1; side <= 1; side += 2)
+                    strip(TORSO, PAINT, 0x454951, side*.143f,1.373f,-.06f,side*.129f,1.059f,-.086f,.030f);
+            }
+            int zipper = 0x95a2a3;
             strip(TORSO, PAINT, zipper, 0f,.931f,-.101f,0f,1.02f,-.096f,.005f);
             strip(TORSO, PAINT, zipper, 0f,1.02f,-.096f,0f,1.2f,-.120f,.005f);
             strip(TORSO, PAINT, zipper, 0f,1.2f,-.120f,0f,1.37f,-.110f,.005f);
@@ -305,16 +344,15 @@ final class NpcRenderer {
                 profile(thigh+2, PAINT, 0x353a3e, 6, x,
                         .009f,-.039f,.066f,.128f, .044f,-.040f,.068f,.13f,
                         .087f,-.041f,.064f,.116f, .126f,-.012f,.051f,.07f);
-                profile(thigh+2, PAINT, zombie ? 0x5b594f : 0x778187, 6, x,
+                profile(thigh+2, PAINT, 0x778187, 6, x,
                         .010f,-.039f,.067f,.129f, .025f,-.039f,.069f,.132f);
 
                 profile(arm, COAT, WHITE, 6, ax,
                         1.079f,0f,.049f,.049f, 1.205f,0f,.062f,.061f,
                         1.348f,.005f,.073f,.073f, 1.415f,.006f,.064f,.062f);
-                boolean torn = zombie && side < 0;
-                profile(arm+1, torn ? SKIN : COAT, torn ? 0xd8e0dc : WHITE, 6, ax,
+                profile(arm+1, COAT, WHITE, 6, ax,
                         .914f,0f,.035f,.036f, 1.041f,.004f,.046f,.049f, 1.152f,.001f,.05f,.052f);
-                if (!torn) profile(arm+1, COAT, 0xafb6bd, 6, ax,
+                profile(arm+1, COAT, 0xafb6bd, 6, ax,
                         .91f,0f,.037f,.04f, .946f,0f,.038f,.042f);
                 profile(arm+1, SKIN, WHITE, 6, ax,
                         .803f,-.007f,.022f,.026f, .835f,-.007f,.037f,.029f,
@@ -326,19 +364,21 @@ final class NpcRenderer {
                     1.576f,-.017f,.087f,.076f, 1.635f,-.007f,.093f,.089f,
                     1.692f, .002f,.087f,.089f, 1.746f,.011f,.055f,.064f, 1.765f,.01f,.021f,.023f);
             profile(HEAD, HAIR, WHITE, 12, 0f,
-                    zombie ? 1.665f : 1.647f,.016f,.094f,.090f, 1.696f,.016f,.094f,.108f,
+                    1.647f,.016f,.094f,.090f, 1.696f,.016f,.094f,.108f,
                     1.748f,.016f,.067f,.073f, 1.778f,.013f,.021f,.023f);
+            if (rival) profile(HEAD, COAT, 0xe5e8f0, 12, 0f,
+                    1.686f,.012f,.103f,.110f, 1.711f,.015f,.109f,.114f, 1.765f,.019f,.082f,.094f,
+                    1.806f,.019f,.031f,.049f);
             profile(HEAD, SKIN, 0xedddd3, 5, 0f,
                     1.554f,-.091f,.012f,.011f, 1.577f,-.100f,.018f,.021f, 1.616f,-.091f,.010f,.013f);
-            strip(HEAD, PAINT, zombie ? 0x53625c : 0x855c52, -.023f,1.543f,-.0895f,.022f,1.544f,-.0895f,.007f);
+            strip(HEAD, PAINT, 0x855c52, -.023f,1.543f,-.0895f,.022f,1.544f,-.0895f,.007f);
             for (int side = -1; side <= 1; side += 2) {
                 profile(HEAD, SKIN, 0xe6dbd2, 5, side*.086f,
                         1.57f,-.002f,.008f,.018f, 1.599f,.003f,.018f,.023f, 1.632f,.002f,.013f,.018f);
                 float x = side * .038f;
-                int eye = zombie ? 0x80c9aa : 0x554941;
-                profile(HEAD, zombie ? EYES : PAINT, eye, 4, x,
+                profile(HEAD, PAINT, 0x554941, 4, x,
                         1.604f,-.087f,.010f,.006f, 1.614f,-.092f,.018f,.008f, 1.622f,-.087f,.013f,.004f);
-                strip(HEAD, zombie ? SKIN : HAIR, zombie ? 0x9ba4a0 : 0xa9a6a0,
+                strip(HEAD, HAIR, 0xa9a6a0,
                         x-.018f,1.631f,-.092f,x+.018f,1.635f,-.090f,.008f);
             }
         }
@@ -454,7 +494,6 @@ final class NpcRenderer {
             "  vec3 h=normalize(sun+normalize(uEye-world));\n" +
             "  float sheen=.052*pow(max(dot(n,h),0.),14.);\n" +
             "  vPaint=clamp((color*light+sheen)*uLighting,0.,1.);\n" +
-            "  if(material==5.)vPaint=max(vPaint,color*.83);\n" +
             "  gl_Position=uVP*vec4(world,1.);\n" +
             "}\n";
     private static final String FRAGMENT =

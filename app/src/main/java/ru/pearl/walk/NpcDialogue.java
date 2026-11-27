@@ -56,7 +56,7 @@ final class NpcDialogue implements AutoCloseable {
                 "Назад, он рядом!", "Отойди, осторожно!", "Слишком близко! Назад."),
         DANGER_WARN("выживший остановился и предупреждает об угрозе", Emotion.FEAR, Intent.WARN,
                 "Стой. Слышишь?", "Тихо. Там кто-то есть.", "Осторожно, он рядом."),
-        SHELTER("выживший дошёл до точки вне поля зрения зомби", Emotion.CALM, Intent.IDLE,
+        SHELTER("выживший дошёл до точки вне поля зрения соперников", Emotion.CALM, Intent.IDLE,
                 "Пока нас не видно.", "Здесь можно перевести дух.", "Постой. Кажется, нас не видно."),
         RECOVER("выживший успокаивается и возвращается", Emotion.CALM, Intent.IDLE,
                 "Кажется, всё спокойно.", "Кажется, можно идти.", "Они ушли?");
@@ -261,7 +261,7 @@ final class NpcDialogue implements AutoCloseable {
                 .put("name", "npc_reply").put("strict", true).put("schema", schema));
         JSONArray messages = new JSONArray()
                 .put(new JSONObject().put("role", "system").put("content",
-                        "Ты вымышленный выживший в районе у торгового центра. В игровом мире появились зомби. Ответь по схеме. "
+                        "Ты вымышленный житель района у торгового центра. За игровые точки соперничают команды курьеров. Ответь по схеме. "
                         + "Движение уже выбрано. Выбери одну из предложенных реплик и разрешённую эмоцию для этого события."))
                 .put(new JSONObject().put("role", "user").put("content",
                         "Персонаж: " + actor.fictionalName + ". Событие: " + event.description + "."));

@@ -27,25 +27,26 @@ final class RideSystem {
     // Order matches the mesh table written by tools/ride_models.py.
     enum Model {
         BICYCLE(Kind.BICYCLE), SCOOTER(Kind.SCOOTER), CAR(Kind.CAR),
-        SEDAN("sedan",4.797f,2.127f,-1.4f,1.35f,.33f,.81f,-.08f),
-        HATCHBACK("hatchback",4.097f,2.084f,-1.25f,1.2f,.32f,.785f,-.07f),
-        SUV("suv",4.947f,2.288f,-1.45f,1.45f,.38f,.885f,.16f),
-        SPORTS_CAR("sports_car",4.697f,2.231f,-1.4f,1.35f,.33f,.87f,-.31f);
+        SEDAN("sedan",4.797f,2.127f,-1.4f,1.35f,.33f,.81f,-.08f,1.465f),
+        HATCHBACK("hatchback",4.097f,2.084f,-1.25f,1.2f,.32f,.785f,-.07f,1.505f),
+        SUV("suv",4.947f,2.288f,-1.45f,1.45f,.38f,.885f,.16f,1.89f),
+        SPORTS_CAR("sports_car",4.697f,2.231f,-1.4f,1.35f,.33f,.87f,-.31f,1.215f);
 
         final String key;
         final Kind kind;
-        final float length,width,frontAxle,rearAxle,radius,track,seatHeight;
+        final float length,width,frontAxle,rearAxle,radius,track,seatHeight,height;
 
         Model(Kind kind){
             this.kind=kind;key=kind.name().toLowerCase(java.util.Locale.ROOT);
             length=kind.length;width=kind.parkedHalfWidth()*2;
             frontAxle=-kind.wheelbase*.5f;rearAxle=-frontAxle;radius=kind.wheelRadius;
-            track=kind==Kind.CAR?.79f:0;seatHeight=0;
+            track=kind==Kind.CAR?.79f:0;seatHeight=0;height=kind==Kind.CAR?1.58f:0f;
         }
 
-        Model(String key,float length,float width,float frontAxle,float rearAxle,float radius,float track,float seatHeight){
+        Model(String key,float length,float width,float frontAxle,float rearAxle,float radius,float track,float seatHeight,float height){
             this.key=key;kind=Kind.CAR;this.length=length;this.width=width;this.frontAxle=frontAxle;
             this.rearAxle=rearAxle;this.radius=radius;this.track=track;this.seatHeight=seatHeight;
+            this.height=height;
         }
     }
 
@@ -97,7 +98,10 @@ final class RideSystem {
 
         // Squared distance to the oriented footprint, including the ends.
         float gap2(float px,float pz){
-            float dx=px-x,dz=pz-z,c=(float)Math.cos(heading),s=(float)Math.sin(heading);
+            return gap2(px,pz,x,z,heading);
+        }
+        private float gap2(float px,float pz,float cx,float cz,float angle){
+            float dx=px-cx,dz=pz-cz,c=(float)Math.cos(angle),s=(float)Math.sin(angle);
             float across=Math.max(0,Math.abs(c*dx+s*dz)-model.width*.5f);
             float along=Math.max(0,Math.abs(-s*dx+c*dz)-model.length*.5f);
             return across*across+along*along;
@@ -183,18 +187,30 @@ final class RideSystem {
         }
         return false;
     }
+
+    boolean carSolidAt(float x,float z,float radius,float height){
+        int count=collect(x,z,3+radius,neighbors);
+        for(int i=0;i<count;i++){
+            Vehicle v=neighbors[i];
+            if(v==active||v.kind!=Kind.CAR||height<v.y-.04f||height>v.y+v.model.height)continue;
+            if(v.gap2(x,z)<radius*radius)return true;
+        }
+        return false;
+    }
+
     // Reject a pedestrian substep into a parked vehicle; ordinary walking uses the original solver.
     void guardWalker(Runner r,float oldX,float oldZ){
-        if(!overlapsParked(r.x,r.z,.28f,r.y))return;
-        boolean xFree=!overlapsParked(r.x,oldZ,.28f,r.y)&&world.walkable(r.x,oldZ,r.y);
-        boolean zFree=!overlapsParked(oldX,r.z,.28f,r.y)&&world.walkable(oldX,r.z,r.y);
+        float floor=r.grounded?r.y:world.floorBelow(oldX,oldZ,r.y);
+        if(!overlapsParked(r.x,r.z,.28f,floor))return;
+        boolean xFree=!overlapsParked(r.x,oldZ,.28f,floor)&&world.walkable(r.x,oldZ,floor);
+        boolean zFree=!overlapsParked(oldX,r.z,.28f,floor)&&world.walkable(oldX,r.z,floor);
         boolean slideX=xFree&&(!zFree||Math.abs(r.vx)>=Math.abs(r.vz));
         if(!slideX){r.x=oldX;r.vx=0;}
         if(slideX||!zFree){r.z=oldZ;r.vz=0;}
         r.speed=(float)Math.hypot(r.vx,r.vz);
         if(r.grounded){
-            float floor=world.floorNear(r.x,r.z,r.y);
-            if(floor>Float.NEGATIVE_INFINITY)r.y=floor;
+            float support=world.floorNear(r.x,r.z,r.y);
+            if(support>Float.NEGATIVE_INFINITY)r.y=support;
         }
     }
     private boolean clearLine(float x,float z,float tx,float tz,float floor,float radius){
@@ -240,6 +256,10 @@ final class RideSystem {
     }
 
     boolean moveCourierBike(Vehicle bike,float x,float z,float heading,float dt){
+        return moveCourierBike(bike,x,z,heading,dt,null);
+    }
+
+    boolean moveCourierBike(Vehicle bike,float x,float z,float heading,float dt,Runner pedestrian){
         if(bike==null||!bike.courier||byId.get(bike.id)!=bike||!(dt>0)||!finite(dt)||
                 !finite(x)||!finite(z)||!finite(heading))return false;
         float dx=x-bike.x,dz=z-bike.z,turn=wrap(heading-bike.heading);
@@ -249,7 +269,10 @@ final class RideSystem {
         float front=bike.frontFloor,rear=bike.rearFloor;
         for(int i=1;i<=steps;i++){
             float t=(float)i/steps;
-            if(!fitsAt(bike,bike.x+dx*t,bike.z+dz*t,bike.heading+turn*t,front,rear)){
+            float px=bike.x+dx*t,pz=bike.z+dz*t,angle=bike.heading+turn*t;
+            boolean overlaps=pedestrian!=null&&Math.abs(pedestrian.y-(front+rear)*.5f)<.55f&&
+                    bike.gap2(pedestrian.x,pedestrian.z,px,pz,angle)<.28f*.28f;
+            if(overlaps||!fitsAt(bike,px,pz,angle,front,rear)){
                 bike.speed=bike.steer=0;
                 return false;
             }

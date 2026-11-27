@@ -55,7 +55,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         try{scene=new Scene(this,new World(this));}catch(Exception e){throw new IllegalStateException(e);}
         SharedPreferences saved=getPreferences(MODE_PRIVATE);
         scene.inventory.restoreState(state==null?saved.getInt("inventory",0):state.getInt("inventory",saved.getInt("inventory",0)));
-        scene.setApocalypse(saved.getBoolean("apocalypse",true));
+        scene.setTerritoryMode(saved.getBoolean("territoryMode",saved.getBoolean("apocalypse",true)));
+        int captured=saved.getInt("territoryProgress",0);
+        scene.couriers.progress.restore(state==null?captured:state.getInt("territoryProgress",captured));
         voiceEnabled=saved.getBoolean("voiceEnabled",true);
         scene.voiceDetectionEnabled=voiceEnabled;
         float savedHour=saved.getFloat("dayHour",DayCycle.DEFAULT_HOUR);
@@ -71,8 +73,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             }
             scene.yaw=state.getFloat("yaw",scene.world.spawnYaw);
             scene.runner.heading=state.getFloat("heading",scene.yaw);
-            if(!scene.water.restore(state.getFloatArray("water"),scene.runner))
-                scene.rides.restore(state.getFloatArray("rides"),scene.runner);
+            if(scene.water.restore(state.getFloatArray("water"),scene.runner))
+                scene.rides.restoreParked(state.getFloatArray("rides"));
+            else scene.rides.restore(state.getFloatArray("rides"),scene.runner);
         }
         if(!scene.vitals.alive())scene.runner.collapseAwayFrom(scene.runner.x,scene.runner.z);
         scene.cameraY=scene.runner.y+1.10f;
@@ -165,7 +168,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             .setPositiveButton("К игре",null).create());
     }
     private void showMap(){
-        View mapView=scene.map.overview(this,scene.world.boundary,scene.hudX,scene.hudZ,scene.hudHeading);
+        View mapView=scene.map.overview(this,scene.world.boundary,scene.hudX,scene.hudZ,scene.hudHeading,
+                scene.territoryMode()?scene.couriers.progress:null);
         openPanel(new AlertDialog.Builder(this).setTitle("Балтийская жемчужина · "+scene.day.clockText()).setView(mapView)
                 .setNeutralButton("Источники",(dlg,id)->sources())
                 .setNegativeButton("День",(dlg,id)->{
@@ -177,7 +181,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private void showInventory(){
         String item=scene.inventory.hasItem()?(scene.inventory.isEquipped()?"Приливные клинки · снять":"Приливные клинки · экипировать")
                 :"Пусто · клинки в центральной галерее";
-        String mode=scene.apocalypse()?"Сценарий апокалипсиса · включён":"Сценарий апокалипсиса · выключен";
+        String mode=scene.territoryMode()?"Захват территорий · включён":"Захват территорий · выключен";
         boolean online=getPreferences(MODE_PRIVATE).getBoolean("npcRemote",false);
         String voiceMode=voiceEnabled?"Голос рядом · автоматически":"Голос рядом · выключен";
         openPanel(new AlertDialog.Builder(this).setTitle("Денис · инвентарь")
@@ -186,8 +190,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                     scene.inventory.setEquipped(!scene.inventory.isEquipped());
                     getPreferences(MODE_PRIVATE).edit().putInt("inventory",scene.inventory.saveState()).apply();
                 }else if(index==1){
-                    scene.setApocalypse(!scene.apocalypse());
-                    getPreferences(MODE_PRIVATE).edit().putBoolean("apocalypse",scene.apocalypse()).apply();
+                    scene.setTerritoryMode(!scene.territoryMode());
+                    getPreferences(MODE_PRIVATE).edit().putBoolean("territoryMode",scene.territoryMode()).apply();
                 }else if(index==2)showNpcSettings();
                 else if(index==3)showVoiceSettings();
                 else showGraphics();
@@ -335,6 +339,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             b.putFloatArray("water",scene.water.snapshot());
             b.putInt("inventory",scene.inventory.saveState());
             b.putInt("health",scene.vitals.health());
+            b.putInt("territoryProgress",scene.couriers.progress.snapshot());
         }
     }
     @Override public boolean onKeyDown(int keyCode,KeyEvent event){
@@ -411,7 +416,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         if(stopThermal!=null){stopThermal.run();stopThermal=null;}
         applyProfile();nextFrame();resetInteraction();surface.onPause();
         getPreferences(MODE_PRIVATE).edit().putFloat("dayHour",scene.day.hour())
-                .putInt("inventory",scene.inventory.saveState()).putInt("health",scene.vitals.health()).apply();
+                .putInt("inventory",scene.inventory.saveState()).putInt("health",scene.vitals.health())
+                .putInt("territoryProgress",scene.couriers.progress.snapshot()).apply();
         scene.footfalls.pause();super.onPause();
     }
     @Override protected void onDestroy(){
@@ -507,9 +513,17 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             }
             if(firstReady<0)firstReady=SystemClock.uptimeMillis();
             float radarR=Math.min(40*d,h*.095f);
-            scene.map.drawRadar(c,radarR+13*d,radarR+12*d,radarR,scene.hudX,scene.hudZ,scene.hudYaw,scene.hudHeading,scene.world.boundary);
+            scene.map.drawRadar(c,radarR+13*d,radarR+12*d,radarR,scene.hudX,scene.hudZ,scene.hudYaw,scene.hudHeading,scene.world.boundary,
+                    scene.territoryMode()?scene.couriers.progress:null);
             drawHealth(c,health,radarR*2+22*d,d);
             drawVoiceStatus(c,radarR*2+50*d,d);
+            String territory=scene.territoryStatus;
+            if(territory!=null){
+                paint.setTypeface(bold);paint.setTextSize(11*d);
+                float half=paint.measureText(territory)/2+8*d;
+                fill(0xcd2d4141);c.drawRoundRect(w/2-half,42*d,w/2+half,61*d,7*d,7*d,paint);
+                label(c,territory,w/2,55*d,11*d,0xfffaf4e4,true,true);
+            }
             fill(0x862a383a);c.drawRoundRect(w-122*d,13*d,w-14*d,34*d,8*d,8*d,paint);
             label(c,"Карта района  ⓘ",w-68*d,27*d,11*d,0xfff6f3e5,false,true);
             fill(0x862a383a);c.drawRoundRect(w-212*d,13*d,w-130*d,34*d,8*d,8*d,paint);
@@ -521,8 +535,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             RideSystem.Kind riding=scene.riding;
             String actionLabel=scene.actionLabel;
             if(riding!=null){
-                String driveLabel=riding==RideSystem.Kind.BICYCLE?"Педали":
-                        riding==RideSystem.Kind.SCOOTER?"Толчок":"Газ";
+                String driveLabel=riding==RideSystem.Kind.BICYCLE?"Педали":"Газ";
                 drawPedal(c,backX(),"Назад",rideButtons.held(BACK));
                 drawPedal(c,brakeX(),"Тормоз",rideButtons.held(BRAKE));
                 drawPedal(c,jumpX,driveLabel,rideButtons.held(DRIVE));
@@ -545,6 +558,12 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 fill(interactId>=0?0xd28a7352:0xc3314945);
                 c.drawRoundRect(x-1.67f*jumpR,y-.55f*jumpR,x+1.67f*jumpR,y+.55f*jumpR,.45f*jumpR,.45f*jumpR,paint);
                 label(c,actionLabel,x,y+3.5f*d,11*d,0xfffaf3dd,true,true);
+                float progress=scene.paintProgress;
+                if(progress>0f){
+                    float left=x-1.35f*jumpR,right=x+1.35f*jumpR,top=y+.42f*jumpR;
+                    fill(0xff243d45);c.drawRoundRect(left,top,right,top+3*d,1.5f*d,1.5f*d,paint);
+                    fill(0xff75c8ff);c.drawRoundRect(left,top,left+(right-left)*progress,top+3*d,1.5f*d,1.5f*d,paint);
+                }
             }
             String notice=scene.rideNotice;
             long elapsed=SystemClock.uptimeMillis()-firstReady;
@@ -678,7 +697,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 if(id==pinchId)pinchId=-1;
                 if(id==jumpId)jumpId=-1;
                 if(id==attackId)attackId=-1;
-                if(id==interactId)interactId=-1;
+                if(id==interactId){interactId=-1;scene.endInteraction();}
                 if(action==MotionEvent.ACTION_UP){
                     rideButtons.clear();publishRideButtons();
                 }else if(rideButtons.release(id))publishRideButtons();

@@ -48,34 +48,34 @@ final class NpcSurvivalCheck {
             npcs.step(STEP, x, y, z, targetable, 0f, 0f, true, damage);
         }
 
-        NpcSystem.Actor zombieWindup() {
-            int id = npcs.spawn(NpcSystem.Kind.ZOMBIE, 0f, 0f, 0f, 0);
+        NpcSystem.Actor rivalWindup() {
+            int id = npcs.spawn(NpcSystem.Kind.RIVAL, 0f, 0f, 0f, 0);
             if (id < 0) throw new AssertionError("spawn");
-            NpcSystem.Actor zombie = npcs.actorAt(0);
-            for (int frame = 0; frame < 90 && zombie.state != NpcSystem.State.WINDUP; frame++) {
+            NpcSystem.Actor rival = npcs.actorAt(0);
+            for (int frame = 0; frame < 90 && rival.state != NpcSystem.State.WINDUP; frame++) {
                 step(0f, 0f, -.90f, true);
             }
-            check(zombie.state == NpcSystem.State.WINDUP && zombie.attackPose < 0f && damage.contacts == 0,
+            check(rival.state == NpcSystem.State.WINDUP && rival.attackPose < 0f && damage.contacts == 0,
                     "the player sees a windup before damage");
-            return zombie;
+            return rival;
         }
 
-        void finishWindup(NpcSystem.Actor zombie, float x, float y, float z, boolean targetable) {
-            for (int frame = 0; frame < 30 && zombie.state == NpcSystem.State.WINDUP; frame++) {
+        void finishWindup(NpcSystem.Actor rival, float x, float y, float z, boolean targetable) {
+            for (int frame = 0; frame < 30 && rival.state == NpcSystem.State.WINDUP; frame++) {
                 step(x, y, z, targetable);
             }
-            check(zombie.state == NpcSystem.State.RECOVERY, "windup advances to bounded recovery");
+            check(rival.state == NpcSystem.State.RECOVERY, "windup advances to bounded recovery");
         }
     }
 
     private static void playerContact() {
         Fixture f = new Fixture();
-        NpcSystem.Actor zombie = f.zombieWindup();
-        f.finishWindup(zombie, 0f, 0f, -.90f, true);
-        check(f.damage.contacts == 1 && f.damage.total == 25 && f.damage.x == zombie.x && f.damage.z == zombie.z
-                && zombie.attackPose > .9f, "exactly one damage call with attacker coordinates at contact");
+        NpcSystem.Actor rival = f.rivalWindup();
+        f.finishWindup(rival, 0f, 0f, -.90f, true);
+        check(f.damage.contacts == 1 && f.damage.total == 25 && f.damage.x == rival.x && f.damage.z == rival.z
+                && rival.attackPose > .9f, "exactly one damage call with attacker coordinates at contact");
         for (int frame = 0; frame < 11; frame++) f.step(0f, 0f, -.90f, true);
-        check(f.damage.contacts == 1 && zombie.state == NpcSystem.State.RECOVERY && zombie.attackPose < .5f,
+        check(f.damage.contacts == 1 && rival.state == NpcSystem.State.RECOVERY && rival.attackPose < .5f,
                 "remaining in range during recovery does not repeat the hit");
         for (int frame = 0; frame < 40 && f.damage.contacts < 2; frame++) f.step(0f, 0f, -.90f, true);
         check(f.damage.contacts == 2, "a new windup after recovery can deliver a second contact");
@@ -83,29 +83,29 @@ final class NpcSurvivalCheck {
 
     private static void blocksAndCancellation() {
         Fixture wall = new Fixture();
-        NpcSystem.Actor w = wall.zombieWindup();
+        NpcSystem.Actor w = wall.rivalWindup();
         wall.floor.wall = true;
         wall.finishWindup(w, 0f, 0f, -.90f, true);
         check(wall.damage.contacts == 0, "a wall introduced after detection blocks contact");
 
         Fixture level = new Fixture();
-        level.finishWindup(level.zombieWindup(), 0f, .60f, -.90f, true);
+        level.finishWindup(level.rivalWindup(), 0f, .60f, -.90f, true);
         check(level.damage.contacts == 0, "same XZ range at a different elevation does not connect");
 
         Fixture dodge = new Fixture();
-        dodge.finishWindup(dodge.zombieWindup(), 0f, 0f, -1.35f, true);
+        dodge.finishWindup(dodge.rivalWindup(), 0f, 0f, -1.35f, true);
         check(dodge.damage.contacts == 0, "a dodge beyond reach cancels impact");
 
         Fixture flank = new Fixture();
-        flank.finishWindup(flank.zombieWindup(), 0f, 0f, .90f, true);
+        flank.finishWindup(flank.rivalWindup(), 0f, 0f, .90f, true);
         check(flank.damage.contacts == 0, "a dodge behind the locked facing cancels impact");
 
         Fixture inactive = new Fixture();
-        inactive.finishWindup(inactive.zombieWindup(), 0f, 0f, -.90f, false);
+        inactive.finishWindup(inactive.rivalWindup(), 0f, 0f, -.90f, false);
         check(inactive.damage.contacts == 0, "an inactive hero is excluded at contact");
 
         Fixture interrupted = new Fixture();
-        NpcSystem.Actor target = interrupted.zombieWindup();
+        NpcSystem.Actor target = interrupted.rivalWindup();
         int hit = interrupted.npcs.findRingContact(0f, 0f, -.90f, 0f, 1f, 0f, .30f);
         check(hit == target.id && interrupted.npcs.applyContact(hit, 0f, -.90f)
                 && target.state == NpcSystem.State.STAGGER && target.attackPose == 0f, "player contact interrupts a pending windup");
@@ -116,17 +116,17 @@ final class NpcSurvivalCheck {
     private static void unreachableNearTarget() {
         Fixture cover = new Fixture();
         cover.floor.lowCover = true;
-        cover.npcs.spawn(NpcSystem.Kind.ZOMBIE, 0f, 0f, 0f, 0);
-        NpcSystem.Actor zombie = cover.npcs.actorAt(0);
+        cover.npcs.spawn(NpcSystem.Kind.RIVAL, 0f, 0f, 0f, 0);
+        NpcSystem.Actor rival = cover.npcs.actorAt(0);
         boolean triedSide = false;
         for (int frame = 0; frame < 160 && !triedSide; frame++) {
             cover.step(0f, 0f, -.83f, true);
-            triedSide = Math.abs(zombie.x) > .32f;
+            triedSide = Math.abs(rival.x) > .32f;
         }
         check(triedSide && cover.damage.contacts == 0, "a visible target across low cover can trigger a detour without a strike");
 
         Fixture differentLevel = new Fixture();
-        differentLevel.npcs.spawn(NpcSystem.Kind.ZOMBIE, 0f, 0f, 0f, 0);
+        differentLevel.npcs.spawn(NpcSystem.Kind.RIVAL, 0f, 0f, 0f, 0);
         differentLevel.npcs.spawn(NpcSystem.Kind.HUMAN, 0f, -.92f, 0f, 0);
         differentLevel.floor.confined = true;
         NpcSystem.Actor local = differentLevel.npcs.actorAt(1);
@@ -136,7 +136,7 @@ final class NpcSurvivalCheck {
 
         Fixture twoTargets = new Fixture();
         twoTargets.floor.lowCover = true;
-        twoTargets.npcs.spawn(NpcSystem.Kind.ZOMBIE, 0f, 0f, 0f, 0);
+        twoTargets.npcs.spawn(NpcSystem.Kind.RIVAL, 0f, 0f, 0f, 0);
         twoTargets.npcs.spawn(NpcSystem.Kind.HUMAN, 0f, -.83f, 0f, 0);
         twoTargets.floor.confined = true;
         NpcSystem.Actor pursuer = twoTargets.npcs.actorAt(0);
@@ -156,18 +156,18 @@ final class NpcSurvivalCheck {
         Fixture f = new Fixture();
         f.npcs.spawn(NpcSystem.Kind.HUMAN, 0f, -.72f, 0f, 0);
         f.npcs.spawn(NpcSystem.Kind.HUMAN, .63f, -.66f, 0f, 1);
-        f.npcs.spawn(NpcSystem.Kind.ZOMBIE, 0f, 0f, 0f, 0);
+        f.npcs.spawn(NpcSystem.Kind.RIVAL, 0f, 0f, 0f, 0);
         f.floor.confined = true;
         NpcSystem.Actor first = f.npcs.actorAt(0);
         NpcSystem.Actor second = f.npcs.actorAt(1);
-        NpcSystem.Actor zombie = f.npcs.actorAt(2);
+        NpcSystem.Actor rival = f.npcs.actorAt(2);
         for (int frame = 0; frame < 90 && first.health() == 100; frame++) f.step(0f, 0f, 20f, false);
         check(first.health() == 75 && first.livingHuman() && second.health() == 100
                 && (first.state == NpcSystem.State.STARTLED || first.state == NpcSystem.State.HOLD),
                 "a visible survivor takes damage and reacts when the hero is unavailable");
         int healthAfterHit = first.health();
         for (int frame = 0; frame < 10; frame++) f.step(0f, 0f, 20f, false);
-        check(first.health() == healthAfterHit && zombie.state == NpcSystem.State.RECOVERY,
+        check(first.health() == healthAfterHit && rival.state == NpcSystem.State.RECOVERY,
                 "a survivor also receives one hit per attack cycle");
         for (int frame = 0; frame < MAX_FRAME_WAIT && first.health() > 0; frame++) f.step(0f, 0f, 20f, false);
         check(first.health() == 0 && !first.livingHuman()
@@ -181,16 +181,16 @@ final class NpcSurvivalCheck {
     private static void freshSelectionFavorsHealthySurvivor() {
         Fixture f = new Fixture();
         f.npcs.spawn(NpcSystem.Kind.HUMAN, 0f, -.80f, 0f, 0);
-        f.npcs.spawn(NpcSystem.Kind.ZOMBIE, 0f, 0f, 0f, 0);
+        f.npcs.spawn(NpcSystem.Kind.RIVAL, 0f, 0f, 0f, 0);
         f.floor.confined = true;
         NpcSystem.Actor injured = f.npcs.actorAt(0);
         for (int frame = 0; frame < 90 && injured.health() == 100; frame++) f.step(0f, 0f, 20f, false);
         check(injured.health() == 75, "the first survivor is injured before fresh target selection");
 
-        f.npcs.clearZombies();
+        f.npcs.clearRivals();
         f.floor.confined = false;
         f.npcs.spawn(NpcSystem.Kind.HUMAN, .64f, -.62f, 0f, 1);
-        f.npcs.spawn(NpcSystem.Kind.ZOMBIE, 0f, 0f, 0f, 0);
+        f.npcs.spawn(NpcSystem.Kind.RIVAL, 0f, 0f, 0f, 0);
         f.floor.confined = true;
         NpcSystem.Actor healthy = f.npcs.actorAt(1);
         for (int frame = 0; frame < 95 && healthy.health() == 100 && injured.health() == 75; frame++)
@@ -201,21 +201,21 @@ final class NpcSurvivalCheck {
 
     private static void stickyChoiceAndNoBystanderHit() {
         Fixture f = new Fixture();
-        NpcSystem.Actor zombie = f.zombieWindup();
+        NpcSystem.Actor rival = f.rivalWindup();
         f.npcs.spawn(NpcSystem.Kind.HUMAN, .68f, -.61f, 0f, 0);
         f.floor.confined = true;
         NpcSystem.Actor bystander = f.npcs.actorAt(1);
-        f.finishWindup(zombie, 0f, 0f, -3f, true);
+        f.finishWindup(rival, 0f, 0f, -3f, true);
         check(f.damage.contacts == 0 && bystander.health() == 100, "a locked swing cannot switch to an available bystander");
 
         Fixture stable = new Fixture();
-        stable.npcs.spawn(NpcSystem.Kind.ZOMBIE, 0f, 0f, 0f, 0);
+        stable.npcs.spawn(NpcSystem.Kind.RIVAL, 0f, 0f, 0f, 0);
         stable.npcs.spawn(NpcSystem.Kind.HUMAN, .63f, -.65f, 0f, 1);
         stable.floor.confined = true;
         NpcSystem.Actor attacker = stable.npcs.actorAt(0);
         for (int frame = 0; frame < 15 && attacker.state != NpcSystem.State.ALERT; frame++)
             stable.step(0f, 0f, -.78f, true);
-        check(attacker.state == NpcSystem.State.ALERT, "zombie acquired the initially nearer hero");
+        check(attacker.state == NpcSystem.State.ALERT, "rival acquired the initially nearer hero");
         for (int frame = 0; frame < 55 && stable.damage.contacts == 0; frame++)
             stable.step(0f, 0f, -.98f, true);
         check(stable.damage.contacts == 1 && stable.npcs.actorAt(1).health() == 100,
@@ -225,7 +225,7 @@ final class NpcSurvivalCheck {
     private static void voiceResponses() {
         Floor map = new Floor();
         NpcSystem npcs = new NpcSystem(map);
-        npcs.spawn(NpcSystem.Kind.ZOMBIE, 0f, 1.2f, 0f, 0);
+        npcs.spawn(NpcSystem.Kind.RIVAL, 0f, 1.2f, 0f, 0);
         AtomicInteger requests = new AtomicInteger();
         AtomicInteger clockReads = new AtomicInteger();
         NpcDialogue dialogue = new NpcDialogue(() -> "mock", (ignored, payload) -> {
@@ -235,7 +235,7 @@ final class NpcSurvivalCheck {
         try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear)) {
             encounters.setRemoteEnabled(true);
             int idleReads = clockReads.get();
-            check(!encounters.hasVoiceListener(0f, 0f, 0f), "a zombie cannot be the voice listener");
+            check(!encounters.hasVoiceListener(0f, 0f, 0f), "a rival cannot be the voice listener");
             npcs.spawn(NpcSystem.Kind.HUMAN, 4.2f, 0f, 0f, 1);
             npcs.spawn(NpcSystem.Kind.HUMAN, -3.1f, 0f, 0f, 0);
             check(encounters.hasVoiceListener(0f, 0f, 0f) && !encounters.hasVoiceListener(0f, 1.3f, 0f)
@@ -271,7 +271,7 @@ final class NpcSurvivalCheck {
             encounters.update(STEP, 0f, 0f, 0f, 0f, true, true);
             check(encounters.speech().caption.endsWith("Привет."), "locally queued reply shows while calm");
             f.floor.confined = false;
-            f.npcs.spawn(NpcSystem.Kind.ZOMBIE, 0f, 0f, 0f, 0);
+            f.npcs.spawn(NpcSystem.Kind.RIVAL, 0f, 0f, 0f, 0);
             f.floor.confined = true;
             boolean warned = false;
             for (int frame = 0; frame < 18; frame++) {
@@ -293,11 +293,11 @@ final class NpcSurvivalCheck {
 
     private static void legacyCaller() {
         NpcSystem n = new NpcSystem(new Floor());
-        n.spawn(NpcSystem.Kind.ZOMBIE, 0f, 0f, 0f, 0);
+        n.spawn(NpcSystem.Kind.RIVAL, 0f, 0f, 0f, 0);
         n.spawn(NpcSystem.Kind.HUMAN, .65f, -.68f, 0f, 0);
         for (int frame = 0; frame < 160; frame++) n.step(STEP, 0f, 0f, -.90f, true);
-        NpcSystem.Actor zombie = n.actorAt(0);
-        check(zombie.state != NpcSystem.State.WINDUP && zombie.state != NpcSystem.State.RECOVERY
+        NpcSystem.Actor rival = n.actorAt(0);
+        check(rival.state != NpcSystem.State.WINDUP && rival.state != NpcSystem.State.RECOVERY
                 && n.actorAt(1).health() == 100, "original step overload retains the no-damage simulation");
     }
 

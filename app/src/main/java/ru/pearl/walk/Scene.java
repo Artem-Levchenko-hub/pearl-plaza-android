@@ -17,6 +17,7 @@ final class Scene implements GLSurfaceView.Renderer {
     Runner runner;
     final RideSystem rides;
     final WaterSystem water;
+    final CourierTerritories couriers;
     final DayCycle day=new DayCycle();
     final HeroVitals vitals=new HeroVitals();
     final HeroInventory inventory=new HeroInventory(-47.7f,0f,445.1f);
@@ -31,24 +32,26 @@ final class Scene implements GLSurfaceView.Renderer {
     private final ChaseCamera.Floor cameraSupport=this::cameraFloor;
     private final HeroItemRenderer itemRenderer=new HeroItemRenderer();
     private final NpcRenderer npcRenderer=new NpcRenderer();
+    private final TerritoryRenderer territoryRenderer=new TerritoryRenderer();
     private final HeroCombat combat=new HeroCombat();
     private final NpcSystem npcs;
     private final HeroCombat.FantasyContact fantasyContact;
     private final HeroCombat.BladeOcclusion bladeOcclusion;
-    private final NpcSystem.HeroDamage zombieDamage=this::hitFromZombie;
+    private final NpcSystem.HeroDamage rivalDamage=this::hitFromRival;
     private WaterRenderer waterRenderer;
     volatile RideSystem.Kind riding,nearRide;
     volatile int rideKph;
     volatile String rideNotice;
-    volatile String actionLabel;
+    volatile String actionLabel,territoryStatus;
+    volatile float paintProgress;
     volatile boolean inWater,paddling,attackAvailable;
     volatile float swimStamina=1f;
-    private boolean interactRequested,attackRequested,combatCancelRequested,gasPressed,brakePressed,backPressed;
+    private boolean interactRequested,interactHeld,attackRequested,combatCancelRequested,gasPressed,brakePressed,backPressed;
     volatile int rideInputGeneration;
-    private boolean respawnRequested;
+    private boolean respawnRequested,paintAction;
     private String voicePhrase;
     volatile boolean voiceDetectionEnabled,voiceNearby;
-    private volatile boolean apocalypse=true;
+    private volatile boolean territoryMode=true;
     private float lookHold,noticeTime;
     final DistrictMap map;
     final Footfalls footfalls;
@@ -86,26 +89,29 @@ final class Scene implements GLSurfaceView.Renderer {
         context=c;world=w;runner=new Runner(w);rides=new RideSystem(w);yaw=w.spawnYaw;
         water=new WaterSystem(w,w.waterData);
         climbObstruction=(x,z,radius)->rides.overlapsParked(x,z,radius)||water.blocksFenceClimb(x,z,radius);
-        npcs=new NpcSystem(new NpcSystem.Environment(){
+        NpcSystem.Environment npcGround=new NpcSystem.Environment(){
             @Override public float floor(float x,float z){return world.floorNear(x,z,0f);}
             @Override public boolean canOccupy(float x,float z,float radius,float y){
-                return world.walkable(x,z,y)&&!world.solidAt(x,z,radius,y+.4f);
+                return world.walkable(x,z,y)&&!world.solidAt(x,z,radius,y+.4f)&&
+                        !water.blocksFenceClimb(x,z,radius)&&!rides.overlapsParked(x,z,radius);
             }
             @Override public boolean lineClear(float x,float y,float z,float tx,float ty,float tz){
                 return npcLineClear(x,y,z,tx,ty,tz);
             }
-        });
+        };
+        npcs=new NpcSystem(npcGround);
         if(w.interiorAt(inventory.pickupX,inventory.pickupZ)){
             npcs.spawn(NpcSystem.Kind.HUMAN,-54.0f,452.6f,.3f,0);
             npcs.spawn(NpcSystem.Kind.HUMAN,-45.5f,438.2f,2.2f,1);
             npcs.spawn(NpcSystem.Kind.HUMAN,-64.4f,420.5f,-1.4f,2);
             npcs.spawn(NpcSystem.Kind.HUMAN,-45.2f,466.0f,2.6f,3);
         }
-        bladeOcclusion=w::solidAt;
+        bladeOcclusion=(x,z,radius,y)->w.solidAt(x,z,radius,y)||rides.carSolidAt(x,z,radius,y);
         fantasyContact=(hx,hy,hz,rx,ry,rz,radius)->{
             int id=npcs.findRingContact(hx,hy,hz,rx,ry,rz,radius);
             return id>=0&&npcs.applyContact(id,hx,hz);
         };
+        couriers=new CourierTerritories(w,npcs,rides,npcGround);
         npcKeys=new NpcKeyStore(c);
         encounters=new NpcEncounters(npcs,new NpcDialogue(npcKeys),this::npcLineClear);
         map=new DistrictMap(c);footfalls=new Footfalls(c);
@@ -115,12 +121,13 @@ final class Scene implements GLSurfaceView.Renderer {
         int samples=Math.max(1,(int)Math.ceil(Math.hypot(tx-x,tz-z)/.15f));
         for(int i=1;i<=samples;i++){
             float a=(float)i/samples;
-            if(world.solidAt(x+(tx-x)*a,z+(tz-z)*a,.08f,y+(ty-y)*a))return false;
+            float px=x+(tx-x)*a,pz=z+(tz-z)*a,py=y+(ty-y)*a;
+            if(world.solidAt(px,pz,.08f,py)||rides.carSolidAt(px,pz,.08f,py))return false;
         }
         return true;
     }
-    boolean apocalypse(){return apocalypse;}
-    void setApocalypse(boolean enabled){apocalypse=enabled;}
+    boolean territoryMode(){return territoryMode;}
+    void setTerritoryMode(boolean enabled){territoryMode=enabled;}
     synchronized void stick(float x,float y){stickX=x;stickY=y;}
     synchronized void look(float x,float y){lookX+=x;lookY+=y;}
     void zoom(float ratio){
@@ -130,7 +137,8 @@ final class Scene implements GLSurfaceView.Renderer {
     synchronized void climbOnSpaceRelease(){
         if(!jumpRequested){jumpRequested=true;climbOnlyJump=true;}
     }
-    synchronized void interact(){interactRequested=true;}
+    synchronized void interact(){interactRequested=interactHeld=true;}
+    synchronized void endInteraction(){interactHeld=false;}
     synchronized void attack(){attackRequested=true;}
     synchronized void requestRespawn(){respawnRequested=true;}
     synchronized void queueVoicePhrase(String phrase){
@@ -150,7 +158,7 @@ final class Scene implements GLSurfaceView.Renderer {
     synchronized void presentAt(long timestamp,int fps){requestedFrame=timestamp;requestedFps=fps;}
     synchronized void release(){
         stickX=stickY=lookX=lookY=0;
-        jumpRequested=climbOnlyJump=interactRequested=attackRequested=gasPressed=brakePressed=backPressed=false;
+        jumpRequested=climbOnlyJump=interactRequested=interactHeld=attackRequested=gasPressed=brakePressed=backPressed=false;
         combatCancelRequested=true;
         voicePhrase=null;
         previous=requestedFrame=0;
@@ -274,8 +282,11 @@ final class Scene implements GLSurfaceView.Renderer {
             eye=glGetUniformLocation(program,"uEye");
             String[] uniforms={"uGround","uSign","uFace","uCladding","uDaylight","uElevation","uGrain","uFoliage"};
             String[] textures={"ground.webp","sign.png","human.jpg","cladding.jpg","daylight.webp","south-facade.jpg","surfaces.webp","foliage.png"};
+            int groundTexture=0,signTexture=0;
             for(int i=0;i<textures.length;i++){
                 int handle=texture(textures[i],i,i==3||i==4);
+                if(i==0)groundTexture=handle;
+                if(i==1)signTexture=handle;
                 if(i==2)bodyTexture=handle;
             }
             glUniform1i(glGetUniformLocation(program,"uFace"),2);
@@ -290,6 +301,7 @@ final class Scene implements GLSurfaceView.Renderer {
             rideRenderer.load(this,vertexArrays);
             npcRenderer.load(this,vertexArrays);
             itemRenderer.load(vertexArrays,this::link);
+            territoryRenderer.load(this,vertexArrays,groundTexture,signTexture);
             if(water.boardCount()>0)waterRenderer=new WaterRenderer(context);
             createShadowTarget();
             glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glClearColor(.77f,.82f,.85f,1);
@@ -321,7 +333,7 @@ final class Scene implements GLSurfaceView.Renderer {
     }
     @Override public void onDrawFrame(GL10 gl){
         long now;float dt,elapsed;
-        float sx,sy;boolean pressedJump,climbOnly,interact,attack,cancelCombat,gas,brake,back,respawn;
+        float sx,sy;boolean pressedJump,climbOnly,interact,holdAction,attack,cancelCombat,gas,brake,back,respawn;
         String utterance;
         synchronized(this){
             // Coalesced GL draws consume the latest display timestamp once.
@@ -334,25 +346,18 @@ final class Scene implements GLSurfaceView.Renderer {
             lookX=lookY=0;sx=stickX;sy=stickY;
             pressedJump=jumpRequested;climbOnly=climbOnlyJump;
             jumpRequested=climbOnlyJump=false;
-            interact=interactRequested;interactRequested=false;
+            interact=interactRequested;interactRequested=false;holdAction=interactHeld;
             attack=attackRequested;attackRequested=false;gas=gasPressed;brake=brakePressed;back=backPressed;
             cancelCombat=combatCancelRequested;combatCancelRequested=false;
             respawn=respawnRequested;respawnRequested=false;
             utterance=voicePhrase;voicePhrase=null;
         }
         if(cancelCombat)combat.cancelAttack();
+        if(!holdAction||interact)paintAction=false;
         vitals.advance(dt);
         day.advance(elapsed);day.sampleLighting(lighting);
-        boolean scenario=apocalypse;
-        if(combat.isEnabled()!=scenario){
-            combat.setEnabled(scenario);
-            npcs.clearZombies();
-            if(scenario&&world.interiorAt(inventory.pickupX,inventory.pickupZ)){
-                npcs.spawn(NpcSystem.Kind.ZOMBIE,-48.1f,412.1f,3.0f,0);
-                npcs.spawn(NpcSystem.Kind.ZOMBIE,-75.4f,420.0f,1.3f,1);
-                npcs.spawn(NpcSystem.Kind.ZOMBIE,-41.1f,459.8f,-.9f,2);
-            }
-        }
+        boolean scenario=territoryMode;
+        if(combat.isEnabled()!=scenario)combat.setEnabled(scenario);
         float sn=(float)Math.sin(yaw),cs=(float)Math.cos(yaw);
         float dx=sx*cs+sy*sn,dz=sx*sn-sy*cs;
         float priorSpeed=runner.speed;
@@ -405,10 +410,25 @@ final class Scene implements GLSurfaceView.Renderer {
             }
             combat.advance(dt,inventory,canAttack(),runner.x,runner.y,runner.z,runner.heading,
                     runner.tip,skeleton.uniforms,bladeOcclusion,fantasyContact);
+            boolean targetsHero=vehicle==null&&!water.ownsRunner()&&vitals.alive()&&runner.grounded&&!runner.fallen;
+            couriers.update(dt,runner,scenario,targetsHero,rivalDamage);
         }
         boolean afloat=water.swimming()||water.riding();
         boolean npcOnFoot=vehicle==null&&!water.ownsRunner()&&vitals.alive();
-        npcs.step(dt,runner.x,runner.y,runner.z,npcOnFoot,runner.fallen?0f:runner.speed,runner.phase,runner.grounded,zombieDamage);
+        npcs.step(dt,runner.x,runner.y,runner.z,npcOnFoot,runner.fallen?0f:runner.speed,runner.phase,runner.grounded,rivalDamage);
+        int painting=scenario&&npcOnFoot&&!runner.climb.active()&&runner.speed<.22f&&Math.hypot(sx,sy)<.09f
+                ?couriers.paintingAt(runner):-1;
+        if(painting<0)paintAction=false;
+        if(couriers.progress.paint(painting,holdAction&&paintAction,dt)){
+            rideNotice="Точка теперь принадлежит Яндекс Лавке";noticeTime=3.2f;
+        }
+        paintProgress=couriers.progress.paintFraction(painting);
+        if(paintProgress>0f){
+            TerritorySystem.Site site=TerritorySystem.site(painting);
+            float heading=(float)Math.atan2(site.x-runner.x,runner.z-site.z);
+            float angle=heading-runner.heading;
+            runner.heading+=(float)Math.atan2(Math.sin(angle),Math.cos(angle))*Math.min(1f,dt*10f);
+        }
         FenceClimb climb=runner.climb;
         boolean climbing=climb.active();
         if(climbing){
@@ -460,8 +480,13 @@ final class Scene implements GLSurfaceView.Renderer {
         if(camera.distance>.001f)Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,pivotX,camera.targetY,pivotZ,0,1,0);
         else Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,eyeX-backX,eyeY-vertical,eyeZ-backZ,0,1,0);
         Matrix.multiplyMM(vp,0,proj,0,view,0);frustum();
-        boolean holding=!climbing&&vehicle==null&&!water.ownsRunner()&&scenario&&vitals.alive()&&inventory.isEquipped();
+        boolean holding=paintProgress==0f&&!climbing&&vehicle==null&&!water.ownsRunner()&&scenario&&vitals.alive()&&inventory.isEquipped();
         combat.applyPose(skeleton.uniforms,combatPose,holding);
+        if(paintProgress>0f){
+            combatPose[16]=1.09f+.13f*(float)Math.sin(paintProgress*14f);
+            combatPose[17]=.72f;
+            combatPose[18]=.12f;
+        }
         swimPose.update(water,runner,dt,combatPose);
         float bodyTop=afloat?swimPose.bodyTop():ChaseCamera.STANDING_BODY_TOP;
         float coverage=camera.actorCoverage(runner.x,runner.y,runner.z,bodyTop);
@@ -532,12 +557,14 @@ final class Scene implements GLSurfaceView.Renderer {
         itemRenderer.drawPickup(vp,inventory,daylight,eyeX,eyeY,eyeZ);
         if(holding&&coverage>0)
             itemRenderer.drawHeld(vp,combat,rig,runner.x,actorY,runner.z,runner.heading,tip,daylight,coverage);
+        if(scenario)territoryRenderer.draw(this,couriers.progress,eyeX,eyeZ,daylight,paintProgress>0f?painting:-1);
         hudX=runner.x;hudZ=runner.z;hudYaw=yaw;hudHeading=runner.heading;
+        territoryStatus=scenario?couriers.status(inventory.isEquipped()):null;
         RideSystem.Vehicle nearby=vehicle==null&&!water.ownsRunner()?rides.nearby(runner):null;
         nearRide=nearby==null?null:nearby.kind;riding=vehicle==null?null:vehicle.kind;
         rideKph=vehicle==null?0:Math.round(Math.abs(vehicle.speed)*3.6f);
         inWater=water.ownsRunner();paddling=water.riding();swimStamina=water.stamina();
-        attackAvailable=scenario&&inventory.isEquipped()&&canAttack();
+        attackAvailable=scenario&&paintProgress==0f&&inventory.isEquipped()&&canAttack();
         actionLabel=interactionLabel(vehicle,nearby);
         atEdge=!World.inside(world.boundary,runner.x+dx*1.4f,runner.z+dz*1.4f);
         if(++frames==2)Log.i("PearlWalk","first frames, GL error="+glGetError());
@@ -549,10 +576,11 @@ final class Scene implements GLSurfaceView.Renderer {
     }
 
     private boolean cameraSolid(float x,float z,float radius,float y){
-        return water.ownsRunner()?water.cameraSolid(x,z,radius):world.solidAt(x,z,radius,y);
+        return (water.ownsRunner()?water.cameraSolid(x,z,radius):world.solidAt(x,z,radius,y))||
+                rides.carSolidAt(x,z,radius,y);
     }
 
-    private void hitFromZombie(int amount,float x,float z){
+    private void hitFromRival(int amount,float x,float z){
         if(!vitals.damage(amount))return;
         runner.compression=Math.max(runner.compression,.24f);
         if(!vitals.alive()){
@@ -581,6 +609,8 @@ final class Scene implements GLSurfaceView.Renderer {
         if(water.riding())return "Сойти с SUP";
         if(water.action(runner)==WaterSystem.Action.MOUNT)return "Сесть на SUP";
         if(water.ownsRunner())return null;
+        if(territoryMode&&couriers.canPickUp(runner))return "Взять краску";
+        if(territoryMode&&couriers.paintingAt(runner)>=0)return "Красить";
         if(inventory.canPickUp(runner.x,runner.y,runner.z))return "Подобрать";
         return nearby==null?null:nearby.kind.label;
     }
@@ -599,6 +629,11 @@ final class Scene implements GLSurfaceView.Renderer {
                 return;
             }
             if(water.ownsRunner())return;
+            if(territoryMode&&couriers.pickUp(runner)){
+                rideNotice="Краска найдена. Подойдите к вывеске";noticeTime=2.5f;
+                return;
+            }
+            if(territoryMode&&couriers.paintingAt(runner)>=0){paintAction=true;combat.cancelAttack();return;}
             if(inventory.tryPickup(runner.x,runner.y,runner.z)){
                 rideNotice="Приливные клинки экипированы";noticeTime=2f;
                 return;
