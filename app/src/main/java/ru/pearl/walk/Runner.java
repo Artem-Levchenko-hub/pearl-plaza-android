@@ -155,11 +155,13 @@ final class Runner {
         // or during an explicit jump. Momentum carries the body through it.
         boolean braking=wishSpeed<.001f;
         float alignment=oldSpeed>.05f&&wishSpeed>.001f?(vx*desiredX+vz*desiredZ)/(oldSpeed*wishSpeed):1;
-        // A deliberate stop uses the available grip more strongly than a
-        // forward drive. Reversing transfers weight before pushing the other
-        // way; all three requests remain subject to normal-force traction.
-        float grip=braking?.95f+.50f*runBlend:.95f-.40f*runBlend*Math.max(0,-alignment);
-        float response=braking?11:7.5f;
+        // Small commands just outside the stick dead zone mostly request braking
+        // at running speed. Recover steering grip as the requested speed grows.
+        float brakeWeight=braking?1:(1-smooth(wishSpeed/.75f))*smooth((oldSpeed-wishSpeed)/.25f);
+        float brakeGrip=.50f*runBlend*brakeWeight;
+        float reverseCost=.40f*runBlend*Math.max(0,-alignment)*(1-brakeWeight);
+        float grip=.95f+brakeGrip-reverseCost;
+        float response=7.5f+3.5f*brakeWeight;
         float deltaX=(desiredX-vx)*Math.min(1,response*dt);
         float deltaZ=(desiredZ-vz)*Math.min(1,response*dt);
         float requested=(float)Math.hypot(deltaX,deltaZ);
