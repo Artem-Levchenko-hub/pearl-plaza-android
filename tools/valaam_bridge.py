@@ -34,6 +34,7 @@ GREEN = (101, 150, 125)
 STEEL = (158, 169, 170)
 SHADOW_STEEL = (114, 126, 130)
 CONCRETE = (166, 168, 162)
+WET_CONCRETE = (125, 130, 116)
 SEAL = (60, 62, 59)
 ASPHALT_UV = [(3., 0.)] * 4
 
@@ -154,21 +155,22 @@ class Bridge:
         x,z = self.xy(s,d)
         return x, self.elevation(s)+height, z
 
-    def ribbon(self, m, a, b, section, color, *, end_section=None, close=False, material=0, uv=None):
+    def ribbon(self, m, a, b, section, color, *, end_section=None, close=False, material=0,
+               uv=None, light_scale=None):
         # Each section is a polyline (transverse offset, height above roadway).
         start = [self.pt(a, d, h) for d, h in section]
         end = [self.pt(b, d, h) for d, h in end_section or section]
         for j in range(len(section) if close else len(section)-1):
             k = (j+1) % len(section)
-            m.quad(start[j], end[j], end[k], start[k], color, material, uv)
+            m.quad(start[j], end[j], end[k], start[k], color, material, uv, light_scale=light_scale)
 
-    def solid(self, m, a, b, section, color, *, open_base=False):
-        self.ribbon(m, a, b, section, color, close=not open_base)
+    def solid(self, m, a, b, section, color, *, open_base=False, light_scale=None):
+        self.ribbon(m, a, b, section, color, close=not open_base, light_scale=light_scale)
         faces = mapbox_earcut.triangulate_float64(np.asarray(section), np.array([len(section)], dtype=np.uint32))
         for station, reverse in ((a, True), (b, False)):
             points = [self.pt(station, d, h) for d, h in section]
             for face in faces.reshape(-1, 3):
-                m.tri(*(points[i] for i in (face[::-1] if reverse else face)), color)
+                m.tri(*(points[i] for i in (face[::-1] if reverse else face)), color, light_scale=light_scale)
 
     def blade(self, m, s, side):
         rail = side*(EDGE-.14)
@@ -354,7 +356,7 @@ class Bridge:
         bearing = [tuple(a + (b - a) * .82 for a, b in zip(p, q))
                    for p, q in zip(shoulder, head)]
         levels = (base, wet, splash, shaft, shoulder, bearing, head)
-        colors = ((103, 112, 100), (125, 130, 116), CONCRETE, CONCRETE, CONCRETE, (133, 140, 135))
+        colors = ((103, 112, 100), WET_CONCRETE, CONCRETE, CONCRETE, CONCRETE, (133, 140, 135))
         for lower, upper, color in zip(levels, levels[1:], colors):
             for i in range(4):
                 j = (i+1) % 4
@@ -496,11 +498,17 @@ class Bridge:
                 m.tri(*reversed(start), color)
                 m.tri(*end, color)
                 m.quad(start[1], end[1], end[2], start[2], color)
+        # Grade the exposed northern concrete toward the tone of the nearby pier waterline.
+        wet_scale = sum(WET_CONCRETE) / sum(CONCRETE)
+        def north_abutment_light(_x, y, _z):
+            return wet_scale if y <= WATER_LEVEL else 1.
+
         for s in (5.73, length-6.75):
             start, end = s-.57, s+.42
             base = WATER_LEVEL - .26 - max(self.elevation(start),self.elevation(end))
             abutment = [(-EDGE+.58,base), (EDGE-.58,base), (EDGE-.58,-.24), (-EDGE+.58,-.24)]
-            self.solid(m, start, end, abutment, (148, 152, 146))
+            light_scale = north_abutment_light if s > length*.5 else None
+            self.solid(m, start, end, abutment, (148, 152, 146), light_scale=light_scale)
         for s in (length/3, 2*length/3):
             for d in (-6.9, 0., 6.9):
                 self.pier(m, s, d)
