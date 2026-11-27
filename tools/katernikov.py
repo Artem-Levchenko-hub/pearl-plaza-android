@@ -104,7 +104,7 @@ class Wall:
         for y in (lo, hi - .045, *rails):
             self.face(s, t, y, y + .045, back + .035, GRAPHITE)
 
-    def loggia(self,s,t,lo,hi,variant):
+    def loggia(self,s,t,lo,hi,variant,*,close_head=False):
         # The painted fascia, glass return and balustrade are all visible in
         # Florstein's street photograph, particularly along the upper corners.
         depth=.71
@@ -116,6 +116,12 @@ class Wall:
                   [(right,.145),(left,.145),(left,.023),(right,.023)])
         self.jamb(s,lo+.08,hi-.07,-.075,0,UNDER)
         self.jamb(t,lo+.08,hi-.07,-.075,0,UNDER)
+        if close_head:
+            # Close the opening above the glass using the existing reveal finish.
+            self.face(s,t,hi-.07,hi,-.075,UNDER)
+            self.shelf(s,t,hi,-.075,0,UNDER)
+            self.jamb(s,hi-.07,hi,-.075,0,UNDER)
+            self.jamb(t,hi-.07,hi,-.075,0,UNDER)
         self.shelf(s-.06,t+.06,lo+.06,-.09,depth,(151,151,140))
         self.shelf(s-.06,t+.06,lo-.13,-.09,depth,UNDER)
         self.face(s-.06,t+.06,lo-.13,lo+.08,depth,GRAPHITE)
@@ -280,7 +286,7 @@ def walls(m,p,base,h,floors,key,shop=False,penthouse=False):
                     wall.framed_glass(a, c, sill, lintel, inset, 2 if market or shop_entry else 3,
                                       (sill + (lintel - sill) * .65,) if market else ())
                 elif balcony:
-                    wall.loggia(a,c,sill,lintel,variant)
+                    wall.loggia(a,c,sill,lintel,variant,close_head=key=='307080838')
                 elif not (shop or horizontal_slot or penthouse) and c-a>2.06 and (index+b)%4!=0:
                     middle=(a+c)/2
                     wall.window(a,middle-.18,sill,lintel,inset,variant)
