@@ -697,14 +697,14 @@ def _furniture(mesh, walls, decks):
             if not decks[2].buffer(-.45).covers(group):
                 continue
             y = FLOORS[2]
-            mesh.box(x, y, z, .11, .72, .11, METAL)
-            mesh.box(x, y + .72, z, .93, .074, 1.08, WHITE)
+            mesh.box(x, y, z, .11, .72, .11, METAL, INTERIOR)
+            mesh.box(x, y + .72, z, .93, .074, 1.08, WHITE, INTERIOR)
             for side in (-1, 1):
                 cx = x + side * .78
                 seat = (128, 155, 110) if int(z) % 2 == 0 else (76, 85, 78)
-                mesh.box(cx, y + .39, z, .44, .071, .45, seat)
-                mesh.box(cx + side * .20, y + .42, z, .064, .50, .45, seat)
-                mesh.box(cx, y, z, .037, .39, .37, METAL)
+                mesh.box(cx, y + .39, z, .44, .071, .45, seat, INTERIOR)
+                mesh.box(cx + side * .20, y + .42, z, .064, .50, .45, seat, INTERIOR)
+                mesh.box(cx, y, z, .037, .39, .37, METAL, INTERIOR)
             _wall(walls, box(x - 1.01, z - .54, x + 1.01, z + .54), y, y + .83)
     for x, z in ((-69., 380.65), (-59.5, 380.6), (-77.9, 409.0), (-61.5, 409.0)):
         if decks[2].buffer(-.6).covers(Point(x, z)):

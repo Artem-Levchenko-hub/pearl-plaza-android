@@ -11,7 +11,7 @@ from shapely.ops import unary_union
 from district_light import VERTEX
 from geometry import Mesh
 from plaza_floor import FINISHES, MATERIAL, add_floor, floor_zones
-from plaza_interior import FLOORS, INTERIOR, PUBLIC_APPROACHES, _layouts, _ramp, build
+from plaza_interior import FLOORS, INTERIOR, PUBLIC_APPROACHES, _furniture, _layouts, _ramp, build
 
 
 WORLD_JSON = Path(__file__).resolve().parents[1] / 'app/src/main/assets/world.json'
@@ -105,6 +105,16 @@ class PlazaFloorTest(unittest.TestCase):
         materials = set(vertices['color'][:, 3])
         self.assertIn(INTERIOR, materials)
         self.assertNotIn(0, materials, 'escalator frame uses outdoor day/night lighting')
+
+    def test_food_court_dining_set_uses_the_upper_gallery_light(self):
+        mesh = Mesh(tiled=False)
+        _furniture(mesh, [], self.decks)
+        vertices = np.frombuffer(mesh.parts[(0, 0)], VERTEX).reshape(-1, 3)
+        x, y, z = np.moveaxis(vertices['xyz'], -1, 0)
+        dining_set = vertices[((abs(x + 75.4) < 1.055) & (y >= FLOORS[2] - .001)
+                               & (abs(z - 396.3) < .55)).all(axis=1)]
+        self.assertGreater(len(dining_set), 0)
+        self.assertEqual(set(dining_set['color'][:, :, 3].flat), {INTERIOR})
 
 
 if __name__ == '__main__':
