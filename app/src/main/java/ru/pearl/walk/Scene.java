@@ -304,7 +304,7 @@ final class Scene implements GLSurfaceView.Renderer {
             npcRenderer.load(this,vertexArrays);
             itemRenderer.load(vertexArrays,this::link);
             territoryRenderer.load(this,vertexArrays,groundTexture,signTexture);
-            if(water.boardCount()>0)waterRenderer=new WaterRenderer(context);
+            if(water.boardCount()>0)waterRenderer=new WaterRenderer(context,world.waterData);
             createShadowTarget();
             glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LEQUAL);glClearColor(.77f,.82f,.85f,1);
             int error=glGetError();

@@ -2,18 +2,18 @@ package ru.pearl.walk;
 
 import android.content.Context;
 import android.opengl.GLES30;
-import android.util.JsonReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.TreeSet;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 import static android.opengl.GLES20.*;
 
 /** SUP geometry and the canal surface drawn against the city's depth buffer. */
@@ -46,7 +46,7 @@ final class WaterRenderer {
     private final int[] paddleFirst=new int[2], paddleCount=new int[2];
     private final float[] model=new float[16], grips=new float[6];
 
-    WaterRenderer(Context context)throws IOException{
+    WaterRenderer(Context context,JSONObject waterData)throws IOException,JSONException{
         String version=glGetString(GL_VERSION);
         if(version==null)throw new IllegalStateException("SUP renderer requires a current GLES context");
         boolean vertexArrays=version.startsWith("OpenGL ES 3.");
@@ -84,7 +84,7 @@ final class WaterRenderer {
         }
         glBindBuffer(GL_ARRAY_BUFFER,0);
         model[15]=1;
-        Surface surface=Surface.load(context);
+        Surface surface=Surface.load(waterData);
         canal=surface==null?null:new Canal(surface,vertex,fragment,vertexArrays);
     }
 
@@ -274,81 +274,50 @@ final class WaterRenderer {
             halfX=(x1-x0)*.5f;halfZ=(z1-z0)*.5f;
         }
 
-        static Surface load(Context context)throws IOException{
-            // Read only the water fields. The world has already been parsed by Scene's World.
-            try(JsonReader reader=new JsonReader(new InputStreamReader(
-                    context.getAssets().open("world.json"),StandardCharsets.UTF_8))){
-                reader.beginObject();
-                while(reader.hasNext()){
-                    if("water".equals(reader.nextName()))return readWater(reader);
-                    reader.skipValue();
-                }
-                return null;
-            }
-        }
-
-        private static Surface readWater(JsonReader reader)throws IOException{
+        static Surface load(JSONObject water)throws JSONException{
+            if(water==null)return null;
             ArrayList<float[]> rings=new ArrayList<>(), coast=new ArrayList<>();
-            float edgeZ=Float.NaN;
-            reader.beginObject();
-            while(reader.hasNext()){
-                String field=reader.nextName();
-                if("areas".equals(field))readArea(reader,rings);
-                else if("shoreGuards".equals(field))readRings(reader,coast);
-                else if("access".equals(field))edgeZ=readEdgeZ(reader);
-                else reader.skipValue();
-            }
-            reader.endObject();
+            JSONArray areas=array(water,"areas");
+            // WaterSystem already chose the connected reach from the stone slipway.
+            if(areas!=null&&areas.length()>0)readRings(areas.getJSONArray(0),rings);
+            readRings(array(water,"shoreGuards"),coast);
+            float edgeZ=readEdgeZ(array(water,"access"));
             if(rings.isEmpty())return null;
             float[] vertices=slice(rings,coast.isEmpty()?rings:coast,edgeZ);
             return vertices==null?null:new Surface(vertices,rings);
         }
 
-        private static float readEdgeZ(JsonReader reader)throws IOException{
-            float z=Float.NaN;
-            reader.beginArray();
-            if(reader.hasNext()){
-                reader.beginObject();
-                while(reader.hasNext()){
-                    if("edge".equals(reader.nextName())){
-                        reader.beginArray();
-                        reader.skipValue();
-                        z=(float)reader.nextDouble();
-                        reader.endArray();
-                    }else reader.skipValue();
-                }
-                reader.endObject();
-            }
-            while(reader.hasNext())reader.skipValue();
-            reader.endArray();
-            return z;
+        private static JSONArray array(JSONObject source,String name)throws JSONException{
+            return source.has(name)?source.getJSONArray(name):null;
         }
 
-        private static void readArea(JsonReader reader,ArrayList<float[]> rings)throws IOException{
-            reader.beginArray();
-            // WaterSystem already chose the connected reach from the stone slipway.
-            if(reader.hasNext())readRings(reader,rings);
-            while(reader.hasNext())reader.skipValue();
-            reader.endArray();
+        private static float readEdgeZ(JSONArray access)throws JSONException{
+            if(access==null||access.length()==0)return Float.NaN;
+            JSONArray edge=array(access.getJSONObject(0),"edge");
+            if(edge==null)return Float.NaN;
+            if(edge.length()!=2)throw new JSONException("Invalid water access edge");
+            return coordinate(edge,1);
         }
 
-        private static void readRings(JsonReader reader,ArrayList<float[]> rings)throws IOException{
-            reader.beginArray();
-            while(reader.hasNext()){
-                float[] ring=new float[32];
-                int size=0;
-                reader.beginArray();
-                while(reader.hasNext()){
-                    reader.beginArray();
-                    if(size==ring.length)ring=Arrays.copyOf(ring,size*2);
-                    ring[size++]=(float)reader.nextDouble();
-                    ring[size++]=(float)reader.nextDouble();
-                    reader.endArray();
+        private static void readRings(JSONArray source,ArrayList<float[]> rings)throws JSONException{
+            if(source==null)return;
+            for(int i=0;i<source.length();i++){
+                JSONArray points=source.getJSONArray(i);
+                float[] ring=new float[points.length()*2];
+                for(int j=0;j<points.length();j++){
+                    JSONArray point=points.getJSONArray(j);
+                    if(point.length()!=2)throw new JSONException("Invalid water ring point");
+                    ring[j*2]=coordinate(point,0);
+                    ring[j*2+1]=coordinate(point,1);
                 }
-                reader.endArray();
-                if(size>=8)rings.add(Arrays.copyOf(ring,size));
+                if(ring.length>=8)rings.add(ring);
             }
-            reader.endArray();
+        }
+
+        private static float coordinate(JSONArray point,int index)throws JSONException{
+            double value=point.getDouble(index);
+            if(Double.isNaN(value)||Double.isInfinite(value))throw new JSONException("Invalid water coordinate");
+            return (float)value;
         }
 
         private static float[] slice(ArrayList<float[]> rings,ArrayList<float[]> coast,float edgeZ){
