@@ -22,7 +22,9 @@ https://www.p106.org.ru/index.php/about/struktura
 
 outer_district._building_mesh calls build_facade for the original outline.
 The doors sit just behind the collision outline on shallow mounting
-reveals, with the sills at the height of the district paths.
+reveals. The east flight and ramp meet at a raised sill. OSM records
+four risers, handrails and wheelchair access. The rise, widths and
+ramp alignment are modeled from the frontage and adjacent paving.
 """
 import math
 from itertools import groupby
@@ -32,6 +34,7 @@ from shapely.geometry.polygon import orient
 
 OSM_ID = '782564081'
 PARCEL_ID = '559011032'
+EAST_STEPS_ID = '1550288579'
 
 IVORY = (243, 240, 225)
 COURTYARD = (225, 220, 200)
@@ -46,6 +49,8 @@ BRONZE = (83, 67, 53)
 ENTRY_RED = (133, 75, 59)
 ENTRY_CLAY = (163, 102, 68)
 ENTRY_STONE = (155, 144, 130)
+TREAD_STONE = (183, 176, 163)
+RAIL_STEEL = (168, 169, 165)
 GLASS = (199, 181, 154)
 BRONZE_GLASS = (124, 120, 105)
 
@@ -59,11 +64,15 @@ WINDOW_SWATCHES = (6, 1, 7, 5, 6, 0, 7)
 PLINTH_TOP = .46
 FIRST_STOREY = 3.60
 EAVE = 11.20
+EAST_ENTRY = (-97.24, -242.44)
+EAST_ENTRY_WIDTH = 7.30
+EAST_RISER = .13
+EAST_LANDING = 4 * EAST_RISER
 
 # Local metres from the mapped door nodes, followed by along-wall unit
 # direction, width, recess, soffit height, fascia and department plate.
 ENTRANCES = (
-    ((-97.24, -242.44), (0, -1), 7.30, .115, 3.12, ENTRY_RED, '126'),
+    (EAST_ENTRY, (0, -1), EAST_ENTRY_WIDTH, .115, 3.12, ENTRY_RED, '126'),
     ((-135.07, -195.16), (1, 0), 5.80, .10, 3.02, ENTRY_CLAY, '78'),
     ((-162.89, -244.07), (-1, 0), 2.05, .10, 2.50, ENTRY_CLAY, ''),
     ((-118.76, -260.87), (0, 1), 2.25, .10, 2.55, TRIM, ''),
@@ -153,14 +162,15 @@ def _number_plate(face, label, bottom, top):
             u = upper
 
 
-def _portal_back(face, height, label):
+def _portal_back(face, height, label, sill):
     length = face.length
-    leaf_top = 2.42 if label else 2.26
+    leaf_top = 2.42 + min(sill, .30) if label else 2.26
     panes = 4 if label else 2
     pitch = length / panes
-    face.rect(0, length, 0., .038, ENTRY_STONE)
-    face.rect(0, length, .038, .11, BRONZE)
-    face.rect(0, length, .98, 1.05, BRONZE)
+    face.rect(0, length, 0., sill, PLINTH, STONE)
+    face.rect(0, length, sill, sill+.038, ENTRY_STONE)
+    face.rect(0, length, sill+.038, sill+.11, BRONZE)
+    face.rect(0, length, sill+.98, sill+1.05, BRONZE)
     face.rect(0, length, leaf_top, height, BRONZE)
     if label:
         _number_plate(face, label, leaf_top, height)
@@ -170,7 +180,7 @@ def _portal_back(face, height, label):
     pane_uv = ((.021, .03), (1.539, .03), (1.539, 1.79), (.021, 1.79))
     for i in range(panes):
         a, b = i*pitch, (i+1)*pitch
-        for lo, hi in ((.11, .98), (1.05, leaf_top)):
+        for lo, hi in ((sill+.11, sill+.98), (sill+1.05, leaf_top)):
             face.rect(a, a+.058, lo, hi, BRONZE)
             if i in (0, panes-1):
                 face.bronze_pane(a+.058, b-.058, lo, hi)
@@ -178,11 +188,11 @@ def _portal_back(face, height, label):
                 face.rect(a+.058, b-.058, lo, hi, GLASS, REFLECTIVE_PANE, uv=pane_uv)
             face.rect(b-.058, b, lo, hi, BRONZE)
     for u in (length*.5-.18, length*.5+.18):
-        face.rect(u-.021, u+.021, .91, 1.27, SILL, inset=-.044)
-        face.sides(u-.021, u+.021, .91, 1.27, -.044, REVEAL)
+        face.rect(u-.021, u+.021, sill+.91, sill+1.27, SILL, inset=-.044)
+        face.sides(u-.021, u+.021, sill+.91, sill+1.27, -.044, REVEAL)
 
 
-def _recesses(mesh, footprint):
+def _recesses(mesh, footprint, east_sill):
     boundary = footprint.exterior
     for anchor, direction, width, depth, height, fascia, label in ENTRANCES:
         point = Point(anchor)
@@ -202,8 +212,8 @@ def _recesses(mesh, footprint):
         cavity = footprint.intersection(cut)
         if cavity.geom_type != 'Polygon' or cavity.area < width*depth*.9:
             continue
-        # Match the terrain shader's granite choice at the flush threshold.
-        mesh.slab(cavity, 0., ENTRY_STONE, 38, lambda x, z: (2., 0.))
+        sill = east_sill if anchor == EAST_ENTRY else 0.
+        mesh.slab(cavity, sill, ENTRY_STONE, 38, lambda x, z: (2., 0.))
         mesh.slab(cavity, height, BRONZE)
         ring = list(orient(cavity, sign=1).exterior.coords)
         for a, b in zip(ring, ring[1:]):
@@ -214,7 +224,7 @@ def _recesses(mesh, footprint):
                 continue
             face = _Face(mesh, a, b)
             if rear.distance(mid) < .001:
-                _portal_back(face, height, label)
+                _portal_back(face, height, label, sill)
             else:
                 face.rect(0, face.length, 0., PLINTH_TOP, PLINTH, STONE)
                 face.rect(0, face.length, PLINTH_TOP, height, fascia, PANEL)
@@ -345,12 +355,105 @@ def _attic(mesh, volume, bottom, top):
                 face.rect(previous, length, bottom+.66, bottom+1.38, color)
 
 
-def build_facade(m, p, key, t, base, eave):
+def _east_steps(roads, footprint):
+    for tags, line, _, key in roads:
+        if (key == EAST_STEPS_ID and tags.get('highway') == 'steps'
+                and tags.get('step_count') == '4' and tags.get('ramp:wheelchair') == 'yes'):
+            foot, door = line.coords[0], line.coords[-1]
+            if (math.dist(door, EAST_ENTRY) < .08 and footprint.exterior.distance(Point(door)) < .08
+                    and 2.8 < foot[0] - door[0] < 4. and abs(foot[1] - door[1]) < .15):
+                return foot[0], door
+
+
+def _approach_rail(m, block, a, b, y0, y1, post_floor):
+    dx, dz = b[0] - a[0], b[1] - a[1]
+    length = math.hypot(dx, dz)
+    sx, sz = -.019 * dz / length, .019 * dx / length
+    top = .91
+
+    def point(f, extra=0.):
+        return a[0] + f*dx, y0 + f*(y1-y0) + extra, a[1] + f*dz
+
+    for hand_height in (.64, top):
+        ends = [point(f, hand_height) for f in (0., 1.)]
+        sections = [[(x+side*sx, y+up*.019, z+side*sz)
+                     for side, up in ((-1,-1), (1,-1), (1,1), (-1,1))] for x, y, z in ends]
+        for i in range(4):
+            j = (i+1) % 4
+            m.quad(sections[0][i], sections[0][j], sections[1][j], sections[1][i], RAIL_STEEL)
+        m.quad(*sections[0], RAIL_STEEL)
+        m.quad(*reversed(sections[1]), RAIL_STEEL)
+    for f in (.08, .35, .65, .92):
+        x, rail_y, z = point(f, top)
+        floor = post_floor(x, z)
+        m.box(x, floor, z, .037, rail_y-floor, .037, RAIL_STEEL)
+    for i in range(4):
+        x0, _, z0 = point(i/4)
+        x1, _, z1 = point((i+1)/4)
+        _, height, _ = point((i+.5)/4, top+.019)
+        strip = LineString(((x0,z0), (x1,z1))).buffer(.019, cap_style='flat')
+        block(strip, height, step=False)
+
+
+def _build_east_approach(m, footprint, approach, block):
+    foot_x, (door_x, z) = approach
+    front = door_x + 1.57
+    north, south = z - EAST_ENTRY_WIDTH/2, z + EAST_ENTRY_WIDTH/2
+    landing = box(door_x-.08, north, front, south).difference(footprint)
+    for deck in _polygons(landing):
+        m.slab(deck, EAST_LANDING, TREAD_STONE, 38, lambda x, z: (2., 0.))
+        m.walls(deck, 0., EAST_LANDING, ENTRY_STONE)
+        block(deck, EAST_LANDING)
+
+    # The modeled landing is the fourth tread. Both routes share its sill.
+    going = (foot_x-front)/3
+    lo, hi = z-1.55, z+1.55
+    for i in range(3):
+        x0, x1 = foot_x-(i+1)*going, foot_x-i*going
+        height = (i+1)*EAST_RISER
+        tread = box(x0, lo, x1, hi)
+        m.slab(tread, height, TREAD_STONE, 38, lambda x, z: (2., 0.))
+        m.quad((x1,height-EAST_RISER,lo), (x1,height-EAST_RISER,hi),
+               (x1,height,hi), (x1,height,lo), ENTRY_STONE)
+        for side in (lo, hi):
+            m.quad((x0,0.,side), (x1,0.,side), (x1,height,side), (x0,height,side), ENTRY_STONE)
+        block(tread, height)
+
+    def stair_floor(x, z):
+        return EAST_RISER * max(0, min(4, 1 + math.floor((foot_x-x)/going)))
+
+    for side in (lo+.05, hi-.05):
+        _approach_rail(m, block, (foot_x+.06, side), (front, side), 0., EAST_LANDING, stair_floor)
+
+    # The south side leaves the northern turnout and its parked bicycle clear.
+    length = 7.
+    start = south+length
+    left, right = front-1.49, front-.01
+    m.quad((left,0.,start), (right,0.,start), (right,EAST_LANDING,south), (left,EAST_LANDING,south),
+           TREAD_STONE, 38, [(2.,0.)]*4)
+    for side in (left, right):
+        m.tri((side,0.,start), (side,0.,south), (side,EAST_LANDING,south), ENTRY_STONE)
+    apron = box(left, start, foot_x+1.98, start+1.55)
+    m.slab(apron, .009, (177,148,132), 38, lambda x, z: (0., 0.))
+    # Reuse the constant-height polygon supports used by other district ramps.
+    # Midpoint sampling keeps the runner within 17 mm of the visible plane.
+    for i in range(16):
+        a, b = start - length*i/16, start - length*(i+1)/16
+        block(box(left, b, right, a), EAST_LANDING*(i+.5)/16)
+    for side in (left+.015, right-.015):
+        _approach_rail(m, block, (side,start), (side,south), 0., EAST_LANDING,
+                       lambda x, z: EAST_LANDING*(start-z)/length)
+
+
+def build_facade(m, p, key, t, base, eave, *, roads=(), block=None):
     """Replace the whole ground-level parent in the outer builder."""
     if str(key) != OSM_ID or base != 0 or p.is_empty:
         return False
     p = orient(p, sign=-1)
-    _perimeter(m, p, tuple(_recesses(m, p)))
+    approach = _east_steps(roads, p) if block is not None else None
+    _perimeter(m, p, tuple(_recesses(m, p, EAST_LANDING if approach else 0.)))
+    if approach:
+        _build_east_approach(m, p, approach, block)
 
     # The white centre rises from the terraces above the canal entrance.
     # Setbacks and roof slabs stay within the mapped outer wall and courtyard.

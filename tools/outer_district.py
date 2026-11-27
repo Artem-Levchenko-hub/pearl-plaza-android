@@ -411,12 +411,12 @@ def _roof(m,p,eave,t,kind,palette):
                 m.slab(part,eave+1.7,(158,163,159))
 
 
-def _building_mesh(m,p,key,t,base,eave,doors,facade):
+def _building_mesh(m,p,key,t,base,eave,doors,facade,*,roads=(),block=None):
     if west_guardhouse.build(m, p, key):
         return True
     if (block_e_school547.build_facade(m,p,key,t,base,eave)
             or block_e_konovalova.build_facade(m,p,key,t,base,eave)
-            or block_n_clinic106.build_facade(m,p,key,t,base,eave)):
+            or block_n_clinic106.build_facade(m,p,key,t,base,eave,roads=roads,block=block)):
         return True
     if district_extra_east.build_facade(m,p,key,t,base,eave):
         return True
@@ -534,7 +534,7 @@ def _buildings(m, areas, roads, points, boundary, old_skyline, block, facade, st
                     stats['facades'] += bool(_building_mesh(m,piece,key,t,clearance,eave,[],callback))
                 stats['passages'] += 1
             else:
-                stats['facades'] += bool(_building_mesh(m,piece,key,t,base,eave,doors,callback))
+                stats['facades'] += bool(_building_mesh(m,piece,key,t,base,eave,doors,callback,roads=roads,block=block))
 
     for i,(t,p,key) in enumerate(parents):
         # bake.py keeps whole roofs for its former skyline, rather than clipping
