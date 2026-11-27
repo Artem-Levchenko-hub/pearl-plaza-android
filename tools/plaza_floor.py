@@ -4,6 +4,7 @@ import math
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
+from plaza_east_portals import floor_connector
 from plaza_portals import BY_ID
 
 
@@ -58,6 +59,8 @@ def _approach_finishes(approaches):
         mat_half_width = BY_ID[name].width * .5 if name == 'N_MAIN' else half_width
         mats.append(_strip(threshold, inward, near, near + 2.55, mat_half_width))
         stones.append(_strip(threshold, inward, .10, 5.20, half_width + .27))
+        if name == 'S_EAST':
+            stones.append(floor_connector())
     return unary_union(mats), unary_union(stones)
 
 
