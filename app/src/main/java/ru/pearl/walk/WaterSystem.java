@@ -1,5 +1,6 @@
 package ru.pearl.walk;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -28,6 +29,9 @@ final class WaterSystem {
     private static final float BANK_NEAR = .50f, BANK_REACH = 1.10f, BANK_SAMPLE = .075f;
     private static final float MAX_BANK_DROP = 4.25f, MAX_BANK_EXIT = .60f, GRAVITY = 9.81f;
     private static final byte SHORE_CELL = 1, DRY_CELL = 2, WET_CELL = 3;
+    private static final float MAX_ROW_RADIUS = .51f, ROW_MARGIN = .75f, ROW_COORDINATE_LIMIT = 8192f;
+    private static final int MAX_INDEX_ROWS = 1024;
+    private static final float[][] EMPTY_ROW = new float[0][];
     private static final float[] EXIT_SIDE = {-1, 1, -1, 1, 0, 0};
     private static final float[] EXIT_ALONG = {0, 0, .66f, .66f, 1.96f, -1.96f};
 
@@ -110,6 +114,7 @@ final class WaterSystem {
     private final LandObstruction landObstruction;
     private final float level;
     private final World.Solid[] areas;
+    private final RingRows[][] areaRows;
     private final boolean extendedShore;
     private final byte[] shoreCells;
     private final Access[] accesses;
@@ -136,6 +141,7 @@ final class WaterSystem {
         if (data == null) {
             level = 0;
             areas = new World.Solid[0];
+            areaRows = null;
             extendedShore = false;
             shoreCells = new byte[0];
             accesses = new Access[0];
@@ -154,6 +160,7 @@ final class WaterSystem {
             for (int j = 0; j < polygon.length(); j++) rings[j] = readRing(polygon.getJSONArray(j));
             areas[i] = new World.Solid(rings);
         }
+        areaRows = indexAreaRows();
         shoreCells = extendedShore ? indexShoreCells() : new byte[0];
         JSONArray entries = data.getJSONArray("access");
         accesses = new Access[entries.length()];
@@ -780,15 +787,98 @@ final class WaterSystem {
 
     private World.Solid waterArea(float x, float z, float radius) {
         if (!World.inside(world.boundary, x, z) || (radius>0&&World.near(world.boundary, x, z, radius))) return null;
-        for (World.Solid area : areas) {
-            if (!area.contains(x,z)) continue;
-            boolean edge = false;
-            if (radius>0) for (float[] ring : area.rings) {
-                if (World.near(ring,x,z,radius)) { edge = true; break; }
-            }
-            if (!edge) return area;
+        int row = areaRow(x,z,radius);
+        for (int i = 0; i < areas.length; i++) {
+            World.Solid area = areas[i];
+            RingRows[] rings = row < 0 ? null : areaRows[i];
+            if (!(rings == null ? area.contains(x,z) : containsInRow(area,rings,row,x,z))) continue;
+            if (radius > 0 && nearArea(area,rings,row,x,z,radius)) continue;
+            return area;
         }
         return null;
+    }
+
+    private int areaRow(float x,float z,float radius) {
+        if (areaRows == null || !(radius >= 0 && radius <= MAX_ROW_RADIUS
+                && Math.abs(x) <= ROW_COORDINATE_LIMIT && Math.abs(z) <= ROW_COORDINATE_LIMIT)) return -1;
+        int row = row(z);
+        return row >= 0 && row < world.rows ? row : -1;
+    }
+
+    private RingRows[][] indexAreaRows() {
+        if (!extendedShore || world.rows > MAX_INDEX_ROWS || !(Math.abs(world.originZ) <= ROW_COORDINATE_LIMIT))
+            return null;
+        RingRows[][] index = new RingRows[areas.length][];
+        for (int i = 0; i < areas.length; i++) {
+            float[][] rings = areas[i].rings;
+            index[i] = new RingRows[rings.length];
+            for (int j = 0; j < rings.length; j++) index[i][j] = new RingRows(rings[j]);
+        }
+        return index;
+    }
+
+    private static boolean containsInRow(World.Solid area,RingRows[] rings,int row,float x,float z) {
+        if (x < area.minX || x > area.maxX || z < area.minZ || z > area.maxZ || !rings[0].inside(row,x,z)) return false;
+        for (int i = 1; i < rings.length; i++) if (rings[i].inside(row,x,z)) return false;
+        return true;
+    }
+
+    private static boolean nearArea(World.Solid area,RingRows[] rings,int row,float x,float z,float radius) {
+        for (int i = 0; i < area.rings.length; i++) {
+            if (rings == null ? World.near(area.rings[i],x,z,radius) : rings[i].near(row,x,z,radius)) return true;
+        }
+        return false;
+    }
+
+    /** Candidate edges for a horizontal ray or a radius query within one World row. */
+    private final class RingRows {
+        final float[] ring;
+        final float[][][] rows;
+
+        RingRows(float[] ring) {
+            this.ring = ring;
+            for (float point : ring) {
+                if (!(Math.abs(point) <= ROW_COORDINATE_LIMIT)) {
+                    rows = null;
+                    return;
+                }
+            }
+            List<ArrayList<float[]>> pending = new ArrayList<>(world.rows);
+            for (int i = 0; i < world.rows; i++) pending.add(null);
+            for (int i = 2; i < ring.length; i += 2) {
+                // The extra margin covers float rounding in the segment projection on bounded maps.
+                int first = Math.max(0,row(Math.min(ring[i-1],ring[i+1]) - ROW_MARGIN));
+                int last = Math.min(world.rows-1,row(Math.max(ring[i-1],ring[i+1]) + ROW_MARGIN));
+                if (first > last) continue;
+                float[] edge = {ring[i-2],ring[i-1],ring[i],ring[i+1]};
+                for (int j = first; j <= last; j++) {
+                    ArrayList<float[]> edges = pending.get(j);
+                    if (edges == null) {
+                        edges = new ArrayList<>();
+                        pending.set(j,edges);
+                    }
+                    edges.add(edge);
+                }
+            }
+            rows = new float[world.rows][][];
+            for (int i = 0; i < rows.length; i++) {
+                ArrayList<float[]> edges = pending.get(i);
+                rows[i] = edges == null ? EMPTY_ROW : edges.toArray(EMPTY_ROW);
+            }
+        }
+
+        boolean inside(int row,float x,float z) {
+            if (rows == null) return World.inside(ring,x,z);
+            boolean inside = false;
+            for (float[] edge : rows[row]) inside ^= World.inside(edge,x,z);
+            return inside;
+        }
+
+        boolean near(int row,float x,float z,float radius) {
+            if (rows == null) return World.near(ring,x,z,radius);
+            for (float[] edge : rows[row]) if (World.near(edge,x,z,radius)) return true;
+            return false;
+        }
     }
 
     private Access wetAccess(float x, float z) {
