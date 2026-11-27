@@ -62,6 +62,7 @@ final class Scene implements GLSurfaceView.Renderer {
     private int skyBuffer,skyArray;
     private boolean vertexArrays;
     private Mesh[] city,hero,heroShadow,grass;
+    private MeshGroup[] cityGroups;
     private int bodyTexture,shadowMap,shadowTarget,skeletonLocation;
     volatile int width,height,depthBits,samples,textureLimit;
     volatile String gpuName="—",glVersion="—";
@@ -297,6 +298,7 @@ final class Scene implements GLSurfaceView.Renderer {
             heroShadow=Mesh.load(context,"hero-lod.bin");
             grass=Mesh.load(context,"grass.bin");
             MeshVisibility.load(context,city);
+            cityGroups=MeshGroup.build(city);
             createVertexArrays();
             rideRenderer.load(this,vertexArrays);
             npcRenderer.load(this,vertexArrays);
@@ -323,13 +325,6 @@ final class Scene implements GLSurfaceView.Renderer {
             int at=(axis*2+side)*4,sign=side==0?1:-1;
             for(int k=0;k<4;k++)planes[at+k]=vp[k*4+3]+sign*vp[k*4+axis];
         }
-    }
-    boolean visible(Mesh b){
-        for(int i=0;i<24;i+=4){
-            float a=planes[i],c=planes[i+1],e=planes[i+2];
-            if(a*(a>=0?b.maxX:b.minX)+c*(c>=0?b.maxY:b.minY)+e*(e>=0?b.maxZ:b.minZ)+planes[i+3]<0)return false;
-        }
-        return true;
     }
     @Override public void onDrawFrame(GL10 gl){
         long now;float dt,elapsed;
@@ -536,11 +531,11 @@ final class Scene implements GLSurfaceView.Renderer {
         glUniform1f(streetsTime,time);
         if(!vertexArrays){glEnableVertexAttribArray(p);glEnableVertexAttribArray(uv);glEnableVertexAttribArray(col);}
         glBindTexture(GL_TEXTURE_2D,shadowMap);
-        for(Mesh m:city)if(visible(m))m.drawVisible(p,uv,col,planes);
+        for(MeshGroup group:cityGroups)group.drawVisible(p,uv,col,planes);
         for(Mesh m:grass){
             float gx=Math.max(0,Math.max(m.minX-eyeX,eyeX-m.maxX));
             float gz=Math.max(0,Math.max(m.minZ-eyeZ,eyeZ-m.maxZ));
-            if(gx*gx+gz*gz<32*32&&visible(m))m.draw(p,uv,col);
+            if(gx*gx+gz*gz<32*32&&m.visible(planes))m.draw(p,uv,col);
         }
         glUseProgram(program);glUniform1f(shadow,0);glBindTexture(GL_TEXTURE_2D,bodyTexture);
         if(coverage>0){

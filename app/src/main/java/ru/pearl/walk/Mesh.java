@@ -68,6 +68,16 @@ final class Mesh {
         bind(p,uv,color);
         GLES20.glDrawElements(GLES20.GL_TRIANGLES,count,GLES20.GL_UNSIGNED_SHORT,0);
     }
+    boolean visible(float[] planes){
+        return visible(planes,minX,minY,minZ,maxX,maxY,maxZ);
+    }
+    static boolean visible(float[] planes,float minX,float minY,float minZ,float maxX,float maxY,float maxZ){
+        for(int i=0;i<24;i+=4){
+            float a=planes[i],c=planes[i+1],e=planes[i+2];
+            if(a*(a>=0?maxX:minX)+c*(c>=0?maxY:minY)+e*(e>=0?maxZ:minZ)+planes[i+3]<0)return false;
+        }
+        return true;
+    }
     void drawVisible(int p,int uv,int color,float[] planes){
         if(visibility==null){draw(p,uv,color);return;}
         int runs=visibility.collect(planes);
