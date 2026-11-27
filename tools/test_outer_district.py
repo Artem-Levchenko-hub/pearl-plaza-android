@@ -15,6 +15,7 @@ import east_housing
 import embankment
 import katernikov_street
 import outer_district as district
+import west_water
 
 
 VERTEX = np.dtype([('position', '<f4', (3,)), ('uv', '<f4', (2,)), ('color', 'u1', (4,))])
@@ -125,6 +126,20 @@ class OuterDistrictTest(unittest.TestCase):
                 u = triangles['uv'][stair & (material == kind), :, 0]
                 self.assertTrue(u.size, f'Missing stair material {kind}')
                 self.assertLess(np.abs(u).max(), 8., 'The GPU must retain fractional stone UVs')
+
+    def test_west_plaza_louvre_retains_ten_blades_over_a_recessed_back(self):
+        mesh = Mesh(tiled=False)
+        self.assertTrue(west_water.substation(mesh, box(0., 0., 10.4, 17.5), '236510902', 4.))
+        triangles = np.frombuffer(mesh.parts[(0, 0)], VERTEX).reshape(-1, 3)['position']
+        x, y, z = np.moveaxis(triangles, -1, 0)
+        aperture = ((x >= 3.6499) & (x <= 6.7501) & (y >= .4199) & (y <= 1.6201)
+                    & (z >= 17.35) & (z <= 17.5001)).all(axis=1)
+        backing = triangles[aperture & (z < 17.46).all(axis=1)]
+        covered = unary_union([Polygon(face[:, :2]) for face in backing])
+        self.assertAlmostEqual(covered.symmetric_difference(box(3.65, .42, 6.75, 1.62)).area,
+                               0., places=4)
+        blades = triangles[aperture & np.isclose(z, 17.5).all(axis=1)]
+        self.assertEqual(len(blades), 20, 'The ten existing blade lips stay separated')
 
     def test_bridge_deck_opens_water_collision(self):
         self.require_builder()

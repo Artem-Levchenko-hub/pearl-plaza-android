@@ -145,10 +145,11 @@ def substation(m, footprint, key, height):
     west = min(edges, key=lambda edge: edge[0][0] + edge[1][0])
     south = max(edges, key=lambda edge: edge[0][1] + edge[1][1])
     concrete = (177, 181, 165)
+    recess = .082
     m.walls(footprint, .02, .30, (117, 128, 119), 20)
     for edge in edges:
         a, b = edge
-        if a[1] > b[1] and edge == west:
+        if (edge == west and a[1] > b[1]) or (edge == south and a[0] > b[0]):
             a, b = b, a
         length = math.dist(a, b)
 
@@ -164,21 +165,32 @@ def substation(m, footprint, key, height):
 
         if edge == south:
             left, right = (length-3.10)*.5, (length+3.10)*.5
+            sill, head = .42, 1.62
             panel(0,left,.30,height,concrete)
             panel(right,length,.30,height,concrete)
-            panel(left,right,.30,.42,concrete)
-            panel(left,right,1.62,height,concrete)
+            panel(left,right,.30,sill,concrete)
+            panel(left,right,head,height,concrete)
+            # Reuse the service-panel recess estimate within the existing opening.
+            panel(left,right,sill,head,(68,85,80),0,recess)
+            opening = ((left,sill),(right,sill),(right,head),(left,head))
+            for (s, y), (t, h) in zip(opening, opening[1:] + opening[:1]):
+                m.quad(point(s,y),point(t,h),point(t,h,recess),point(s,y,recess),
+                       (130,140,127))
             for i in range(10):
-                low = .42+i*.12
-                panel(left,right,low,low+.035,(137,150,134))
-                panel(left,right,low+.035,low+.12,(86,105,99),0)
+                low = sill+i*.12
+                lip = low+.014
+                panel(left,right,low,lip,(137,150,134),0)
+                m.quad(point(left,lip),point(right,lip),point(right,low+.035,recess),
+                       point(left,low+.035,recess),(122,140,128))
+                m.quad(point(right,low),point(left,low),point(left,low+.020,recess),
+                       point(right,low+.020,recess),(102,117,108))
             continue
         if edge != west:
             panel(0,length,.30,height,concrete)
             continue
         # Project the four visible blue-grey fields onto the surveyed west face.
         # The photograph does not resolve their locks or access, so all stay shut.
-        sill, head, depth = .39, min(2.88, height-.40), .082
+        sill, head, depth = .39, min(2.88, height-.40), recess
         reveal, frame = (139, 149, 148), (70, 82, 86)
         cursor = 0.
         for left, right, steel in ((2.80, 5.20, (113,128,136)),
