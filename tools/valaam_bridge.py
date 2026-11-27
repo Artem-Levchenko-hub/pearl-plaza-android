@@ -20,10 +20,13 @@ from matisov_detail import bridge_gullies, recessed_grate
 DECK_ID = '645957389'
 ROAD_ID = '154804583'
 WAYS = {ROAD_ID, '242538966', '242538967'}
+SOUTH_EAST_FOOTWAY = '242538970'
 WIDTH = 21.63
 ROAD_WIDTH = 12.40
 EDGE = WIDTH / 2
 KERB = ROAD_WIDTH / 2
+FOOT_ASPHALT_INNER = KERB + .50
+FOOT_ASPHALT_OUTER = EDGE - .43
 ASPHALT = (82, 86, 89)
 FOOT_ASPHALT = (136, 132, 128)
 GREEN = (101, 150, 125)
@@ -102,6 +105,25 @@ class Bridge:
 
     def patch(self, a, b, left, right):
         return Polygon([self.xy(a,left), self.xy(b,left), self.xy(b,right), self.xy(a,right)])
+
+    def south_east_landing(self, path, width):
+        """Join the deck asphalt to the first bend in the mapped footway."""
+        # Ways 242538966 and 242538970 share node 2500062084 and the same
+        # surface tag. Keep the mapped path and both modeled pavement widths.
+        left = self.xy(0., FOOT_ASPHALT_INNER)
+        right = self.xy(0., FOOT_ASPHALT_OUTER)
+        mouth = LineString((left, right))
+        coords = list(path.coords)
+        if mouth.distance(Point(coords[-1])) < mouth.distance(Point(coords[0])):
+            coords.reverse()
+        start, bend = coords[:2]
+        length = math.dist(start, bend)
+        if length == 0. or not self.footprint.covers(Point(start)):
+            return Polygon()
+        scale = width / (2 * length)
+        ox, oz = (bend[1] - start[1]) * scale, (start[0] - bend[0]) * scale
+        return Polygon((left, right, (bend[0] + ox, bend[1] + oz),
+                        (bend[0] - ox, bend[1] - oz)))
 
     def elevation(self, s):
         run = max(0., min(s, self.length-s))
@@ -215,8 +237,9 @@ class Bridge:
                 wear = round(3.*math.sin(.09*(a+b)+side))
                 dirty = (124+wear, 123+wear, 118+wear)
                 strips = ((EDGE-KERB, joint, 0),) if joint else (
-                    (.022, (114, 117, 112), 0), (.18, CONCRETE, 0), (.50, dirty, 38),
-                    (EDGE-KERB-.43, FOOT_ASPHALT, 38), (EDGE-KERB, CONCRETE, 0))
+                    (.022, (114, 117, 112), 0), (.18, CONCRETE, 0),
+                    (FOOT_ASPHALT_INNER-KERB, dirty, 38),
+                    (FOOT_ASPHALT_OUTER-KERB, FOOT_ASPHALT, 38), (EDGE-KERB, CONCRETE, 0))
                 start = curb
                 for offset, color, material in strips:
                     end = curb+side*offset

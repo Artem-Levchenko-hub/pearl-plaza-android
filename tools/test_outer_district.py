@@ -1,4 +1,7 @@
 """Geometry contracts for the OSM district extension. Run with unittest."""
+import gzip
+import json
+from pathlib import Path
 import unittest
 import xml.etree.ElementTree as ET
 
@@ -111,6 +114,28 @@ class OuterDistrictTest(unittest.TestCase):
         self.assertFalse(obstacles.covers(Point(50, 65)), 'bridge centre must be traversable')
         self.assertFalse(obstacles.covers(Point(10, 10)), 'original core is owned by bake.py')
         self.assertGreater(stats['water_m2'], 1100)
+
+    def test_valaam_south_sidewalk_joins_the_deck_at_grade(self):
+        tools = Path(__file__).resolve().parent
+        with gzip.open(tools / 'sector.osm.gz', 'rb') as stream:
+            osm = ET.parse(stream)
+        metadata = tools.parent / 'app/src/main/assets/world.json'
+        play = Polygon(json.loads(metadata.read_text(encoding='utf-8'))['play'])
+        boundary = box(590., -420., 632., -289.)
+        areas, roads, _ = district.read_features(
+            osm, lambda lon, lat: ((lon - 30.145) * 55995., (59.853 - lat) * 111410.), play)
+        areas = [entry for entry in areas if entry[2] == '645957389' or district._is_water(entry[0])]
+        roads = [entry for entry in roads if entry[3] in ('154804583', '242538970')]
+        mesh = Mesh()
+        district.build(mesh, None, None, Polygon(), Polygon(), boundary,
+                       lambda *args, **kwargs: None, features=(areas, roads, []))
+        verts = np.concatenate([np.frombuffer(part, VERTEX) for part in mesh.parts.values()])
+        color = (124, 125, 118, 38)  # The existing district sidewalk asphalt.
+        ground = verts[np.all(verts['color'] == color, axis=1)]['position'].reshape(-1, 3, 3)
+        at_grade = unary_union([Polygon(face[:, [0, 2]]) for face in ground if not face[:, 1].any()])
+        for point in (Point(617.65, -295.45), Point(618.92, -293.45), Point(621.18, -291.4)):
+            self.assertTrue(at_grade.covers(point), f'Missing at-grade asphalt at {point}')
+        self.assertFalse(at_grade.covers(Point(622.50, -294.)))
 
     def test_building_parts_keep_their_mapped_heights_and_collision(self):
         self.require_builder()

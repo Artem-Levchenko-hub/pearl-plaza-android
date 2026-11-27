@@ -266,7 +266,7 @@ def _tile_cells(area):
                 yield tile
 
 
-def _terrain(m,areas,roads,outer,water,decks):
+def _terrain(m,areas,roads,outer,water,decks,*,bridge=None):
     layers = defaultdict(list)
     for t,p,_ in areas:
         style = _area_style(t)
@@ -277,7 +277,9 @@ def _terrain(m,areas,roads,outer,water,decks):
     for t,l,w,key in roads:
         style = _road_style(t)
         corridor = _corridor(l,w)
-        if key == '242538972' and style == 'walk_asphalt':
+        if key == valaam_bridge.SOUTH_EAST_FOOTWAY and style == 'walk_asphalt' and bridge is not None:
+            corridor = corridor.union(bridge.south_east_landing(l,w))
+        elif key == '242538972' and style == 'walk_asphalt':
             # Paving in the 2026 panorama reaches 59.8569580 N.
             # The outer terrain clip already removes the bridge deck.
             end_z = -440.96078
@@ -1013,7 +1015,7 @@ def build(m,xml,local,core,old_skyline,boundary,block,*,register_car=None,facade
         stats['bridges']+=1
     else:
         bridge=None
-    terrain=_terrain(m,areas,roads,ground,water,decks)
+    terrain=_terrain(m,areas,roads,ground,water,decks,bridge=bridge)
     _waterfront(m,water,decks,outer,boundary,block,stats,bridge)
     drive=_street_edges(m,roads,street_ground,water,decks,block,stats)
     stats['tactile_pads']=_tactile_paving(m,points,roads,drive,ground.difference(water.difference(decks)))
