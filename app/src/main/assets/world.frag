@@ -633,6 +633,13 @@ void main(){
     #endif
     #endif
     color*=mix(outdoorLight,interiorLight,indoor);
+    #ifndef ACTOR_PASS
+    // Leave headroom in pale F2 tile highlights under the gallery lighting.
+    if(material==52.&&abs(vTile.z-5.10)<.075){
+        float peak=max(color.r,max(color.g,color.b));
+        color-=vec3(.65*max(peak-.90,0.));
+    }
+    #endif
     vec3 fogColor=mix(mix(vec3(.72,.81,.83),vec3(.090,.123,.185),night),vec3(.56,.32,.33),twilight*.57);
     float fog=vFog*mix(.86,1.08,night)*mix(1.,.28,indoor);
     gl_FragColor=vec4(mix(color,fogColor,fog),material==30.?.32:1.);
