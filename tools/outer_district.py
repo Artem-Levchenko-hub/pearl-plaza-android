@@ -430,10 +430,10 @@ def _roof(m,p,eave,t,kind,palette):
                 m.slab(part,eave+1.7,(158,163,159))
 
 
-def _building_mesh(m,p,key,t,base,eave,doors,facade,*,roads=(),block=None):
+def _building_mesh(m,p,key,t,base,eave,doors,facade,*,roads=(),block=None,passage=None):
     if west_guardhouse.build(m, p, key):
         return True
-    if (block_e_school547.build_facade(m,p,key,t,base,eave)
+    if (block_e_school547.build_facade(m,p,key,t,base,eave,passage=passage)
             or block_e_konovalova.build_facade(m,p,key,t,base,eave)
             or block_n_clinic106.build_facade(m,p,key,t,base,eave,roads=roads,block=block)):
         return True
@@ -565,7 +565,7 @@ def _buildings(m, areas, roads, points, boundary, old_skyline, block, facade, st
                         if not block_e_school547.build_facade(m,lower,key,t,base,clearance,whole=piece):
                             _building_mesh(m,lower,key,t,base,clearance,doors,None)
                 if clearance < eave:
-                    stats['facades'] += bool(_building_mesh(m,piece,key,t,clearance,eave,[],callback))
+                    stats['facades'] += bool(_building_mesh(m,piece,key,t,clearance,eave,[],callback,passage=clear))
                 stats['passages'] += 1
             else:
                 stats['facades'] += bool(_building_mesh(m,piece,key,t,base,eave,doors,callback,roads=roads,block=block))

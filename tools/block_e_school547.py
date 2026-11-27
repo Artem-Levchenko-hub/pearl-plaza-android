@@ -23,6 +23,7 @@ Photographs informed the geometry and palette. The mesh uses project materials.
 from itertools import groupby
 import math
 
+from shapely import get_parts
 from shapely.geometry import LineString, Point, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
@@ -313,7 +314,36 @@ def _roof(mesh, poly, east):
                  (center.x, TOWER_TOP, center.y), (126, 149, 155), 26, [reflection]*3)
 
 
-def build_facade(m, p, key, tags, base, eave, *, whole=None):
+def _passage_ceiling(mesh, footprint, height, passage):
+    color = (108, 106, 96)
+    exposed = footprint.intersection(passage) if passage is not None else None
+    if exposed is None or exposed.area == 0.:
+        mesh.slab(footprint, height, color)
+        return
+
+    # The modeled opening gets daylight at both ends. Keep the original
+    # ceiling and its facade joins at the mouths.
+    x0, z0, x1, z1 = exposed.bounds
+    span = x1-x0
+    stops = ((.07,1.), (.24,.89), (.44,.76), (.56,.76), (.76,.89), (.93,1.))
+    shaded = exposed.intersection(box(x0+span*stops[0][0], z0, x0+span*stops[-1][0], z1))
+    for solid in get_parts(footprint.difference(shaded)):
+        if solid.geom_type == 'Polygon':
+            mesh.slab(solid, height, color)
+
+    for (t0, light0), (t1, light1) in zip(stops, stops[1:]):
+        left, right = x0+span*t0, x0+span*t1
+
+        def fade(x, y, z):
+            return light0 + (light1-light0)*(x-left)/(right-left)
+
+        band = exposed.intersection(box(left, z0, right, z1))
+        for piece in get_parts(band):
+            if piece.geom_type == 'Polygon':
+                mesh.slab(piece, height, color, light_scale=fade)
+
+
+def build_facade(m, p, key, tags, base, eave, *, whole=None, passage=None):
     """Handle the shell and its clipped base via the existing passage hook."""
     if key != OSM_ID or p.is_empty or p.geom_type != 'Polygon':
         return False
@@ -347,7 +377,7 @@ def build_facade(m, p, key, tags, base, eave, *, whole=None):
         if base > .01:
             # This shared soffit closes the raised shell; the terrain owns
             # the passage floor and the courtyard stays open above it.
-            m.slab(poly, base, (108, 106, 96))
+            _passage_ceiling(m, poly, base, passage)
         _entrance_fascia(m, east, z0)
         _roof(m, poly, east)
     return True
