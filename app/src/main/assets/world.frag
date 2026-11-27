@@ -28,18 +28,33 @@ varying mediump float vFog;
 varying mediump vec3 vReflect;
 varying mediump vec3 vFoot;
 // Four columns and four rows. Insets protect neighbours under mobile filtering.
-vec3 grainTile(float column,float row,vec2 cell){
-    vec2 uv=(vec2(column,row)+.004+.992*fract(cell))*.25;
-    // Derivatives of fract jump at every tile edge. Base the mip footprint
-    // on continuous metre coordinates to avoid pale lines across the lawn.
+vec3 grainTile(float column,float row,vec2 cell,bool mirrored){
+    vec2 phase=fract(cell);
+    vec2 axes=vec2(1.);
+    if(mirrored){
+        // Mirror the outer granite crop. The eight-cell origin shifts preserve
+        // this two-cell repeat as the runner moves.
+        vec2 cycle=mod(cell,2.);
+        phase=1.-abs(cycle-1.);
+        axes=1.-2.*step(vec2(1.),cycle);
+    }
+    vec2 uv=(vec2(column,row)+.004+.992*phase)*.25;
+    // Base the mip footprint on continuous metre coordinates at tile edges.
+    vec3 detail;
     #if defined(GL_EXT_shader_texture_lod) && defined(GL_OES_standard_derivatives)
-    return texture2DGradEXT(uGrain,uv,.248*dFdx(cell),.248*dFdy(cell)).rgb;
+    detail=texture2DGradEXT(uGrain,uv,.248*axes*dFdx(cell),.248*axes*dFdy(cell)).rgb;
     #elif defined(GL_OES_standard_derivatives)
-    vec2 seam=step(fwidth(cell)+.35,fwidth(fract(cell)));
-    return texture2D(uGrain,uv,-4.*max(seam.x,seam.y)).rgb;
+    vec2 seam=step(fwidth(cell)+.35,fwidth(phase));
+    detail=texture2D(uGrain,uv,-4.*max(seam.x,seam.y)).rgb;
     #else
-    return texture2D(uGrain,uv).rgb;
+    detail=texture2D(uGrain,uv).rgb;
     #endif
+    // Packed relief stores tangent normals in R/G and height in B.
+    if(mirrored&&row==2.)detail.rg=.5+(detail.rg-.5)*axes;
+    return detail;
+}
+vec3 grainTile(float column,float row,vec2 cell){
+    return grainTile(column,row,cell,false);
 }
 // Integral of a periodic stripe whose joint is at the integer boundary.
 float plazaFloorInk(float x,float halfWidth){
@@ -151,16 +166,19 @@ vec2 streetCell(float type){
 vec4 originalSign(vec2 uv){
     return texture2D(uSign,vec2(uv.x*.5,uv.y));
 }
-vec3 reliefTile(float column,float row,float normalsRow,vec2 cell,vec2 direction,float grazing,float amplitude){
+vec3 reliefTile(float column,float row,float normalsRow,vec2 cell,vec2 direction,float grazing,float amplitude,bool mirrored){
     float strength=(1.-smoothstep(7.,18.,length(vReflect)))*amplitude;
     vec2 offset=vec2(0.);
     float sunlight=0.;
     if(strength>=.002){
-        vec3 relief=grainTile(column,normalsRow,cell);
+        vec3 relief=grainTile(column,normalsRow,cell,mirrored);
         offset=direction/max(.34,grazing)*(relief.b-.5)*strength*.010;
         sunlight=dot((relief.rg-.5)*2.,vec2(-.48,-.34));
     }
-    return grainTile(column,row,cell+offset)*(1.+strength*sunlight*.48);
+    return grainTile(column,row,cell+offset,mirrored)*(1.+strength*sunlight*.48);
+}
+vec3 reliefTile(float column,float row,float normalsRow,vec2 cell,vec2 direction,float grazing,float amplitude){
+    return reliefTile(column,row,normalsRow,cell,direction,grazing,amplitude,false);
 }
 float gallerySample(vec2 slot,vec2 position){
     vec2 texel=slot+vec2(2.)+position*vec2(108.,102.);
@@ -242,7 +260,7 @@ void main(){
     else if(material==38.){
         float type=clamp(floor(vUv.x+.5),0.,3.);
         vec3 ray=normalize(vReflect);
-        vec3 detail=reliefTile(type,0.,2.,streetCell(type),ray.xz,abs(ray.y),1.);
+        vec3 detail=reliefTile(type,0.,2.,streetCell(type),ray.xz,abs(ray.y),1.,type==2.);
         color*=mix(vec3(1.),detail*1.97,.89);
         vec2 feet=vFoot.xy/vec2(.46,.37);
         color*=1.-.18*(1.-smoothstep(.16,1.48,length(feet)))*(1.-smoothstep(.025,.7,abs(vFoot.z)));
