@@ -124,6 +124,18 @@ class PlazaFloorTest(unittest.TestCase):
         self.assertGreater(len(dining_set), 0)
         self.assertEqual(set(dining_set['color'][:, :, 3].flat), {INTERIOR})
 
+    def test_information_islands_use_the_ground_gallery_light(self):
+        mesh = Mesh(tiled=False)
+        _furniture(mesh, [], self.decks)
+        faces = np.frombuffer(mesh.parts[(0, 0)], VERTEX).reshape(-1, 3)
+        x, y, z = np.moveaxis(faces['xyz'], -1, 0)
+        for cx, cz in ((-59.7, 417.4), (-76.3, 417.4), (1.5, 417.55)):
+            with self.subTest(cx=cx, cz=cz):
+                island = faces[((abs(x - cx) < 1.47) & (abs(z - cz) < .81)
+                                & (y > .01) & (y < 1.25)).all(axis=1)]
+                self.assertGreater(len(island), 0)
+                self.assertEqual(set(island['color'][:, :, 3].flat), {INTERIOR})
+
 
 if __name__ == '__main__':
     unittest.main()

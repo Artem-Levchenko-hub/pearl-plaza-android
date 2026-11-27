@@ -683,9 +683,9 @@ def _furniture(mesh, walls, decks):
         _planter(mesh, walls, x, 0., z)
     for x, z, word in ((-59.7, 417.4, 'ИНФО'), (-76.3, 417.4, ''), (1.5, 417.55, '')):
         counter = _rounded(x - 1.42, z - .76, x + 1.42, z + .76, .31)
-        mesh.walls(counter, .02, .99, (126, 109, 85))
-        mesh.slab(counter.buffer(.04), 1.02, WHITE)
-        mesh.box(x, 1.02, z - .15, 1.9, .22, .42, (168, 186, 182))
+        mesh.walls(counter, .02, .99, (126, 109, 85), INTERIOR)
+        mesh.slab(counter.buffer(.04), 1.02, WHITE, INTERIOR)
+        mesh.box(x, 1.02, z - .15, 1.9, .22, .42, (168, 186, 182), INTERIOR)
         sign = _Span((x - 1.1, z + .781), (x + 1.1, z + .781))
         sign.panel(mesh, 0., 2.2, .24, .79, GRAPHITE)
         if word:
