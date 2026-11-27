@@ -34,6 +34,7 @@ FOOTWAYS = frozenset(('footway', 'path', 'pedestrian', 'steps', 'cycleway', 'bri
 MAJOR = frozenset(('trunk', 'primary', 'secondary', 'tertiary', 'trunk_link', 'primary_link',
                    'secondary_link', 'tertiary_link'))
 NORTH_KATERNIKOV_SHELTER = '4185176350'
+GEROYEV_31_GROUND_PATHS = frozenset(('1583954422', '1583954423'))
 _ROAD_WIDTH = {
     'service': 4.3, 'residential': 6.4, 'unclassified': 6., 'living_street': 4.8,
     'path': 1.65, 'cycleway': 2.6, 'footway': 2.1, 'pedestrian': 4.2, 'steps': 2.1,
@@ -284,6 +285,7 @@ def _tile_cells(area):
 
 def _terrain(m,areas,roads,outer,water,decks,*,bridge=None):
     layers = defaultdict(list)
+    unsealed_corridors = []
     for t,p,_ in areas:
         style = _area_style(t)
         if style:
@@ -293,6 +295,8 @@ def _terrain(m,areas,roads,outer,water,decks,*,bridge=None):
     for t,l,w,key in roads:
         style = _road_style(t)
         corridor = _corridor(l,w)
+        if style == 'soil' and key in GEROYEV_31_GROUND_PATHS and t.get('surface') == 'ground':
+            unsealed_corridors.append(corridor)
         if key == valaam_bridge.SOUTH_EAST_FOOTWAY and style == 'walk_asphalt' and bridge is not None:
             corridor = corridor.union(bridge.south_east_landing(l,w))
         elif key == '242538972' and style == 'walk_asphalt':
@@ -320,6 +324,8 @@ def _terrain(m,areas,roads,outer,water,decks,*,bridge=None):
     layers['deck'].append(decks)
     geoms = {k: unary_union(ps).intersection(outer) for k,ps in layers.items()}
     geoms['earth'] = outer
+    # Keep the existing terrain partition. The buffer covers roundoff at clipped path edges.
+    unsealed = unary_union(unsealed_corridors).buffer(1e-6)
     # Subtract surface layers inside each tile, keeping neither coincident
     # asphalt nor grass geometry underneath the water or pavement.
     dry = outer.difference(water.difference(decks))
@@ -334,11 +340,12 @@ def _terrain(m,areas,roads,outer,water,decks,*,bridge=None):
             for p in _components(top,'Polygon'):
                 if p.area < .002:
                     continue
+                column = 1 if kind == 'soil' and unsealed.covers(p) else grain
                 if near_seam:
                     for face in _triangulate(p):
-                        m.tri(*[(x,_bank_height(x,z),z) for x,z in face],rgb,38,[(grain,0)]*3)
+                        m.tri(*[(x,_bank_height(x,z),z) for x,z in face],rgb,38,[(column,0)]*3)
                 else:
-                    m.slab(p,0.,rgb,38,lambda x,z: (grain,0.))
+                    m.slab(p,0.,rgb,38,lambda x,z: (column,0.))
             if kind=='earth':
                 break
             left = left.difference(region)

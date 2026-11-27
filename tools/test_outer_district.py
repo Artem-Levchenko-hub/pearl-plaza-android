@@ -61,6 +61,20 @@ def bake_fixture(facade=None, passage=False):
 
 
 class OuterDistrictTest(unittest.TestCase):
+    def test_geroyev_ground_paths_use_unpaved_detail(self):
+        mesh = Mesh()
+        ground_paths = [(4., '1583954422', 1.), (10., '1583954423', 1.), (16., '1583954424', 2.)]
+        roads = [({'highway': 'path', 'surface': 'ground'}, LineString([(2., z), (18., z)]), 1.65, key)
+                 for z, key, _ in ground_paths]
+        district._terrain(mesh, [], roads, box(0., 0., 20., 20.), Polygon(), Polygon())
+        vertices = np.concatenate([np.frombuffer(part, VERTEX) for part in mesh.parts.values()])
+        soil = vertices[(vertices['color'] == (166, 153, 123, 38)).all(axis=1)]
+        for z, key, grain in ground_paths:
+            with self.subTest(way=key):
+                path = soil[np.abs(soil['position'][:, 2] - z) < 1.]
+                self.assertGreater(len(path), 0)
+                self.assertTrue((path['uv'][:, 0] == grain).all())
+
     def test_bus_stop_shelter_can_clear_the_mapped_sidewalk(self):
         road = LineString([(-12., -6.), (12., -6.)])
         sidewalk = box(-11., .50, 11., 3.50)
