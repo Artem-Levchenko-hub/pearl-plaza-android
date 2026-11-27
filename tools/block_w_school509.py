@@ -241,6 +241,10 @@ def _porch(edge, s, e):
     edge.floor(s, step_end, 2.34, rear, rise, rise)
     edge.floor(s, e, rear, back, rise, rise)
     edge.floor(step_end, start, 0., divider, floor_y, floor_y)
+    # Close the thin tile edge where the ground path meets the porch apron.
+    edge.face(s, start, 0., floor_y, TILE, 16,
+              uv=(_tile_uv(s,-floor_y), _tile_uv(start,-floor_y),
+                  _tile_uv(start,0.), _tile_uv(s,0.)))
     edge.floor(step_end, start, divider+.09, rear, rise, rise)
     edge.floor(start, turn, front, divider, floor_y, middle)
     edge.floor(start, turn, divider+.09, rear, rise, middle)
