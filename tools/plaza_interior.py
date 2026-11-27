@@ -669,12 +669,12 @@ def _roof_structure(mesh):
                 _disk(mesh, x, ROOF - .95, z, .87, (192, 198, 193))
 
 
-def _planter(mesh, walls, x, y, z):
+def _planter(mesh, walls, x, y, z, *, material=0):
     pot = Point(x, z).buffer(.57, quad_segs=4)
     mesh.rings([(x, y + .025, z, .44, .44), (x, y + .69, z, .57, .57)],
-               (133, 140, 135), n=12)
-    mesh.slab(pot, y + .69, (104, 93, 72))
-    mesh.box(x, y + .68, z, .075, .66, .075, (102, 91, 69))
+               (133, 140, 135), material, n=12)
+    mesh.slab(pot, y + .69, (104, 93, 72), material)
+    mesh.box(x, y + .68, z, .075, .66, .075, (102, 91, 69), material)
     for i in range(7):
         angle = i * math.tau * .382
         dx, dz = math.cos(angle), math.sin(angle)
@@ -683,7 +683,7 @@ def _planter(mesh, walls, x, y, z):
         tip = (x + dx * .59, y + 1.61 + .09 * (i % 3), z + dz * .59)
         left = (x + dx * .37 - dz * .15, y + 1.45, z + dz * .37 + dx * .15)
         right = (x + dx * .37 + dz * .15, y + 1.40, z + dz * .37 - dx * .15)
-        mesh.quad(stem, left, tip, right, tint)
+        mesh.quad(stem, left, tip, right, tint, material)
     _wall(walls, pot, y, y + .72)
 
 
@@ -715,9 +715,10 @@ def _furniture(mesh, walls, decks):
                 mesh.box(cx + side * .20, y + .42, z, .064, .50, .45, seat, INTERIOR)
                 mesh.box(cx, y, z, .037, .39, .37, METAL, INTERIOR)
             _wall(walls, box(x - 1.01, z - .54, x + 1.01, z + .54), y, y + .83)
-    for x, z in ((-69., 380.65), (-59.5, 380.6), (-77.9, 409.0), (-61.5, 409.0)):
+    for x, z, material in ((-69., 380.65, 0), (-59.5, 380.6, 0),
+                           (-77.9, 409.0, INTERIOR), (-61.5, 409.0, INTERIOR)):
         if decks[2].buffer(-.6).covers(Point(x, z)):
-            _planter(mesh, walls, x, FLOORS[2], z)
+            _planter(mesh, walls, x, FLOORS[2], z, material=material)
     for x, z in ((-56.2, 428.1), (-36.7, 416.9), (-83.1, 423.65)):
         _planter(mesh, walls, x, FLOORS[1], z)
 
