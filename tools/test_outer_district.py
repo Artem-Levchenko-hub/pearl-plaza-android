@@ -9,6 +9,7 @@ import numpy as np
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
+import block_e_school547
 from geometry import Mesh
 import east_housing
 import embankment
@@ -236,6 +237,25 @@ class OuterDistrictTest(unittest.TestCase):
                 self.assertGreater(mouth.min() * .94, near.max())
                 self.assertGreater(near.min(), deep.max())
                 self.assertGreater(deep.min(), mouth.max() * .55)
+
+    def test_school_east_entrance_uses_divided_neutral_glazing(self):
+        mesh = Mesh(tiled=False)
+        shell = box(0., 0., 80., 83.)
+        block_e_school547.build_facade(mesh, shell, 'r4100384', {}, 0., 12.55)
+        vertices = np.frombuffer(mesh.parts[(0, 0)], VERTEX).reshape(-1, 3)
+        x, y, z = np.moveaxis(vertices['position'], -1, 0)
+        opening = (np.isclose(x, 79.84) & (y >= .1199) & (y <= 3.1301)
+                   & (z >= 69.2999) & (z <= 75.4001)).all(axis=1)
+        door = vertices[opening]
+        panes = door[(door['color'][:, :, 3] == 26).all(axis=1)]
+        glazed = unary_union([Polygon(face[:, [2, 1]]) for face in panes['position']])
+        self.assertEqual(glazed.geom_type, 'MultiPolygon')
+        self.assertEqual(len(glazed.geoms), 10, 'Five panes in each of two rows')
+        self.assertTrue((np.ptp(panes['color'][:, :, :3], axis=2) < 22).all())
+        self.assertTrue((np.cos(panes['uv'][:, :, 0]) > .99).all(), 'Glass faces the east approach')
+        outline = unary_union([Polygon(face[:, [2, 1]]) for face in door['position']])
+        self.assertAlmostEqual(outline.symmetric_difference(box(69.30, .12, 75.40, 3.13)).area,
+                               0., places=4)
 
     def test_a_shared_feature_snapshot_can_be_used_for_the_bake(self):
         self.require_builder()

@@ -45,7 +45,9 @@ CAP = (177, 180, 172)
 ROOF = (112, 119, 116)
 FRAME = (121, 121, 113)
 WHITE = (255, 255, 255)
-ENTRY_GLAZING = 4
+ENTRY_GLASS = (119, 128, 130)
+ENTRY_FRAME = (77, 82, 83)
+ENTRY_GLAZING = 26
 WINDOW_GLAZING = 39
 WINDOW_SWATCHES = (0, 1, 4, 5, 6)
 GRANITE = 16
@@ -85,6 +87,30 @@ def _passage_wall(quad, left, right, length, top):
     quad(cursor, right, 2.66, 2.80, (162, 157, 142))
 
 
+def _entrance_glazing(quad, left, right, facing):
+    # Keep the existing aperture and the five-by-two division. The grey panes
+    # use the lower-reflection glazing already used elsewhere in the district.
+    bottom, top, recess = .12, 3.13, .16
+    aperture = (left, right, bottom, top)
+    half_frame = .029
+    transom = (bottom+top)/2
+    rails = [(bottom, bottom+half_frame), (transom-half_frame, transom+half_frame),
+             (top-half_frame, top)]
+    stiles = [(left, left+half_frame)]
+    for col in range(1, 5):
+        x = left+col*(right-left)/5
+        stiles.append((x-half_frame, x+half_frame))
+    stiles.append((right-half_frame, right))
+    for low, high in rails:
+        quad(left, right, low, high, ENTRY_FRAME, recess=recess, reveal_bounds=aperture)
+    for (_, low), (high, _) in zip(rails, rails[1:]):
+        for l, r in stiles:
+            quad(l, r, low, high, ENTRY_FRAME, recess=recess, reveal_bounds=aperture)
+        for (_, l), (r, _) in zip(stiles, stiles[1:]):
+            quad(l, r, low, high, ENTRY_GLASS, ENTRY_GLAZING, recess=recess,
+                 texture=(facing, 0., 0.), reveal_bounds=aperture)
+
+
 def _wall(mesh, a, b, low, high, bounds, east, courtyard, parent_edge, is_reveal):
     """Emit one oriented wall and replace its openings with inset panes."""
     length = math.dist(a, b)
@@ -102,7 +128,8 @@ def _wall(mesh, a, b, low, high, bounds, east, courtyard, parent_edge, is_reveal
         return (a[0] + ux*distance + uz*inset, y,
                 a[1] + uz*distance - ux*inset)
 
-    def quad(left, right, bottom, top, color, material=0, *, recess=0., texture=None):
+    def quad(left, right, bottom, top, color, material=0, *, recess=0., texture=None,
+             reveal_bounds=None):
         l, r = max(umin, left), min(umax, right)
         lo, hi = max(low, bottom), min(high, top)
         if r-l <= .00002 or hi-lo <= .00002:
@@ -118,7 +145,8 @@ def _wall(mesh, a, b, low, high, bounds, east, courtyard, parent_edge, is_reveal
         mesh.quad(*inset, color, material, uv)
         if recess:
             face = tuple(position(s, y, 0.) for s, y in corners)
-            limits = (lo == bottom, v in (left, right), hi == top, u in (left, right))
+            outer_l, outer_r, outer_low, outer_high = reveal_bounds or (left, right, bottom, top)
+            limits = (lo == outer_low, v in (outer_l, outer_r), hi == outer_high, u in (outer_l, outer_r))
             for i, visible in enumerate(limits):
                 if visible:
                     j = (i+1) % 4
@@ -163,8 +191,7 @@ def _wall(mesh, a, b, low, high, bounds, east, courtyard, parent_edge, is_reveal
                 quad(l, r, 0, .45, STONE, GRANITE)
                 quad(l, r, .45, 3.20, RUSSET, PANELS)
             quad(door_left, door_right, 0, .12, STONE, GRANITE)
-            quad(door_left, door_right, .12, 3.13, WHITE, ENTRY_GLAZING, recess=.16,
-                 texture=(0., 5*1.56, 2*1.82))
+            _entrance_glazing(quad, door_left, door_right, math.atan2(ux, -uz))
             quad(door_left, door_right, 3.13, 3.20, RUSSET, PANELS)
             band_top = 3.20
         else:
