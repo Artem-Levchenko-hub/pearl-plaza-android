@@ -299,7 +299,9 @@ for t,p,key in areas:
         mat=13 if t.get('building')=='apartments' and h>5 else 2 if h>5 else 7
         if key in canal_housing.BLOCKS:mat=19
         if t.get('name') in ('Coffee SOS','Веломарка'):mat=15
-        m.walls(p,.02,h,color,mat)
+        # The east generator enclosure meets the ground at the service approach.
+        wall_base = 0. if key == '1002818262' else .02
+        m.walls(p,wall_base,h,color,mat)
     if (t.get('roof:shape')=='pyramidal' and not p.interiors
             and all(p.covers(LineString([p.centroid.coords[0],v])) for v in p.exterior.coords)):
         x0,z0,x1,z1=p.bounds
