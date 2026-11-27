@@ -133,6 +133,8 @@ vec3 plazaFloorFinish(vec3 tint,float night){
         return plazaFirstFloor(tint,cell,pixel,view,viewLength,facing,night);
     float detail=1.-smoothstep(.032,.26,max(pixel.x,pixel.y));
     float grain=dot(grainTile(3.,1.,cell*1.625),vec3(.27,.59,.14))-.5;
+    // Keep an invalid anisotropic sample from blackening the tile.
+    grain=abs(grain)<=1.?grain:0.;
     if(brightness<.34){
         float carpet=1.-step(.25,brightness);
         float rib=plazaFloorLine(cell.y*8.,pixel.y*8.,mix(.11,.18,carpet));
