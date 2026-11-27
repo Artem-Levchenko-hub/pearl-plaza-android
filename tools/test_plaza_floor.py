@@ -12,6 +12,7 @@ from district_light import VERTEX
 from geometry import Mesh
 from plaza_floor import FINISHES, MATERIAL, add_floor, floor_zones
 from plaza_interior import FLOORS, INTERIOR, PUBLIC_APPROACHES, _furniture, _layouts, _ramp, build
+from plaza_north_portals import ENTRANCES as NORTH_ENTRANCES, floor_cut as north_floor_cut
 
 
 WORLD_JSON = Path(__file__).resolve().parents[1] / 'app/src/main/assets/world.json'
@@ -74,6 +75,13 @@ class PlazaFloorTest(unittest.TestCase):
                 reserve = LineString((axis.interpolate(1.15).coords[0], inside)).buffer(.48)
                 self.assertTrue(self.decks[0].covers(reserve))
                 self.assertTrue(walls.disjoint(reserve))
+
+    def test_main_north_mat_has_no_strips_on_the_flat_deck(self):
+        portal = next(portal for portal in NORTH_ENTRANCES if portal.name == 'N_MAIN')
+        entrance = LineString(portal.axis[1:]).buffer(portal.clear_width)
+        floor = self.decks[0].difference(north_floor_cut())
+        zones = floor_zones(floor, self.outlines[0], 0., 0, self.ramps, PUBLIC_APPROACHES)
+        self.assertTrue(all(shape.disjoint(entrance) for finish, shape in zones if finish == 'mat'))
 
     def test_floor_mesh_matches_dining_and_batch_budget(self):
         mesh = Mesh()

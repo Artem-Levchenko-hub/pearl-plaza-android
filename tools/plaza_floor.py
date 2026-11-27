@@ -4,6 +4,8 @@ import math
 from shapely.geometry import Polygon, box
 from shapely.ops import unary_union
 
+from plaza_portals import BY_ID
+
 
 MATERIAL = 52
 # Colour bands also identify the finishes in the interior-floor shader.
@@ -52,7 +54,9 @@ def _approach_finishes(approaches):
     for name, _, threshold, inward in approaches:
         half_width = 1.22 if 'DRUM' in name else 1.56
         near = 1.10 if name == 'S_MAIN' else .70
-        mats.append(_strip(threshold, inward, near, near + 2.55, half_width))
+        # The sloped N_MAIN threshold already supplies the visible mat.
+        mat_half_width = BY_ID[name].width * .5 if name == 'N_MAIN' else half_width
+        mats.append(_strip(threshold, inward, near, near + 2.55, mat_half_width))
         stones.append(_strip(threshold, inward, .10, 5.20, half_width + .27))
     return unary_union(mats), unary_union(stones)
 
