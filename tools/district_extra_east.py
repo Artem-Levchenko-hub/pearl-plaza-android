@@ -77,6 +77,23 @@ def geroyev_30_ground_floor(mesh, key, a, b, low, high, color):
     return True
 
 
+def geroyev_34_corner(mesh, outline, key, a, b, low, high, color):
+    """Keep the incomplete ground-floor pane out of the northwest corner."""
+    if key != '594547886' or b[1] != outline.bounds[1] or a[1]-b[1] <= abs(a[0]-b[0]):
+        return False
+    wall = Wall(mesh, a, b)
+    # Material 7 repeats the pane window between .18 and .77 of each bay.
+    pitch = 3.25
+    bays = wall.length / pitch
+    last = math.floor(bays)
+    if not .18 < bays-last < .77:
+        return False
+    start = pitch * (last + .18)
+    wall.face(0., start, low, high, 0., color, 7)
+    wall.face(start, wall.length, low, high, 0., color)
+    return True
+
+
 def _window_band(wall, left, right, lo, hi, color, floor_zero):
     # Material 7 supplies the clear pairs of ordinary windows on this wall.
     # Keep their grid centred within the strip as it rounds each corner.
