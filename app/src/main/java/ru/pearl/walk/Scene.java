@@ -49,6 +49,7 @@ final class Scene implements GLSurfaceView.Renderer {
     volatile boolean inWater,paddling,attackAvailable;
     volatile float swimStamina=1f;
     private boolean interactRequested,interactHeld,attackRequested,combatCancelRequested,gasPressed,brakePressed,backPressed;
+    private final DesktopInput desktopInput=new DesktopInput();
     volatile int rideInputGeneration;
     private boolean respawnRequested,paintAction;
     private String voicePhrase;
@@ -84,6 +85,7 @@ final class Scene implements GLSurfaceView.Renderer {
     volatile float hudX,hudZ,hudYaw;
     volatile float hudHeading;
     private float leadX,leadZ,turnWeight,driveWeight;
+    private final float[] dryBirthdayCheckpoint;
     volatile boolean atEdge;
     private long previous,requestedFrame;
     private int requestedFps=60;
@@ -91,6 +93,7 @@ final class Scene implements GLSurfaceView.Renderer {
     Scene(Context c,World w)throws Exception {
         context=c;world=w;runner=new Runner(w);rides=new RideSystem(w);yaw=w.spawnYaw;
         water=new WaterSystem(w,w.waterData,rides::overlapsVehicles);
+        dryBirthdayCheckpoint=water.snapshot();
         climbObstruction=(x,z,radius)->rides.overlapsParked(x,z,radius)||water.blocksFenceClimb(x,z,radius);
         NpcSystem.Environment npcGround=new NpcSystem.Environment(){
             @Override public float floor(float x,float z){return world.floorNear(x,z,0f);}
@@ -134,6 +137,21 @@ final class Scene implements GLSurfaceView.Renderer {
     void setTerritoryMode(boolean enabled){territoryMode=enabled;}
     synchronized void stick(float x,float y){stickX=x;stickY=y;}
     synchronized void look(float x,float y){lookX+=x;lookY+=y;}
+    synchronized boolean desktopKeyDown(int keyCode,int repeatCount){
+        int button=DesktopInput.button(keyCode);
+        if(button==0)return false;
+        if(desktopInput.press(button,repeatCount)&&button==DesktopInput.INTERACT){
+            if(vitals.alive())interactRequested=true;
+            else respawnRequested=true;
+        }
+        return true;
+    }
+    synchronized boolean desktopKeyUp(int keyCode){
+        int button=DesktopInput.button(keyCode);
+        if(button==0)return false;
+        desktopInput.release(button);
+        return true;
+    }
     void zoom(float ratio){
         if(ratio>.3f&&ratio<3)desiredDistance=Math.max(.88f,Math.min(5.65f,desiredDistance/ratio));
     }
@@ -161,6 +179,7 @@ final class Scene implements GLSurfaceView.Renderer {
     }
     synchronized void presentAt(long timestamp,int fps){requestedFrame=timestamp;requestedFps=fps;}
     synchronized void release(){
+        desktopInput.reset();
         stickX=stickY=lookX=lookY=0;
         jumpRequested=climbOnlyJump=interactRequested=interactHeld=attackRequested=gasPressed=brakePressed=backPressed=false;
         combatCancelRequested=true;
@@ -343,10 +362,18 @@ final class Scene implements GLSurfaceView.Renderer {
             yaw+=lookX;pitch=Math.min(1.08f,Math.max(-.36f,pitch+lookY));
             if(lookX!=0||lookY!=0)lookHold=1.4f;
             lookX=lookY=0;sx=stickX;sy=stickY;
+            boolean driving=riding!=null;
+            if(desktopInput.moving()){
+                sx=desktopInput.lateral(driving);sy=desktopInput.forward(driving);
+            }
             pressedJump=jumpRequested;climbOnly=climbOnlyJump;
             jumpRequested=climbOnlyJump=false;
-            interact=interactRequested;interactRequested=false;holdAction=interactHeld;
-            attack=attackRequested;attackRequested=false;gas=gasPressed;brake=brakePressed;back=backPressed;
+            interact=interactRequested;interactRequested=false;
+            holdAction=interactHeld||desktopInput.interacting();
+            attack=attackRequested;attackRequested=false;
+            gas=gasPressed||(driving&&desktopInput.gas());
+            brake=brakePressed;
+            back=backPressed||(driving&&desktopInput.back());
             cancelCombat=combatCancelRequested;combatCancelRequested=false;
             respawn=respawnRequested;respawnRequested=false;
             utterance=voicePhrase;voicePhrase=null;
@@ -598,6 +625,77 @@ final class Scene implements GLSurfaceView.Renderer {
         skeleton.afterRide();
         rideNotice=null;noticeTime=0;
         vitals.respawn();
+    }
+
+    boolean jumpToBirthdayCheckpoint(BirthdayCheckpoint checkpoint){
+        synchronized(rides){
+            int before=birthday.saveState();
+            birthday.restoreState(checkpoint.stage.saveCode);
+            Runner target=checkpoint.approach(world,rides,water,birthday);
+            if(target==null){
+                birthday.restoreState(before);
+                return false;
+            }
+            if(checkpoint.directorEnding!=null){
+                birthday.setDirectorEnding(checkpoint.directorEnding);
+                if(!birthday.interact(target,true)){
+                    birthday.restoreState(before);
+                    return false;
+                }
+            }
+            if(water.ownsRunner())water.restore(dryBirthdayCheckpoint,target);
+            if(water.ownsRunner()){
+                birthday.restoreState(before);
+                return false;
+            }
+            if(rides.active!=null)rides.restoreParked(rides.snapshot());
+            runner=target;
+            vitals.respawn();
+            resetBirthdayView(target.heading,.035f,3.85f);
+            return true;
+        }
+    }
+
+    void restoreBirthdayPosition(float x,float y,float z,float viewYaw,float heading,float viewPitch,
+                                 float distance,float[] savedRides,float[] savedWater){
+        synchronized(rides){
+            Runner target=new Runner(world);
+            float supported=world.floorNear(x,z,y);
+            if(!Float.isInfinite(supported)&&!Float.isNaN(supported)&&world.walkable(x,z,supported)){
+                target.x=x;
+                target.y=supported;
+                target.z=z;
+            }
+            target.heading=heading;
+            if(water.restore(savedWater,target))rides.restoreParked(savedRides);
+            else rides.restore(savedRides,target);
+            runner=target;
+            if(!vitals.alive())runner.collapseAwayFrom(runner.x,runner.z);
+            resetBirthdayView(viewYaw,viewPitch,distance);
+        }
+    }
+
+    private void resetBirthdayView(float viewYaw,float viewPitch,float distance){
+        release();
+        combat.cancelAttack();
+        respawnRequested=paintAction=false;
+        couriers.progress.cancelPaint();
+        changeRide(rides.active);
+        yaw=hudYaw=viewYaw;
+        pitch=viewPitch;
+        desiredDistance=distance;
+        camera.distance=distance;
+        cameraY=runner.y+1.10f;
+        leadX=leadZ=lookHold=turnWeight=driveWeight=0f;
+        skeleton.afterRide();
+        hudX=runner.x;
+        hudZ=runner.z;
+        hudHeading=runner.heading;
+        inWater=water.ownsRunner();
+        paddling=water.riding();
+        rideNotice=null;
+        noticeTime=0f;
+        actionLabel=interactionLabel(rides.active,rides.active==null?rides.nearby(runner):null);
     }
 
     private boolean canAttack(){
