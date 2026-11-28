@@ -33,8 +33,7 @@ final class DesktopInput {
     void release(int button){held&=~button;}
     void reset(){held=0;}
     boolean moving(){return down(W|A|S|D);}
-    boolean gas(){return down(W);}
-    boolean back(){return down(S);}
+    boolean braking(){return down(W)&&down(S);}
     boolean interacting(){return down(INTERACT);}
 
     float lateral(boolean driving){
@@ -43,9 +42,8 @@ final class DesktopInput {
     }
 
     float forward(boolean driving){
-        if(driving)return 0f; // Use the original drive and back pedals on vehicles.
         int motion=axis(W,S);
-        return motion*walkingScale(axis(D,A),motion);
+        return driving?motion:motion*walkingScale(axis(D,A),motion);
     }
 
     private boolean down(int button){return (held&button)!=0;}

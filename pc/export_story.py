@@ -14,7 +14,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 JSON_SHA = '3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed'
 JAVA = ('GroundRelief', 'World', 'IndoorSupport', 'Runner', 'FenceClimb', 'StrideDynamics',
-        'FootPlacement', 'GaitPose', 'RideSystem', 'RideButtons', 'BikeRig', 'WaterSystem', 'SwimPose', 'NpcSystem',
+        'FootPlacement', 'GaitPose', 'RideSystem', 'BikeRig', 'WaterSystem', 'SwimPose', 'NpcSystem',
         'TerritorySystem', 'CourierCyclist', 'CourierTerritories', 'BirthdayScenario')
 COLLISION = ('play', 'obstacles', 'raised', 'supports', 'water', 'interior')
 

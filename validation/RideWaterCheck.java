@@ -37,7 +37,7 @@ public final class RideWaterCheck {
     }
 
     private static void drive(RideSystem rides, Runner runner, WaterSystem water) {
-        rides.step(runner, 0f, 0f, true, false, false, DT, water);
+        rides.step(runner, 0f, 1f, false, DT, water);
     }
 
     private static void restoreMidair(World world, RideSystem rides, RideSystem.Vehicle vehicle,

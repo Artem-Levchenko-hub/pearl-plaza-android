@@ -12,7 +12,7 @@ root=Path(__file__).resolve().parents[1]
 sources=sorted((root/'validation').rglob('*.java'))
 sources.extend(root/'app/src/main/java/ru/pearl/walk'/name for name in (
     'GroundRelief.java','World.java','IndoorSupport.java','Runner.java','FenceClimb.java','StrideDynamics.java','FootPlacement.java','GaitPose.java',
-    'FrameClock.java','RenderProfile.java','RideSystem.java','RideButtons.java','BikeRig.java','WaterSystem.java','SwimPose.java',
+    'FrameClock.java','RenderProfile.java','RideSystem.java','BikeRig.java','WaterSystem.java','SwimPose.java',
     'ChaseCamera.java','HeroVitals.java',
     'NpcSystem.java','TerritorySystem.java','CourierCyclist.java','CourierTerritories.java','BirthdayScenario.java'))
 def jdk(tool):

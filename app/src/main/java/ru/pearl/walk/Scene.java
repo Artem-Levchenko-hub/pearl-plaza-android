@@ -48,7 +48,7 @@ final class Scene implements GLSurfaceView.Renderer {
     volatile float paintProgress;
     volatile boolean inWater,paddling,attackAvailable;
     volatile float swimStamina=1f;
-    private boolean interactRequested,interactHeld,attackRequested,combatCancelRequested,gasPressed,brakePressed,backPressed;
+    private boolean interactRequested,interactHeld,attackRequested,combatCancelRequested;
     private final DesktopInput desktopInput=new DesktopInput();
     volatile int rideInputGeneration;
     private boolean respawnRequested,paintAction;
@@ -136,7 +136,10 @@ final class Scene implements GLSurfaceView.Renderer {
     }
     boolean territoryMode(){return territoryMode;}
     void setTerritoryMode(boolean enabled){territoryMode=enabled;}
-    synchronized void stick(float x,float y){stickX=x;stickY=y;}
+    synchronized void stick(int generation,float x,float y){
+        if(generation!=rideInputGeneration)return;
+        stickX=x;stickY=y;
+    }
     synchronized void look(float x,float y){lookX+=x;lookY+=y;}
     synchronized boolean desktopKeyDown(int keyCode,int repeatCount){
         int button=DesktopInput.button(keyCode);
@@ -168,13 +171,8 @@ final class Scene implements GLSurfaceView.Renderer {
         if(voiceNearby)voicePhrase=phrase;
     }
     synchronized void clearVoicePhrase(){voicePhrase=null;}
-    synchronized void pedals(int generation,boolean gas,boolean brake,boolean back){
-        if(generation!=rideInputGeneration)return;
-        gasPressed=gas;brakePressed=brake;backPressed=back;
-    }
     private synchronized void changeRide(RideSystem.Vehicle vehicle){
         stickX=stickY=0;
-        gasPressed=brakePressed=backPressed=false;
         riding=vehicle==null?null:vehicle.kind;
         rideInputGeneration++;
     }
@@ -182,7 +180,7 @@ final class Scene implements GLSurfaceView.Renderer {
     synchronized void release(){
         desktopInput.reset();
         stickX=stickY=lookX=lookY=0;
-        jumpRequested=climbOnlyJump=interactRequested=interactHeld=attackRequested=gasPressed=brakePressed=backPressed=false;
+        jumpRequested=climbOnlyJump=interactRequested=interactHeld=attackRequested=false;
         combatCancelRequested=true;
         voicePhrase=null;
         previous=requestedFrame=0;
@@ -353,7 +351,7 @@ final class Scene implements GLSurfaceView.Renderer {
     }
     @Override public void onDrawFrame(GL10 gl){
         long now;float dt,elapsed;
-        float sx,sy;boolean pressedJump,climbOnly,interact,holdAction,attack,cancelCombat,gas,brake,back,respawn;
+        float sx,sy;boolean pressedJump,climbOnly,interact,holdAction,attack,cancelCombat,brake,respawn;
         String utterance;
         synchronized(this){
             // Coalesced GL draws consume the latest display timestamp once.
@@ -373,9 +371,7 @@ final class Scene implements GLSurfaceView.Renderer {
             interact=interactRequested;interactRequested=false;
             holdAction=interactHeld||desktopInput.interacting();
             attack=attackRequested;attackRequested=false;
-            gas=gasPressed||(driving&&desktopInput.gas());
-            brake=brakePressed;
-            back=backPressed||(driving&&desktopInput.back());
+            brake=driving&&desktopInput.braking();
             cancelCombat=combatCancelRequested;combatCancelRequested=false;
             respawn=respawnRequested;respawnRequested=false;
             utterance=voicePhrase;voicePhrase=null;
@@ -393,7 +389,7 @@ final class Scene implements GLSurfaceView.Renderer {
         RideSystem.Vehicle vehicle;
         synchronized(rides){
             if(!vitals.alive()){
-                pressedJump=interact=attack=gas=brake=back=false;
+                pressedJump=interact=attack=brake=false;
                 sx=sy=dx=dz=0;
                 if(respawn){
                     respawnAtStart();
@@ -402,10 +398,11 @@ final class Scene implements GLSurfaceView.Renderer {
             }
             if(interact&&!runner.climb.active()){
                 RideSystem.Vehicle previousRide=rides.active;
+                boolean wasPaddling=water.riding();
                 interactInWorld();
-                if(previousRide!=rides.active){
+                if(previousRide!=rides.active||wasPaddling!=water.riding()){
                     changeRide(rides.active);
-                    gas=brake=back=false;
+                    brake=false;
                     sx=sy=dx=dz=0;
                 }
             }
@@ -413,7 +410,7 @@ final class Scene implements GLSurfaceView.Renderer {
             if(vehicle!=null){
                 float step=dt/steps;
                 for(int i=0;i<steps;i++){
-                    if(rides.active!=null)rides.step(runner,sx,sy,gas,brake,back,step,water);
+                    if(rides.active!=null)rides.step(runner,sx,sy,brake,step,water);
                     else if(water.ownsRunner())water.step(runner,dx,dz,step);
                     if(!water.ownsRunner())water.dryOnLand(step);
                 }

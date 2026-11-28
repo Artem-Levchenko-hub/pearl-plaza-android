@@ -485,40 +485,34 @@ final class RideSystem {
         return from<to?Math.min(to,from+amount):Math.max(to,from-amount);
     }
     void step(Runner r,float steering,float throttle,boolean brake,float dt){
-        step(r,steering,throttle,false,brake,false,dt);
+        step(r,steering,throttle,brake,dt,null);
     }
-    void step(Runner r,float steering,float stick,boolean driveButton,boolean brake,boolean backButton,float dt){
-        step(r,steering,stick,driveButton,brake,backButton,dt,null);
-    }
-
-    void step(Runner r,float steering,float stick,boolean driveButton,boolean brake,boolean backButton,float dt,
-              WaterSystem water){
+    void step(Runner r,float steering,float longitudinal,boolean brake,float dt,WaterSystem water){
         Vehicle v=active;
         if(v==null||dt<=0)return;
         if(waterDrop!=null){
             advanceWaterDrop(r,v,water,dt);
             return;
         }
+        float demand=Math.max(-1,Math.min(1,longitudinal));
+        if(Math.abs(demand)<=.04f)demand=0;
         if(v.reboundX!=0||v.reboundZ!=0||v.reboundYaw!=0){
-            advanceRebound(v,brake,dt);
+            double along=v.reboundX*Math.sin(v.heading)-v.reboundZ*Math.cos(v.heading);
+            advanceRebound(v,brake||demand*along<0,dt);
             follow(r);
             return;
         }
         Kind k=v.kind;
-        float demand=driveButton?1:backButton?-1:Math.max(-1,Math.min(1,stick));
-        if(Math.abs(demand)<=.04f)demand=0;
-        boolean rearStick=!driveButton&&!backButton&&demand<0;
-        boolean stickBrake=rearStick&&k==Kind.SCOOTER;
-        boolean braking=brake||driveButton&&backButton||stickBrake;
         float old=v.speed,abs=Math.abs(old),ratio=abs/k.topSpeed;
+        boolean braking=brake||old*demand<0;
         float steeringLimit=k.maxSteer/(1+2.7f*ratio*ratio);
         float steerTarget=steering*steeringLimit;
         float manoeuvreSpeed=k==Kind.CAR?4.5f:2.65f;
         v.steer=approach(v.steer,steerTarget,(k==Kind.CAR?1.75f:2.9f)*dt);
 
-        if(braking||old*demand<0){
-            // Direction changes get a stopped substep. Brake always wins over either pedal.
-            float brakeForce=rearStick&&!brake&&k!=Kind.CAR?-demand:1;
+        if(braking){
+            // Opposite input slows the vehicle to zero before it can change direction.
+            float brakeForce=brake?1:Math.abs(demand);
             v.speed=approach(old,0,k.brakes*brakeForce*dt);
         }else if(demand!=0){
             float strength=Math.abs(demand);
@@ -544,7 +538,7 @@ final class RideSystem {
             v.slip=gripLoss==0?0:v.slip+(targetSlip-v.slip)*Math.min(1,dt*5.3f);
         }
 
-        boolean powered=demand>0&&!braking&&old>=0;
+        boolean powered=demand>0&&!braking;
         boolean kicked=false;
         if(distance!=0){
             boolean precision=abs<=manoeuvreSpeed||v.straightAssist;
@@ -568,7 +562,7 @@ final class RideSystem {
             if(!moved){
                 // The shore sweep reuses the contact buffer. Keep the dry hit normal.
                 float normalX=contact.nx,normalZ=contact.nz;
-                if(water!=null&&!braking&&old*demand>=0&&startWaterDrop(v,distance,turn,water)){
+                if(water!=null&&!braking&&startWaterDrop(v,distance,turn,water)){
                     advanceWaterDrop(r,v,water,dt);
                     return;
                 }

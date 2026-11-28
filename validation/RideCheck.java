@@ -1,7 +1,5 @@
 package ru.pearl.walk;
 
-import static ru.pearl.walk.RideButtons.Button.*;
-
 public final class RideCheck {
     static void check(boolean result,String detail){if(!result)throw new AssertionError(detail);}
     static final float DT=1f/120;
@@ -41,11 +39,11 @@ public final class RideCheck {
         check(v.heading>.2f&&v.x>.20f&&v.steer>0,"steering");
         for(int t=0;t<500;t++)fleet.step(r,0,0,true,DT);
         check(v.speed==0,"stop");
-        for(int t=0;t<120;t++)fleet.step(r,0,0,false,false,true,DT);
-        check(v.speed<-.5f&&v.speed>=-v.kind.reverseSpeed,"explicit Back on "+v.kind);
+        for(int t=0;t<120;t++)fleet.step(r,0,-1,false,DT);
+        check(v.speed<-.5f&&v.speed>=-v.kind.reverseSpeed,"reverse on "+v.kind);
         for(int t=0;t<120;t++)fleet.step(r,0,0,true,DT);
         for(int t=0;t<120;t++)fleet.step(r,0,-1,false,DT);
-        check(i==1?v.speed==0:v.speed<-.5f,"rear stick reverses the bicycle and car");
+        check(v.speed<-.5f,"rear stick reverses "+v.kind);
         v.heading=0;v.z=8;v.x=0;v.speed=speed;
         for(int t=0;t<600;t++)fleet.step(r,0,1,false,DT);
         check(v.z>v.kind.length*.5f&&v.z<v.kind.length*.5f+1,"thin wall traversal "+v.z);
@@ -57,10 +55,10 @@ public final class RideCheck {
         System.out.printf(java.util.Locale.ROOT,"%s top %.1f km/h, steering / brake / collision / save OK%n",v.kind,speed*3.6f);
     }
 
-    private static void safeStep(RideSystem rides,Runner r,float steer,float stick,boolean drive,boolean brake,boolean back){
+    private static void safeStep(RideSystem rides,Runner r,float steer,float stick,boolean brake){
         RideSystem.Vehicle v=rides.active;
         float x=v.x,z=v.z;
-        rides.step(r,steer,stick,drive,brake,back,DT);
+        rides.step(r,steer,stick,brake,DT);
         check(rides.fits(v,v.x,v.z,v.heading),v.kind+" footprint intersects an obstacle");
         check(Math.hypot(v.x-x,v.z-z)<1.17f*v.kind.topSpeed*DT+.005f && r.x==v.x && r.z==v.z && r.y==v.y,
                 v.kind+" or rider jumped between steps");
@@ -74,18 +72,18 @@ public final class RideCheck {
         bike.x=0;bike.z=104;bike.heading=0;bike.settle(w);
         atDoor(w,r,bike);
         check(rides.interact(r)&&rides.active==bike,"bicycle fixture mount");
-        for(int i=0;i<480;i++)safeStep(rides,r,0,0,true,false,false);
+        for(int i=0;i<480;i++)safeStep(rides,r,0,1,false);
         float front=bike.z, crank=bike.pedal, frontSpin=bike.spin;
         check(bike.speed==0 && front>100.9f && front<101.2f,"reached front wall under power");
         for(int i=0;i<60;i++){
-            safeStep(rides,r,0,0,false,true,true);
-            safeStep(rides,r,0,0,true,false,true);
+            safeStep(rides,r,0,-1,true);
+            safeStep(rides,r,0,0,true);
         }
         check(bike.z==front&&bike.speed==0,"brake and both buttons hold the bicycle at rest");
         float reverseDistance=0, reverseSpin=0;
         for(int i=0;i<950;i++){
             float oldZ=bike.z, oldSpin=bike.spin;
-            safeStep(rides,r,0,0,false,false,true);
+            safeStep(rides,r,0,-1,false);
             check(bike.speed>=-.851f && bike.speed<=0,"slow reverse only");
             reverseDistance+=bike.z-oldZ;
             reverseSpin+=(float)Math.IEEEremainder(bike.spin-oldSpin,2*Math.PI);
@@ -94,20 +92,20 @@ public final class RideCheck {
         check(bike.pedal==crank && Math.abs(reverseSpin-reverseDistance/bike.kind.wheelRadius)<.01f
                 && bike.spin!=frontSpin,"reverse rolls wheels without rotating the crank");
 
-        for(int i=0;i<650;i++)safeStep(rides,r,0,0,true,false,false);
+        for(int i=0;i<650;i++)safeStep(rides,r,0,1,false);
         check(bike.z<101.2f&&bike.speed==0 && bike.pedal!=crank,"forward pedals work after backing up");
-        for(int i=0;i<280;i++)safeStep(rides,r,1,0,false,false,true);
+        for(int i=0;i<280;i++)safeStep(rides,r,1,-1,false);
         check(bike.z>front+1.0f && bike.heading<-.35f && bike.steer>.55f,"back away and turn while steering is held");
         check(bike.backBlend>.95f && Math.min(rides.riderPose()[1],rides.riderPose()[5])<.12f,
                 "backing rider keeps a shoe on the ground");
         float brakeZ=bike.z;
-        for(int i=0;i<80;i++)safeStep(rides,r,0,0,false,true,true);
+        for(int i=0;i<80;i++)safeStep(rides,r,0,-1,true);
         check(bike.speed==0&&Math.abs(bike.z-brakeZ)<.10f,"Brake overrides a held Back button");
-        for(int i=0;i<24;i++)safeStep(rides,r,0,0,false,false,true);
+        for(int i=0;i<24;i++)safeStep(rides,r,0,-1,false);
         float speed=bike.speed;
-        safeStep(rides,r,0,0,false,false,false);
+        safeStep(rides,r,0,0,false);
         check(speed<bike.speed&&bike.speed<0,"releasing Back brakes reverse motion");
-        for(int i=0;i<120;i++)safeStep(rides,r,0,0,false,true,false);
+        for(int i=0;i<120;i++)safeStep(rides,r,0,0,true);
         check(bike.speed==0,"brake brings reverse speed to zero");
         check(rides.interact(r)&&rides.active==null && w.walkable(r.x,r.z,r.y)
                 && Math.abs(r.y-w.floor(r.x,r.z))<.001 && !rides.overlapsParked(r.x,r.z,.28f),"supported bicycle exit");
@@ -122,13 +120,13 @@ public final class RideCheck {
         bike.x=-26;bike.z=469;bike.heading=0;bike.settle(world);
         atDoor(world,r,bike);
         check(rides.interact(r)&&rides.active==bike,"mount beside the real south facade");
-        for(int i=0;i<480;i++)safeStep(rides,r,0,0,true,false,false);
+        for(int i=0;i<480;i++)safeStep(rides,r,0,1,false);
         float hit=bike.z;
         check(hit>466.2f&&hit<466.5f&&bike.speed==0&&!rides.fits(bike,bike.x,bike.z-.05f,bike.heading),
                 "front wheel reaches the baked south facade");
-        for(int i=0;i<280;i++)safeStep(rides,r,1,0,false,false,true);
+        for(int i=0;i<280;i++)safeStep(rides,r,1,-1,false);
         check(bike.z-hit>1.2f&&bike.heading<-.35f,"turn away from the baked facade");
-        for(int i=0;i<120;i++)safeStep(rides,r,0,0,false,true,false);
+        for(int i=0;i<120;i++)safeStep(rides,r,0,0,true);
         check(rides.interact(r)&&rides.active==null&&world.walkable(r.x,r.z,r.y),"safe exit near baked facade");
         System.out.printf(java.util.Locale.ROOT,"Baked south facade at z=%.3f: bicycle stops, reverses with steering and exits safely%n",hit);
     }
@@ -139,17 +137,17 @@ public final class RideCheck {
         RideSystem rides=new RideSystem(w);
         RideSystem.Vehicle bike=rides.vehicles[0];
         bike.x=0;bike.z=100;bike.heading=0;bike.settle(w);rides.active=bike;
-        for(int i=0;i<120;i++)safeStep(rides,r,0,0,true,false,false);
+        for(int i=0;i<120;i++)safeStep(rides,r,0,1,false);
         boolean stopped=false;
         for(int i=0;i<120;i++){
-            safeStep(rides,r,0,0,false,false,true);
+            safeStep(rides,r,0,-1,false);
             stopped|=bike.speed==0;
             check(bike.speed>=0||stopped,"forward to reverse must spend a substep stopped");
         }
         check(bike.speed<-.8f,"accelerated backwards after stopping");
         stopped=false;
         for(int i=0;i<120;i++){
-            safeStep(rides,r,0,0,true,false,false);
+            safeStep(rides,r,0,1,false);
             stopped|=bike.speed==0;
             check(bike.speed<=0||stopped,"reverse to forward must spend a substep stopped");
         }
@@ -159,44 +157,45 @@ public final class RideCheck {
         r=new Runner(w);rides=new RideSystem(w);bike=rides.vehicles[0];
         bike.x=0;bike.z=101.11f;bike.heading=0;bike.settle(w);rides.active=bike;
         float nearWall=bike.z;
-        for(int i=0;i<220;i++)safeStep(rides,r,1,0,false,false,true);
+        for(int i=0;i<220;i++)safeStep(rides,r,1,-1,false);
         check(bike.z>nearWall+1.1f && Math.abs(bike.heading)<.09f,"straight fallback in a tight gap");
         System.out.println("Bicycle direction changes stop first, and the tight-gap retreat uses the full footprint");
     }
 
-    private static void directionButtons()throws Exception{
+    private static void singleStickDirections()throws Exception{
         World w=fixture("");
         Runner r=new Runner(w);
         for(RideSystem.Kind kind:RideSystem.Kind.values()){
             RideSystem rides=new RideSystem(w);
             RideSystem.Vehicle v=rides.vehicles[kind.ordinal()];
             v.x=0;v.z=112;v.heading=0;v.settle(w);rides.active=v;
-            for(int i=0;i<120;i++)safeStep(rides,r,0,0,true,false,false);
+            for(int i=0;i<120;i++)safeStep(rides,r,.35f,.8f,false);
+            check(v.speed>.6f&&v.heading>.05f,kind+" accelerates and steers with the same stick");
             boolean zero=false;
             for(int i=0;i<240;i++){
-                safeStep(rides,r,0,0,false,false,true);
+                safeStep(rides,r,0,-1,false);
                 zero|=v.speed==0;
                 check(v.speed>=0||zero,kind+" forward to back skips the zero-speed substep");
             }
-            check(v.speed<-.5f && v.speed>=-kind.reverseSpeed,kind+" controlled reverse");
+            check(v.speed<-.5f && v.speed>=-kind.reverseSpeed,kind+" reverses from the same stick after stopping");
             float speed=v.speed;
-            safeStep(rides,r,0,0,false,false,false);
-            check(v.speed>speed && v.speed<0,kind+" releasing Back slows reverse");
-            for(int i=0;i<120;i++)safeStep(rides,r,0,0,true,true,true);
-            check(v.speed==0,kind+" brake overrides both drive directions");
+            safeStep(rides,r,0,0,false);
+            check(v.speed>speed && v.speed<0,kind+" releasing the stick slows reverse");
+            for(int i=0;i<120;i++)safeStep(rides,r,0,1,true);
+            check(v.speed==0,kind+" keyboard brake overrides acceleration");
             float z=v.z;
-            for(int i=0;i<45;i++)safeStep(rides,r,0,0,true,false,true);
+            for(int i=0;i<45;i++)safeStep(rides,r,0,0,true);
             check(v.z==z && v.speed==0,kind+" conflicting directions hold the brake");
-            for(int i=0;i<75;i++)safeStep(rides,r,0,0,false,false,true);
+            for(int i=0;i<75;i++)safeStep(rides,r,0,-1,false);
             zero=false;
             for(int i=0;i<200;i++){
-                safeStep(rides,r,0,0,true,false,false);
+                safeStep(rides,r,0,1,false);
                 zero|=v.speed==0;
                 check(v.speed<=0||zero,kind+" back to forward skips the zero-speed substep");
             }
             check(v.speed>.6f,kind+" drive resumes after direction change");
         }
-        System.out.println("All vehicles: reverse cap, stop before changing direction, brake priority and Back release OK");
+        System.out.println("All road rides: same-stick acceleration, steering, braking and both direction changes passed.");
     }
 
     private static void constrainedRetreat(RideSystem.Kind kind)throws Exception{
@@ -210,15 +209,15 @@ public final class RideCheck {
         v.x=0;v.z=106;v.heading=0;v.settle(w);
         check(rides.fits(v,v.x,v.z,v.heading),kind+" starts clear in the narrow bay");
         rides.active=v;
-        for(int i=0;i<720;i++)safeStep(rides,r,0,0,true,false,false);
+        for(int i=0;i<720;i++)safeStep(rides,r,0,1,false);
         float front=v.z;
         check(v.speed==0 && !rides.fits(v,v.x,front-.08f,v.heading),kind+" reaches the front wall");
-        for(int i=0;i<240;i++)safeStep(rides,r,1,-.6f,false,false,true);
+        for(int i=0;i<240;i++)safeStep(rides,r,1,-1,false);
         check(v.z-front>1.2f && Math.abs(v.heading)<.13f,kind+" reverses with full steering in the narrow bay");
-        for(int i=0;i<1640;i++)safeStep(rides,r,0,0,false,false,true);
+        for(int i=0;i<1640;i++)safeStep(rides,r,0,-1,false);
         check(v.speed==0 && !rides.fits(v,v.x,v.z+.10f,v.heading),kind+" reaches the rear wall");
         float rear=v.z;
-        for(int i=0;i<360;i++)safeStep(rides,r,-1,0,true,false,false);
+        for(int i=0;i<360;i++)safeStep(rides,r,-1,1,false);
         check(rear-v.z>(rear-front)*.60f,kind+" drives away from the rear wall");
         System.out.printf(java.util.Locale.ROOT,"%s narrow bay: front wall %.3f, rear wall %.3f, retreat both ways OK%n",kind,front,rear);
     }
@@ -233,16 +232,16 @@ public final class RideCheck {
             other.x=0;other.z=100;other.heading=0;other.settle(w);
             v.x=0;v.z=106;v.heading=0;v.settle(w);rides.active=v;
             float bodyGap=(v.kind.length+other.kind.length)*.5f;
-            for(int i=0;i<730;i++)safeStep(rides,r,0,0,true,false,false);
+            for(int i=0;i<730;i++)safeStep(rides,r,0,1,false);
             check(v.speed==0&&v.z-other.z>=bodyGap&&v.z-other.z<bodyGap+.14f,
                     kind+" front contact with parked "+other.kind);
-            for(int i=0;i<240;i++)safeStep(rides,r,0,0,false,false,true);
+            for(int i=0;i<240;i++)safeStep(rides,r,0,-1,false);
             check(v.z-other.z>bodyGap+1.1f,kind+" reverses from a parked "+other.kind);
             v.z=94;v.speed=0;v.settle(w);
-            for(int i=0;i<1100;i++)safeStep(rides,r,0,0,false,false,true);
+            for(int i=0;i<1100;i++)safeStep(rides,r,0,-1,false);
             check(v.speed==0&&other.z-v.z>=bodyGap&&other.z-v.z<bodyGap+.14f,
                     kind+" rear contact with parked "+other.kind);
-            for(int i=0;i<240;i++)safeStep(rides,r,0,0,true,false,false);
+            for(int i=0;i<240;i++)safeStep(rides,r,0,1,false);
             check(other.z-v.z>bodyGap+1.1f,kind+" pulls forward from a parked "+other.kind);
         }
         System.out.println("All vehicles: stop at both ends of parked traffic and drive away without overlap");
@@ -309,9 +308,9 @@ public final class RideCheck {
         RideSystem.Vehicle mounted=rides.vehicles[2];
         check(rides.active==mounted&&java.util.Arrays.equals(saved,rides.snapshot()),"exact baked-map save restoration");
         float startZ=mounted.z;
-        for(int i=0;i<36;i++)safeStep(rides,restored,0,0,true,false,false);
+        for(int i=0;i<36;i++)safeStep(rides,restored,0,1,false);
         check(mounted.z<startZ-.10f,"restored car drives on the baked map");
-        for(int i=0;i<80;i++)safeStep(rides,restored,0,0,false,true,false);
+        for(int i=0;i<80;i++)safeStep(rides,restored,0,0,true);
         check(rides.interact(restored)&&rides.active==null&&w.walkable(restored.x,restored.z,restored.y),
                 "restored car exits safely on the baked map");
         float x=restored.x,z=restored.z,away=x<mounted.x?-1:1;
@@ -350,7 +349,7 @@ public final class RideCheck {
         scooter.steer=0;
         boolean contact=false, swing=false;
         for(int i=0;i<360;i++){
-            safeStep(rides,r,0,0,true,false,false);
+            safeStep(rides,r,0,1,false);
             rig=rides.riderPose();
             contact|=Math.abs(rig[1]-sole)<.009f;
             swing|=rig[1]-sole>.10f;
@@ -359,11 +358,11 @@ public final class RideCheck {
         check(contact&&swing,"scooter kick cycles through contact and swing");
         check(scooter.speed>1&&Math.abs(rig[1]-deck)<.001f&&Math.abs(rig[5]-deck)<.001f,
                 "both scooter shoes stay on the deck under electric power");
-        for(int i=0;i<48;i++)safeStep(rides,r,0,0,false,false,false);
+        for(int i=0;i<48;i++)safeStep(rides,r,0,0,false);
         rig=rides.riderPose();
         check(scooter.speed>1&&Math.abs(rig[1]-deck)<.001f&&Math.abs(rig[5]-deck)<.001f,
                 "both scooter shoes return to the deck when coasting");
-        for(int i=0;i<240;i++)safeStep(rides,r,0,0,false,false,true);
+        for(int i=0;i<240;i++)safeStep(rides,r,0,-1,false);
         rig=rides.riderPose();
         check(scooter.speed<-.5f&&scooter.backBlend>.95f&&Math.min(rig[1],rig[5])<sole+.006f,
                 "scooter backs up with alternating grounded shoes");
@@ -395,22 +394,6 @@ public final class RideCheck {
         System.out.println("Bicycle palms align with the steered grips, and quarter-turn soles align with level platforms");
     }
 
-    private static void buttonOwnership(){
-        RideButtons input=new RideButtons();
-        input.press(BACK,5);input.press(BRAKE,9);input.press(DRIVE,12);
-        input.press(BACK,18);
-        check(!input.release(18)&&input.held(BACK),"a second pointer cannot take over Back");
-        check(input.release(9)&&!input.held(BRAKE)&&input.held(BACK)&&input.held(DRIVE),"pointer up releases its own button");
-        check(input.release(5)&&!input.held(BACK)&&input.held(DRIVE),"Back releases with its finger");
-        input.clear();
-        check(!input.held(DRIVE),"up/cancel/pause clears drive");
-        input.press(BACK,21);
-        check(input.sync(1)&&!input.held(BACK)&&!input.release(21),"ride change invalidates old pointers");
-        input.press(BRAKE,22);
-        check(!input.sync(1)&&input.held(BRAKE),"same ride keeps a held button");
-        System.out.println("Ride button pointer ownership, release, cancel/pause reset and vehicle change OK");
-    }
-
     private static void mappedCurb(World w){
         RideSystem rides=new RideSystem(w);
         RideSystem.Vehicle bike=rides.vehicles[0];
@@ -418,9 +401,9 @@ public final class RideCheck {
         bike.x=-41.7f;bike.z=500;bike.heading=(float)Math.PI*.5f;bike.settle(w);
         rides.active=bike;
         check(w.floor(-40.56f,500)<.025f&&w.floor(-39.95f,500)>.10f,"real forecourt curb");
-        for(int i=0;i<360&&bike.x<=-39.6f;i++)safeStep(rides,r,0,.45f,false,false,false);
+        for(int i=0;i<360&&bike.x<=-39.6f;i++)safeStep(rides,r,0,.45f,false);
         check(bike.x>-39.6f&&bike.y>.10f,"bicycle climbs the baked 11 cm curb, x="+bike.x);
-        for(int i=0;i<580;i++)safeStep(rides,r,0,-1,false,false,false);
+        for(int i=0;i<580;i++)safeStep(rides,r,0,-1,false);
         check(bike.x<-41.2f&&bike.y<.025f,"bicycle comes back down the same curb using rear stick");
     }
 
@@ -441,7 +424,7 @@ public final class RideCheck {
         startCar(rides,car,-70.788f,486f,0);
         float rise=0,bank=0;
         for(int i=0;i<960&&car.z>476.5f;i++){
-            safeStep(rides,runner,0,.32f,false,false,false);
+            safeStep(rides,runner,0,.32f,false);
             rise=Math.max(rise,car.ground.frontRight);
             bank=Math.max(bank,Math.abs(car.crossfall));
         }
@@ -464,7 +447,7 @@ public final class RideCheck {
         startCar(rides,car,0,107,0);
         boolean climbed=false,restoredOnStep=false;
         for(int i=0;i<1100&&car.z>92;i++){
-            safeStep(rides,r,0,.38f,false,false,false);
+            safeStep(rides,r,0,.38f,false);
             climbed|=car.y>.32f;
             if(!restoredOnStep&&car.grade>.10f){
                 RideSystem loaded=new RideSystem(w);
@@ -475,7 +458,7 @@ public final class RideCheck {
             }
         }
         check(car.z<=92&&car.y<.01f&&climbed&&restoredOnStep,"car climbs then descends a 33 cm ledge, z="+car.z);
-        for(int i=0;i<1250&&car.z<107;i++)safeStep(rides,r,0,0,false,false,true);
+        for(int i=0;i<1250&&car.z<107;i++)safeStep(rides,r,0,-1,false);
         check(car.z>=107&&car.y<.01f,"car can use the same ledge in reverse");
 
         w=fixture("",raised(box(.79f,100,.46f,1.5f),.29f,true),"");
@@ -483,7 +466,7 @@ public final class RideCheck {
         startCar(rides,car,0,105,0);
         float bank=0,oneWheelRise=0;
         for(int i=0;i<760&&car.z>95;i++){
-            safeStep(rides,r,0,.34f,false,false,false);
+            safeStep(rides,r,0,.34f,false);
             bank=Math.max(bank,car.crossfall);
             oneWheelRise=Math.max(oneWheelRise,car.y);
         }
@@ -493,7 +476,7 @@ public final class RideCheck {
             w=fixture("",obstacle,"");rides=new RideSystem(w);r=new Runner(w);car=rides.vehicles[2];
             startCar(rides,car,0,107,0);
             car.speed=20;
-            for(int i=0;i<190;i++)safeStep(rides,r,0,1,false,false,false);
+            for(int i=0;i<190;i++)safeStep(rides,r,0,1,false);
             check(car.z>102&&car.speed==0&&car.y<.01f,"fence and high wall still stop the swept car");
         }
         System.out.println("Car crosses a 33 cm ledge both ways, restores on the step, banks on one wheel and stops at barriers.");
@@ -501,12 +484,12 @@ public final class RideCheck {
         w=fixture("",raised(box(0,100,10,5),.43f,true),"[5,\"suv\",0,10,107,0],[6,\"sports_car\",0,-10,107,0]");
         rides=new RideSystem(w);r=new Runner(w);car=rides.vehicles[3];
         startCar(rides,car,0,107,0);
-        for(int i=0;i<1000&&car.z>95;i++)safeStep(rides,r,0,.45f,false,false,false);
+        for(int i=0;i<1000&&car.z>95;i++)safeStep(rides,r,0,.45f,false);
         check(car.z<=95&&car.y<.01f,"SUV crosses a 43 cm ledge");
         startCar(rides,car,10,107,0);
         car=rides.vehicles[4];
         startCar(rides,car,0,107,0);
-        for(int i=0;i<460;i++)safeStep(rides,r,0,.45f,false,false,false);
+        for(int i=0;i<460;i++)safeStep(rides,r,0,.45f,false);
         check(car.z>102&&car.speed==0&&car.y<.01f,"sports car stops on an obstacle above its clearance");
     }
 
@@ -520,7 +503,7 @@ public final class RideCheck {
             car.speed=speed;
             float closest=car.z;
             for(int i=0;i<300;i++){
-                safeStep(rides,runner,0,0,false,false,false);
+                safeStep(rides,runner,0,0,false);
                 closest=Math.min(closest,car.z);
             }
             check(closest<103.01f&&closest>102.6f,"car reached the post without clipping it, z="+closest);
@@ -536,7 +519,7 @@ public final class RideCheck {
         car.speed=14f;
         float approachX=0,closest=car.z;
         for(int i=0;i<300;i++){
-            safeStep(rides,runner,0,0,false,false,false);
+            safeStep(rides,runner,0,0,false);
             if(car.z<closest){closest=car.z;approachX=car.x;}
         }
         check(Math.abs(car.heading-.05f)>.055f&&Math.abs(car.x-approachX)>.08f&&car.z-closest>.17f,
@@ -549,7 +532,7 @@ public final class RideCheck {
         car.speed=14;
         float nearest=car.z;
         for(int i=0;i<250;i++){
-            safeStep(rides,runner,0,0,false,false,false);
+            safeStep(rides,runner,0,0,false);
             nearest=Math.min(nearest,car.z);
         }
         check(nearest>510.5f&&nearest<511.2f&&car.z-nearest>.27f&&car.x>-63.42f&&car.heading>.08f,
@@ -563,16 +546,16 @@ public final class RideCheck {
         bike.x=-48.10f;bike.z=463.27f;bike.heading=0;bike.settle(w);
         atDoor(w,r,bike);
         check(rides.interact(r)&&rides.active==bike,"mount at Plaza south sliding doors");
-        for(int i=0;i<1200&&bike.z>450.75f;i++)safeStep(rides,r,0,.38f,false,false,false);
+        for(int i=0;i<1200&&bike.z>450.75f;i++)safeStep(rides,r,0,.38f,false);
         check(bike.z<=450.75f&&w.interiorAt(bike.x,bike.z),"reach F1 through the baked south portal, z="+bike.z);
-        for(int i=0;i<120;i++)safeStep(rides,r,0,0,false,true,false);
+        for(int i=0;i<120;i++)safeStep(rides,r,0,0,true);
         float[] save=rides.snapshot();
         RideSystem restored=new RideSystem(w);
         restored.restore(save,r);
         check(restored.active==restored.vehicles[0]&&w.interiorAt(r.x,r.z),"restore a mounted bicycle indoors");
         check(restored.interact(r)&&restored.active==null&&w.interiorAt(r.x,r.z),"dismount on F1");
         check(restored.interact(r)&&restored.active==restored.vehicles[0],"remount on F1");
-        for(int i=0;i<2200&&r.z<463f;i++)safeStep(restored,r,0,-1,false,false,false);
+        for(int i=0;i<2200&&r.z<463f;i++)safeStep(restored,r,0,-1,false);
         check(r.z>=463&&!w.interiorAt(r.x,r.z),"back out the south sliding doors");
     }
 
@@ -626,7 +609,7 @@ public final class RideCheck {
         }
         check(chosen!=null&&moved.interact(r)&&moved.active==chosen,"mount a formerly baked parking car");
         float x=chosen.x,z=chosen.z;
-        for(int i=0;i<58;i++)safeStep(moved,r,0,.38f,false,false,false);
+        for(int i=0;i<58;i++)safeStep(moved,r,0,.38f,false);
         check(Math.hypot(chosen.x-x,chosen.z-z)>.1f,"formerly baked car moves");
         float[] save=moved.snapshot();
         RideSystem reloaded=new RideSystem(w);
@@ -726,6 +709,7 @@ public final class RideCheck {
                 case "curb": mappedCurb(w); return;
                 case "car-obstacles": carObstacles(); mappedCarObstacles(w); return;
                 case "car-rebound": carRebound(w); return;
+                case "single-stick": singleStickDirections(); return;
                 case "entry": plazaEntry(w); return;
                 case "fleet": districtFleet(w); return;
                 case "scooter": check(Math.abs(RideSystem.Kind.SCOOTER.topSpeed*3.6f-35)<.001f,"35 km/h scooter cap"); return;
@@ -762,7 +746,7 @@ public final class RideCheck {
         bicycleWalls();
         bakedWall(w);
         bicycleDirectionAndNarrowGap();
-        directionButtons();
+        singleStickDirections();
         constrainedRetreat(RideSystem.Kind.SCOOTER);
         constrainedRetreat(RideSystem.Kind.CAR);
         parkedFleet();
@@ -771,7 +755,6 @@ public final class RideCheck {
         bakedRestore(w);
         scooterPose();
         bicyclePose();
-        buttonOwnership();
         parkedOcclusionAndJump();
         mappedCurb(w);
         carObstacles();
