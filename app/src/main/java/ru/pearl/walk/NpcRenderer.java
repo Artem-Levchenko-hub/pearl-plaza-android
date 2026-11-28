@@ -1,6 +1,9 @@
 package ru.pearl.walk;
 
 import android.opengl.GLES30;
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
@@ -14,9 +17,10 @@ final class NpcRenderer {
     private static final float TOE_REACH = .170f;
     private static final float PI = (float) Math.PI;
     private static final int TORSO = 0, LEFT_THIGH = 1, RIGHT_THIGH = 4, LEFT_ARM = 7, RIGHT_ARM = 9, HEAD = 11;
-    private static final int COAT = 0, TROUSERS = 1, SKIN = 2, HAIR = 3, PAINT = 4;
+    private static final int COAT = 0, TROUSERS = 1, SKIN = 2, HAIR = 3, PAINT = 4, PORTRAIT = 5;
+    private static final int PORTRAIT_UNIT = 2;
     private static final int WHITE = 0xffffff;
-    private static final Style GRISHA = new Style(0x202124, 0x353b46, 0xc78f76, 0x231e1d, 1f, 1f);
+    private static final Style GRISHA = new Style(0x202124, 0x353b46, 0xd3a991, 0x231e1d, 1f, 1f);
 
     private enum Model { HUMAN, RIVAL, GRISHA }
 
@@ -61,12 +65,15 @@ final class NpcRenderer {
     private final float[] grips = new float[32];
     private int program, matrix, poseUniform, paletteUniform, lightingUniform, sunUniform, eyeUniform;
     private int humanIndices, rivalIndices, grishaIndices;
+    private int portraitTexture, bodyTexture;
 
     /** Recreates handles in the current context, including after GLSurfaceView context loss. */
-    void load(Scene scene, boolean useVao) {
-        program = buffers[0] = buffers[1] = vao[0] = 0;
+    void load(Scene scene, boolean useVao, int bodyTexture) throws Exception {
+        program = buffers[0] = buffers[1] = vao[0] = portraitTexture = 0;
+        this.bodyTexture = bodyTexture;
         try {
-            MeshData mesh = new MeshData();
+            PortraitMesh head = PortraitMesh.read(scene.context.getAssets().open("grisha-head.bin"));
+            MeshData mesh = new MeshData(head);
             humanIndices = mesh.humanIndices;
             rivalIndices = mesh.rivalIndices;
             grishaIndices = mesh.grishaIndices;
@@ -90,7 +97,15 @@ final class NpcRenderer {
                 GLES30.glBindVertexArray(0);
             } else glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
             glBindBuffer(GL_ARRAY_BUFFER, 0);
-        } catch (RuntimeException failure) {
+            try {
+                portraitTexture = scene.texture("grisha-portrait.webp", PORTRAIT_UNIT, false);
+            } finally {
+                glActiveTexture(GL_TEXTURE0 + PORTRAIT_UNIT);
+                glBindTexture(GL_TEXTURE_2D, bodyTexture);
+            }
+            glUseProgram(program);
+            glUniform1i(glGetUniformLocation(program, "uPortrait"), PORTRAIT_UNIT);
+        } catch (Exception failure) {
             release();
             throw failure;
         }
@@ -101,7 +116,8 @@ final class NpcRenderer {
         if (vao[0] != 0) GLES30.glDeleteVertexArrays(1, vao, 0);
         if (buffers[0] != 0 || buffers[1] != 0) glDeleteBuffers(2, buffers, 0);
         if (program != 0) glDeleteProgram(program);
-        program = buffers[0] = buffers[1] = vao[0] = 0;
+        if (portraitTexture != 0) glDeleteTextures(1, new int[]{portraitTexture}, 0);
+        program = buffers[0] = buffers[1] = vao[0] = portraitTexture = bodyTexture = 0;
     }
 
     private void bindBuffers() {
@@ -161,7 +177,15 @@ final class NpcRenderer {
             glUniform3fv(paletteUniform, 4, style.palette, 0);
             int first = grisha ? humanIndices + rivalIndices : rival ? humanIndices : 0;
             int count = grisha ? grishaIndices : rival ? rivalIndices : humanIndices;
-            glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
+            if (grisha) {
+                glActiveTexture(GL_TEXTURE0 + PORTRAIT_UNIT);
+                glBindTexture(GL_TEXTURE_2D, portraitTexture);
+            }
+            try {
+                glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
+            } finally {
+                if (grisha) glBindTexture(GL_TEXTURE_2D, bodyTexture);
+            }
         }
         if (lightingZone < 0) return;
         if (vao[0] != 0) GLES30.glBindVertexArray(0);
@@ -314,42 +338,112 @@ final class NpcRenderer {
         return (float) Math.acos(Math.max(-1f, Math.min(1f, cosine)));
     }
 
+    private static final class PortraitMesh {
+        private static final int MAX_VERTICES = 16_000, MAX_INDICES = 96_000;
+        final ByteBuffer data;
+        final int vertexCount, indexCount;
+
+        private PortraitMesh(ByteBuffer data, int vertexCount, int indexCount) {
+            this.data = data;
+            this.vertexCount = vertexCount;
+            this.indexCount = indexCount;
+        }
+
+        static PortraitMesh read(InputStream source) throws IOException {
+            try (DataInputStream in = new DataInputStream(source)) {
+                if (in.readInt() != 0x47525031) throw new IOException("Invalid grisha-head.bin magic");
+                int vertices = Integer.reverseBytes(in.readInt());
+                int indices = Integer.reverseBytes(in.readInt());
+                if (vertices <= 0 || vertices > MAX_VERTICES
+                        || indices <= 0 || indices > MAX_INDICES || indices % 3 != 0)
+                    throw new IOException("Invalid grisha-head.bin counts");
+                int vertexBytes = vertices * STRIDE;
+                byte[] payload = new byte[vertexBytes + indices * Short.BYTES];
+                in.readFully(payload);
+                if (in.read() != -1) throw new IOException("Trailing data in grisha-head.bin");
+                ByteBuffer data = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN);
+                for (int i = 0; i < vertexBytes; i += STRIDE) {
+                    if (!finite(data.getFloat(i)) || !finite(data.getFloat(i + 4)) || !finite(data.getFloat(i + 8))
+                            || (data.get(i + 12) | data.get(i + 13) | data.get(i + 14)) == 0
+                            || data.get(i + 15) != HEAD || (data.get(i + 19) & 255) > PORTRAIT)
+                        throw new IOException("Invalid vertex " + i / STRIDE + " in grisha-head.bin");
+                }
+                for (int i = vertexBytes; i < payload.length; i += 3 * Short.BYTES) {
+                    int a = data.getShort(i) & 0xffff;
+                    int b = data.getShort(i + 2) & 0xffff;
+                    int c = data.getShort(i + 4) & 0xffff;
+                    if (a >= vertices || b >= vertices || c >= vertices)
+                        throw new IOException("Index outside grisha-head.bin vertex range");
+                    boolean textured = textured(data, a);
+                    if (textured(data, b) != textured || textured(data, c) != textured)
+                        throw new IOException("Mixed UV and color in grisha-head.bin triangle");
+                }
+                return new PortraitMesh(data, vertices, indices);
+            }
+        }
+
+        private static boolean finite(float value) {
+            return !Float.isNaN(value) && !Float.isInfinite(value);
+        }
+
+        private static boolean textured(ByteBuffer data, int vertex) {
+            return data.get(vertex * STRIDE + 19) == PORTRAIT;
+        }
+    }
+
     private static final class MeshData {
-        // The auricle outline is mirrored so both sides deform with the head.
-        private static final float[] EAR_OUTLINE = {
-                -.036f,.032f,0f, -.026f,.050f,.004f, -.003f,.062f,.010f,
-                .025f,.055f,.014f, .043f,.036f,.020f, .046f,.007f,.020f,
-                .034f,-.025f,.016f, .013f,-.048f,.010f, -.012f,-.056f,.003f,
-                -.040f,-.034f,-.003f
-        };
-        private static final int GLASSES = 0x25262d;
-        final ByteBuffer vertices = ByteBuffer.allocateDirect(81_920).order(ByteOrder.nativeOrder());
-        final ByteBuffer indices = ByteBuffer.allocateDirect(26_624).order(ByteOrder.nativeOrder());
+        final ByteBuffer vertices, indices;
         final int humanIndices, rivalIndices, grishaIndices;
 
-        MeshData() {
+        MeshData(PortraitMesh head) {
+            vertices = ByteBuffer.allocateDirect(90_000 + head.vertexCount * STRIDE).order(ByteOrder.nativeOrder());
+            indices = ByteBuffer.allocateDirect(39_000 + head.indexCount * Short.BYTES).order(ByteOrder.nativeOrder());
             person(Model.HUMAN);
             humanIndices = indices.position() / 2;
             person(Model.RIVAL);
             rivalIndices = indices.position() / 2 - humanIndices;
             person(Model.GRISHA);
+            appendPortrait(head);
             grishaIndices = indices.position() / 2 - humanIndices - rivalIndices;
             vertices.flip();
             indices.flip();
         }
 
+        private void appendPortrait(PortraitMesh head) {
+            int base = vertexCount(), end = head.vertexCount * STRIDE;
+            if (base + head.vertexCount > 65_536)
+                throw new IllegalStateException("NPC mesh exceeds unsigned short index range");
+            for (int at = 0; at < end; at += STRIDE) {
+                vertices.putFloat(head.data.getFloat(at)).putFloat(head.data.getFloat(at + 4))
+                        .putFloat(head.data.getFloat(at + 8));
+                vertices.put(head.data.array(), at + 12, STRIDE - 12);
+            }
+            for (int at = end; at < head.data.limit(); at += Short.BYTES)
+                indices.putShort((short) (base + (head.data.getShort(at) & 0xffff)));
+        }
+
         private void person(Model model) {
             boolean rival = model == Model.RIVAL;
             boolean grisha = model == Model.GRISHA;
-            profile(TORSO, TROUSERS, WHITE, 8, 0f,
+            int limbSides = grisha ? 14 : 6;
+            profile(TORSO, TROUSERS, WHITE, grisha ? 16 : 8, 0f,
                     .79f,.007f,.116f,.064f, .86f,.01f,.158f,.085f, .98f,.005f,.137f,.09f);
-            profile(TORSO, COAT, WHITE, 10, 0f,
-                    .9f,.004f,.165f,.111f, 1.02f,.007f,.159f,.105f, 1.20f,-.008f,.176f,.114f,
-                    1.37f,-.004f,.196f,.108f, 1.439f,.004f,.147f,.074f, 1.46f,.005f,.082f,.062f);
-            if (!grisha) profile(TORSO, COAT, 0xc4cbd0, 8, 0f,
-                    1.422f,.003f,.082f,.067f, 1.474f,.003f,.066f,.062f);
-            profile(TORSO, SKIN, WHITE, 6, 0f,
-                    1.449f,0f,.052f,.046f, 1.531f,-.01f,.052f,.052f);
+            if (grisha) {
+                profile(TORSO, COAT, WHITE, 24, 0f,
+                        .9f,.003f,.153f,.093f, .922f,.004f,.159f,.096f, 1.035f,.008f,.150f,.095f,
+                        1.16f,.004f,.160f,.103f, 1.29f,-.002f,.175f,.108f, 1.365f,.001f,.179f,.101f,
+                        1.410f,.002f,.162f,.087f, 1.437f,.007f,.123f,.076f, 1.459f,.006f,.073f,.065f);
+                profile(TORSO, COAT, 0xd3d4d6, 24, 0f,
+                        1.447f,.006f,.073f,.067f, 1.453f,.006f,.071f,.066f, 1.461f,.006f,.064f,.062f);
+            } else {
+                profile(TORSO, COAT, WHITE, 10, 0f,
+                        .9f,.004f,.165f,.111f, 1.02f,.007f,.159f,.105f, 1.20f,-.008f,.176f,.114f,
+                        1.37f,-.004f,.196f,.108f, 1.439f,.004f,.147f,.074f, 1.46f,.005f,.082f,.062f);
+                profile(TORSO, COAT, 0xc4cbd0, 8, 0f,
+                        1.422f,.003f,.082f,.067f, 1.474f,.003f,.066f,.062f);
+                profile(TORSO, SKIN, WHITE, 6, 0f,
+                        1.449f,0f,.052f,.046f, 1.531f,-.01f,.052f,.052f);
+            }
             if (rival) {
                 profile(TORSO, COAT, 0xe0e4e7, 8, 0f,
                         1.02f,.197f,.157f,.098f, 1.05f,.204f,.181f,.115f, 1.30f,.206f,.181f,.115f,
@@ -370,24 +464,27 @@ final class NpcRenderer {
                 int thigh = side < 0 ? LEFT_THIGH : RIGHT_THIGH;
                 int arm = side < 0 ? LEFT_ARM : RIGHT_ARM;
                 float x = side * .089f, ax = side * (grisha ? .183f : .196f);
-                profile(thigh, TROUSERS, WHITE, 6, x,
+                profile(thigh, TROUSERS, WHITE, limbSides, x,
                         .447f,-.002f,.056f,.051f, .57f,.005f,.067f,.063f, .73f,.012f,.083f,.073f,
                         .897f,.008f,.079f,.079f);
-                profile(thigh+1, TROUSERS, 0xe8eaf0, 6, x,
+                profile(thigh+1, TROUSERS, 0xe8eaf0, limbSides, x,
                         .099f,0f,.041f,.042f, .24f,.004f,.049f,.051f, .40f,.005f,.059f,.059f, .522f,-.004f,.055f,.053f);
-                profile(thigh+2, PAINT, 0x353a3e, 6, x,
+                profile(thigh+2, PAINT, 0x353a3e, limbSides, x,
                         .009f,-.039f,.066f,.128f, .044f,-.040f,.068f,.13f,
                         .087f,-.041f,.064f,.116f, .126f,-.012f,.051f,.07f);
-                profile(thigh+2, PAINT, 0x778187, 6, x,
+                profile(thigh+2, PAINT, 0x778187, limbSides, x,
                         .010f,-.039f,.067f,.129f, .025f,-.039f,.069f,.132f);
 
                 if (grisha) {
-                    profile(arm, COAT, WHITE, 6, ax,
-                            1.255f,0f,.061f,.061f, 1.348f,.005f,.072f,.071f, 1.422f,.003f,.049f,.053f);
-                    profile(arm, SKIN, WHITE, 6, ax,
-                            1.079f,0f,.047f,.049f, 1.282f,.003f,.054f,.053f);
-                    profile(arm+1, SKIN, WHITE, 6, ax,
-                            .914f,0f,.033f,.034f, 1.041f,.004f,.044f,.046f, 1.152f,.001f,.049f,.051f);
+                    profile(arm, COAT, WHITE, limbSides, ax,
+                            1.232f,0f,.055f,.056f, 1.243f,0f,.059f,.059f, 1.296f,.001f,.061f,.063f,
+                            1.357f,.003f,.063f,.064f, 1.400f,.002f,.055f,.055f, 1.428f,.003f,.038f,.041f);
+                    profile(arm, SKIN, WHITE, limbSides, ax,
+                            1.079f,0f,.043f,.045f, 1.152f,0f,.047f,.047f,
+                            1.213f,.001f,.049f,.051f, 1.260f,.003f,.051f,.051f);
+                    profile(arm+1, SKIN, WHITE, limbSides, ax,
+                            .914f,0f,.029f,.031f, .962f,.001f,.034f,.035f, 1.034f,.003f,.041f,.046f,
+                            1.097f,.003f,.044f,.047f, 1.152f,.001f,.043f,.045f);
                 } else {
                     profile(arm, COAT, WHITE, 6, ax,
                             1.079f,0f,.049f,.049f, 1.205f,0f,.062f,.061f,
@@ -397,19 +494,17 @@ final class NpcRenderer {
                     profile(arm+1, COAT, 0xafb6bd, 6, ax,
                             .91f,0f,.037f,.04f, .946f,0f,.038f,.042f);
                 }
-                profile(arm+1, SKIN, WHITE, 6, ax,
+                profile(arm+1, SKIN, WHITE, limbSides, ax,
                         .803f,-.007f,.022f,.026f, .835f,-.007f,.037f,.029f,
                         .886f,-.002f,.036f,.029f, .924f,0f,.029f,.027f);
             }
 
+            if (grisha) return;
             profile(HEAD, SKIN, WHITE, 12, 0f,
                     1.488f,-.020f,.034f,.042f, 1.534f,-.013f,.066f,.074f,
                     1.576f,-.017f,.087f,.076f, 1.635f,-.007f,.093f,.089f,
                     1.692f, .002f,.087f,.089f, 1.746f,.011f,.055f,.064f, 1.765f,.01f,.021f,.023f);
-            if (grisha) profile(HEAD, HAIR, WHITE, 12, 0f,
-                    1.658f,-.004f,.093f,.092f, 1.700f,.008f,.094f,.097f,
-                    1.748f,.012f,.066f,.074f, 1.775f,.008f,.023f,.027f);
-            else profile(HEAD, HAIR, WHITE, 12, 0f,
+            profile(HEAD, HAIR, WHITE, 12, 0f,
                     1.647f,.016f,.094f,.090f, 1.696f,.016f,.094f,.108f,
                     1.748f,.016f,.067f,.073f, 1.778f,.013f,.021f,.023f);
             if (rival) profile(HEAD, COAT, 0xe5e8f0, 12, 0f,
@@ -419,87 +514,13 @@ final class NpcRenderer {
                     1.554f,-.091f,.012f,.011f, 1.577f,-.100f,.018f,.021f, 1.616f,-.091f,.010f,.013f);
             strip(HEAD, PAINT, 0x855c52, -.023f,1.543f,-.0895f,.022f,1.544f,-.0895f,.007f);
             for (int side = -1; side <= 1; side += 2) {
-                if (grisha) ear(side);
-                else profile(HEAD, SKIN, 0xe6dbd2, 5, side*.086f,
+                profile(HEAD, SKIN, 0xe6dbd2, 5, side*.086f,
                         1.57f,-.002f,.008f,.018f, 1.599f,.003f,.018f,.023f, 1.632f,.002f,.013f,.018f);
                 float x = side * .038f;
                 profile(HEAD, PAINT, 0x554941, 4, x,
                         1.604f,-.087f,.010f,.006f, 1.614f,-.092f,.018f,.008f, 1.622f,-.087f,.013f,.004f);
                 strip(HEAD, HAIR, 0xa9a6a0,
                         x-.018f,1.631f,-.092f,x+.018f,1.635f,-.090f,.008f);
-                if (grisha) lensFrame(side);
-            }
-            if (grisha) strip(HEAD, PAINT, GLASSES, -.011f,1.620f,-.109f,.011f,1.620f,-.109f,.0035f);
-        }
-
-        private void ear(int side) {
-            int base = vertexCount(), sides = EAR_OUTLINE.length / 3;
-            float[] radii = {1f, .76f, .44f};
-            float[] depth = {0f, -.012f, .005f};
-            float[] slope = {13f, 5f, -10f};
-            int[] color = {0xf2d7cb, 0xffe7db, 0xcb9c92};
-            for (int ring = 0; ring < radii.length; ring++) {
-                for (int s = 0; s < sides; s++) {
-                    int at = (side > 0 ? s : sides - 1 - s) * 3;
-                    float x = EAR_OUTLINE[at], y = EAR_OUTLINE[at+1], z = EAR_OUTLINE[at+2];
-                    float nx = side * x * slope[ring], ny = y * slope[ring];
-                    float scale = 1f / (float) Math.sqrt(nx * nx + ny * ny + 1f);
-                    vertex(side * (.123f + x * radii[ring]), 1.612f + y * radii[ring], z + depth[ring],
-                           nx * scale, ny * scale, -scale, HEAD, SKIN, color[ring]);
-                }
-            }
-            int concha = vertexCount();
-            vertex(side*.117f, 1.609f,.015f, 0f,0f,-1f, HEAD, SKIN, 0xb78c83);
-            int back = vertexCount();
-            vertex(side*.112f, 1.613f,.041f, side*.36f,0f,.93f, HEAD, SKIN, 0xf0d0bd);
-            for (int s = 0; s < sides; s++) {
-                int next = (s + 1) % sides;
-                for (int ring = 0; ring < radii.length - 1; ring++) {
-                    int outer = base + ring * sides, inner = outer + sides;
-                    triangle(outer+s, outer+next, inner+next);
-                    triangle(outer+s, inner+next, inner+s);
-                }
-                int inner = base + (radii.length - 1) * sides;
-                triangle(inner+s, inner+next, concha);
-                triangle(base+next, base+s, back);
-            }
-        }
-
-        private void lensFrame(int side) {
-            int base = vertexCount(), sides = 12;
-            float[] radius = {.033f, .0294f, .0314f};
-            float[] depth = {0f, -.001f, .003f};
-            float[] normalRadius = {.43f, -.43f, 0f};
-            float[] normalZ = {-.90f, -.90f, 1f};
-            for (int s = 0; s < sides; s++) {
-                double angle = 2.0 * Math.PI * s / sides;
-                float c = (float) Math.cos(angle), sin = (float) Math.sin(angle);
-                for (int r = 0; r < radius.length; r++) {
-                    float x = side*.040f + radius[r] * c;
-                    vertex(x, 1.612f + radius[r] * sin, -.112f + .30f * Math.abs(x) + depth[r],
-                           normalRadius[r] * c, normalRadius[r] * sin, normalZ[r], HEAD, PAINT, GLASSES);
-                }
-            }
-            for (int s = 0; s < sides; s++) {
-                int a = base + s * radius.length, b = base + (s + 1) % sides * radius.length;
-                for (int r = 0; r < radius.length; r++) {
-                    int next = (r + 1) % radius.length;
-                    triangle(a+r, a+next, b+next);
-                    triangle(a+r, b+next, b+r);
-                }
-            }
-
-            int temple = vertexCount();
-            vertex(side*.071f,1.621f,-.091f, side*.94f,0f,-.34f, HEAD, PAINT, GLASSES);
-            vertex(side*.071f,1.617f,-.091f, side*.94f,0f,-.34f, HEAD, PAINT, GLASSES);
-            vertex(side*.104f,1.602f,.011f, side*.94f,0f,-.34f, HEAD, PAINT, GLASSES);
-            vertex(side*.104f,1.606f,.011f, side*.94f,0f,-.34f, HEAD, PAINT, GLASSES);
-            if (side > 0) {
-                triangle(temple, temple+2, temple+1);
-                triangle(temple, temple+3, temple+2);
-            } else {
-                triangle(temple, temple+1, temple+2);
-                triangle(temple, temple+2, temple+3);
             }
         }
 
@@ -573,10 +594,19 @@ final class NpcRenderer {
         }
     }
 
+    private static final String PORTRAIT_VARYINGS =
+            "#ifdef GL_FRAGMENT_PRECISION_HIGH\n" +
+            "varying highp vec2 vPortraitUv;\n" +
+            "#else\n" +
+            "varying mediump vec2 vPortraitUv;\n" +
+            "#endif\n" +
+            "varying mediump vec3 vPortraitLight,vPortraitSheen;\n";
+
     private static final String VERTEX =
             "attribute vec3 aPos;attribute vec4 aUv,aColor;\n" +
             "uniform mat4 uVP;uniform vec4 uPose[8];uniform vec3 uPalette[4],uLighting,uSun,uEye;\n" +
             "varying lowp vec3 vPaint;\n" +
+            PORTRAIT_VARYINGS +
             "const float hip=" + HIP + ",knee=" + KNEE + ",ankle=" + ANKLE +
             ",shoulder=" + SHOULDER + ",elbow=" + ELBOW + ";\n" +
             "vec2 rot(vec2 v,vec2 r){return vec2(r.x*v.x-r.y*v.y,r.y*v.x+r.x*v.y);}\n" +
@@ -614,8 +644,22 @@ final class NpcRenderer {
             "  vec3 h=normalize(sun+normalize(uEye-world));\n" +
             "  float sheen=.052*pow(max(dot(n,h),0.),14.);\n" +
             "  vPaint=clamp((color*light+sheen)*uLighting,0.,1.);\n" +
+            "  vPortraitUv=vec2(-1.);vPortraitLight=vec3(0.);vPortraitSheen=vec3(0.);\n" +
+            "  if(material==5.){\n" +
+            "    vec3 bytes=floor(aColor.rgb*255.+.5);\n" +
+            "    vec2 low=vec2(floor(bytes.b/16.),mod(bytes.b,16.));\n" +
+            "    vPortraitUv=(bytes.rg*16.+low)/4095.;\n" +
+            "    vPortraitLight=light*uLighting;vPortraitSheen=sheen*uLighting;\n" +
+            "  }\n" +
             "  gl_Position=uVP*vec4(world,1.);\n" +
             "}\n";
     private static final String FRAGMENT =
-            "precision mediump float;varying lowp vec3 vPaint;void main(){gl_FragColor=vec4(vPaint,1.);}";
+            "precision mediump float;varying lowp vec3 vPaint;uniform sampler2D uPortrait;\n" +
+            PORTRAIT_VARYINGS +
+            "void main(){\n" +
+            "  if(vPortraitUv.x>=0.){\n" +
+            "    vec3 color=texture2D(uPortrait,vPortraitUv).rgb*vPortraitLight+vPortraitSheen;\n" +
+            "    gl_FragColor=vec4(clamp(color,0.,1.),1.);\n" +
+            "  }else gl_FragColor=vec4(vPaint,1.);\n" +
+            "}\n";
 }

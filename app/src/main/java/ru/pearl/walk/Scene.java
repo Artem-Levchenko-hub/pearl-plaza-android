@@ -303,7 +303,7 @@ final class Scene implements GLSurfaceView.Renderer {
             cityGroups=MeshGroup.build(city);
             createVertexArrays();
             rideRenderer.load(this,vertexArrays);
-            npcRenderer.load(this,vertexArrays);
+            npcRenderer.load(this,vertexArrays,bodyTexture);
             itemRenderer.load(vertexArrays,this::link);
             territoryRenderer.load(this,vertexArrays,groundTexture,signTexture);
             if(water.boardCount()>0)waterRenderer=new WaterRenderer(context,world.waterData);
