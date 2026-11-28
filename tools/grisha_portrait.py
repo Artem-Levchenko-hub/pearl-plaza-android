@@ -1,5 +1,6 @@
 """Bake a textured story NPC head from the registered portrait proportions."""
 from argparse import ArgumentParser
+from functools import partial
 from pathlib import Path
 import math
 import struct
@@ -9,6 +10,7 @@ from PIL import Image
 
 from photohead import _boundaries, _canonical, _subdivide
 from scipy.interpolate import PchipInterpolator
+from scipy.ndimage import gaussian_filter
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,8 +45,9 @@ def uv(points):
 def hairline(angle):
     a = np.abs(angle)
     contour = np.interp(a, [0., .45, .80, 1.18, 1.55, 1.83, 2.35, math.pi],
-                       [1.714, 1.715, 1.704, 1.686, 1.660, 1.655, 1.621, 1.608])
-    fringe = .0023 * np.sin(angle * 4. - .76) + .0014 * np.sin(angle * 9. + .85)
+                       [1.712, 1.711, 1.703, 1.683, 1.656, 1.653, 1.621, 1.608])
+    temple = .005 * np.exp(-((a - 1.26) / .15)**2)
+    fringe = .0038 * np.sin(angle * 3. - .49) + .0013 * np.sin(angle * 9. + .85) - temple
     return contour + fringe + .0007 * np.sin(91. * angle)
 
 
@@ -56,19 +59,24 @@ def face_and_skull():
     height = PchipInterpolator(
         [-9.404, -8.766, -7.179, -5.365, -4.542, -3.994, -3.406, -2.089, -1.127,
          -.463, 1.728, 2.664, 4.255, 5.109, 6.545, 8.262],
-        [1.493, 1.498, 1.511, 1.536, 1.545, 1.5463, 1.555, 1.574, 1.586,
+        [1.500, 1.504, 1.515, 1.5345, 1.544, 1.546, 1.555, 1.574, 1.586,
          1.594, 1.615, 1.628, 1.650, 1.660, 1.681, 1.709],
     )(canonical_y)
     lip = np.exp(-((canonical_y + 4.4) / .92)**2 - (x / 3.1)**4)
     nose = np.exp(-((canonical_y + 1.7) / 1.18)**2 - (x / 2.1)**4)
     central = np.exp(-(x / 4.5)**6)
-    jaw = 1. - .056 * smooth((1.551 - height) / .051)
+    jaw = 1. - .028 * smooth((1.551 - height) / .051)
     width = x * (.01025 + .00165 * central + .00215 * lip + .00155 * nose) * jaw
-    eyelids = np.exp(-((height - 1.628) / .012)**4 - ((np.abs(width) - .036) / .024)**4)
-    width += .11 * (width - np.sign(width) * .036) * eyelids
+    width *= 1. + .042 * np.exp(-((height - 1.574) / .023)**2 - ((np.abs(width) - .062) / .023)**2)
+    eyelids = np.exp(-((height - 1.628) / .015)**4 - ((np.abs(width) - .036) / .025)**4)
+    width += .27 * (width - np.sign(width) * .036) * eyelids
+    from_lid_centre = height - 1.6277
+    height += np.where(from_lid_centre >= 0., .34, .27) * from_lid_centre * eyelids
     width += .00072 * (1. - (width / .086)**2) * np.cos((height - 1.61) * 23.)
     depth = -.0405 - .0100 * forward
     depth -= .0038 * np.exp(-((height - 1.625) / .014)**2 - ((np.abs(width) - .035) / .017)**2)
+    depth -= .0025 * np.exp(-((height - 1.610) / .012)**2 - (width / .018)**2)
+    depth += .0035 * np.exp(-((height - 1.593) / .010)**2 - (width / .018)**2)
     depth += .0033 * np.exp(-((height - 1.501) / .023)**2 - (width / .027)**2)
     face = np.column_stack([width, height, depth])
     # The canonical surface is right-handed with Z towards the camera.
@@ -155,17 +163,17 @@ def eye_surface(rim):
     bounds = np.stack([rim.min(axis=0), rim.max(axis=0)])
     centre = bounds.mean(axis=0)
     centre[1] += .0011
-    centre[2] = bounds[0, 2] - .0019
+    centre[2] = bounds[0, 2] - .0026
     points, faces, colors = [centre], [], [[13., 15., 15.]]
     for t in np.linspace(0., 1., 19)[1:]:
         row = centre + (rim - centre) * t
         row[:, 2] = centre[2] + (rim[:, 2] - centre[2]) * t**1.85
         coordinates = row[:, :2] - centre[:2]
-        ir = np.linalg.norm(coordinates, axis=1) / .0055
+        ir = np.linalg.norm(coordinates, axis=1) / .0060
         angle = np.arctan2(coordinates[:, 1], coordinates[:, 0])
         bands = .58 * np.sin(33. * angle + 2. * ir) + .49 * np.cos(17. * angle - 9. * ir)
-        iris = [70., 89., 95.] + (11. * bands + 11. * np.exp(-((ir - .53) / .22)**2))[:, None]
-        iris = iris * (1. - .54 * smooth((ir - .80) / .20))[:, None]
+        iris = [59., 76., 85.] + (12. * bands + 12. * np.exp(-((ir - .54) / .23)**2))[:, None]
+        iris = iris * (1. - .62 * smooth((ir - .77) / .23))[:, None]
         pupil = smooth((ir - .38) / .09)[:, None]
         iris = pupil * iris + (1. - pupil) * [11., 13., 14.]
         sclera = np.array([196., 189., 182.]) - (20. * t**5)
@@ -219,6 +227,7 @@ def scalp_mesh(points, faces):
             edge = .0008 + .0006 * max(0., math.cos(angle))
             bulk = edge + (.0067 + .0028 * np.sin(angle + .50)) * smooth(rise / .069)
             bulk += .00125 * smooth(rise / .040) * math.sin(7. * angle + 48. * rise)
+            bulk += .0030 * smooth(rise / .046) * math.exp(-((angle - .26) / .69)**2)
             vertex = position + p[3:] * bulk
             key = tuple(np.round(position, 8))
             if key not in indices:
@@ -235,9 +244,9 @@ class PortraitMesh:
         self.indices = []
         self.count = 0
 
-    def add(self, points, faces, rgb):
+    def add(self, points, faces, rgb, material=4):
         points, faces = np.asarray(points), np.asarray(faces, np.int32)
-        self.append(points, faces, normals(points, faces), rgb, 4)
+        self.append(points, faces, normals(points, faces), rgb, material)
 
     def append(self, points, faces, normal, rgb, material):
         data = np.empty(len(points), dtype=VERTEX)
@@ -345,6 +354,7 @@ def atlas(points, faces, path):
     front = smooth((np.cos(angle) - .18) / .72)
     rng = np.random.default_rng(21172)
     fine = rng.normal(0., .96, size=x.shape)
+    pores = gaussian_filter(fine, sigma=.61, mode=('reflect', 'wrap'))
     grain = .62 * np.cos(1732. * x + 953. * y) + .46 * np.sin(2577. * x - 1392. * y)
     mottling = (1.55 * np.sin(91. * x + 104. * y) * np.cos(80. * x - 68. * y)
                 + 1.03 * np.sin(221. * x + 148. * y) + .61 * np.cos(371. * x - 252. * y))
@@ -356,33 +366,43 @@ def atlas(points, faces, path):
 
     tint(gaussian(absx, y, .049, 1.593, .025, .024), [2., -6., -6.])
     tint(gaussian(x, y, .000, 1.588, .021, .020), [4., -3., -4.])
-    tint(gaussian(absx, y, .037, 1.616, .024, .011), [-12., -14., -11.])
+    tint(gaussian(x, y, -.043, 1.560, .024, .027), [2.5, -2.1, -.5])
+    tint(gaussian(absx, y, .037, 1.615, .024, .011), [-8., -10., -9.])
     tint(gaussian(absx, y, .037, 1.638, .024, .009), [-12., -15., -12.])
     tint(gaussian(absx, y, .032, 1.621, .018, .0045), [1., -8., -8.])
     tint(gaussian(absx, y, .0127, 1.5734, .0035, .00235), [-40., -33., -30.])
     tint(gaussian(absx, y, .021, 1.574, .005, .009), [-12., -13., -11.])
     tint(gaussian(x, y, 0., 1.644, .025, .036), [7., 7., 5.])
     tint(gaussian(x, y, 0., 1.564, .006, .012), [-3., -5., -4.])
+    # Muted colour variation in the lower cheeks and around the nose base.
+    crease = .015 + .44 * (1.589 - y) + .003 * np.sin((1.589 - y) * 68.)
+    fold = gaussian(absx - crease, y, 0., 1.566, .0038, .020)
+    tint(fold, [-3.4, -3.6, -3.1])
+    tint(gaussian(absx, y, .042, 1.534, .026, .018) * smooth((pores - .05) / .78), [-7., -5., -4.])
     stubble = gaussian(x, y, 0., 1.519, .033, .019) + .58 * gaussian(x, y, 0., 1.562, .029, .006)
-    tint(stubble * (.57 + .43 * np.sin(3060. * x + 1890. * y) * np.cos(2250. * x - 1376. * y)),
-         [-5.1, -4.2, -2.9])
+    follicles = smooth((fine - .77) / 1.16)
+    stubble_tips = np.maximum(follicles, .45 * np.roll(follicles, 1, axis=0))
+    tint(stubble * (.16 + .72 * stubble_tips), [-26., -22., -18.])
 
-    lip_width = 1. - smooth((absx - .026) / .010)
-    line = 1.5467 - .002 * smooth(absx / .032)
-    cupid = .0023 * np.exp(-((absx - .0075) / .0047)**2)
-    top = line + lip_width * (.0075 + cupid)
-    bottom = line - .0102 * lip_width
-    lips = smooth((y - bottom) / .0028) * smooth((top - y) / .0021) * lip_width
-    tint(lips, [-12., -47., -40.])
-    tint(lip_width * np.exp(-((y - (line - .005)) / .0022)**2), [9., 4., 5.])
-    tint(lip_width * np.exp(-((y - line) / .00125)**2), [-36., -28., -24.])
+    lip_width = 1. - smooth((absx - .021) / .016)
+    line = 1.546 - .0016 * smooth(absx / .034) + .00034 * np.sin(150. * x)
+    cupid = .0022 * np.exp(-((absx - .0082) / .0039)**2)
+    top = line + lip_width * (.0076 + cupid)
+    bottom = line - .0115 * lip_width
+    lips = smooth((y - bottom) / .0037) * smooth((top - y) / .0027) * lip_width
+    tint(lips, [-10., -44., -38.])
+    tint(lips * np.exp(-((y - (line - .0049)) / .0027)**2), [10., 6., 7.])
+    lip_fine = smooth(.5 + .5 * np.sin(4580. * x + 156. * y) * np.cos(808. * y))
+    tint(lips * lip_fine, [-2., -5., -3.])
+    tint(lip_width * np.exp(-((y - line) / .00099)**2), [-34., -28., -23.])
 
-    brow_y = np.interp(absx, [.013, .024, .044, .055, .066], [1.654, 1.660, 1.661, 1.6575, 1.649])
+    brow_y = np.interp(absx, [.013, .024, .044, .055, .066], [1.653, 1.6578, 1.6592, 1.6556, 1.649])
+    brow_y += .00065 * np.sign(x) * np.exp(-((absx - .044) / .016)**2)
     brow_width = smooth((absx - .012) / .008) * smooth((.068 - absx) / .013)
     brow_fiber = 7620. * (absx + .61 * (y - brow_y)) + .9 * np.sin(605. * y)
     brow_band = (.00355 + .0035 * brow_width) * (.94 + .06 * np.sin(brow_fiber * .46))
     brow = smooth(1. - np.abs(y - brow_y) / brow_band) * brow_width
-    strands = .81 + .19 * np.sin(brow_fiber)
+    strands = .77 + .12 * np.sin(brow_fiber) + .11 * np.cos(.52 * brow_fiber + 227. * y)
     tint(brow * strands, [-153., -122., -99.])
     tint(gaussian(x, y, -.0058, 1.685, .0044, .0053) * .32, [4., -33., -30.])
     speckled = smooth((fine - .8) / 1.8)
@@ -390,11 +410,11 @@ def atlas(points, faces, path):
 
     elevation = y - hairline(angle)
     scalp = np.stack(np.broadcast_arrays(angle, y), axis=-1)
-    flow = scalp[..., 0] + .62 * np.sin(13.8 * (scalp[..., 1] - 1.694)) + .105 * np.sin(2.2 * angle)
+    flow = scalp[..., 0] + .63 * np.sin(13.8 * (scalp[..., 1] - 1.693)) + .133 * np.sin(2.2 * angle + .42)
     fibers = (.62 * np.sin(170. * flow) + .31 * np.sin(389. * flow + 1.1)
               + .18 * np.sin(579. * flow + 1.8) + .11 * np.cos(737. * flow - .3))
     tuft = np.sin(19. * flow + .51) + .64 * np.cos(34. * flow - .54)
-    highlight = 6. * np.exp(-((y - 1.755) / .033)**2) * (.8 + .2 * np.cos(angle - .3))
+    highlight = 7. * np.exp(-((y - 1.755) / .032)**2) * (.75 + .25 * np.cos(angle - .35))
     hair = [37., 29., 25.] + (8. * fibers + 3. * tuft + highlight + 1.7 * fine)[..., None]
     stroke = .80 + .20 * smooth(elevation / .023)
     hair *= stroke[..., None]
@@ -402,7 +422,20 @@ def atlas(points, faces, path):
     fade = .86 - .66 * hair_edge + (.14 + .66 * hair_edge) * smooth(elevation / (.003 + .013 * hair_edge))
     hair = hair * fade[..., None] + color * (1. - fade[..., None])
     rgb = np.rint(np.vstack([color, hair])).clip(0, 255).astype('u1')
-    Image.fromarray(rgb).save(path, lossless=True, method=6)
+
+    # Alpha holds surface height, sampled only for lighting. It describes small
+    # pores, the lower lid fold, the grain of lips and the direction of short hair.
+    lid_centre = 1.6189 - 12. * (absx - .038)**2
+    lower_lid = gaussian(absx, y - lid_centre, .038, 0., .017, .00125)
+    skin_relief = .50 + .063 * pores + .013 * grain
+    skin_relief += front * (.034 * lower_lid - .022 * fold + .042 * stubble * stubble_tips)
+    skin_relief += front * (.041 * lips * lip_fine
+                           + .021 * gaussian(x, y, -.0058, 1.685, .0033, .0041))
+    hair_relief = .50 + .061 * fibers + .025 * tuft + .015 * pores
+    hair_relief = fade * hair_relief + (1. - fade) * skin_relief
+    height_channel = np.rint(np.vstack([skin_relief, hair_relief]) * 255.).clip(0, 255).astype('u1')
+    rgba = np.dstack([rgb, height_channel])
+    Image.fromarray(rgba).save(path, lossless=True, method=6)
 
 
 def bake(output):
@@ -417,8 +450,9 @@ def bake(output):
         mesh.add(eye_points, eye_faces, rgb)
     scalp, scalp_faces = scalp_mesh(points, faces)
     mesh.textured(scalp, scalp_faces, hair=True)
-    from grisha_accessories import append_accessories
+    from grisha_accessories import append_accessories, append_lenses
     append_accessories(mesh.add)
+    append_lenses(partial(mesh.add, material=6))
     mesh.write(output / 'grisha-head.bin')
     atlas(np.vstack([points, neck]), np.vstack([faces, neck_faces + len(points)]),
           output / 'grisha-portrait.webp')

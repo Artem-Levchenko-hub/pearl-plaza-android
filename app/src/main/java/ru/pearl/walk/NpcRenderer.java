@@ -9,7 +9,7 @@ import java.nio.ByteOrder;
 
 import static android.opengl.GLES20.*;
 
-/** Original articulated meshes in shared static buffers. One opaque draw per visible NPC. */
+/** Original articulated meshes in shared static buffers, with a separate pass for nearby lenses. */
 final class NpcRenderer {
     private static final int STRIDE = 20;
     private static final float HIP = .875f, KNEE = .485f, ANKLE = .112f;
@@ -17,8 +17,9 @@ final class NpcRenderer {
     private static final float TOE_REACH = .170f;
     private static final float PI = (float) Math.PI;
     private static final int TORSO = 0, LEFT_THIGH = 1, RIGHT_THIGH = 4, LEFT_ARM = 7, RIGHT_ARM = 9, HEAD = 11;
-    private static final int COAT = 0, TROUSERS = 1, SKIN = 2, HAIR = 3, PAINT = 4, PORTRAIT = 5;
+    private static final int COAT = 0, TROUSERS = 1, SKIN = 2, HAIR = 3, PAINT = 4, PORTRAIT = 5, GLASS = 6;
     private static final int PORTRAIT_UNIT = 2;
+    private static final float GLASS_DISTANCE_SQUARED = 100f;
     private static final int WHITE = 0xffffff;
     private static final Style GRISHA = new Style(0x202124, 0x353b46, 0xd3a991, 0x231e1d, 1f, 1f);
 
@@ -63,8 +64,9 @@ final class NpcRenderer {
     private final int[] buffers = new int[2], vao = new int[1];
     private final float[] pose = new float[32];
     private final float[] grips = new float[32];
+    private final int[] glassSlots = new int[NpcSystem.CAPACITY];
     private int program, matrix, poseUniform, paletteUniform, lightingUniform, sunUniform, eyeUniform;
-    private int humanIndices, rivalIndices, grishaIndices;
+    private int humanIndices, rivalIndices, grishaIndices, grishaGlassIndices;
     private int portraitTexture, bodyTexture;
 
     /** Recreates handles in the current context, including after GLSurfaceView context loss. */
@@ -77,6 +79,7 @@ final class NpcRenderer {
             humanIndices = mesh.humanIndices;
             rivalIndices = mesh.rivalIndices;
             grishaIndices = mesh.grishaIndices;
+            grishaGlassIndices = head.glassIndices;
             program = scene.link(VERTEX, FRAGMENT);
             matrix = glGetUniformLocation(program, "uVP");
             poseUniform = glGetUniformLocation(program, "uPose[0]");
@@ -137,7 +140,7 @@ final class NpcRenderer {
     /** lighting is DayCycle's [night, twilight, sunX, sunZ]. */
     void draw(Scene scene, NpcSystem npcs, float eyeX, float eyeY, float eyeZ, float[] lighting) {
         if (program == 0) return;
-        int lightingZone = -1;
+        int lightingZone = -1, glassCount = 0;
         for (int slot = 0; slot < NpcSystem.CAPACITY; slot++) {
             NpcSystem.Actor a = npcs.actorAt(slot);
             if (a == null || !visible(a, scene.planes, eyeX, eyeZ)) continue;
@@ -155,14 +158,7 @@ final class NpcRenderer {
             boolean indoors = scene.world.interiorAt(a.x, a.z);
             int zone = indoors ? 1 : 0;
             if (zone != lightingZone) {
-                float night = lighting[0], twilight = lighting[1];
-                if (indoors) {
-                    glUniform3f(lightingUniform, .99f - .03f * night, .95f - .06f * night, .88f - .11f * night);
-                } else {
-                    glUniform3f(lightingUniform, (1f - .69f * night) * (1f + .16f * twilight),
-                               (1f - .62f * night) * (1f - .08f * twilight),
-                               (1f - .46f * night) * (1f - .17f * twilight));
-                }
+                uploadLighting(lighting, indoors);
                 lightingZone = zone;
             }
             boolean rival = a.kind == NpcSystem.Kind.RIVAL;
@@ -170,14 +166,13 @@ final class NpcRenderer {
             Style[] styles = rival ? COURIERS : HUMANS;
             int index = a.appearance % styles.length;
             Style style = grisha ? GRISHA : styles[index < 0 ? index + styles.length : index];
-            setPose(a, rival, style.height, style.width);
-            RideSystem.Vehicle bicycle = scene.couriers.bicycleFor(a);
-            if (bicycle != null) setBicyclePose(bicycle, scene.world, style);
-            glUniform4fv(poseUniform, 8, pose, 0);
+            uploadPose(scene, a, rival, style);
             glUniform3fv(paletteUniform, 4, style.palette, 0);
             int first = grisha ? humanIndices + rivalIndices : rival ? humanIndices : 0;
-            int count = grisha ? grishaIndices : rival ? rivalIndices : humanIndices;
+            int count = grisha ? grishaIndices - grishaGlassIndices : rival ? rivalIndices : humanIndices;
             if (grisha) {
+                if (grishaGlassIndices > 0 && glassesNear(a, eyeX, eyeY, eyeZ))
+                    glassSlots[glassCount++] = slot;
                 glActiveTexture(GL_TEXTURE0 + PORTRAIT_UNIT);
                 glBindTexture(GL_TEXTURE_2D, portraitTexture);
             }
@@ -188,6 +183,7 @@ final class NpcRenderer {
             }
         }
         if (lightingZone < 0) return;
+        if (glassCount != 0) drawGlasses(scene, npcs, lighting, glassCount);
         if (vao[0] != 0) GLES30.glBindVertexArray(0);
         else {
             glDisableVertexAttribArray(0);
@@ -195,6 +191,48 @@ final class NpcRenderer {
             glDisableVertexAttribArray(2);
             glBindBuffer(GL_ARRAY_BUFFER, 0);
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+        }
+    }
+
+    private void uploadLighting(float[] lighting, boolean indoors) {
+        float night = lighting[0], twilight = lighting[1];
+        if (indoors) {
+            glUniform3f(lightingUniform, .99f - .03f * night, .95f - .06f * night, .88f - .11f * night);
+        } else {
+            glUniform3f(lightingUniform, (1f - .69f * night) * (1f + .16f * twilight),
+                       (1f - .62f * night) * (1f - .08f * twilight),
+                       (1f - .46f * night) * (1f - .17f * twilight));
+        }
+    }
+
+    private void uploadPose(Scene scene, NpcSystem.Actor actor, boolean rival, Style style) {
+        setPose(actor, rival, style.height, style.width);
+        RideSystem.Vehicle bicycle = scene.couriers.bicycleFor(actor);
+        if (bicycle != null) setBicyclePose(bicycle, scene.world, style);
+        glUniform4fv(poseUniform, 8, pose, 0);
+    }
+
+    private static boolean glassesNear(NpcSystem.Actor actor, float eyeX, float eyeY, float eyeZ) {
+        float dx = actor.x - eyeX, dy = actor.y + 1.62f - eyeY, dz = actor.z - eyeZ;
+        return dx * dx + dy * dy + dz * dz <= GLASS_DISTANCE_SQUARED;
+    }
+
+    private void drawGlasses(Scene scene, NpcSystem npcs, float[] lighting, int count) {
+        int start = (humanIndices + rivalIndices + grishaIndices - grishaGlassIndices) * Short.BYTES;
+        // Depth testing stays on. Draw through the clear lenses after every opaque NPC.
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(false);
+        try {
+            for (int i = 0; i < count; i++) {
+                NpcSystem.Actor actor = npcs.actorAt(glassSlots[i]);
+                uploadLighting(lighting, scene.world.interiorAt(actor.x, actor.z));
+                uploadPose(scene, actor, false, GRISHA);
+                glDrawElements(GL_TRIANGLES, grishaGlassIndices, GL_UNSIGNED_SHORT, start);
+            }
+        } finally {
+            glDepthMask(true);
+            glDisable(GL_BLEND);
         }
     }
 
@@ -341,12 +379,13 @@ final class NpcRenderer {
     private static final class PortraitMesh {
         private static final int MAX_VERTICES = 16_000, MAX_INDICES = 96_000;
         final ByteBuffer data;
-        final int vertexCount, indexCount;
+        final int vertexCount, indexCount, glassIndices;
 
-        private PortraitMesh(ByteBuffer data, int vertexCount, int indexCount) {
+        private PortraitMesh(ByteBuffer data, int vertexCount, int indexCount, int glassIndices) {
             this.data = data;
             this.vertexCount = vertexCount;
             this.indexCount = indexCount;
+            this.glassIndices = glassIndices;
         }
 
         static PortraitMesh read(InputStream source) throws IOException {
@@ -365,20 +404,24 @@ final class NpcRenderer {
                 for (int i = 0; i < vertexBytes; i += STRIDE) {
                     if (!finite(data.getFloat(i)) || !finite(data.getFloat(i + 4)) || !finite(data.getFloat(i + 8))
                             || (data.get(i + 12) | data.get(i + 13) | data.get(i + 14)) == 0
-                            || data.get(i + 15) != HEAD || (data.get(i + 19) & 255) > PORTRAIT)
+                            || data.get(i + 15) != HEAD || (data.get(i + 19) & 255) > GLASS)
                         throw new IOException("Invalid vertex " + i / STRIDE + " in grisha-head.bin");
                 }
+                int glassIndices = 0;
                 for (int i = vertexBytes; i < payload.length; i += 3 * Short.BYTES) {
                     int a = data.getShort(i) & 0xffff;
                     int b = data.getShort(i + 2) & 0xffff;
                     int c = data.getShort(i + 4) & 0xffff;
                     if (a >= vertices || b >= vertices || c >= vertices)
                         throw new IOException("Index outside grisha-head.bin vertex range");
-                    boolean textured = textured(data, a);
-                    if (textured(data, b) != textured || textured(data, c) != textured)
-                        throw new IOException("Mixed UV and color in grisha-head.bin triangle");
+                    int material = renderMaterial(data, a);
+                    if (renderMaterial(data, b) != material || renderMaterial(data, c) != material)
+                        throw new IOException("Mixed rendering materials in grisha-head.bin triangle");
+                    if (material == GLASS) glassIndices += 3;
+                    else if (glassIndices != 0)
+                        throw new IOException("Lenses must form the final triangles in grisha-head.bin");
                 }
-                return new PortraitMesh(data, vertices, indices);
+                return new PortraitMesh(data, vertices, indices, glassIndices);
             }
         }
 
@@ -386,8 +429,8 @@ final class NpcRenderer {
             return !Float.isNaN(value) && !Float.isInfinite(value);
         }
 
-        private static boolean textured(ByteBuffer data, int vertex) {
-            return data.get(vertex * STRIDE + 19) == PORTRAIT;
+        private static int renderMaterial(ByteBuffer data, int vertex) {
+            return Math.max(PAINT, data.get(vertex * STRIDE + 19));
         }
     }
 
@@ -596,11 +639,11 @@ final class NpcRenderer {
 
     private static final String PORTRAIT_VARYINGS =
             "#ifdef GL_FRAGMENT_PRECISION_HIGH\n" +
-            "varying highp vec2 vPortraitUv;\n" +
+            "varying highp vec3 vPortraitUvKind;\n" +
             "#else\n" +
-            "varying mediump vec2 vPortraitUv;\n" +
+            "varying mediump vec3 vPortraitUvKind;\n" +
             "#endif\n" +
-            "varying mediump vec3 vPortraitLight,vPortraitSheen;\n";
+            "varying mediump vec3 vPortraitNormal,vPortraitView,vPortraitSun,vPortraitLighting;\n";
 
     private static final String VERTEX =
             "attribute vec3 aPos;attribute vec4 aUv,aColor;\n" +
@@ -644,22 +687,69 @@ final class NpcRenderer {
             "  vec3 h=normalize(sun+normalize(uEye-world));\n" +
             "  float sheen=.052*pow(max(dot(n,h),0.),14.);\n" +
             "  vPaint=clamp((color*light+sheen)*uLighting,0.,1.);\n" +
-            "  vPortraitUv=vec2(-1.);vPortraitLight=vec3(0.);vPortraitSheen=vec3(0.);\n" +
-            "  if(material==5.){\n" +
-            "    vec3 bytes=floor(aColor.rgb*255.+.5);\n" +
-            "    vec2 low=vec2(floor(bytes.b/16.),mod(bytes.b,16.));\n" +
-            "    vPortraitUv=(bytes.rg*16.+low)/4095.;\n" +
-            "    vPortraitLight=light*uLighting;vPortraitSheen=sheen*uLighting;\n" +
+            "  vPortraitUvKind=vec3(0.);vPortraitNormal=vec3(0.);vPortraitView=vec3(0.);\n" +
+            "  vPortraitSun=vec3(0.);vPortraitLighting=vec3(0.);\n" +
+            "  if(material>=5.){\n" +
+            "    vPortraitUvKind.z=material-4.;\n" +
+            "    if(material==5.){\n" +
+            "      vec3 bytes=floor(aColor.rgb*255.+.5);\n" +
+            "      vec2 low=vec2(floor(bytes.b/16.),mod(bytes.b,16.));\n" +
+            "      vPortraitUvKind.xy=(bytes.rg*16.+low)/4095.;\n" +
+            "    }\n" +
+            "    vPortraitNormal=n;vPortraitView=uEye-world;vPortraitSun=sun;vPortraitLighting=uLighting;\n" +
             "  }\n" +
             "  gl_Position=uVP*vec4(world,1.);\n" +
             "}\n";
     private static final String FRAGMENT =
+            "#ifdef GL_OES_standard_derivatives\n" +
+            "#extension GL_OES_standard_derivatives : enable\n" +
+            "#endif\n" +
             "precision mediump float;varying lowp vec3 vPaint;uniform sampler2D uPortrait;\n" +
             PORTRAIT_VARYINGS +
+            "vec3 bumpNormal(vec3 n,vec2 slope){\n" +
+            "#ifdef GL_OES_standard_derivatives\n" +
+            // Keep the derivative basis away from mediump underflow on older devices.
+            "  vec3 dx=-256.*dFdx(vPortraitView),dy=-256.*dFdy(vPortraitView);\n" +
+            "  vec2 ux=256.*dFdx(vPortraitUvKind.xy),uy=256.*dFdy(vPortraitUvKind.xy);\n" +
+            "  vec3 x=cross(dy,n),y=cross(n,dx);\n" +
+            "  vec3 t=x*ux.x+y*uy.x,b=x*ux.y+y*uy.y;\n" +
+            "  float q=max(dot(t,t),dot(b,b));\n" +
+            "  if(q>.0001&&q<8192.)return normalize(n-(t*slope.x+b*slope.y)*inversesqrt(q));\n" +
+            "#endif\n" +
+            "  vec3 tangent=cross(n,vec3(0.,1.,0.));\n" +
+            "  if(dot(tangent,tangent)<.01)tangent=cross(n,vec3(1.,0.,0.));\n" +
+            "  tangent=normalize(tangent);\n" +
+            "  return normalize(n-tangent*slope.x-cross(n,tangent)*slope.y);\n" +
+            "}\n" +
+            "vec4 glassColor(vec3 n,vec3 view,vec3 halfway){\n" +
+            "  n=faceforward(n,-view,n);\n" +
+            "  float fresnel=pow(1.-clamp(dot(n,view),0.,1.),4.);\n" +
+            "  float horizon=reflect(-view,n).y;\n" +
+            "  float sky=smoothstep(-.035,.16,horizon)*(1.-smoothstep(.32,.57,horizon));\n" +
+            "  float glint=pow(max(dot(n,halfway),0.),52.);\n" +
+            "  vec3 reflection=mix(vec3(.48,.57,.70),vec3(.72,.81,.95),sky);\n" +
+            "  reflection=reflection*(.50+.50*vPortraitLighting)+.30*glint;\n" +
+            "  float opacity=min(.115,.022+.052*fresnel+.024*sky+.032*glint);\n" +
+            "  return vec4(clamp(reflection,0.,1.),opacity);\n" +
+            "}\n" +
             "void main(){\n" +
-            "  if(vPortraitUv.x>=0.){\n" +
-            "    vec3 color=texture2D(uPortrait,vPortraitUv).rgb*vPortraitLight+vPortraitSheen;\n" +
-            "    gl_FragColor=vec4(clamp(color,0.,1.),1.);\n" +
-            "  }else gl_FragColor=vec4(vPaint,1.);\n" +
+            "  float kind=vPortraitUvKind.z;\n" +
+            "  if(kind<.5){gl_FragColor=vec4(vPaint,1.);return;}\n" +
+            "  vec3 n=normalize(vPortraitNormal),view=normalize(vPortraitView);\n" +
+            "  vec3 sun=normalize(vPortraitSun),sum=sun+view;\n" +
+            "  vec3 halfway=sum*inversesqrt(max(dot(sum,sum),.0001));\n" +
+            "  if(kind>1.5){gl_FragColor=glassColor(n,view,halfway);return;}\n" +
+            "  vec4 skin=texture2D(uPortrait,vPortraitUvKind.xy);\n" +
+            "  float relief=1.-smoothstep(9.,64.,dot(vPortraitView,vPortraitView));\n" +
+            "  if(relief>0.){\n" +
+            "    const float texel=1./1024.;\n" +
+            "    float du=texture2D(uPortrait,vPortraitUvKind.xy+vec2(texel,0.)).a-skin.a;\n" +
+            "    float dv=skin.a-texture2D(uPortrait,vPortraitUvKind.xy-vec2(0.,texel)).a;\n" +
+            "    n=bumpNormal(n,clamp(vec2(du,dv)*2.1,-.069,.069)*relief);\n" +
+            "  }\n" +
+            "  float light=.64+.29*smoothstep(-.20,.88,dot(n,sun))+.07*max(n.y,0.);\n" +
+            "  float glint=.034*pow(max(dot(n,halfway),0.),33.);\n" +
+            "  vec3 color=(skin.rgb*light+glint)*vPortraitLighting;\n" +
+            "  gl_FragColor=vec4(clamp(color,0.,1.),1.);\n" +
             "}\n";
 }

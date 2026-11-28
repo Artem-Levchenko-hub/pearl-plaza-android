@@ -7,6 +7,8 @@ EAR_SKIN = (214, 170, 148)
 FRAME = (48, 47, 49)
 TEMPLE = (49, 47, 49)
 NOSE_PAD = (102, 93, 89)
+RIM_POINTS, RIM_SIDES = 24, 5
+RIM_DEPTH, RIM_WIDTH = .00092, .00103
 
 # Local axes run from the root to the outer edge, from the lobe to the top,
 # and from the back of the ear toward the opening of the concha.
@@ -138,6 +140,7 @@ def _pinna():
         notch = np.exp(-((u-.020)/.012)**2 - ((v+.012)/.017)**2)
         if radius < .60 and index < len(front_layers):
             w -= .0031*notch
+            shade = shade - 8.*notch
         rings.append(np.column_stack((u, v, w)))
         colors.append(_skin_colors((count, 3), warm + .16*notch, shade))
     front_end = len(front_layers)*count
@@ -155,13 +158,20 @@ def _pinna():
                  width=.0043, height=.0056)
     tragus = _ridge(uv, ((.004, .007), (.011, -.002), (.013, -.011), (.008, -.022)),
                    width=.0066, height=.0080)
-    points[count:front_end, 2] += np.maximum(antihelix, crus) + tragus
+    cartilage = np.maximum(antihelix, crus) + tragus
+    points[count:front_end, 2] += cartilage
     colors = np.vstack((*colors, _skin_colors((2, 3), (.57, .05), (-4., -1.))))
+    colors[count:front_end] += np.rint(600.*cartilage).astype(np.uint8)[:, None]
     return points, np.concatenate(front + [faces[:, ::-1] for faces in rear]), colors
 
 
 def _ear_space(local, side):
     u, v, w = local.T
+    # Enlarge around the existing temple attachment. Keep the inset root
+    # and give the cartilage some extra depth as the visible shell grows.
+    u = u + np.maximum(u, 0.)
+    v = 2. * v
+    w = 1.80 * w
     x = side * (.071 + .8660254*u + .5000000*w)
     y = 1.597 + v
     z = .019 + .5000000*u - .8660254*w + .080*v
@@ -176,12 +186,16 @@ def _ears(add):
 
 
 def _lens_path(angle):
-    # A slight six-sided modulation gives a round front with softened corners.
-    radius = 1. + .013*np.cos(4*angle) + .017*np.cos(6*angle)
+    # The taller, softly cornered rims sit low and frame the eyes high in the opening.
+    radius = 1. + .023*np.cos(4*angle) + .027*np.cos(6*angle)
     x = .0365 + .0287*radius*np.cos(angle)
-    y = 1.625 + .0253*radius*np.sin(angle)
-    z = -.1067 + .18*(x-.0365) + .010*(y-1.625)
+    y = 1.6195 + .02945*radius*np.sin(angle)
+    z = -.1067 + .18*(x-.0365) + .010*(y-1.6195)
     return np.column_stack((x, y, z))
+
+
+def _rim_centerline():
+    return _lens_path(np.arange(RIM_POINTS) * (2*np.pi/RIM_POINTS))
 
 
 def _glasses(add):
@@ -189,28 +203,70 @@ def _glasses(add):
         p, f = _tube(path, front_radius, side_radius, sides=sides, hint=hint, closed=closed)
         add(p, _outward(p, f), color)
 
-    count = 24
-    lens = _lens_path(np.arange(count)*(2*np.pi/count))
-    outer, inner = lens[1], lens[count//2-1]
+    count = RIM_POINTS
+    lens = _rim_centerline()
+    outer = lens[1]
+    bridge_join, pad_join = lens[count//2-2], lens[count//2-1]
     for side in (-1, 1):
         mirror = np.array((side, 1., 1.))
-        metal(lens*mirror, FRAME, .00092, .00103, sides=5, hint=(0., 0., 1.), closed=True)
+        metal(lens*mirror, FRAME, RIM_DEPTH, RIM_WIDTH, sides=RIM_SIDES, hint=(0., 0., 1.), closed=True)
         # Start at the frame itself. The back tip curves down behind the auricle.
         temple = np.vstack((outer, (.073, 1.629, -.091), (.077, 1.628, -.072),
                             (.079, 1.627, -.043), (.0835, 1.625, -.012), (.0845, 1.625, .012),
                             (.083, 1.625, .031), (.080, 1.606, .041), (.077, 1.589, .045)))
         metal(temple*mirror, TEMPLE, (.00110, .00115, .00110, .00110, .00113, .00118, .00134, .00129, .00105),
               .00085, sides=6, hint=(0., 1., 0.))
-        pad = np.array((inner + (.000, -.003, .001), (.0094, 1.626, -.108),
+        pad = np.array((pad_join + (.000, -.002, .0005), (.0094, 1.624, -.108),
                         (.0102, 1.622, -.1055), (.0109, 1.617, -.1042), (.0112, 1.614, -.1039)))
         metal(pad*mirror, NOSE_PAD, (.00055, .00080, .00110, .00125, .00065),
               (.00060, .00120, .00155, .00130, .00070), sides=5, hint=(1., 0., 0.))
-    bridge = np.vstack((inner*(-1., 1., 1.), (-.004, 1.634, -.113), (0., 1.635, -.114),
-                        (.004, 1.634, -.113), inner))
+    bridge = np.vstack((bridge_join*(-1., 1., 1.), (-.006, 1.6347, -.113), (0., 1.635, -.114),
+                        (.006, 1.6347, -.113), bridge_join))
     metal(bridge, FRAME, .00080, .00104, sides=6, hint=(0., 0., 1.))
+
+
+def _right_earbud(add):
+    # The rounded case is partly inset in the right concha. The stem sits
+    # against the front of the lobe, slightly lower than the speaker body.
+    case = ((.1054, 1.576, .0450), (.1062, 1.5776, .0460), (.1068, 1.5805, .0467),
+            (.1067, 1.5850, .0477), (.1057, 1.5885, .0485),
+            (.1046, 1.5909, .0488), (.1040, 1.592, .0487))
+    stem = ((.1093, 1.5815, .0432), (.1097, 1.578, .0425), (.1103, 1.569, .0423),
+            (.1106, 1.560, .0417), (.1106, 1.5587, .0415))
+    for path, depth, width, sides, color in (
+        (case, (.001, .0035, .0056, .0064, .0052, .0032, .0011),
+         (.0015, .0048, .0067, .0069, .0059, .0037, .0018), 9, (238, 237, 232)),
+        (stem, (.0018, .0021, .0021, .0018, .0008),
+         (.0023, .0031, .0027, .0021, .00095), 8, (233, 233, 229)),
+    ):
+        points, faces = _tube(path, depth, width, sides=sides, hint=(.5, 0., -.8660254))
+        add(points, _outward(points, faces), color)
 
 
 def append_accessories(add):
     """Append outward-wound triangle meshes as (points, faces, RGB)."""
     _ears(add)
     _glasses(add)
+    _right_earbud(add)
+
+
+def append_lenses(add):
+    """Append one outward optical surface per lens for a single blended layer."""
+    path = _rim_centerline()
+    rim, _ = _tube(path, RIM_DEPTH, RIM_WIDTH, sides=RIM_SIDES, hint=(0., 0., 1.), closed=True)
+    sections = rim.reshape(RIM_POINTS, RIM_SIDES, 3)
+    radial = path[:, :2] - path[:, :2].mean(axis=0)
+    inner = np.einsum('rsi,ri->rs', sections[:, :, :2] - path[:, None, :2], radial).argmin(axis=1)
+    inner_edge = sections[np.arange(RIM_POINTS), inner]
+    center = inner_edge.mean(axis=0)
+    # A slight inset leaves the full metal edge visible without a coplanar seam.
+    contour = .998 * (inner_edge - center)
+    bow = np.array([0., 0., -.0017])
+    rings = (1., .75, .50, .25)
+    points = np.vstack([center + r*contour + (1.-r*r)*bow for r in rings] + [center+bow])
+    faces = [_loft(i*RIM_POINTS, (i+1)*RIM_POINTS, RIM_POINTS) for i in range(len(rings)-1)]
+    faces.append(_cap((len(rings)-1)*RIM_POINTS, len(points)-1, RIM_POINTS))
+    front = np.concatenate(faces)[:, ::-1].copy()
+    rgb = (244, 249, 252)
+    add(points * (-1., 1., 1.), front[:, ::-1].copy(), rgb)
+    add(points, front, rgb)
