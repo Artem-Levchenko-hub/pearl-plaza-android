@@ -19,6 +19,8 @@
   const releaseKeys = () => keys.clear();
   const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
   const movement = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ShiftLeft", "ShiftRight", "Space"]);
+  const keyScenes = new Set(["vlad", "seryoga", "clinic_bench", "artem_wake", "grisha_balcony",
+    "canal_snake", "canal_bucket", "canal_douse", "denis_home", "ending_director", "ending_fired", "post_credits"]);
 
   let saved;
   try {
@@ -30,7 +32,8 @@
   try {
     const data = window.PearlStory;
     const collision = window.PearlCollision.create(window.PearlCollisionData);
-    const story = window.PearlStoryRuntime.create(data, saved?.story);
+    let story = window.PearlStoryRuntime.create(data, saved?.story);
+    let savedRun = null;
     const renderer = await window.PearlRenderer.create(canvas, window.PearlAssets);
     const clinic = data.stages.find(stage => stage.id === "clinic_bench").position;
     const clinicFloor = collision.floor(clinic.x, clinic.z, clinic.y);
@@ -65,6 +68,7 @@
     }
 
     function save() {
+      if (savedRun) return;
       try {
         const {x, y, z, yaw} = player;
         localStorage.setItem(storageKey, JSON.stringify({story: story.save(), position: {x, y, z, yaw}}));
@@ -163,7 +167,7 @@
       if (targetStage === stage) return;
       targetStage = stage;
       markerFloor = stage.position && collision.floor(stage.position.x, stage.position.z, stage.position.y);
-      byId("progress").textContent = stage.progress;
+      byId("progress").textContent = (savedRun ? "Тест · " : "") + stage.progress;
       byId("objective").textContent = stage.objective;
       byId("marker-name").textContent = stage.marker;
       interact.querySelector("span").textContent = stage.action ?? "";
@@ -198,7 +202,9 @@
       stopPointer();
       const savedEnding = story.save().director ? "director" : "fired";
       checkpoints.querySelector(`input[value="${savedEnding}"]`).checked = true;
-      for (const control of byId("stage-list").children) {
+      byId("restart").hidden = Boolean(savedRun);
+      byId("end-trial").hidden = !savedRun;
+      for (const control of checkpoints.querySelectorAll("[data-stage]")) {
         if (+control.dataset.stage === story.current().code) control.setAttribute("aria-current", "step");
         else control.removeAttribute("aria-current");
       }
@@ -208,11 +214,33 @@
 
     function chooseStage(code) {
       const director = checkpoints.querySelector('input[name="ending"]:checked').value === "director";
+      if (!savedRun) {
+        save();
+        savedRun = {story: story.save(), position: {...player}};
+      }
       if (!story.select(code, director)) return;
+      targetStage = null;
       notice = null;
       lines = [];
       lineEnds = 0;
       jumpToTarget();
+      save();
+      playCurrent();
+    }
+
+    function endTrial() {
+      if (!savedRun) return;
+      story = window.PearlStoryRuntime.create(data, savedRun.story);
+      Object.assign(player, data.spawn, {speed: 0});
+      grounded = true;
+      verticalSpeed = 0;
+      restorePosition(savedRun.position);
+      savedRun = null;
+      targetStage = null;
+      notice = null;
+      lines = [];
+      lineEnds = 0;
+      story.start();
       save();
       playCurrent();
     }
@@ -424,7 +452,7 @@
         : stage.objective;
       control.dataset.stage = stage.code;
       control.addEventListener("click", () => chooseStage(stage.code));
-      byId("stage-list").append(control);
+      byId(keyScenes.has(stage.id) ? "stage-list" : "other-stages").append(control);
     }
 
     resume.addEventListener("click", () => {
@@ -433,6 +461,7 @@
     });
     choose.addEventListener("click", showCheckpoints);
     byId("checkpoints").addEventListener("click", showCheckpoints);
+    byId("end-trial").addEventListener("click", endTrial);
     byId("close-stages").addEventListener("click", () => {
       checkpoints.close();
       showPause();
@@ -453,7 +482,7 @@
       playCurrent();
     });
     byId("jump").addEventListener("click", () => {
-      story.setDirector(checkpoints.querySelector('input[name="ending"]:checked').value === "director");
+      if (savedRun) story.setDirector(checkpoints.querySelector('input[name="ending"]:checked').value === "director");
       jumpToTarget();
       playCurrent();
     });

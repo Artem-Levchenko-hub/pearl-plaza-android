@@ -168,6 +168,19 @@ try {
   await hudOpen();
 
   const stages = await page("window.PearlStory.stages");
+  const normalStage = await page('JSON.parse(localStorage.getItem("pearl-plaza-pc-story")).story.stage');
+  const clinicStage = stages.find(stage => stage.id === "artem_wake");
+  await click("#checkpoints");
+  await poll(() => page('document.querySelector("#stages").open'), "visible checkpoint button");
+  assert(await page(`Boolean(document.querySelector('#stage-list [data-stage="${clinicStage.code}"]'))`));
+  await click(`#stage-list [data-stage="${clinicStage.code}"]`);
+  await objectiveReady();
+  assert(await page('document.querySelector("#progress").textContent.startsWith("Тест")'));
+  await key("F2");
+  await click("#end-trial");
+  await hudOpen();
+  assert.equal(await page('document.querySelector("#objective").textContent'),
+    stages.find(stage => stage.code === normalStage).objective);
   for (const id of ["artem_wake", "canal_snake", "canal_bucket", "denis_home"]) {
     await key("F2");
     await poll(() => page('document.querySelector("#stages").open'), "checkpoint dialog");
@@ -194,11 +207,12 @@ try {
   }
 
   assert.equal(await page('document.querySelector("#objective").textContent'), "День рождения завершён");
+  assert.equal(await page('JSON.parse(localStorage.getItem("pearl-plaza-pc-story")).story.stage'), normalStage);
   await call("Page.reload");
   await poll(() => page('document.querySelector("#resume")?.textContent === "Продолжить"'), "saved story");
   assert.deepEqual(errors, []);
   assert.deepEqual([...external], []);
-  console.log("Chromium 3D, W, G, E, checkpoints, 2×, 11 MP4s, director ending and reload passed on loopback.");
+  console.log("Chromium 3D, W, G, E, checkpoint button, separate story save, 11 MP4s and director ending passed.");
 } finally {
   if (errors.length) console.error(errors);
   socket?.close();

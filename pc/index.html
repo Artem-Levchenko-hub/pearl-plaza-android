@@ -50,8 +50,13 @@
       <label><input type="radio" name="ending" value="fired" checked> У Дениса новая глава</label>
     </fieldset>
     <div id="stage-list" class="stage-list"></div>
+    <details id="all-stages">
+      <summary>Остальные этапы</summary>
+      <div id="other-stages" class="stage-list"></div>
+    </details>
     <div class="buttons">
       <button id="restart">Новая игра</button>
+      <button id="end-trial" hidden>Вернуться к прохождению</button>
       <button id="jump" class="primary">К текущей цели</button>
     </div>
   </dialog>
