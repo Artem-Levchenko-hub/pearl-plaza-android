@@ -33,6 +33,7 @@ final class Scene implements GLSurfaceView.Renderer {
     private final ChaseCamera.Floor cameraSupport=this::cameraFloor;
     private final HeroItemRenderer itemRenderer=new HeroItemRenderer();
     private final NpcRenderer npcRenderer=new NpcRenderer();
+    private final BirthdaySiteRenderer birthdayProps=new BirthdaySiteRenderer();
     private final TerritoryRenderer territoryRenderer=new TerritoryRenderer();
     private final HeroCombat combat=new HeroCombat();
     private final NpcSystem npcs;
@@ -304,6 +305,7 @@ final class Scene implements GLSurfaceView.Renderer {
             createVertexArrays();
             rideRenderer.load(this,vertexArrays);
             npcRenderer.load(this,vertexArrays,bodyTexture);
+            birthdayProps.load(this,vertexArrays);
             itemRenderer.load(vertexArrays,this::link);
             territoryRenderer.load(this,vertexArrays,groundTexture,signTexture);
             if(water.boardCount()>0)waterRenderer=new WaterRenderer(context,world.waterData);
@@ -550,6 +552,7 @@ final class Scene implements GLSurfaceView.Renderer {
         rideRenderer.draw(this,eyeX,eyeY,eyeZ);
         if(!vertexArrays){glDisableVertexAttribArray(p);glDisableVertexAttribArray(uv);glDisableVertexAttribArray(col);}
         npcRenderer.draw(this,npcs,eyeX,eyeY,eyeZ,lighting);
+        birthdayProps.draw(this,birthday.stage(),eyeX,eyeZ,lighting);
         if(waterRenderer!=null)waterRenderer.draw(vp,water,swimPose,runner,eyeX,eyeY,eyeZ,lighting);
         float daylight=1f-.68f*lighting[0];
         itemRenderer.drawPickup(vp,inventory,daylight,eyeX,eyeY,eyeZ);
@@ -629,6 +632,7 @@ final class Scene implements GLSurfaceView.Renderer {
                 return;
             }
             if(water.ownsRunner())return;
+            birthday.setDirectorEnding(couriers.progress.hasBirthdayTerritories());
             if(birthday.interact(runner,vitals.alive())){
                 combat.cancelAttack();
                 rideNotice=null;noticeTime=0;

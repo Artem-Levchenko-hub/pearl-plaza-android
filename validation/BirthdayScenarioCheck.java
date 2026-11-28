@@ -1,6 +1,6 @@
 package ru.pearl.walk;
 
-/** Exercises the opening of the birthday story on the shipped collision map. */
+/** Exercises the birthday story and its film queue on the shipped collision map. */
 public final class BirthdayScenarioCheck {
     private static final float DT = 1f / 60f;
 
@@ -100,6 +100,113 @@ public final class BirthdayScenarioCheck {
         story.restoreState(saved);
         require(story.stage() == BirthdayScenario.Stage.SERYOGA && story.stage().collected == 2,
                 "Restoring the story lost a friend or repeated a scene");
-        System.out.println("Birthday opening passed: proximity, walkable actors, park chase and saved 2/5.");
+        take(story, "vlad_dance");
+        take(story, "park_mark");
+        take(story, "park_nastya");
+        require(story.pollClip() == null, "Opening clips were duplicated");
+        checkArrivalAndLegacy(story);
+        checkRestOfStory(world, runner, story);
+        checkEnding(world, runner, story, true);
+        story.restoreState(BirthdayScenario.Stage.DENIS_HOME.saveCode);
+        checkEnding(world, runner, story, false);
+        System.out.println("Birthday scenario passed: legacy saves, 5/5, both endings, and the saved film queue.");
+    }
+
+    private static void checkArrivalAndLegacy(BirthdayScenario story) {
+        for (int old = 0; old <= 3; old++) {
+            story.restoreState(old);
+            require(story.stage().saveCode == old && story.saveState() == old && story.pollClip() == null,
+                    "Legacy save " + old + " was not restored exactly");
+        }
+        story.restoreState(0);
+        story.queueArrival();
+        story.queueArrival();
+        story.restoreState(story.saveState());
+        take(story, "arrival");
+        story.completeClip("arrival");
+        story.restoreState(story.saveState());
+        story.queueArrival();
+        require(story.pollClip() == null, "Arrival resumed as a duplicate request");
+        story.restoreState(3);
+    }
+
+    private static void checkRestOfStory(World world, Runner runner, BirthdayScenario story) {
+        reach(world, runner, story, BirthdayScenario.Stage.SERYOGA);
+        require(story.stage().collected == 3, "Pocket navigator did not count as 3/5");
+        take(story, "seryoga_ashtray");
+        reach(world, runner, story, BirthdayScenario.Stage.POCKET_ROUTE);
+        take(story, "pocket_route");
+        reach(world, runner, story, BirthdayScenario.Stage.CLINIC_BENCH);
+        take(story, "clinic_bench");
+        require(story.stage().collected == 3, "Sleeping Artem was counted before the bread");
+        reach(world, runner, story, BirthdayScenario.Stage.BAKERY_LIZA);
+        take(story, "bakery_liza");
+        story.restoreState(story.saveState());
+        reach(world, runner, story, BirthdayScenario.Stage.ARTEM_WAKE);
+        take(story, "artem_wakes");
+        require(story.stage().collected == 4, "Awake Artem did not count as 4/5");
+        reach(world, runner, story, BirthdayScenario.Stage.GRISHA_CALL);
+        take(story, "grisha_call");
+        reach(world, runner, story, BirthdayScenario.Stage.GRISHA_WAIT);
+        take(story, "grisha_wait");
+        reach(world, runner, story, BirthdayScenario.Stage.GRISHA_HALL);
+        take(story, "grisha_hall");
+        reach(world, runner, story, BirthdayScenario.Stage.VLAD_AGAIN);
+        take(story, "vlad_again");
+        reach(world, runner, story, BirthdayScenario.Stage.GRISHA_BALCONY);
+        take(story, "grisha_balcony");
+        require(story.stage().collected == 5, "The balcony scene did not count Grisha");
+        reach(world, runner, story, BirthdayScenario.Stage.CANAL_SNAKE);
+        require(story.pollClip() == null, "Snake resolved before collecting water");
+        reach(world, runner, story, BirthdayScenario.Stage.CANAL_BUCKET);
+        require(story.pollClip() == null, "Snake resolved before using the bucket");
+        reach(world, runner, story, BirthdayScenario.Stage.CANAL_DOUSE);
+        take(story, "canal_snake");
+        require(story.checklist().contains("Собрано: 5/5"), "Checklist dropped a friend");
+    }
+
+    private static void checkEnding(World world, Runner runner, BirthdayScenario story, boolean director) {
+        story.setDirectorEnding(director);
+        reach(world, runner, story, BirthdayScenario.Stage.DENIS_HOME);
+        story.restoreState(story.saveState());
+        take(story, "denis_party");
+        story.restoreState(story.saveState()); // UI keeps the active clip separately.
+        story.completeClip("denis_party");
+        story.completeClip("denis_party");
+        require(story.stage() == (director ? BirthdayScenario.Stage.ENDING_DIRECTOR
+                                          : BirthdayScenario.Stage.ENDING_FIRED), "Ending branch changed");
+        String ending = director ? "ending_director" : "ending_fired";
+        take(story, ending);
+        story.completeClip(ending);
+        for (String clip : new String[]{"epilogue", "credits", "post_credits"}) {
+            take(story, clip);
+            story.completeClip(clip);
+        }
+        require(story.stage() == BirthdayScenario.Stage.COMPLETE && story.pollClip() == null,
+                "The finale did not terminate without duplicates");
+        require(story.action(runner, true) == null, "The birthday replayed after the ending");
+    }
+
+    private static void reach(World world, Runner runner, BirthdayScenario story, BirthdayScenario.Stage expected) {
+        require(story.stage() == expected && expected.hasMarker(), "Missing objective " + expected);
+        runner.x = expected.x;
+        runner.z = expected.z;
+        runner.y = world.floorNear(expected.x, expected.z, expected.y);
+        require(world.walkable(runner.x, runner.z, runner.y) && Math.abs(runner.y - expected.y) < .2f,
+                "Marker has no supporting ground: " + expected);
+        story.update(DT, runner, true);
+        require(story.action(runner, false) == null, "Marker usable from a vehicle: " + expected);
+        runner.grounded = false;
+        require(!story.interact(runner, true), "Airborne interaction: " + expected);
+        runner.grounded = true;
+        runner.y += 3f;
+        require(!story.interact(runner, true), "Interaction through another floor: " + expected);
+        runner.y -= 3f;
+        require(story.action(runner, true) != null && story.interact(runner, true), "Blocked action: " + expected);
+    }
+
+    private static void take(BirthdayScenario story, String expected) {
+        String actual = story.pollClip();
+        require(expected.equals(actual), "Film order expected " + expected + ", got " + actual);
     }
 }

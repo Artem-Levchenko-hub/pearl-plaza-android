@@ -1,0 +1,43 @@
+# Birthday cutscene renderer
+
+The film stages are measured in the game's local metres. X points east, Y points up, and Z points south. The storefront and the tenth-floor balcony use the surveyed map positions. The balcony floor, store sign, ashtray, costumes, and apartment sets are authored cutscene props.
+
+The renderer uploads the game's `world`, `grass`, and `hero` meshes to a Linux EGL pbuffer and reuses their shipped textures, sky, and lighting programs. The main character uses the original photo texture and gait samples. The NPC export records the Android renderer's vertices, triangles, index ranges, and shaders. Film poses drive those meshes and their portrait atlas. EGL streams every RGB frame directly to FFmpeg.
+
+## Requirements
+
+- Python 3.10 or later with NumPy and Pillow
+- Mesa EGL with a surfaceless OpenGL ES context
+- FFmpeg with libx264, plus FFprobe
+- The game's `app/src/main/assets` and the matching NPC export
+- Linux system DejaVu Sans fonts for Cyrillic subtitles
+
+Build the packed meshes and NPC exporter inputs from the game checkout. Use the Android SDK platform configured by `app/build.gradle` in the Java classpath.
+
+```sh
+./gradlew :app:packGameMeshes :app:compileDebugJavaWithJavac
+java --class-path "app/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes:/path/to/sdk/platforms/android-36/android.jar" \
+  tools/birthday_films/ExportCast.java app/src/main/assets /path/to/npc-export
+```
+
+Pass the built `app/build/generated/gameMeshes` directory through `--packed` to use its optimized buffers. When a pack is unavailable the renderer reads the original raw meshes. The NPC export contains `vertices.bin`, `indices.bin`, `ranges.txt`, `shader.vert`, and `shader.frag`. An optional `grisha-portrait.webp` in that directory takes precedence over the app's texture. The four rows of `ranges.txt` describe the human, rival, Grisha opaque, and Grisha lens ranges. Each row stores the index count followed by its byte offset.
+
+```sh
+python tools/birthday_films/film.py \
+  --assets app/src/main/assets \
+  --packed app/build/generated/gameMeshes \
+  --cast /path/to/npc-export \
+  --module tools/birthday_films/staged.py --module tools/birthday_films/hero_shots.py \
+  --output /path/to/encoded
+```
+
+The default is 640×360 at 24 frames per second. Supply shot stems to render a subset, or use `--still 2.25` for a framing preview. The ashtray and balcony clips can be rendered at 960×540 with `--width 960 --height 540 seryoga_ashtray grisha_balcony`. Set `LP_NUM_THREADS` to a suitable number of CPU threads and `MESA_SHADER_CACHE_DIR` to a writable directory when needed.
+
+The renderer writes H.264 yuv420p MP4s. The soundtrack script adds the original AAC mix while preserving the video streams. Verify the mixed clips before placing them in `app/src/main/assets/birthday`.
+
+```sh
+python tools/birthday_films/soundtrack.py /path/to/encoded /path/to/mixed
+python tools/birthday_films/verify_films.py /path/to/mixed --audio \
+  --module tools/birthday_films/staged.py --module tools/birthday_films/hero_shots.py \
+  --manifest film-manifest.json
+```

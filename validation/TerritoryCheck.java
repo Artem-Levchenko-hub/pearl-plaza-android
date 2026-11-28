@@ -40,6 +40,12 @@ public final class TerritoryCheck {
         territories.restore(restored.snapshot());
         check(territories.stage(site) == TerritorySystem.Stage.CAPTURED &&
                 territories.stage(1) == TerritorySystem.Stage.GUARDED, "claimed ownership survives loading");
+        check(!territories.hasBirthdayTerritories(), "one required territory is insufficient for the director ending");
+        int ozon = 2;
+        for (int guard = 0; guard < TerritorySystem.GUARDS; guard++) territories.defeat(ozon, guard);
+        check(territories.pickUpPaint(ozon) && territories.paint(ozon, true, 2.4f), "Ozon is captured");
+        check(territories.hasBirthdayTerritories() && territories.stage(1) == TerritorySystem.Stage.GUARDED,
+                "the birthday ending requires VkusVill and Ozon but is independent of Samokat");
         System.out.println("Three-guard territory, isolated paint, hold cancellation and save/restore OK");
     }
 

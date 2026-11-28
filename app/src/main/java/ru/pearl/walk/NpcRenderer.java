@@ -2,6 +2,7 @@ package ru.pearl.walk;
 
 import android.opengl.GLES30;
 import java.io.DataInputStream;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -19,6 +20,8 @@ final class NpcRenderer {
     private static final int TORSO = 0, LEFT_THIGH = 1, RIGHT_THIGH = 4, LEFT_ARM = 7, RIGHT_ARM = 9, HEAD = 11;
     private static final int COAT = 0, TROUSERS = 1, SKIN = 2, HAIR = 3, PAINT = 4, PORTRAIT = 5, GLASS = 6;
     private static final int PORTRAIT_UNIT = 2;
+    private static final String PORTRAIT_HEAD = "grisha-head.bin";
+    private static final String PORTRAIT_BODY = "grisha-body.bin";
     private static final float GLASS_DISTANCE_SQUARED = 100f;
     private static final int WHITE = 0xffffff;
     private static final Style GRISHA = new Style(0x202124, 0x353b46, 0xd3a991, 0x231e1d, 1f, 1f);
@@ -74,8 +77,8 @@ final class NpcRenderer {
         program = buffers[0] = buffers[1] = vao[0] = portraitTexture = 0;
         this.bodyTexture = bodyTexture;
         try {
-            PortraitMesh head = PortraitMesh.read(scene.context.getAssets().open("grisha-head.bin"));
-            MeshData mesh = new MeshData(head);
+            PortraitMesh head = PortraitMesh.read(scene.context.getAssets().open(PORTRAIT_HEAD), false);
+            MeshData mesh = new MeshData(head, readBody(scene));
             humanIndices = mesh.humanIndices;
             rivalIndices = mesh.rivalIndices;
             grishaIndices = mesh.grishaIndices;
@@ -112,6 +115,16 @@ final class NpcRenderer {
             release();
             throw failure;
         }
+    }
+
+    private static PortraitMesh readBody(Scene scene) throws IOException {
+        InputStream source;
+        try {
+            source = scene.context.getAssets().open(PORTRAIT_BODY);
+        } catch (FileNotFoundException missingOnOlderBuild) {
+            return null;
+        }
+        return PortraitMesh.read(source, true);
     }
 
     /** Call only on the owning GL context if the renderer is discarded before context loss. */
@@ -388,24 +401,29 @@ final class NpcRenderer {
             this.glassIndices = glassIndices;
         }
 
-        static PortraitMesh read(InputStream source) throws IOException {
+        static PortraitMesh read(InputStream source, boolean body) throws IOException {
+            String name = body ? PORTRAIT_BODY : PORTRAIT_HEAD;
+            int magic = body ? 0x47524231 : 0x47525031;
             try (DataInputStream in = new DataInputStream(source)) {
-                if (in.readInt() != 0x47525031) throw new IOException("Invalid grisha-head.bin magic");
+                if (in.readInt() != magic) throw new IOException("Invalid magic in " + name);
                 int vertices = Integer.reverseBytes(in.readInt());
                 int indices = Integer.reverseBytes(in.readInt());
                 if (vertices <= 0 || vertices > MAX_VERTICES
                         || indices <= 0 || indices > MAX_INDICES || indices % 3 != 0)
-                    throw new IOException("Invalid grisha-head.bin counts");
+                    throw new IOException("Invalid counts in " + name);
                 int vertexBytes = vertices * STRIDE;
                 byte[] payload = new byte[vertexBytes + indices * Short.BYTES];
                 in.readFully(payload);
-                if (in.read() != -1) throw new IOException("Trailing data in grisha-head.bin");
+                if (in.read() != -1) throw new IOException("Trailing data in " + name);
                 ByteBuffer data = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN);
                 for (int i = 0; i < vertexBytes; i += STRIDE) {
+                    int part = data.get(i + 15) & 255;
+                    int material = data.get(i + 19) & 255;
+                    boolean invalidPart = body ? part >= HEAD : part != HEAD;
                     if (!finite(data.getFloat(i)) || !finite(data.getFloat(i + 4)) || !finite(data.getFloat(i + 8))
                             || (data.get(i + 12) | data.get(i + 13) | data.get(i + 14)) == 0
-                            || data.get(i + 15) != HEAD || (data.get(i + 19) & 255) > GLASS)
-                        throw new IOException("Invalid vertex " + i / STRIDE + " in grisha-head.bin");
+                            || invalidPart || material > (body ? PAINT : GLASS))
+                        throw new IOException("Invalid vertex " + i / STRIDE + " in " + name);
                 }
                 int glassIndices = 0;
                 for (int i = vertexBytes; i < payload.length; i += 3 * Short.BYTES) {
@@ -413,10 +431,10 @@ final class NpcRenderer {
                     int b = data.getShort(i + 2) & 0xffff;
                     int c = data.getShort(i + 4) & 0xffff;
                     if (a >= vertices || b >= vertices || c >= vertices)
-                        throw new IOException("Index outside grisha-head.bin vertex range");
+                        throw new IOException("Index outside " + name + " vertex range");
                     int material = renderMaterial(data, a);
                     if (renderMaterial(data, b) != material || renderMaterial(data, c) != material)
-                        throw new IOException("Mixed rendering materials in grisha-head.bin triangle");
+                        throw new IOException("Mixed rendering materials in " + name + " triangle");
                     if (material == GLASS) glassIndices += 3;
                     else if (glassIndices != 0)
                         throw new IOException("Lenses must form the final triangles in grisha-head.bin");
@@ -438,31 +456,36 @@ final class NpcRenderer {
         final ByteBuffer vertices, indices;
         final int humanIndices, rivalIndices, grishaIndices;
 
-        MeshData(PortraitMesh head) {
-            vertices = ByteBuffer.allocateDirect(90_000 + head.vertexCount * STRIDE).order(ByteOrder.nativeOrder());
-            indices = ByteBuffer.allocateDirect(39_000 + head.indexCount * Short.BYTES).order(ByteOrder.nativeOrder());
+        MeshData(PortraitMesh head, PortraitMesh body) {
+            int bodyVertices = body == null ? 0 : body.vertexCount;
+            int bodyIndices = body == null ? 0 : body.indexCount;
+            vertices = ByteBuffer.allocateDirect(90_000 + (head.vertexCount + bodyVertices) * STRIDE)
+                    .order(ByteOrder.nativeOrder());
+            indices = ByteBuffer.allocateDirect(39_000 + (head.indexCount + bodyIndices) * Short.BYTES)
+                    .order(ByteOrder.nativeOrder());
             person(Model.HUMAN);
             humanIndices = indices.position() / 2;
             person(Model.RIVAL);
             rivalIndices = indices.position() / 2 - humanIndices;
-            person(Model.GRISHA);
-            appendPortrait(head);
+            if (body == null) person(Model.GRISHA);
+            else appendMesh(body);
+            appendMesh(head);
             grishaIndices = indices.position() / 2 - humanIndices - rivalIndices;
             vertices.flip();
             indices.flip();
         }
 
-        private void appendPortrait(PortraitMesh head) {
-            int base = vertexCount(), end = head.vertexCount * STRIDE;
-            if (base + head.vertexCount > 65_536)
+        private void appendMesh(PortraitMesh mesh) {
+            int base = vertexCount(), end = mesh.vertexCount * STRIDE;
+            if (base + mesh.vertexCount > 65_536)
                 throw new IllegalStateException("NPC mesh exceeds unsigned short index range");
             for (int at = 0; at < end; at += STRIDE) {
-                vertices.putFloat(head.data.getFloat(at)).putFloat(head.data.getFloat(at + 4))
-                        .putFloat(head.data.getFloat(at + 8));
-                vertices.put(head.data.array(), at + 12, STRIDE - 12);
+                vertices.putFloat(mesh.data.getFloat(at)).putFloat(mesh.data.getFloat(at + 4))
+                        .putFloat(mesh.data.getFloat(at + 8));
+                vertices.put(mesh.data.array(), at + 12, STRIDE - 12);
             }
-            for (int at = end; at < head.data.limit(); at += Short.BYTES)
-                indices.putShort((short) (base + (head.data.getShort(at) & 0xffff)));
+            for (int at = end; at < mesh.data.limit(); at += Short.BYTES)
+                indices.putShort((short) (base + (mesh.data.getShort(at) & 0xffff)));
         }
 
         private void person(Model model) {

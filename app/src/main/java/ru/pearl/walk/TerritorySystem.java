@@ -14,11 +14,14 @@ final class TerritorySystem {
         final String name;
         final String[] guardCounts = new String[GUARDS + 1];
         final int color;
+        final boolean countsForBirthday;
         final float x, z, paintX, paintZ;
 
-        Site(String name, int color, float x, float z, float paintX, float paintZ) {
+        Site(String name, int color, float x, float z, float paintX, float paintZ,
+             boolean countsForBirthday) {
             this.name = name;
             this.color = color;
+            this.countsForBirthday = countsForBirthday;
             this.x = x;
             this.z = z;
             this.paintX = paintX;
@@ -29,9 +32,9 @@ final class TerritorySystem {
 
     // Game locations on public approaches in the baked district. The signs are fictional.
     private static final Site[] SITES = {
-        new Site("ВкусВилл", 0xff437844, -49f, 505f, -55f, 501f),
-        new Site("Самокат", 0xffa14365, -344f, 541f, -353f, 537f),
-        new Site("Ozon Fresh", 0xff395e92, 490f, 473f, 497f, 479f)
+        new Site("ВкусВилл", 0xff437844, -49f, 505f, -55f, 501f, true),
+        new Site("Самокат", 0xffa14365, -344f, 541f, -353f, 537f, false),
+        new Site("Ozon Fresh", 0xff395e92, 490f, 473f, 497f, 479f, true)
     };
     private static final int DEFEATED = (1 << GUARDS) - 1;
     private static final int HAS_PAINT = 1 << GUARDS;
@@ -60,6 +63,13 @@ final class TerritorySystem {
             }
         }
         return index;
+    }
+
+    boolean hasBirthdayTerritories() {
+        for (int i = 0; i < count(); i++) {
+            if (SITES[i].countsForBirthday && stage(i) != Stage.CAPTURED) return false;
+        }
+        return true;
     }
 
     int snapshot() { return progress; }
