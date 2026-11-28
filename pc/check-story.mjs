@@ -74,6 +74,36 @@ checkpoint.start();
 assert.equal(checkpoint.clip(), "arrival");
 console.log("All destinations, branch checkpoints, repeated arrival and restored films passed.");
 
+const arrivalOnGround = data.filmHandoffs.grisha_balcony;
+const balcony = data.stages.find(stage => stage.id === "grisha_balcony");
+const grisha = arrivalOnGround.actors.find(actor => actor.id === "grisha");
+assert(grisha, "The film handoff has Grisha next to Denis");
+assert.equal(arrivalOnGround.stage, code("canal_snake"));
+const near = (value, expected) => assert(Math.abs(value - expected) < .001, `${value} differs from ${expected}`);
+for (const position of [arrivalOnGround.player, grisha]) {
+  assert(collision.walkable(position.x, position.z, .43, position.y));
+  near(collision.floor(position.x, position.z, position.y), position.y);
+}
+near(arrivalOnGround.player.x, balcony.position.x);
+near(arrivalOnGround.player.z, balcony.position.z);
+near(Math.hypot(arrivalOnGround.player.x - grisha.x, arrivalOnGround.player.z - grisha.z), 3.06635);
+const {view} = arrivalOnGround;
+view.eye.forEach((value, i) => near(value, [-549.2023315, 1.2347225, 269.1199951][i]));
+view.target.forEach((value, i) => near(value, [-553.0499878, 1.10, 269.1199951][i]));
+near(grisha.yaw, Math.atan2(view.eye[0] - grisha.x, grisha.z - view.eye[2]));
+assert.equal(view.fov, 56);
+assert.equal(arrivalOnGround.hour, 12);
+
+assert(checkpoint.select(balcony.code));
+assert.equal(checkpoint.clip(), null, "The balcony checkpoint waits for the invitation action");
+assert(checkpoint.interact());
+assert.equal(checkpoint.clip(), "grisha_balcony");
+const resumedBalcony = create(checkpoint.save());
+assert(resumedBalcony.finish("grisha_balcony"));
+assert.equal(resumedBalcony.current().code, arrivalOnGround.stage);
+assert.equal(resumedBalcony.clip(), null);
+console.log("Balcony checkpoint, restored clip, dry actor positions and Android camera matched.");
+
 for (const point of data.collisionSamples) {
   assert.equal(collision.walkable(point.x, point.z), point.walkable);
   assert(Math.abs(collision.terrain(point.x, point.z) - point.terrain) < .002);

@@ -65,6 +65,10 @@ final class IndoorSupport {
         return region.hit(x, z, radius);
     }
 
+    boolean overlaps(World.Footprint footprint) {
+        return footprint.overlaps(region);
+    }
+
     private static int column(float x) {
         return (int) Math.floor(x / COLUMN_WIDTH);
     }
@@ -120,14 +124,19 @@ final class IndoorSupport {
     }
 
     boolean contact(float x, float z, float radius, float maxFloor, float bottom, float top, World.Contact out) {
+        return contact(x, z, radius, maxFloor, bottom, top, out, null);
+    }
+
+    boolean contact(float x, float z, float radius, float maxFloor, float bottom, float top,
+                    World.Contact out, World.Footprint footprint) {
         if (!inBounds(x, z, radius)) return false;
         SlabSet local = slabsNear(x, radius);
         for (Slab wall : local.walls) {
-            if (wall.top > bottom && wall.bottom < top && hit(wall.shape, x, z, radius, out)) return true;
+            if (wall.top > bottom && wall.bottom < top && hit(wall.shape, x, z, radius, out, footprint)) return true;
         }
         for (Slab deck : local.decks) {
             if (deck.top > maxFloor + STEP_SKIN && deck.top > bottom && deck.bottom < top
-                    && hit(deck.shape, x, z, radius, out)) return true;
+                    && hit(deck.shape, x, z, radius, out, footprint)) return true;
         }
         for (Ramp ramp : ramps) {
             float along = ramp.along(x, z);
@@ -140,14 +149,15 @@ final class IndoorSupport {
             if (high <= bottom || low >= top) continue;
             // The reachable surface at the sole lets the player climb naturally.
             float stepHeight = ramp.contains(x, z, along) ? ramp.topAt(along) : high;
-            if (stepHeight > maxFloor + STEP_SKIN && hit(ramp.shape, x, z, radius, out)) return true;
+            if (stepHeight > maxFloor + STEP_SKIN && hit(ramp.shape, x, z, radius, out, footprint)) return true;
         }
         return out != null && out.depth > 0;
     }
 
-    private static boolean hit(World.Solid shape, float x, float z, float radius, World.Contact out) {
-        if (out == null) return shape.hit(x, z, radius);
-        shape.contact(x, z, radius, out);
+    private static boolean hit(World.Solid shape, float x, float z, float radius, World.Contact out,
+                               World.Footprint footprint) {
+        if (out == null) return shape.hit(x, z, radius) && (footprint == null || footprint.overlaps(shape));
+        shape.contact(x, z, radius, out, footprint);
         return false;
     }
 

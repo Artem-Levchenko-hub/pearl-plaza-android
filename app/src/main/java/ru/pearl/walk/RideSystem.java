@@ -54,6 +54,53 @@ final class RideSystem {
         }
     }
 
+    // Horizontal contours from the opaque ride.bin mesh, in Model table order.
+    private static final float[][] CAR_OUTLINES={
+        World.Footprint.planes(new float[]{ // CAR
+            -0.220000f,-2.121000f, 0.220000f,-2.121000f, 0.785000f,-2.117500f, 0.841000f,-1.960000f,
+            0.880000f,-1.572600f, 0.932000f,-0.865000f, 0.932000f,-0.715000f, 0.880000f,1.572600f,
+            0.841000f,1.960000f, 0.785000f,2.117500f, 0.220000f,2.121000f, -0.220000f,2.121000f,
+            -0.785000f,2.117500f, -0.841000f,1.960000f, -0.880000f,1.572600f, -0.932000f,-0.715000f,
+            -0.932000f,-0.865000f, -0.880000f,-1.572600f, -0.841000f,-1.960000f, -0.785000f,-2.117500f
+        }),
+        World.Footprint.planes(new float[]{ // SEDAN
+            -0.232000f,-2.399200f, 0.230000f,-2.399200f, 0.763492f,-2.380000f, 0.815756f,-2.300000f,
+            0.930000f,-1.721726f, 1.063431f,-0.945000f, 1.063431f,-0.795000f, 0.946000f,1.526735f,
+            0.944000f,1.554600f, 0.930000f,1.671726f, 0.856901f,2.100000f, 0.818640f,2.300000f,
+            0.763492f,2.380000f, 0.222676f,2.399200f, -0.209545f,2.399200f, -0.230921f,2.398500f,
+            -0.763492f,2.380000f, -0.818640f,2.300000f, -0.856901f,2.100000f, -0.930000f,1.671726f,
+            -0.944000f,1.554600f, -0.946000f,1.526735f, -1.063431f,-0.795000f, -1.063431f,-0.945000f,
+            -0.930000f,-1.721726f, -0.815756f,-2.300000f, -0.763492f,-2.380000f
+        }),
+        World.Footprint.planes(new float[]{ // HATCHBACK
+            -0.232000f,-2.049200f, 0.230000f,-2.049200f, 0.742799f,-2.030000f, 0.793256f,-1.950000f,
+            0.905000f,-1.561977f, 1.041925f,-0.795000f, 1.041925f,-0.645000f, 0.921000f,1.371379f,
+            0.919000f,1.398400f, 0.900050f,1.564500f, 0.883416f,1.695500f, 0.799679f,1.954500f,
+            0.742799f,2.030000f, 0.222600f,2.049200f, -0.209444f,2.049200f, -0.230848f,2.048500f,
+            -0.742799f,2.030000f, -0.799679f,1.954500f, -0.883416f,1.695500f, -0.900050f,1.564500f,
+            -0.919000f,1.398400f, -0.921000f,1.371379f, -1.041925f,-0.645000f, -1.041925f,-0.795000f,
+            -0.905000f,-1.561977f, -0.793256f,-1.950000f, -0.742799f,-2.030000f
+        }),
+        World.Footprint.planes(new float[]{ // SUV
+            -0.232000f,-2.474200f, 0.230000f,-2.474200f, 0.823693f,-2.455000f, 0.884386f,-2.375000f,
+            1.005000f,-1.820473f, 1.144030f,-0.925000f, 1.144030f,-0.775000f, 1.021000f,1.653513f,
+            1.019000f,1.685600f, 0.991443f,1.984500f, 0.973246f,2.115500f, 0.890868f,2.374500f,
+            0.823693f,2.455000f, 0.223078f,2.474200f, -0.210081f,2.474200f, -0.823693f,2.455000f,
+            -0.890868f,2.374500f, -0.973246f,2.115500f, -0.991443f,1.984500f, -1.019000f,1.685600f,
+            -1.021000f,1.653513f, -1.144030f,-0.775000f, -1.144030f,-0.925000f, -1.005000f,-1.820473f,
+            -0.884386f,-2.375000f, -0.823693f,-2.455000f
+        }),
+        World.Footprint.planes(new float[]{ // SPORTS_CAR
+            -0.232000f,-2.349200f, 0.230000f,-2.349200f, 0.819424f,-2.330000f, 0.864505f,-2.250000f,
+            0.990000f,-1.721726f, 1.115500f,-0.695000f, 1.115500f,-0.545000f, 1.006000f,1.526735f,
+            1.004000f,1.554600f, 0.990000f,1.671726f, 0.914261f,2.050000f, 0.872923f,2.250000f,
+            0.819424f,2.330000f, 0.230000f,2.349200f, -0.232000f,2.349200f, -0.819424f,2.330000f,
+            -0.872923f,2.250000f, -0.914261f,2.050000f, -0.990000f,1.671726f, -1.004000f,1.554600f,
+            -1.006000f,1.526735f, -1.115500f,-0.545000f, -1.115500f,-0.695000f, -0.990000f,-1.721726f,
+            -0.864505f,-2.250000f, -0.819424f,-2.330000f
+        })
+    };
+
     static final class Vehicle {
         private final RideSystem fleet;
         final Model model;
@@ -125,6 +172,8 @@ final class RideSystem {
     private final Map<Integer,Vehicle> byId=new HashMap<>();
     final float[] pose=new float[32];
     private final World.Contact contact=new World.Contact();
+    private final World.Footprint chassis=new World.Footprint();
+    private float probeX,probeZ,probeHeading;
     private final GroundSample candidateGround=new GroundSample(),sweepGround=new GroundSample();
     private boolean impactContact;
     private float impactX,impactZ,impactRadius,impactFloor;
@@ -434,10 +483,16 @@ final class RideSystem {
             if(other!=v&&Math.abs(y-other.y)<1.6f&&parkedContact(v.model,x,z,s,c,other))return false;
         }
 
-        // Overlapping discs enclose each slice. The wide parking models use
-        // three across to keep their bumper sweep close to the rendered ends.
+        // The discs enclose every section for terrain support and broad-phase.
+        // Confirm ordinary car contacts against the corresponding mesh outline.
+        World.Footprint footprint=null;
+        if(car&&shore==null){
+            chassis.place(CAR_OUTLINES[model.ordinal()-Model.CAR.ordinal()],x,z,c,s,
+                    .5f*(float)Math.hypot(model.length,model.width));
+            footprint=chassis;
+        }
         int rows=car?7:4,columns=model.ordinal()>Model.CAR.ordinal()?3:1;
-        float width=model==Model.CAR?v.kind.width:model.width;
+        float width=footprint==null&&model==Model.CAR?v.kind.width:model.width;
         float slice=model.length/rows,strip=width/columns,radius=.5f*(float)Math.hypot(strip,slice);
         for(int i=0;i<rows;i++){
             float along=(i+.5f)*slice-model.length*.5f;
@@ -447,10 +502,11 @@ final class RideSystem {
                 float px=x-s*along+c*across,pz=z+c*along+s*across;
                 float side=columns==1?.5f:Math.max(0,Math.min(1,.5f+across/(2*model.track)));
                 float sole=candidateGround.floorAt(axle,side);
-                if(v.kind!=Kind.BICYCLE&&world.blocksVehicle(px,pz,radius))return false;
-                boolean contactHere=shore==null?
-                        world.contactHeight(px,pz,radius,sole+step,sole,sole+Runner.STANDING_HEIGHT,contact):
-                        shore.vehicleShoreContact(px,pz,radius,sole,step,contact);
+                if(v.kind!=Kind.BICYCLE&&world.blocksVehicle(px,pz,radius,footprint))return false;
+                boolean contactHere;
+                if(shore!=null)contactHere=shore.vehicleShoreContact(px,pz,radius,sole,step,contact);
+                else if(footprint!=null)contactHere=world.vehicleContact(px,pz,radius,sole+step,sole,contact,footprint);
+                else contactHere=world.contactHeight(px,pz,radius,sole+step,sole,sole+Runner.STANDING_HEIGHT,contact);
                 if(contactHere){
                     if(car&&shore==null&&contact.obstacle){
                         impactContact=true;
@@ -560,13 +616,13 @@ final class RideSystem {
             }
             v.straightAssist=straight;
             if(!moved){
-                // The shore sweep reuses the contact buffer. Keep the dry hit normal.
-                float normalX=contact.nx,normalZ=contact.nz;
                 if(water!=null&&!braking&&startWaterDrop(v,distance,turn,water)){
                     advanceWaterDrop(r,v,water,dt);
                     return;
                 }
-                if(impactContact)startRebound(v,water,distance/dt,v.heading+turn*.5f+v.slip,normalX,normalZ);
+                float bearing=v.heading+turn*.5f+v.slip;
+                if(k==Kind.CAR)travel(v,distance,turn,true,null,true);
+                if(impactContact)startRebound(v,water,distance/dt,bearing,contact.nx,contact.nz);
                 v.speed=v.slip=turn=0;
             }else if(k!=Kind.CAR&&distance<0){
                 v.backPhase-=distance/BikeRig.PUSH_CYCLE_METRES;
@@ -596,21 +652,30 @@ final class RideSystem {
         follow(r);
     }
     private void startRebound(Vehicle v,WaterSystem water,float speed,float bearing,float nx,float nz){
+        World.Solid obstacle=contact.solid;
         if(water!=null&&water.vehicleShoreApproach(v.x,v.z,v.y)){
             if(!water.vehicleShoreContact(impactX,impactZ,impactRadius,impactFloor,v.model.step,contact))return;
-            nx=contact.nx;nz=contact.nz;
+            if(obstacle!=contact.solid){obstacle=null;nx=contact.nx;nz=contact.nz;}
         }
-        float vx=(float)Math.sin(bearing)*speed,vz=-(float)Math.cos(bearing)*speed;
+        float ux=(float)Math.sin(bearing),uz=-(float)Math.cos(bearing);
+        float hitX=impactX,hitZ=impactZ;
+        if(obstacle!=null&&chassis.impact(obstacle,ux*Math.signum(speed),uz*Math.signum(speed))){
+            nx=chassis.strikeNX;nz=chassis.strikeNZ;
+            hitX=chassis.strikeX;hitZ=chassis.strikeZ;
+        }
+        float vx=ux*speed,vz=uz*speed;
         float normal=vx*nx+vz*nz;
         // Like Box2D's restitution threshold, a slow contact comes to rest without a bounce.
         if(normal> -REBOUND_THRESHOLD)return;
         float rebound=-normal*REBOUND_RESTITUTION;
-        v.reboundX=(vx-normal*nx)*.53f+rebound*nx;
-        v.reboundZ=(vz-normal*nz)*.53f+rebound*nz;
+        float lever=(hitX-v.x)*nz-(hitZ-v.z)*nx;
+        // The off-centre strike also loads the tires laterally as the chassis turns.
+        float shear=Math.max(-1.25f,Math.min(1.25f,lever*(-normal)*.19f));
+        v.reboundX=(vx-normal*nx)*.53f+rebound*nx-shear*nz;
+        v.reboundZ=(vz-normal*nz)*.53f+rebound*nz+shear*nx;
         float scale=Math.min(1,5.8f/v.groundSpeed());
         v.reboundX*=scale;v.reboundZ*=scale;
-        float lever=(impactX-v.x)*nz-(impactZ-v.z)*nx;
-        v.reboundYaw=Math.max(-1.55f,Math.min(1.55f,lever*(-normal)*.12f));
+        v.reboundYaw=Math.max(-1.55f,Math.min(1.55f,lever*(-normal)*.16f));
         v.pitch=-Math.min(.13f,.028f-normal*.006f);
     }
 
@@ -748,29 +813,57 @@ final class RideSystem {
     }
 
     private boolean travel(Vehicle v,float distance,float turn,boolean commit,WaterSystem shore){
-        // In the car, steering moves the nose around the rear axle. Test the swept body before moving it.
+        return travel(v,distance,turn,commit,shore,false);
+    }
+
+    private boolean travel(Vehicle v,float distance,float turn,boolean commit,WaterSystem shore,
+                           boolean refineImpact){
+        // In the car, steering moves the nose around the rear axle.
         float axle=v.kind==Kind.CAR?v.model.rearAxle:0;
         float axleX=v.x-(float)Math.sin(v.heading)*axle,axleZ=v.z+(float)Math.cos(v.heading)*axle;
         int steps=Math.max(1,(int)Math.ceil((Math.abs(distance)+Math.abs(turn)*v.model.length)/MOTION_SAMPLE));
-        float x=v.x,z=v.z,heading=v.heading,climb=0f;
+        float x=v.x,z=v.z,heading=v.heading,climb=0f,clear=0f;
+        boolean reached=true;
         sweepGround.copyFrom(v.ground);
         for(int i=1;i<=steps;i++){
             float t=(float)i/steps;
-            heading=v.heading+turn*t;
-            float bearing=v.heading+turn*t*.5f+v.slip;
-            x=axleX+(float)Math.sin(bearing)*distance*t+(float)Math.sin(heading)*axle;
-            z=axleZ-(float)Math.cos(bearing)*distance*t-(float)Math.cos(heading)*axle;
-            if(!fitsAt(v,x,z,heading,sweepGround,shore))return false;
+            if(!probeTravel(v,distance,turn,axle,axleX,axleZ,t,shore)){
+                if(!refineImpact)return false;
+                reached=false;
+                // Keep the last clear pose and refine only the first blocked
+                // interval. Do not retry past it or consume the motion twice.
+                float blocked=t;
+                for(int refine=0;refine<6;refine++){
+                    float middle=(clear+blocked)*.5f;
+                    if(probeTravel(v,distance,turn,axle,axleX,axleZ,middle,shore)){
+                        clear=middle;x=probeX;z=probeZ;heading=probeHeading;
+                        climb=Math.max(climb,candidateGround.riseFrom(sweepGround));
+                        sweepGround.copyFrom(candidateGround);
+                    }else blocked=middle;
+                }
+                // Re-evaluate the closest blocked pose for the rebound normal.
+                probeTravel(v,distance,turn,axle,axleX,axleZ,blocked,shore);
+                break;
+            }
+            clear=t;x=probeX;z=probeZ;heading=probeHeading;
             if(commit&&v.kind==Kind.CAR)climb=Math.max(climb,candidateGround.riseFrom(sweepGround));
             sweepGround.copyFrom(candidateGround);
         }
         if(commit){
             v.x=x;v.z=z;v.heading=wrap(heading);v.setGround(sweepGround);
-            // Lose momentum once on contact with a ledge. A gentle incline has no impact.
             if(climb>.035f)v.speed*=1f-Math.min(.24f,(climb-.035f)*.62f);
-            v.spin=wrap(v.spin-distance/v.model.radius);
+            v.spin=wrap(v.spin-distance*clear/v.model.radius);
         }
-        return true;
+        return reached;
+    }
+
+    private boolean probeTravel(Vehicle v,float distance,float turn,float axle,float axleX,float axleZ,
+                                float time,WaterSystem shore){
+        probeHeading=v.heading+turn*time;
+        float bearing=v.heading+turn*time*.5f+v.slip;
+        probeX=axleX+(float)Math.sin(bearing)*distance*time+(float)Math.sin(probeHeading)*axle;
+        probeZ=axleZ-(float)Math.cos(bearing)*distance*time-(float)Math.cos(probeHeading)*axle;
+        return fitsAt(v,probeX,probeZ,probeHeading,sweepGround,shore);
     }
     private void follow(Runner r){
         Vehicle v=active;

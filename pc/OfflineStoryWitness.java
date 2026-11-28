@@ -59,6 +59,7 @@ public final class OfflineStoryWitness {
                 "friends", new JSONArray((String[]) field(BirthdayScenario.class, "FRIENDS").get(null)),
                 "arrival", arrival(),
                 "clips", save.remove("clips"),
+                "filmHandoffs", grishaHandoff(),
                 "save", save,
                 "cast", cast(talkRange, levelRange),
                 "territories", territories(),
@@ -171,6 +172,47 @@ public final class OfflineStoryWitness {
         require(story.pollClip() == null, "Arrival replayed after save");
         return object("stage", story.stage().saveCode, "clips", new JSONArray(clips),
                 "queuedSave", queuedSave, "claimedSave", playedSave);
+    }
+
+    private JSONObject grishaHandoff() {
+        BirthdayScenario.Stage balcony = BirthdayScenario.Stage.GRISHA_BALCONY;
+        NpcSystem cast = new NpcSystem(ground);
+        BirthdayScenario story = new BirthdayScenario(cast);
+        story.restoreState(balcony.saveCode);
+        Runner denis = new Runner(world);
+        stand(story, denis, balcony, true);
+        require(story.interact(denis, true), "No handoff from the balcony approach");
+        String clip = story.pollClip();
+        require(BirthdayScenario.endsAtGrishaLanding(clip), "The balcony clip does not hand off to gameplay");
+        story.completeClip(clip);
+        story.update(0f, denis, true);
+
+        JSONArray actors = new JSONArray();
+        for (int slot = 0; slot < NpcSystem.CAPACITY; slot++) {
+            NpcSystem.Actor actor = cast.actorAt(slot);
+            if (actor != null && actor.appearance == NpcSystem.GRISHA_APPEARANCE) {
+                actors.put(point(actor.x, actor.y, actor.z).put("id", "grisha")
+                        .put("appearance", actor.appearance).put("yaw", actor.heading));
+            }
+        }
+        require(actors.length() == 1, "Grisha must appear on the ground after the balcony clip");
+
+        float yaw = BirthdayScenario.GRISHA_VIEW_YAW;
+        float pitch = BirthdayScenario.GRISHA_VIEW_PITCH;
+        float distance = BirthdayScenario.GRISHA_VIEW_DISTANCE;
+        // Scene's stationary outdoor camera starts 1.10 m above the player's feet.
+        float targetY = denis.y + 1.10f;
+        float horizontal = (float) Math.cos(pitch);
+        float backX = -(float) Math.sin(yaw) * horizontal;
+        float backZ = (float) Math.cos(yaw) * horizontal;
+        JSONArray target = new JSONArray(List.of(denis.x, targetY, denis.z));
+        JSONArray eye = new JSONArray(List.of(denis.x + backX * distance,
+                targetY + (float) Math.sin(pitch) * distance, denis.z + backZ * distance));
+        return object(clip, object("stage", story.stage().saveCode, "actors", actors,
+                "player", point(denis.x, denis.y, denis.z).put("yaw", BirthdayScenario.DENIS_LANDING_HEADING),
+                "hour", BirthdayScenario.GRISHA_VIEW_HOUR,
+                "view", object("eye", eye, "target", target, "yaw", yaw, "pitch", pitch, "distance", distance,
+                        "fov", 56, "near", .075, "far", 350)));
     }
 
     private JSONObject cast(float talkRange, float levelRange) throws Exception {

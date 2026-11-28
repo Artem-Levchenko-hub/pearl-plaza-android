@@ -40,6 +40,9 @@
     const clinic = data.stages.find(stage => stage.id === "clinic_bench").position;
     const clinicFloor = collision.floor(clinic.x, clinic.z, clinic.y);
     const clinicStages = new Set(["clinic_bench", "bakery_liza", "artem_wake", "grisha_call"]);
+    const filmHandoffs = data.filmHandoffs ?? {};
+    const grishaLanding = filmHandoffs.grisha_balcony;
+    const grishaLandedStage = data.stages.find(stage => stage.code === grishaLanding?.stage);
     const player = {...data.spawn, speed: 0};
     let mode = "pause";
     let wasLocked = false;
@@ -48,9 +51,12 @@
     let verticalSpeed = 0;
     let grounded = true;
     let time = 0;
+    let hourAtStart = Number.isFinite(saved?.hour) ? saved.hour : 15;
     let lastFrame;
     let lastSave = 0;
     let activeClip;
+    let pendingHandoff;
+    let landingCamera;
     let lines = [];
     let lineEnds = 0;
     let notice;
@@ -59,21 +65,23 @@
     let targetStage;
     let hudTime = 0;
     let rendered = false;
+    const worldHour = () => hourAtStart + time / 240;
 
     function restorePosition(value) {
-      if (!value || ![value.x, value.y, value.z, value.yaw].every(Number.isFinite)) return;
+      if (!value || ![value.x, value.y, value.z, value.yaw].every(Number.isFinite)) return false;
       const floor = collision.floor(value.x, value.z, value.y);
-      if (!Number.isFinite(floor) || !collision.walkable(value.x, value.z, undefined, floor)) return;
+      if (!Number.isFinite(floor) || !collision.walkable(value.x, value.z, undefined, floor)) return false;
       Object.assign(player, {x: value.x, y: floor, z: value.z, yaw: value.yaw, speed: 0});
       grounded = true;
       verticalSpeed = 0;
+      return true;
     }
 
     function save() {
       if (savedRun) return;
       try {
         const {x, y, z, yaw} = player;
-        localStorage.setItem(storageKey, JSON.stringify({story: story.save(), position: {x, y, z, yaw}}));
+        localStorage.setItem(storageKey, JSON.stringify({story: story.save(), position: {x, y, z, yaw}, hour: worldHour()}));
       } catch {
         // Saving is optional for a portable session.
       }
@@ -149,19 +157,27 @@
 
     function finishFilm() {
       if (mode !== "film" || !activeClip || !story.finish(activeClip)) return;
+      const handoff = filmHandoffs[activeClip];
       activeClip = null;
       video.pause();
       if (story.clip()) {
         openFilm();
-      } else {
-        film.close();
-        video.removeAttribute("src");
-        video.load();
-        lines = story.takeDialogue();
-        lineEnds = 0;
-        save();
-        runCamera();
+        return;
       }
+      lines = story.takeDialogue();
+      lineEnds = 0;
+      if (handoff?.stage === story.current().code && restorePosition(handoff.player)) {
+        hourAtStart = handoff.hour - time / 240;
+        pendingHandoff = handoff;
+      } else closeFilm();
+    }
+
+    function closeFilm() {
+      film.close();
+      video.removeAttribute("src");
+      video.load();
+      save();
+      runCamera();
     }
 
     function refreshTarget() {
@@ -192,6 +208,7 @@
       pitch = -.21;
       // Leave the camera near the player at narrow courtyards and building doors.
       cameraBack = 3.2;
+      landingCamera = null;
       save();
       return true;
     }
@@ -218,13 +235,15 @@
       const director = checkpoints.querySelector('input[name="ending"]:checked').value === "director";
       if (!savedRun) {
         save();
-        savedRun = {story: story.save(), position: {...player}};
+        savedRun = {story: story.save(), position: {...player}, pitch, cameraBack, hour: worldHour(),
+          landingCamera, time};
       }
       if (!story.select(code, director)) return;
       targetStage = null;
       notice = null;
       lines = [];
       lineEnds = 0;
+      landingCamera = null;
       jumpToTarget();
       save();
       playCurrent();
@@ -237,6 +256,11 @@
       grounded = true;
       verticalSpeed = 0;
       restorePosition(savedRun.position);
+      pitch = savedRun.pitch;
+      cameraBack = savedRun.cameraBack;
+      hourAtStart = savedRun.hour - time / 240;
+      landingCamera = savedRun.landingCamera;
+      if (landingCamera && landingCamera.start !== null) landingCamera.start += time - savedRun.time;
       savedRun = null;
       targetStage = null;
       notice = null;
@@ -278,6 +302,7 @@
       const distance = Math.hypot(target.x - player.x, target.z - player.z);
       if (!available(distance)) {
         if (!canAskSeryoga()) return;
+        followAfterLanding();
         const angle = targetDirection(target);
         const offset = Math.abs(angle);
         const direction = offset < Math.PI / 4 ? "прямо" : offset > 3 * Math.PI / 4 ? "позади"
@@ -340,6 +365,7 @@
       const previousX = player.x;
       const previousZ = player.z;
       if (inputLength > 0) {
+        followAfterLanding();
         const step = speed * dt / inputLength;
         const next = collision.move(player, (sin * direction + cos * sideways) * step,
           (-cos * direction + sin * sideways) * step);
@@ -363,7 +389,12 @@
       }
     }
 
+    function followAfterLanding() {
+      if (landingCamera?.start === null) landingCamera.start = time;
+    }
+
     function camera() {
+      if (landingCamera?.start === null) return landingCamera.handoff.view;
       const glance = notice?.pocket ? clamp(Math.min(time - notice.started, notice.until - time) / .55, 0, 1) : 0;
       const focus = glance * glance * (3 - 2 * glance);
       const yaw = player.yaw + focus * Math.PI * .87;
@@ -388,7 +419,21 @@
       }
       const eye = direction.map((axis, i) => target[i] - axis * distance);
       eye[1] = Math.max(eye[1], collision.floor(eye[0], eye[2], player.y) + .32);
-      return {target, eye, yaw, fov: 61};
+      const follow = {target, eye, yaw, fov: 61};
+      if (!landingCamera) return follow;
+      const fraction = clamp((time - landingCamera.start) / .45, 0, 1);
+      if (fraction >= 1) {
+        landingCamera = null;
+        return follow;
+      }
+      const mix = fraction * fraction * (3 - 2 * fraction);
+      const {view, player: landing} = landingCamera.handoff;
+      const offset = [player.x - landing.x, player.y - landing.y, player.z - landing.z];
+      const blend = (first, last) => first * (1 - mix) + last * mix;
+      const vector = (first, last) => first.map((value, i) => blend(value + offset[i], last[i]));
+      const delta = Math.atan2(Math.sin(yaw - view.yaw), Math.cos(yaw - view.yaw));
+      return {target: vector(view.target, target), eye: vector(view.eye, eye), yaw: view.yaw + delta * mix,
+        fov: blend(view.fov, follow.fov), near: view.near, far: view.far};
     }
 
     function putMarker(view) {
@@ -419,10 +464,10 @@
       marker.hidden = false;
     }
 
-    function playingFrame() {
+    function playingFrame(fixedView) {
       refreshTarget();
       const target = targetStage.position;
-      const view = camera();
+      const view = fixedView ?? camera();
       const actors = [];
       if (targetStage.trigger?.kind === "actor") {
         actors.push({id: targetStage.id, appearance: targetStage.trigger.appearance,
@@ -436,7 +481,10 @@
         actors.push({id: "artem", appearance: 7, resting,
           x: clinic.x + (resting ? .22 : .40), y: clinicFloor, z: clinic.z + .28, yaw: Math.PI / 2});
       }
-      renderer.draw(view, {time, hour: 15 + time / 240, player, actors, pocketSeryoga: targetStage.pocketSeryoga === true,
+      if (grishaLandedStage && targetStage.collected >= grishaLandedStage.collected && story.clip() !== "grisha_balcony") {
+        actors.push(...grishaLanding.actors);
+      }
+      renderer.draw(view, {time, hour: worldHour(), player, actors, pocketSeryoga: targetStage.pocketSeryoga === true,
         clinic: atClinic ? [clinic.x, clinicFloor, clinic.z] : null});
       putMarker(view);
       rendered = true;
@@ -455,7 +503,13 @@
     function frame(now) {
       const dt = lastFrame === undefined ? 0 : Math.min(.25, (now - lastFrame) / 1000);
       lastFrame = now;
-      if (mode === "play") {
+      if (pendingHandoff) {
+        // Draw the verified view behind the film before revealing the canvas.
+        playingFrame(pendingHandoff.view);
+        landingCamera = {handoff: pendingHandoff, start: null};
+        pendingHandoff = null;
+        closeFilm();
+      } else if (mode === "play") {
         time += dt;
         // Keep collision and gravity steps short even when rendering misses a frame.
         const steps = Math.max(1, Math.ceil(dt / .05));
@@ -503,6 +557,8 @@
       grounded = true;
       verticalSpeed = 0;
       time = 0;
+      hourAtStart = 15;
+      landingCamera = null;
       lastSave = 0;
       hudTime = 0;
       lines = [];
@@ -557,6 +613,7 @@
       if (movement.has(event.code)) keys.add(event.code);
       if (event.repeat) return;
       if (event.code === "Space" && grounded) {
+        followAfterLanding();
         grounded = false;
         verticalSpeed = 4.5;
       }
@@ -578,6 +635,7 @@
     window.addEventListener("pointerup", () => { dragging = false; });
     document.addEventListener("mousemove", event => {
       if (mode !== "play" || (document.pointerLockElement !== canvas && !dragging)) return;
+      if (event.movementX || event.movementY) followAfterLanding();
       if (notice?.pocket && (event.movementX || event.movementY)) notice.pocket = false;
       player.yaw += event.movementX * .0027;
       pitch = clamp(pitch - event.movementY * .0027, -.95, .82);
@@ -585,6 +643,7 @@
     canvas.addEventListener("wheel", event => {
       if (mode !== "play") return;
       event.preventDefault();
+      if (event.deltaY) followAfterLanding();
       cameraBack = clamp(cameraBack + Math.sign(event.deltaY) * .5, 1.4, 7);
     }, {passive: false});
     window.addEventListener("blur", releaseKeys);

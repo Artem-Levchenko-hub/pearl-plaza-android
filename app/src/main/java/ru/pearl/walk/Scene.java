@@ -50,6 +50,7 @@ final class Scene implements GLSurfaceView.Renderer {
     volatile float swimStamina=1f;
     private boolean interactRequested,interactHeld,attackRequested,combatCancelRequested;
     private final DesktopInput desktopInput=new DesktopInput();
+    private Runnable landingFrameReady;
     volatile int rideInputGeneration;
     private boolean respawnRequested,paintAction;
     private String voicePhrase;
@@ -606,6 +607,11 @@ final class Scene implements GLSurfaceView.Renderer {
         actionLabel=interactionLabel(vehicle,nearby);
         atEdge=!World.inside(world.boundary,runner.x+dx*1.4f,runner.z+dz*1.4f);
         if(++frames==2)Log.i("PearlWalk","first frames, GL error="+glGetError());
+        if(landingFrameReady!=null){
+            Runnable ready=landingFrameReady;
+            landingFrameReady=null;
+            ready.run();
+        }
     }
 
     private float cameraFloor(float x,float z){
@@ -663,6 +669,25 @@ final class Scene implements GLSurfaceView.Renderer {
             vitals.respawn();
             resetBirthdayView(target.heading,.035f,3.85f);
             return true;
+        }
+    }
+
+    void prepareGrishaLanding(Runnable onFrame){
+        synchronized(rides){
+            BirthdayScenario.Stage place=BirthdayScenario.Stage.GRISHA_BALCONY;
+            float support=world.floorNear(place.x,place.z,place.y);
+            if(birthday.stage()==BirthdayScenario.Stage.CANAL_SNAKE&&rides.active==null&&!water.ownsRunner()
+                    &&Float.isFinite(support)&&world.walkable(place.x,place.z,support)
+                    &&!rides.overlapsVehicles(place.x,place.z,.30f,support)){
+                Runner landed=new Runner(world);
+                landed.x=place.x;landed.y=support;landed.z=place.z;
+                landed.heading=BirthdayScenario.DENIS_LANDING_HEADING;
+                runner=landed;
+                day.setHour(BirthdayScenario.GRISHA_VIEW_HOUR);
+                resetBirthdayView(BirthdayScenario.GRISHA_VIEW_YAW,BirthdayScenario.GRISHA_VIEW_PITCH,
+                        BirthdayScenario.GRISHA_VIEW_DISTANCE);
+            }
+            landingFrameReady=onFrame;
         }
     }
 

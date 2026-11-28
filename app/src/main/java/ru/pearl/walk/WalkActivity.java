@@ -660,16 +660,37 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         stopVoice();
         resetInteraction();
         scene.footfalls.pause();
-        film.play(pendingFilm,restoredFilmPosition);
+        film.play(pendingFilm,restoredFilmPosition,BirthdayScenario.endsAtGrishaLanding(pendingFilm));
         applyProfile();
         return true;
     }
 
     private void finishBirthdayFilm(){
+        boolean grishaLanding=BirthdayScenario.endsAtGrishaLanding(pendingFilm);
         scene.birthday.completeClip(pendingFilm);
         pendingFilm=null;
         restoredFilmPosition=0;
         storeBirthdayProgress();
+        if(grishaLanding){
+            checkpointBusy=true;
+            resetInteraction();
+            surface.queueEvent(()->{
+                scene.prepareGrishaLanding(()->runOnUiThread(()->surface.postOnAnimation(this::showGrishaLanding)));
+                surface.requestRender();
+            });
+            return;
+        }
+        resumeAfterBirthdayFilm();
+    }
+
+    private void showGrishaLanding(){
+        if(isDestroyed())return;
+        film.dispose();
+        checkpointBusy=false;
+        resumeAfterBirthdayFilm();
+    }
+
+    private void resumeAfterBirthdayFilm(){
         nextVoiceCheck=0;
         resetInteraction();
         applyProfile();

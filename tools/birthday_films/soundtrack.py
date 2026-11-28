@@ -158,6 +158,32 @@ def score(mix, start, level, *, exposed=True):
                     (.108 if exposed else .071)*level,.20-.39*(position%2<1))
 
 
+def balcony_cry(mix, seconds, pitch=1.):
+    """Original voiced open vowel, with breath and changing throat resonance."""
+    t = clock(seconds)
+    length = np.maximum(.001,t[-1])
+    u = t/length
+    strain = np.minimum(t / .23, 1.) * (1.-.60*u)**.65
+    flutter = .66*np.sin(TAU*7.7*t+.42)+.21*np.sin(TAU*16.3*t)+.12*np.sin(TAU*37.6*t+.81)
+    fundamental = pitch*(435.+123.*strain+23.*flutter+33.*np.exp(-8.*t))
+    phase = np.cumsum(fundamental)*(TAU/RATE)
+    a1 = 930. + 125.*np.sin(np.pi*u)
+    a2 = 1410. + 280.*(1.-u)
+    vocal = np.zeros_like(t)
+    for harmonic in range(1,23):
+        hz = fundamental*harmonic
+        formants = (.75*np.exp(-.5*((hz-a1)/195.)**2)
+                    +.63*np.exp(-.5*((hz-a2)/270.)**2)
+                    +.35*np.exp(-.5*((hz-2650.)/410.)**2)
+                    +.18*np.exp(-.5*((hz-3600.)/630.)**2))
+        vocal += (formants+.035)/(harmonic**.64)*np.sin(harmonic*phase+.73*np.sin(harmonic*1.45))
+    breath = noise(mix.rng,len(t),550.,4800.)
+    vocal = (.78*vocal+.13*breath*(.66+.34*np.sin(phase)**2)+.038*np.sin(.5*phase))
+    pressure = (.78+.22*flutter)*(.38+.46*np.sin(np.pi*u)**.52+.16*np.exp(-4.*t))
+    attack, release = min(.105,seconds*.18), min(.24,seconds*.25)
+    return vocal*pressure*edge(t,attack,release)
+
+
 # Individual event times are in seconds in their own clip. They match the
 # contact and motion times in render/hero_shots.py and staging/staged.py.
 ROOMS = {'grisha_hall','ending_director','ending_fired','epilogue'}
@@ -190,10 +216,14 @@ def soundtrack(shot, seconds):
         m.add(4.91,rumble,.42,-.09)
         m.add(5.00,rumble,.16,.19)
     if shot == 'seryoga_ashtray':
-        m.add(1.30,metal(m),.27,.13)
-        m.add(1.32,swish(m,.13),.067,.15)
-        steps(m,1.89,3.06,3,.076)
-        m.add(6.15,swish(m,.41),.093,-.15)
+        steps(m,.18,1.81,4,.047)
+        m.add(2.50,metal(m),.25,.13)
+        m.add(2.53,swish(m,.13),.063,.15)
+        steps(m,3.22,5.20,5,.071)
+        m.add(11.80,metal(m,.22),.045,.17)
+        m.add(12.34,swish(m,.43),.073,-.15)
+        m.add(13.45,swish(m,.71),.092,-.11)
+        m.add(14.24,swish(m,.31),.049,-.07)
     if shot == 'artem_wakes':
         steps(m,.22,1.81,5,.069)
         m.add(2.00,swish(m,.63),.053,.13)
@@ -204,12 +234,19 @@ def soundtrack(shot, seconds):
         m.add(6.47,swish(m,1.08),.102,.02)
         m.add(7.34,contact(m,.33),.110,-.03)
     if shot == 'grisha_balcony':
-        m.add(1.33,swish(m,2.39),.117,-.30)
-        m.add(3.76,contact(m),.29,.20)
-        m.add(3.92,swish(m,.57),.14,.16)
-        m.add(4.38,swish(m,1.99),.158,-.14)
-        m.add(6.38,contact(m,.42),.55,.06)
-        m.add(6.43,swish(m,.31),.097,-.11)
+        from balcony_shot import GRISHA_TOUCH, WOMAN_TOUCH
+        cry = balcony_cry(m,3.31)
+        approach = np.linspace(0.,1.,len(cry))
+        m.add(.57,cry*(.34+.66*approach**.78),.72, -.62+.70*approach)
+        m.add(.41,swish(m,3.46),.093,-.19)
+        m.add(WOMAN_TOUCH,contact(m,.24),.16,.12)
+        m.add(WOMAN_TOUCH+.14,contact(m,.17),.068,.15)
+        m.add(3.99,balcony_cry(m,.33,pitch=.70),.20,-.18)
+        steps(m,4.45,5.41,4,.095)
+        for i, at in enumerate((5.49,6.18,6.91,7.66,8.42,8.96)):
+            m.add(at,swish(m,.56),.15-.013*i,-.19+.052*i)
+        m.add(GRISHA_TOUCH,contact(m,.28),.20,-.09)
+        m.add(GRISHA_TOUCH+.18,swish(m,.63),.064,-.06)
     if shot == 'canal_snake':
         m.add(3.79,metal(m,.32),.23,-.27)
         m.add(4.14,metal(m,.21),.11,-.16)

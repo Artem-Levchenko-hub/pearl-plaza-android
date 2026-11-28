@@ -71,3 +71,13 @@ https://creativecommons.org/publicdomain/zero/1.0/
 https://quaternius.com/packs/animatedmen.html
 https://quaternius.com/packs/animatedwomen.html
 https://creativecommons.org/publicdomain/zero/1.0/
+
+Тело собаки Марка, риг, движения и палитра — German Shepherd из Zombie Apocalypse Kit, Quaternius, CC0 1.0.
+Голова и снаряжение исходной модели сняты. Добавлен скульптурный человеческий портрет Марка, палитра адаптирована под окрас шерсти.
+https://quaternius.com/packs/zombieapocalypsekit.html
+https://creativecommons.org/publicdomain/zero/1.0/
+https://drive.google.com/file/d/1QovajqzAj7gFG8vCG4DmQ_vm7OP0cVLq/view
+Файл взят с зеркала Dog Park Rush. Дополнительная анимация зеркала Mark не используется.
+https://dogparkrush.com/credits
+https://dogparkrush.com/assets/zombie-kit/Characters_GermanShepherd.gltf
+SHA-256 файла зеркала: 542ab2a517ca2a8e69162ff178b88ec5737a3472de0ce2520283ef35bbc725a6

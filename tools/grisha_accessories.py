@@ -7,7 +7,7 @@ from scipy.interpolate import LinearNDInterpolator
 EAR_SKIN = (220, 178, 160)
 FRAME = (69, 69, 72)
 TEMPLE = (81, 79, 79)
-NOSE_PAD = (164, 139, 133)
+NOSE_PAD = (172, 151, 141)
 RIM_POINTS, RIM_SIDES = 32, 6
 RIM_DEPTH, RIM_WIDTH = .00088, .00079
 
@@ -123,7 +123,7 @@ def _pinna_occlusion(uv, depth):
     return np.maximum(opposite, 0.).mean(axis=1) / (np.pi / 2.)
 
 
-def _pinna(outline_steps=3):
+def _pinna(outline_steps=3, *, portrait_fit=False):
     outline = _sample_curve(EAR_OUTLINE, steps=outline_steps, closed=True)
     count = len(outline)
     radial = np.array([1., .972, .940, .908, .874, .830, .783, .732, .676,
@@ -158,6 +158,11 @@ def _pinna(outline_steps=3):
     fossa = bowl(.029, .024, .0080, .010)
     cartilage = np.hypot(antihelix, inner_crus) + crus_of_helix + .0108 * tragus + .0058 * antitragus
     depth += (1. - radius**4) * (cartilage - .0146 * concha - .0070 * meatus - .0037 * fossa)
+    if portrait_fit:
+        upper_bend = bowl(.032, .031, .017, .008)
+        depth += .0027 * upper_bend * (1. - radius**4)
+        depth -= .0026 * bowl(.033, .018, .009, .010) * (1. - radius**4)
+        depth += .0018 * bowl(.022, -.037, .015, .008) * (1. - radius**4)
     occlusion = _pinna_occlusion(uv, depth)
     shade = (3.8 * helix - 17. * scapha + 840. * cartilage - 11. * concha - 35. * occlusion
              - 34. * meatus - 16. * fossa - 6. * bowl(.000, -.003, .015, .030))
@@ -194,31 +199,38 @@ def _ear_space(local, side, scale=1.):
     u = u + np.maximum(u, 0.) * (1. + .016 * side)
     v = (2. - .019 * side) * v
     w = 1.57 * w
-    x = side * (.071 + .8660254*u + .5000000*w)
+    outward = np.clip((u - .013) / .125, 0., 1.)
+    tilt = np.tanh(v / .040) * outward
+    x = side * (.071 + .8660254*u + .5000000*w + .0018*tilt)
     y = 1.597 + v + .0011 * side
-    z = .019 + .5000000*u - .8660254*w + .080*v
+    z = .019 + .5000000*u - .8660254*w + .080*v + .0091*tilt
     anchor = np.array([side * .071, 1.597 + .0011 * side, .019])
     return anchor + scale * (np.column_stack((x, y, z)) - anchor)
 
 
 def _ears(add, scale):
-    points, faces, colors = _pinna()
+    points, faces, colors = _pinna(portrait_fit=True)
+    colors = colors.astype(float) + [-2., -1., -7.]
     for side in (-1, 1):
         coordinates = _ear_space(points, side, scale)
         add(coordinates, _outward(coordinates, faces), colors)
 
 
-def _lens_path(angle):
-    # The lower corners taper in, and the upper rim follows the outside of the brow.
-    c, s = np.cos(angle), np.sin(angle)
-    x = .0368 + .03070 * (1. + .082 * s) * np.copysign(abs(c)**.80, c)
-    y = 1.6278 + .02290 * np.copysign(abs(s)**.79, s)
-    z = -.1038 + .263 * (x - .0368) + .046 * (y - 1.6278)
-    return np.column_stack((x, y, z))
-
-
 def _rim_centerline():
-    return _lens_path(np.arange(RIM_POINTS) * (2*np.pi/RIM_POINTS))
+    """Six shallow facets with rounded corners, sampled by perimeter length."""
+    corners = np.array([(1.040, .10), (.66, .99), (-.58, .96),
+                        (-1.035, .065), (-.61, -.90), (.52, -1.015)])
+    start = .79 * corners + .21 * np.roll(corners, 1, axis=0)
+    end = .79 * corners + .21 * np.roll(corners, -1, axis=0)
+    t = np.linspace(0., 1., 9)[None, :, None]
+    rounded = (1. - t)**2 * start[:, None] + 2. * t * (1. - t) * corners[:, None] + t**2 * end[:, None]
+    outline = rounded.reshape(-1, 2) * [.02955, .02195] + [.0369, 1.6285]
+    closed = np.vstack((outline, outline[:1]))
+    length = np.r_[0., np.cumsum(np.linalg.norm(np.diff(closed, axis=0), axis=1))]
+    sample = np.linspace(0., length[-1], RIM_POINTS, endpoint=False)
+    x, y = (np.interp(sample, length, component) for component in closed.T)
+    z = -.10125 + .299 * (x - .0369) + .058 * (y - 1.6285)
+    return np.column_stack((x, y, z))
 
 
 def _glasses(add):
@@ -226,33 +238,37 @@ def _glasses(add):
         p, f = _tube(path, front_radius, side_radius, sides=sides, hint=hint, closed=closed)
         add(p, _outward(p, f), color)
 
-    count = RIM_POINTS
     lens = _rim_centerline()
-    outer = lens[1]
-    bridge_join, pad_join = lens[count//2-2], lens[count//2-1]
+
+    def nearest(x, y):
+        return lens[np.sum((lens[:, :2] - [x, y])**2, axis=1).argmin()]
+
+    outer = nearest(.0650, 1.6342)
+    bridge_join = nearest(.0095, 1.6366)
+    pad_join = nearest(.0074, 1.6300)
     sections = np.arange(RIM_SIDES) * (2. * np.pi / RIM_SIDES)
     silver_edge = np.maximum(-np.cos(sections), 0.)[None, :]
     top = np.clip((lens[:, 1] - 1.621) / .026, 0., 1.)[:, None]
-    brushed = 24. + 52. * silver_edge * (1. - .56 * top)
+    brushed = 22. + 62. * silver_edge * (1. - .49 * top)
     rim_color = np.array([40., 39., 41.]) + brushed.reshape(-1, 1) * [.95, 1., 1.035]
     for side in (-1, 1):
         mirror = np.array((side, 1., 1.))
         metal(lens*mirror, rim_color, RIM_DEPTH, RIM_WIDTH, sides=RIM_SIDES, hint=(0., 0., 1.), closed=True)
         # Start at the frame itself. The back tip curves down behind the auricle.
-        temple = np.vstack((outer, (.072, 1.632, -.088), (.076, 1.630, -.075),
-                            (.079, 1.628, -.045), (.082, 1.627, -.013), (.083, 1.626, .012),
-                            (.083, 1.625, .031), (.079, 1.606, .041), (.076, 1.589, .045)))
+        temple = np.vstack((outer, (.072, 1.633, -.085), (.076, 1.632, -.072),
+                            (.080, 1.630, -.044), (.084, 1.628, -.013), (.0848, 1.627, .012),
+                            (.083, 1.624, .030), (.078, 1.605, .041), (.075, 1.590, .045)))
         metal(temple*mirror, TEMPLE, (.00113, .00115, .00104, .00094, .00098, .00124, .00137, .00125, .00097),
               .00077, sides=6, hint=(0., 1., 0.))
-        hinge = np.array([outer + (.0007, -.0001, -.0015), (.0685, 1.632, -.094), (.072, 1.632, -.088)])
+        hinge = np.array([outer + (.0007, -.0001, -.0011), (.0693, 1.634, -.089), (.072, 1.633, -.085)])
         metal(hinge*mirror, (107, 104, 103), (.00108, .00159, .00117),
               (.00110, .00133, .00110), sides=6, hint=(0., 1., 0.))
-        pad = np.array((pad_join + (.000, -.0018, .0008), (.0086, 1.630, -.1088),
-                        (.0093, 1.627, -.1045), (.0104, 1.623, -.1013), (.0110, 1.621, -.1005)))
+        pad = np.array((pad_join + (.000, -.0012, .0008), (.0085, 1.6306, -.1069),
+                        (.0092, 1.6282, -.1043), (.0101, 1.6250, -.1020), (.0108, 1.6230, -.1010)))
         metal(pad*mirror, NOSE_PAD, (.00050, .00078, .00100, .00119, .00054),
               (.00052, .00108, .00142, .00135, .00062), sides=6, hint=(1., 0., 0.))
-    bridge = np.vstack((bridge_join*(-1., 1., 1.), (-.0062, 1.6368, -.1116), (0., 1.6381, -.1135),
-                        (.0062, 1.6368, -.1116), bridge_join))
+    bridge = np.vstack((bridge_join*(-1., 1., 1.), (-.0066, 1.6366, -.1097), (0., 1.6375, -.1116),
+                        (.0066, 1.6366, -.1097), bridge_join))
     metal(bridge, FRAME, .00084, .00092, sides=RIM_SIDES, hint=(0., 0., 1.))
 
 
@@ -267,7 +283,7 @@ def _right_earbud(add, scale):
     vent = ((.1100, 1.5779, .0505), (.1095, 1.5801, .0511), (.1088, 1.5820, .0518))
     tip = ((.1031, 1.5768, .0564), (.0989, 1.5777, .0615), (.0959, 1.5772, .0653),
            (.0924, 1.5767, .0680))
-    shift = (scale - 1.) * np.array([.034, -.019, .037])
+    shift = (scale - 1.) * np.array([.034, -.019, .037]) + scale * np.array([.0012, .0010, -.0025])
     for path, depth, width, sides, color in (
         (case, (.001, .0039, .0055, .0065, .0058, .0030, .0011),
          (.0015, .0043, .0066, .0069, .0058, .0037, .0015), 12, (243, 242, 238)),

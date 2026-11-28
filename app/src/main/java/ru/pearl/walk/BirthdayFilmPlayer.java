@@ -2,6 +2,8 @@ package ru.pearl.walk;
 
 import android.content.Context;
 import android.content.res.AssetFileDescriptor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.SurfaceTexture;
 import android.media.AudioAttributes;
@@ -13,8 +15,10 @@ import android.view.TextureView;
 import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.regex.Pattern;
 
 /** Main-thread playback of packaged story films. The simulation is paused by WalkActivity. */
@@ -22,12 +26,13 @@ final class BirthdayFilmPlayer implements TextureView.SurfaceTextureListener {
     private static final Pattern NAME = Pattern.compile("[a-z_]{1,32}");
     private final FrameLayout layer;
     private final TextureView video;
+    private final ImageView handoffStill;
     private final Runnable finished;
     private MediaPlayer player;
     private Surface output;
     private String clip;
     private int position, videoWidth, videoHeight;
-    private boolean ready, paused = true;
+    private boolean ready, paused = true, holdLastFrame, finishing;
 
     BirthdayFilmPlayer(Context context, Runnable finished) {
         this.finished = finished;
@@ -38,6 +43,11 @@ final class BirthdayFilmPlayer implements TextureView.SurfaceTextureListener {
         video = new TextureView(context);
         video.setSurfaceTextureListener(this);
         layer.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+        handoffStill = new ImageView(context);
+        handoffStill.setBackgroundColor(Color.BLACK);
+        handoffStill.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        handoffStill.setVisibility(View.GONE);
+        layer.addView(handoffStill, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         layer.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
                 fitVideo());
         Button skip = new Button(context);
@@ -59,13 +69,14 @@ final class BirthdayFilmPlayer implements TextureView.SurfaceTextureListener {
         return position;
     }
 
-    void play(String name, int offset) {
+    void play(String name, int offset, boolean holdLastFrame) {
         if (active()) throw new IllegalStateException("A birthday film is already playing");
         if (!NAME.matcher(name).matches()) {
             finished.run();
             return;
         }
         clip = name;
+        this.holdLastFrame = holdLastFrame;
         position = Math.max(0, offset);
         layer.setVisibility(View.VISIBLE);
         if (video.isAvailable()) open(video.getSurfaceTexture());
@@ -73,7 +84,7 @@ final class BirthdayFilmPlayer implements TextureView.SurfaceTextureListener {
 
     void pause() {
         paused = true;
-        if (ready && player != null) {
+        if (!finishing && ready && player != null) {
             position();
             player.pause();
         }
@@ -81,25 +92,59 @@ final class BirthdayFilmPlayer implements TextureView.SurfaceTextureListener {
 
     void resume() {
         paused = false;
+        if (finishing) return;
         if (ready && player != null) player.start();
         else if (active() && video.isAvailable()) open(video.getSurfaceTexture());
     }
 
     void skip() {
-        if (!active()) return;
-        dispose();
+        finish(false);
+    }
+
+    private void finish(boolean ended) {
+        if (!active() || finishing) return;
+        if (holdLastFrame && ready) {
+            finishing = true;
+            if (!ended && !paused && player != null) player.pause();
+            // Slow decoders can finish without presenting the final video buffer.
+            if (ended && showHandoffStill()) {
+                layer.postOnAnimation(() -> {
+                    if (finishing) finished.run();
+                });
+                return;
+            }
+        } else {
+            dispose();
+        }
         finished.run();
     }
 
     void dispose() {
         clip = null;
+        holdLastFrame = finishing = false;
         releasePlayer();
         position = videoWidth = videoHeight = 0;
+        handoffStill.setImageDrawable(null);
+        handoffStill.setVisibility(View.GONE);
         layer.setVisibility(View.GONE);
     }
 
+    private boolean showHandoffStill() {
+        String name = "birthday/" + clip + "_handoff.webp";
+        try (InputStream asset = layer.getContext().getAssets().open(name)) {
+            Bitmap frame = BitmapFactory.decodeStream(asset);
+            if (frame == null) return false;
+            handoffStill.setImageBitmap(frame);
+            handoffStill.setVisibility(View.VISIBLE);
+            return true;
+        } catch (IOException failure) {
+            Log.w("PearlWalk", "Could not open handoff frame " + name, failure);
+            return false;
+        }
+    }
+
     private void open(SurfaceTexture texture) {
-        if (paused || !active() || player != null || texture == null) return;
+        if (paused || finishing || !active() || player != null || texture == null) return;
         player = new MediaPlayer();
         output = new Surface(texture);
         try (AssetFileDescriptor asset = layer.getContext().getAssets().openFd("birthday/" + clip + ".mp4")) {
@@ -120,11 +165,12 @@ final class BirthdayFilmPlayer implements TextureView.SurfaceTextureListener {
                 if (!paused) media.start();
             });
             player.setOnCompletionListener(media -> {
-                if (media == player) skip();
+                if (media == player) finish(true);
             });
             player.setOnErrorListener((media, what, extra) -> {
                 if (media == player) {
                     Log.w("PearlWalk", "Birthday film " + clip + " could not play: " + what + "/" + extra);
+                    ready = false;
                     skip();
                 }
                 return true;

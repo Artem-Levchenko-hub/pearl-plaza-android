@@ -103,6 +103,37 @@ def _ear(rows):
                     rows.append((*point,*normal,r,a/slices))
 
 
+def _wing(rows, cover):
+    # Positive X is span. Convex coverts overlap the base of exposed primaries.
+    def surface(a,b,c,d):
+        for w in ((a,b,c,d),(d,c,b,a)):
+            p,q,r = map(np.asarray,w[:3])
+            normal = np.cross(q-p,r-p)
+            length = np.linalg.norm(normal)
+            if length > 1e-6:
+                _flat_quad(rows,w,normal/length)
+
+    if cover:
+        keys = ((0.,.07,.04,.39),(.29,.16,.01,.46),(.58,.13,.12,.54),(.87,.035,.28,.49),(.98,0.,.41,.46))
+        for (x,y,head,tail),(u,v,top,bottom) in zip(keys,keys[1:]):
+            surface((x,y,head),(u,v,top),(u,v+.08,(top+bottom)*.5),(x,y+.08,(head+tail)*.5))
+            surface((x,y+.08,(head+tail)*.5),(u,v+.08,(top+bottom)*.5),(u,v-.025,bottom),(x,y-.025,tail))
+        return
+    for x0,x1,y,lead,end in (
+            (.07,.21,.055,.31,.65),(.17,.32,.095,.29,.71),(.27,.43,.104,.28,.76),
+            (.39,.55,.10,.29,.79),(.50,.68,.092,.30,.81),(.61,.80,.07,.32,.78),
+            (.70,.88,.049,.35,.75),(.78,.95,.026,.37,.70),(.85,1.01,.007,.39,.64),
+            (.91,1.052,-.013,.40,.56),(.95,1.08,-.027,.41,.49)):
+        shoulder=(x0,y,lead)
+        crown=((x0+x1)*.5+.020,y+.028,(lead+end)*.5)
+        tip=(x1,y-.042,end)
+        high=(x1+.049,y-.008,end-.040)
+        low=(x1-.066,y-.020,end-.022)
+        surface(shoulder,(x0+.078,y-.013,lead-.055),high,crown)
+        surface(crown,high,tip,low)
+        surface(shoulder,crown,low,(x0-.058,y-.014,lead+.097))
+
+
 @lru_cache(maxsize=None)
 def shape(kind):
     a, rows = .5, []
@@ -152,6 +183,10 @@ def shape(kind):
         _profile(rows, profile, slices=40)
     elif kind == 'ear':
         _ear(rows)
+    elif kind in ('wing', 'wing_cover', 'wing_left', 'wing_cover_left'):
+        _wing(rows, 'cover' in kind)
+        if kind.endswith('_left'):
+            rows = [(-x,y,z,-nx,ny,nz,u,v) for x,y,z,nx,ny,nz,u,v in rows]
     else:
         raise ValueError(f'Unknown prop kind {kind!r}')
     return np.ascontiguousarray(rows, dtype=np.float32)

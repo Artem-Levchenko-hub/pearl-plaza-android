@@ -106,6 +106,7 @@ public final class BirthdayScenarioCheck {
         require(story.pollClip() == null, "Opening clips were duplicated");
         checkArrivalAndLegacy(story);
         checkPublishedFinales(story);
+        checkGrishaAddress(world, cast, story);
         story.restoreState(3);
         checkRestOfStory(world, runner, story);
         checkEnding(world, runner, story, true);
@@ -149,6 +150,60 @@ public final class BirthdayScenarioCheck {
             require(story.saveState() == published, "A 0.7.0 finale queue changed on load");
             finishEnding(story, director);
         }
+    }
+
+    private static void checkGrishaAddress(World world, NpcSystem cast, BirthdayScenario story) throws Exception {
+        RideSystem rides = new RideSystem(world);
+        WaterSystem water = new WaterSystem(world, world.waterData, rides::overlapsVehicles);
+        Runner runner = new Runner(world);
+        // OSM 800523639 from the east side of the courtyard of house 22.
+        stand(world, runner, -465f, 274.48f);
+        require(world.solidAt(-560.2f, 267.87f, .10f, 1.2f),
+                "The selected facade of Cherokova 22 has no baked wall");
+        BirthdayScenario.Stage[] stops = {
+                BirthdayScenario.Stage.GRISHA_WAIT, BirthdayScenario.Stage.GRISHA_HALL,
+                BirthdayScenario.Stage.GRISHA_BALCONY
+        };
+        String[] clips = {"grisha_wait", "grisha_hall", "grisha_balcony"};
+        require(stops[0].objective.contains("Черокова, 22") && stops[1].marker.contains("Подъезд 5")
+                        && stops[2].marker.contains("6-й этаж"),
+                "The playable objectives lost Grisha's address, entrance or floor");
+        for (int i = 0; i < stops.length; i++) {
+            BirthdayScenario.Stage stop = stops[i];
+            int saved = 0x44000000 | stop.saveCode;
+            story.restoreState(saved);
+            require(story.saveState() == saved, "The move broke older saves at " + stop);
+            walkToGrisha(runner, rides, water, stop);
+            story.update(DT, runner, true);
+            require(stop.action.equals(story.action(runner, true)) && story.interact(runner, true),
+                    "Grisha's action was blocked at " + stop);
+            take(story, clips[i]);
+        }
+        require(story.stage() == BirthdayScenario.Stage.CANAL_SNAKE && story.stage().collected == 5,
+                "Grisha's landing did not advance the story towards the canal");
+        story.update(DT, runner, true);
+        NpcSystem.Actor grisha = findStoryActor(cast, NpcSystem.GRISHA_APPEARANCE);
+        require(Math.hypot(grisha.x + 555.85f, grisha.z - 267.87f) < .01f && Math.abs(grisha.y) < .01f,
+                "Grisha must appear on the intended courtyard landing");
+        require(!world.solidAt(grisha.x, grisha.z, .43f, grisha.y + .4f)
+                        && !rides.overlapsParked(grisha.x, grisha.z, .43f)
+                        && !water.blocksFenceClimb(grisha.x, grisha.z, .43f),
+                "The landing is blocked by the facade, parked vehicles or water");
+    }
+
+    private static void walkToGrisha(Runner runner, RideSystem rides, WaterSystem water, BirthdayScenario.Stage stop) {
+        for (int tick = 0; tick < 3600; tick++) {
+            float dx = stop.x - runner.x, dz = stop.z - runner.z;
+            float distance = (float) Math.hypot(dx, dz);
+            if (distance < .16f && runner.grounded && Math.abs(runner.y - stop.y) < .1f) return;
+            float scale = Math.min(.75f, .14f + .65f * distance) / Math.max(.001f, distance);
+            float oldX = runner.x, oldZ = runner.z;
+            require(!water.step(runner, dx * scale, dz * scale, DT),
+                    "The route towards " + stop + " entered the water");
+            runner.step(dx * scale, dz * scale, DT);
+            rides.guardWalker(runner, oldX, oldZ);
+        }
+        throw new AssertionError("The east footway cannot reach " + stop);
     }
 
     private static void checkRestOfStory(World world, Runner runner, BirthdayScenario story) {

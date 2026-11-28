@@ -17,13 +17,22 @@ final class BirthdayScenario {
     private static final float[][] PARK_RUN = {{162.67f, 382.92f}, {162.51f, 385.47f}, {162.52f, 388.15f}};
     private static final float CLINIC_X = -91.35f, CLINIC_Z = -247.50f;
     private static final float CLINIC_SEAT_X = CLINIC_X + .035f, CLINIC_SEAT_Z = CLINIC_Z + .28f;
-    private static final float GRISHA_YARD_X = 173.40f, GRISHA_YARD_Z = 346.60f;
-    private static final float GRISHA_LANDING_X = 172.20f, GRISHA_LANDING_Z = 341.90f;
+    // OSM way 258783197. The story places entrance 5 on the surveyed courtyard facade.
+    private static final float GRISHA_YARD_X = -548.80f, GRISHA_YARD_Z = 271.80f;
+    private static final float GRISHA_ENTRY_X = -558.25f, GRISHA_ENTRY_Z = 267.87f;
+    private static final float GRISHA_BALCONY_APPROACH_X = -553.05f, GRISHA_BALCONY_APPROACH_Z = 269.12f;
+    private static final float GRISHA_LANDING_X = -555.85f, GRISHA_LANDING_Z = 267.87f;
+    private static final float GRISHA_LANDING_HEADING = 1.75666f;
+    static final float DENIS_LANDING_HEADING = -1.15091479f;
+    static final float GRISHA_VIEW_YAW = -(float) Math.PI * .5f;
+    static final float GRISHA_VIEW_PITCH = .035f;
+    static final float GRISHA_VIEW_DISTANCE = 3.85f;
+    static final float GRISHA_VIEW_HOUR = 12f;
     // The balcony, corridor and apartment scenes use the playable outdoor approaches.
     private static final float SNAKE_X = -44f, SNAKE_Z = 367.65f;
     private static final String[] FRIENDS = {
             "Влад · задний вход Плазы", "Марк · парк", "Серёга · пепельница у КБ",
-            "Артём · поликлиника", "Гриша · дом Гриши"
+            "Артём · поликлиника", "Гриша · Черокова, 22"
     };
     private static final String[] VLAD_TALK = {
             "Денис: Ты не знаешь, где пацаны?",
@@ -92,11 +101,12 @@ final class BirthdayScenario {
         BAKERY_LIZA(6, 3, "Зайди к Лизе за хлебом", "Хлебник", "Сделать комплимент Лизе", -88.35f, 185.10f),
         ARTEM_WAKE(7, 3, "Разбуди Артёма хлебом", "Лавочка", "Поднести хлеб", CLINIC_X, CLINIC_Z),
         GRISHA_CALL(8, 4, "Позвони Грише по дороге", "Звонок Грише", "Позвонить", -91.84f, -258.30f),
-        GRISHA_WAIT(9, 4, "Дождись Гришу во дворе", "Двор Гриши", "Подождать", GRISHA_YARD_X, GRISHA_YARD_Z),
-        GRISHA_HALL(10, 4, "Подойди к подъезду Гриши", "Подъезд Гриши", "Поговорить в коридоре", 182.70f, 339.40f),
+        GRISHA_WAIT(9, 4, "Дождись Гришу во дворе на Черокова, 22", "Двор Гриши", "Подождать", GRISHA_YARD_X, GRISHA_YARD_Z),
+        GRISHA_HALL(10, 4, "Подойди к пятому подъезду", "Подъезд 5 · Черокова, 22", "Поговорить в коридоре",
+                    GRISHA_ENTRY_X, GRISHA_ENTRY_Z),
         VLAD_AGAIN(11, 4, "Попроси Влада помочь", "Влад", "Попросить помощи", VLAD_X, VLAD_Z),
-        GRISHA_BALCONY(12, 4, "Вернись к балкону Гриши", "Балкон Гриши", "Отправить приглашение",
-                       GRISHA_LANDING_X, GRISHA_LANDING_Z),
+        GRISHA_BALCONY(12, 4, "Подойди под балкон Гриши", "Балкон · 6-й этаж", "Отправить приглашение",
+                       GRISHA_BALCONY_APPROACH_X, GRISHA_BALCONY_APPROACH_Z),
         CANAL_SNAKE(13, 5, "Подойди к змею у канала", "Змей у канала", "Попробовать поднять", SNAKE_X, SNAKE_Z),
         CANAL_BUCKET(14, 5, "Возьми ведро с водой", "Ведро", "Взять ведро", -54f, 367.65f),
         CANAL_DOUSE(15, 5, "Полей змея холодной водой", "Змей у канала", "Полить водой", SNAKE_X, SNAKE_Z),
@@ -240,6 +250,10 @@ final class BirthdayScenario {
         }
     }
 
+    static boolean endsAtGrishaLanding(String clip) {
+        return Clip.GRISHA_BALCONY.id.equals(clip);
+    }
+
     synchronized void setDirectorEnding(boolean selected) {
         directorEnding = selected;
     }
@@ -276,7 +290,7 @@ final class BirthdayScenario {
             if (grisha < 0 && stage.collected == 5
                     && near(runner, GRISHA_LANDING_X, GRISHA_LANDING_Z, ACTOR_RANGE)) {
                 grisha = cast.spawn(NpcSystem.Kind.STORY, GRISHA_LANDING_X, GRISHA_LANDING_Z,
-                                   .2f, NpcSystem.GRISHA_APPEARANCE);
+                                   GRISHA_LANDING_HEADING, NpcSystem.GRISHA_APPEARANCE);
             }
             return;
         }
@@ -286,7 +300,10 @@ final class BirthdayScenario {
         }
         NpcSystem.Actor markActor = cast.find(mark);
         if (stage == Stage.NASTYA) delay = Math.max(0f, delay - dt);
-        if (markActor != null) updateMark(dt, runner, onFoot, markActor);
+        if (markActor != null) {
+            markActor.storyDog = true;
+            updateMark(dt, runner, onFoot, markActor);
+        }
         if (stage == Stage.NASTYA && delay == 0f && nastya < 0 && near(runner, NASTYA_X, NASTYA_Z, ACTOR_RANGE)) {
             nastya = cast.spawn(NpcSystem.Kind.STORY, NASTYA_X, NASTYA_Z, -.6f, NASTYA_APPEARANCE);
         }
@@ -373,8 +390,9 @@ final class BirthdayScenario {
                 break;
             case GRISHA_CALL:
                 advance(Stage.GRISHA_WAIT, Clip.GRISHA_CALL,
-                        "Гриша: Иди навстречу. Я сейчас выйду.",
-                        "Серёга: Ага. С десятого этажа. Ушами.");
+                        "Гриша: Я дома, улица Адмирала Черокова, 22.",
+                        "Гриша: Пятый подъезд, шестой этаж. Я сейчас выйду.",
+                        "Серёга: Ага. С шестого этажа. Ушами.");
                 break;
             case GRISHA_WAIT:
                 advance(Stage.GRISHA_HALL, Clip.GRISHA_WAIT,

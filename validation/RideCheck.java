@@ -493,6 +493,65 @@ public final class RideCheck {
         check(car.z>102&&car.speed==0&&car.y<.01f,"sports car stops on an obstacle above its clearance");
     }
 
+    private static float[] carOutline(RideSystem.Model model)throws Exception{
+        try(java.io.InputStream input=new android.content.Context().getAssets().open("ride.bin")){
+            java.nio.ByteBuffer mesh=java.nio.ByteBuffer.wrap(input.readAllBytes())
+                    .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            check(mesh.getInt()==0x32444952,"ride mesh header");
+            for(int i=0;i<model.ordinal();i++){
+                int opaque=mesh.getInt(),blend=mesh.getInt();
+                mesh.position(mesh.position()+20*(opaque+blend));
+            }
+            int opaque=mesh.getInt();
+            mesh.getInt();
+            float[] points=new float[opaque*2];
+            for(int i=0;i<opaque;i++){
+                int offset=mesh.position();
+                points[2*i]=mesh.getFloat(offset);
+                points[2*i+1]=mesh.getFloat(offset+8);
+                mesh.position(offset+20);
+            }
+            return points;
+        }
+    }
+
+    private static float frontExtent(float[] points,float heading){
+        float s=(float)Math.sin(heading),c=(float)Math.cos(heading),reach=0f;
+        for(int i=0;i<points.length;i+=2)
+            reach=Math.max(reach,-s*points[i]-c*points[i+1]);
+        return reach;
+    }
+
+    private static void carWallAtSpeed()throws Exception{
+        World w=fixture(box(0,100,100,.06f),"","[5,\"sedan\",0,10,107,0]");
+        for(int index:new int[]{2,3}){
+            RideSystem.Model model=index==2?RideSystem.Model.CAR:RideSystem.Model.SEDAN;
+            float[] outline=carOutline(model);
+            for(float angle:new float[]{0f,.47f}){
+                RideSystem rides=new RideSystem(w);Runner runner=new Runner(w);
+                RideSystem.Vehicle car=rides.vehicles[index];
+                startCar(rides,car,-1f,107f,angle);
+                car.speed=car.kind.topSpeed;
+                float impact=Float.NaN,gap=Float.NaN,incident=0f;
+                for(int i=0;i<300;i++){
+                    float x=car.x,z=car.z,previousSpeed=car.speed;
+                    safeStep(rides,runner,0f,0f,false);
+                    check(Math.hypot(car.x-x,car.z-z)<.24f,"wall contact teleported the car");
+                    float separation=car.z-100.03f-frontExtent(outline,car.heading);
+                    check(separation>=-.007f,model+" visible outline crossed the wall: "+separation);
+                    if(Float.isNaN(impact)&&previousSpeed>0f&&car.speed==0f){
+                        impact=car.z;gap=separation;incident=previousSpeed;
+                    }
+                }
+                check(Math.abs(gap)<.012f&&incident>car.kind.topSpeed*.94f&&car.z-impact>.24f,
+                        model+" did not reach and rebound from the visible wall at speed: "+gap);
+                System.out.printf(java.util.Locale.ROOT,
+                        "%s wall at %.2f rad: %.1f mm visual clearance, %.1f km/h impact.%n",
+                        model,angle,gap*1000f,incident*3.6f);
+            }
+        }
+    }
+
     private static void carRebound(World baked)throws Exception{
         for(float speed:new float[]{1.2f,14f}){
             World w=fixture(box(0,100,.24f,.24f));
@@ -506,7 +565,8 @@ public final class RideCheck {
                 safeStep(rides,runner,0,0,false);
                 closest=Math.min(closest,car.z);
             }
-            check(closest<103.01f&&closest>102.6f,"car reached the post without clipping it, z="+closest);
+            float surface=100.12f+frontExtent(carOutline(car.model),0f);
+            check(Math.abs(closest-surface)<.012f,"visible bumper reached the post, z="+closest);
             float rebound=car.z-closest;
             check(speed>2?rebound>.30f&&rebound<.85f:rebound<.015f,"post impact at "+speed+" m/s travelled back "+rebound+" m");
         }
@@ -535,8 +595,9 @@ public final class RideCheck {
             safeStep(rides,runner,0,0,false);
             nearest=Math.min(nearest,car.z);
         }
-        check(nearest>510.5f&&nearest<511.2f&&car.z-nearest>.27f&&car.x>-63.42f&&car.heading>.08f,
-                "the baked plaza post deflects and turns the car without penetration");
+        float surface=508.145f+frontExtent(carOutline(car.model),0f);
+        check(Math.abs(nearest-surface)<.012f&&car.z-nearest>.27f&&car.x>-63.58f&&Math.abs(car.heading)>.055f,
+                "the baked plaza post deflects and turns the car at the visible contact: "+nearest);
     }
 
     private static void plazaEntry(World w){
@@ -709,6 +770,7 @@ public final class RideCheck {
                 case "curb": mappedCurb(w); return;
                 case "car-obstacles": carObstacles(); mappedCarObstacles(w); return;
                 case "car-rebound": carRebound(w); return;
+                case "car-contact": carWallAtSpeed(); carRebound(w); return;
                 case "single-stick": singleStickDirections(); return;
                 case "entry": plazaEntry(w); return;
                 case "fleet": districtFleet(w); return;
@@ -759,6 +821,7 @@ public final class RideCheck {
         mappedCurb(w);
         carObstacles();
         mappedCarObstacles(w);
+        carWallAtSpeed();
         carRebound(w);
         plazaEntry(w);
         districtFleet(w);

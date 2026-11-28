@@ -389,12 +389,29 @@ def fit_portrait(points):
     eyes = gaussian(absolute_x, y, .036, 1.628, .025, .011)
     brow = gaussian(absolute_x, y, .036, 1.653, .026, .010)
     nose = gaussian(x, y, .0005, 1.587, .026, .019)
+    bridge = gaussian(x, y, .0004, 1.611, .0118, .029)
+    supratip = gaussian(x, y, .0007, 1.601, .0101, .0059)
+    tip = gaussian(x, y, .0008, 1.588, .0128, .0078)
     muzzle = gaussian(x, y, 0., 1.546, .043, .016)
     cheek = gaussian(absolute_x, y, .057, 1.590, .023, .030)
-    horizontal = np.sign(x) * (-.0022 * eyes + .0018 * cheek)
-    vertical = .0038 * eyes - .0048 * brow + .0056 * nose + .0047 * muzzle
-    depth = .0031 * nose - .0027 * muzzle - .0016 * cheek
-    return points + front[:, None] * np.column_stack((horizontal, vertical, depth))
+    jaw = gaussian(absolute_x, y, .047, 1.526, .025, .026)
+    labiomental = gaussian(x, y, 0., 1.526, .023, .0058)
+    # Move the original vertex UVs with the anatomy. The hair roots and nape
+    # sit outside this fit, and the eyes keep the registered lid contours.
+    horizontal = np.sign(x) * (-.0011 * eyes + .0009 * cheek - .0041 * jaw)
+    tilt = .029 * (absolute_x - .036) * eyes
+    vertical = .0029 * eyes + tilt - .00265 * brow + .00185 * nose + .00375 * muzzle
+    depth = .0022 * nose - .00145 * bridge + .0017 * supratip - .00135 * tip
+    depth -= .0019 * muzzle + .00185 * cheek
+    depth += .0013 * labiomental + .0014 * jaw
+    # Keep the fitted lip return and its texture registration close to the
+    # closed mouth. Blend the new mandible and philtrum around that surface.
+    mouth = (1. - smooth((absolute_x - .032) / .013)) * (1. - smooth((np.abs(y - 1.543) - .013) / .012))
+    mouth_fit = np.column_stack((np.sign(x) * (-.0022 * eyes + .0018 * cheek),
+                                 .0038 * eyes - .0048 * brow + .0056 * nose + .0047 * muzzle,
+                                 .0031 * nose - .0027 * muzzle - .0016 * cheek))
+    displacement = np.column_stack((horizontal, vertical, depth))
+    return points + front[:, None] * ((1. - mouth[:, None]) * displacement + mouth[:, None] * mouth_fit)
 
 
 class PortraitMesh:
@@ -675,7 +692,7 @@ def bake(output, natural_ears=False):
     neck, neck_faces = neck_mesh()
     mesh.textured(neck, neck_faces)
     for ring in _boundaries(faces):
-        eye_points, eye_faces, rgb = eye_surface(points[ring])
+        eye_points, eye_faces, rgb = eye_surface(points[ring], iris_color=(64., 83., 97.))
         mesh.add(eye_points, eye_faces, rgb)
     scalp, scalp_faces = scalp_mesh(points, faces)
     mesh.textured(scalp, scalp_faces, hair=True)

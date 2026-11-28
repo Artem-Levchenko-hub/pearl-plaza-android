@@ -1,6 +1,6 @@
 # Birthday cutscene renderer
 
-The film stages are measured in the game's local metres. X points east, Y points up, and Z points south. The storefront and the tenth-floor balcony use the surveyed map positions. The balcony floor, store sign, ashtray, costumes, and apartment sets are authored cutscene props.
+The film stages are measured in the game's local metres. X points east, Y points up, and Z points south. The storefront and the sixth-floor balcony at Admiral Cherokova Street 22 use game map positions. The fifth entrance is the story's sector between the fourth and sixth entrances present in the map. The opening, interior, floor and rail are cutscene props. The final pose and camera use the courtyard handoff in `balcony_shot.py`.
 
 The renderer uploads the game's `world`, `grass`, and `hero` meshes to a Linux EGL pbuffer and reuses their shipped textures, sky, and lighting programs. The main character uses the original photo texture and gait samples. The NPC export records the Android renderer's vertices, triangles, index ranges, and shaders. Film poses drive those meshes and their portrait atlas. EGL streams every RGB frame directly to FFmpeg.
 
@@ -32,7 +32,9 @@ python tools/birthday_films/film.py \
   --output /path/to/encoded
 ```
 
-The default is 640×360 at 24 frames per second. Supply shot stems to render a subset, or use `--still 2.25` for a framing preview. The ashtray and balcony clips can be rendered at 960×540 with `--width 960 --height 540 seryoga_ashtray grisha_balcony`. Set `LP_NUM_THREADS` to a suitable number of CPU threads and `MESA_SHADER_CACHE_DIR` to a writable directory when needed.
+The default is 640×360 at 24 frames per second. Supply shot stems to render a subset, or use `--still 2.25` for a framing preview. The ashtray and balcony clips can be rendered at 960×540 with `--width 960 --height 540 seryoga_ashtray grisha_balcony`. For the 270-frame balcony clip, `--video-kbps 1710 grisha_balcony` limits the Android package size. The courtyard clips `grisha_call`, `grisha_wait`, and `grisha_hall` use `--width 640 --height 360 --video-kbps 740`. Set `LP_NUM_THREADS` to a suitable number of CPU threads and `MESA_SHADER_CACHE_DIR` to a writable directory when needed.
+
+After replacing `grisha_balcony.mp4`, store its last decoded frame losslessly beside it as `grisha_balcony_handoff.webp`. Android shows this frame until the live courtyard is drawn at the same camera pose.
 
 The canal lift, bucket, and entry scenes are filmed at 854×480. To render just this extension, use `--module tools/birthday_films/extra_shots.py --width 854 --height 480 canal_lift canal_bucket denis_door` with the same assets, cast, and output options.
 

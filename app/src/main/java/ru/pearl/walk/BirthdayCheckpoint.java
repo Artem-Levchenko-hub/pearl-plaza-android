@@ -13,7 +13,8 @@ enum BirthdayCheckpoint {
     DOUSE("Полить змея", BirthdayScenario.Stage.CANAL_DOUSE),
     HOME("Дом Дениса", BirthdayScenario.Stage.DENIS_HOME),
     DIRECTOR("Концовка · Денис остаётся директором", BirthdayScenario.Stage.DENIS_HOME, true),
-    FIRED("Концовка · Дениса увольняют", BirthdayScenario.Stage.DENIS_HOME, false);
+    FIRED("Концовка · Дениса увольняют", BirthdayScenario.Stage.DENIS_HOME, false),
+    MARK("Марк в парке", BirthdayScenario.Stage.MARK);
 
     private static final float[] APPROACH_DISTANCES = {1.35f, 1.10f, 1.65f};
     final String label;

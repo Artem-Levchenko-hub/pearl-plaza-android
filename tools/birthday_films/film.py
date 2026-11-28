@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from cast import Hero, NPCs, accessories
 from glscene import ARRAY_BUFFER, B, BLEND, DEPTH_TEST, F, FLOAT, S, U, GL, GameMesh, Program, projection
+from mark_dog import DogModels
 from props import PropModels, find_font
 from stagekit import Prop
 
@@ -42,8 +43,17 @@ class Backdrop:
         self.sky.use()
         self.sky.integer('clouds', 4)
         self.sky_buffer = gl.buffer(ARRAY_BUFFER, np.array((-1.,-1.,3.,-1.,-1.,3.), np.float32).tobytes())
-        self.program = Program(gl, b'#define ENVIRONMENT_PASS\n' + (assets / 'world.vert').read_bytes(),
-                               (assets / 'world.frag').read_bytes(), 'game world')
+        vertex = (assets / 'world.vert').read_text()
+        fragment = (assets / 'world.frag').read_text()
+        # A cutscene can reveal a matching interior within one existing façade bay.
+        # Bind an empty box in every other shot and keep the game's world shaders.
+        point = 'varying highp vec3 vFilmWorld;\n'
+        vertex = vertex.replace('void main(){', point + 'void main(){\n    vFilmWorld=aPos;', 1)
+        fragment = fragment.replace('void main(){', point +
+            'uniform highp vec3 uFilmCutMin,uFilmCutMax;\nvoid main(){\n'
+            '    if(uFilmCutMin.x<uFilmCutMax.x&&all(greaterThan(vFilmWorld,uFilmCutMin))'
+            '&&all(lessThan(vFilmWorld,uFilmCutMax)))discard;\n', 1)
+        self.program = Program(gl, '#define ENVIRONMENT_PASS\n' + vertex, fragment, 'game world')
         self.program.use()
         self.textures = []
         for unit, (uniform, path) in enumerate(GAME_TEXTURES):
@@ -75,6 +85,9 @@ class Backdrop:
         program.use()
         program.matrix('uVP', vp)
         program.floats('uEye', *camera.eye)
+        low, high = frame.cutout or ((0.,0.,0.), (0.,0.,0.))
+        program.floats('uFilmCutMin', *low)
+        program.floats('uFilmCutMax', *high)
         lead_actor = next((a for a in frame.actors if a.name == 'denis'), None)
         x, y, z = camera.target if lead_actor is None else lead_actor.at
         program.floats('uActor', x, z, 0., y)
@@ -151,8 +164,11 @@ class Titles:
 
 
 class Film:
-    def __init__(self, assets, packed, cast, width, height, *, artem_head=None, artem_portrait=None):
+    def __init__(self, assets, packed, cast, width, height, *, artem_head=None, artem_portrait=None,
+                 dog_assets=None):
         self.gl = GL(width, height)
+        self.dog_assets = dog_assets or assets
+        self.dogs = None
         try:
             self.backdrop = Backdrop(self.gl, assets, packed)
             self.npcs = NPCs(self.gl, cast, assets, artem_head=artem_head, artem_portrait=artem_portrait)
@@ -174,7 +190,7 @@ class Film:
         gl = self.gl
         camera = frame.camera
         vp = projection(camera, gl.width, gl.height)
-        light = (frame.night, frame.dusk, -.28, .94)
+        light = (frame.night, frame.dusk, *(frame.sun or (-.28, .94)))
         sun = (light[2], .92, light[3])
         gl.enable(DEPTH_TEST)
         gl.enable(BLEND, False)
@@ -197,8 +213,14 @@ class Film:
                 self.hero.draw(actor, vp, camera.eye, light, time)
         people = [actor for actor in frame.actors if actor.name != 'denis' and actor.scale > 0]
         self.npcs.draw(people, vp, camera.eye, sun, light, not frame.world, time)
+        if frame.dogs:
+            if self.dogs is None:
+                self.dogs = DogModels(gl, self.dog_assets)
+            self.dogs.draw(frame.dogs, vp, prop_light, sun, camera.eye)
         shadows = [Prop('shadow', (a.at[0],a.at[1]+.013,a.at[2]), (.72*a.scale,.01,.60*a.scale), '#29313c', alpha=.28)
                    for a in frame.actors if a.shadow and a.scale > 0 and a.motion != 'air']
+        shadows.extend(Prop('shadow', (dog.at[0], dog.at[1]+.016, dog.at[2]), (.72,.01,1.49), '#29313c',
+                            yaw=dog.yaw, alpha=.31) for dog in frame.dogs)
         gl.enable(BLEND)
         gl.fn('glDepthMask', None, B)(0)
         self.props.set_camera(vp, camera.eye, prop_light, sun)
@@ -215,14 +237,16 @@ class Film:
         return image.convert('RGB')
 
 
-def encode(film, stage, duration, output, fps, *, subtitles=True):
+def encode(film, stage, duration, output, fps, *, subtitles=True, video_kbps=None):
     count = math.ceil(duration * fps)
     size = f'{film.gl.width}x{film.gl.height}'
     with tempfile.NamedTemporaryFile(prefix=f'.{output.stem}-', suffix='.partial', dir=output.parent, delete=False) as file:
         temporary = Path(file.name)
+    quality = ['-crf', '20'] if video_kbps is None else ['-b:v', f'{video_kbps}k',
+                '-maxrate', f'{round(video_kbps*1.13)}k', '-bufsize', f'{video_kbps}k']
     args = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-threads', '1',
             '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-video_size', size, '-framerate', str(fps), '-i', '-',
-            '-map', '0:v:0', '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-profile:v', 'main',
+            '-map', '0:v:0', '-an', '-c:v', 'libx264', '-preset', 'veryfast', *quality, '-profile:v', 'main',
             '-vf', 'scale=out_color_matrix=bt709', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-colorspace', 'bt709', '-color_primaries', 'bt709',
             '-color_trc', 'bt709', '-threads', '2', '-f', 'mp4', str(temporary)]
     began = time.monotonic()
@@ -268,16 +292,20 @@ def main():
     parser.add_argument('--cast', type=Path, help='Game NPC desktop export directory')
     parser.add_argument('--artem-head', type=Path, help='Override the game’s Artem GRP1 head')
     parser.add_argument('--artem-portrait', type=Path, help='Override the game’s Artem portrait texture')
+    parser.add_argument('--dog-assets', type=Path, help='Override the game’s baked Mark Dog asset directory')
     parser.add_argument('--module', required=True, type=Path, action='append', help='Shot module with a SHOTS dictionary. Repeat for additional modules')
     parser.add_argument('--output', required=True, type=Path, help='Destination directory')
     parser.add_argument('--width', default=640, type=int)
     parser.add_argument('--height', default=360, type=int)
     parser.add_argument('--fps', default=24, type=int)
+    parser.add_argument('--video-kbps', type=int, help='Target H.264 bitrate for a compact package')
     parser.add_argument('--still', default=None, type=float, help='Render a single still at this second for each selected shot')
     parser.add_argument('--no-titles', action='store_true', help='Hide cinematic subtitles and captions')
     options = parser.parse_args()
     if options.width < 2 or options.height < 2 or options.width % 2 or options.height % 2 or options.fps < 1:
         parser.error('width and height must be positive even numbers, and fps must be positive')
+    if options.video_kbps is not None and options.video_kbps < 1:
+        parser.error('--video-kbps must be a positive integer')
     if bool(options.artem_head) != bool(options.artem_portrait):
         parser.error('--artem-head and --artem-portrait must be supplied together')
     if options.artem_head and not all(p.is_file() for p in (options.artem_head, options.artem_portrait)):
@@ -290,13 +318,14 @@ def main():
     options.output.mkdir(parents=True, exist_ok=True)
     packed = options.packed or options.assets.parents[2] / 'build' / 'generated' / 'gameMeshes'
     with Film(options.assets, packed, options.cast, options.width, options.height,
-              artem_head=options.artem_head, artem_portrait=options.artem_portrait) as film:
+              artem_head=options.artem_head, artem_portrait=options.artem_portrait,
+              dog_assets=options.dog_assets) as film:
         print(film.gl.fn('glGetString', S, U)(0x1F01).decode(), flush=True)
         for name in names:
             duration, stage = shots[name]
             if options.still is None:
                 encode(film, stage, duration, options.output / (name+'.mp4'), options.fps,
-                       subtitles=not options.no_titles)
+                       subtitles=not options.no_titles, video_kbps=options.video_kbps)
             else:
                 t = max(0, min(options.still, duration))
                 path = options.output / f'{name}-{t:.2f}.png'

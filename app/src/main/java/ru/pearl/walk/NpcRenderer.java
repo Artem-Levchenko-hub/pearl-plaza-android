@@ -1,6 +1,7 @@
 package ru.pearl.walk;
 
 import android.opengl.GLES30;
+import android.util.Log;
 import java.io.DataInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
@@ -70,6 +71,7 @@ final class NpcRenderer {
         }
     }
 
+    private final MarkDogRenderer markDog = new MarkDogRenderer();
     private final int[] buffers = new int[2], vao = new int[1];
     private final float[] pose = new float[32];
     private final float[] grips = new float[32];
@@ -123,6 +125,11 @@ final class NpcRenderer {
             }
             glUseProgram(program);
             glUniform1i(glGetUniformLocation(program, "uPortrait"), PORTRAIT_UNIT);
+            try {
+                markDog.load(scene, useVao, bodyTexture);
+            } catch (Exception dogSkinFailure) {
+                Log.w("PearlWalk", "Mark’s park skin could not be loaded", dogSkinFailure);
+            }
         } catch (Exception failure) {
             release();
             throw failure;
@@ -151,6 +158,7 @@ final class NpcRenderer {
 
     /** Call only on the owning GL context if the renderer is discarded before context loss. */
     void release() {
+        markDog.release();
         if (vao[0] != 0) GLES30.glDeleteVertexArrays(1, vao, 0);
         if (buffers[0] != 0 || buffers[1] != 0) glDeleteBuffers(2, buffers, 0);
         if (program != 0) glDeleteProgram(program);
@@ -177,9 +185,17 @@ final class NpcRenderer {
     void draw(Scene scene, NpcSystem npcs, float eyeX, float eyeY, float eyeZ, float[] lighting) {
         if (program == 0) return;
         int lightingZone = -1, glassCount = 0;
+        NpcSystem.Actor dog = null;
         for (int slot = 0; slot < NpcSystem.CAPACITY; slot++) {
             NpcSystem.Actor a = npcs.actorAt(slot);
-            if (a == null || !visible(a, scene.planes, eyeX, eyeZ)) continue;
+            if (a == null) continue;
+            boolean dogSkin = a.kind == NpcSystem.Kind.STORY
+                    && a.storyDog && markDog.available();
+            if (!visible(a, scene.planes, eyeX, eyeZ, dogSkin)) continue;
+            if (dogSkin) {
+                dog = a;
+                continue;
+            }
             if (lightingZone < 0) {
                 glUseProgram(program);
                 glUniformMatrix4fv(matrix, 1, false, scene.vp, 0);
@@ -233,16 +249,18 @@ final class NpcRenderer {
                 if (texture != 0) glBindTexture(GL_TEXTURE_2D, bodyTexture);
             }
         }
-        if (lightingZone < 0) return;
-        if (glassCount != 0) drawGlasses(scene, npcs, lighting, glassCount);
-        if (vao[0] != 0) GLES30.glBindVertexArray(0);
-        else {
-            glDisableVertexAttribArray(0);
-            glDisableVertexAttribArray(1);
-            glDisableVertexAttribArray(2);
-            glBindBuffer(GL_ARRAY_BUFFER, 0);
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+        if (lightingZone >= 0) {
+            if (glassCount != 0) drawGlasses(scene, npcs, lighting, glassCount);
+            if (vao[0] != 0) GLES30.glBindVertexArray(0);
+            else {
+                glDisableVertexAttribArray(0);
+                glDisableVertexAttribArray(1);
+                glDisableVertexAttribArray(2);
+                glBindBuffer(GL_ARRAY_BUFFER, 0);
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+            }
         }
+        if (dog != null) markDog.draw(scene, dog, eyeX, eyeY, eyeZ, lighting, bodyTexture);
     }
 
     private void uploadLighting(float[] lighting, boolean indoors) {
@@ -287,10 +305,10 @@ final class NpcRenderer {
         }
     }
 
-    private static boolean visible(NpcSystem.Actor a, float[] planes, float eyeX, float eyeZ) {
+    private static boolean visible(NpcSystem.Actor a, float[] planes, float eyeX, float eyeZ, boolean dog) {
         float dx = a.x - eyeX, dz = a.z - eyeZ;
         if (dx * dx + dz * dz > 64f * 64f) return false;
-        float radius = a.fall > 0f ? 2.1f : a.attackPose == 0f ? .79f : 1.08f;
+        float radius = dog ? 1.14f : a.fall > 0f ? 2.1f : a.attackPose == 0f ? .79f : 1.08f;
         for (int i = 0; i < 24; i += 4) {
             float x = planes[i], y = planes[i + 1], z = planes[i + 2];
             float center = x * a.x + y * (a.y + .90f) + z * a.z + planes[i + 3];

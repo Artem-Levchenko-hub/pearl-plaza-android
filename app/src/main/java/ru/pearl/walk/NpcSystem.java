@@ -75,7 +75,7 @@ final class NpcSystem {
         float impactX, impactZ;
         float startle, guard, running, lookYaw, stepClearance, attackPose;
         float storyDance, storyCrouch;
-        boolean onBicycle;
+        boolean onBicycle, storyDog;
         Cue cue = Cue.NONE;
         int cueRevision;
         float cueAge;
@@ -235,6 +235,7 @@ final class NpcSystem {
         slot.fallExtent = 1f;
         slot.startle = slot.guard = slot.dangerMissing = slot.attackPose = 0f;
         slot.storyDance = slot.storyCrouch = 0f;
+        slot.storyDog = false;
         slot.health = kind == Kind.HUMAN ? SURVIVOR_HEALTH : 0;
         slot.targetId = slot.blockedTargetId = NO_TARGET;
         slot.dangerId = -1;

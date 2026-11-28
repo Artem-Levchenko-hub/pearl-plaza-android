@@ -8,6 +8,7 @@ import numpy as np
 from PIL import Image
 
 from artem_cloth import Jacket, deform
+from seryoga_model import build_seryoga
 from glscene import ARRAY_BUFFER, BYTE, ELEMENT_ARRAY_BUFFER, FLOAT, P, UNSIGNED_BYTE, U, GameMesh, Program
 from stagekit import Prop, clamp, local, mix, rgb, smooth
 
@@ -26,7 +27,7 @@ CAST = {
     'mark': Style(('667c58','494944','815d4e','302e2c'), 1.04, 1.02),
     'mark_costume': Style(('78624f','53473b','815d4e','302e2c'), 1.04, 1.02, 'human', 'dog'),
     'nastya': Style(('77657d','3c4b55','c39579','3a2d2a'), .98, .92, 'human', 'long'),
-    'seryoga': Style(('aa573d','333f47','d6a78f','574239'), .96, .92, 'human', 'beanie'),
+    'seryoga': Style(('d3c7d6','343238','ca9d85','422c24'), .98, .95),
     'artem': Style(('5d7d8a','353b47','c29c83','403238'), 1., 1.19, 'human', 'chest'),
     'liza': Style(('76524a','303a42','d5a98f','694638'), .93, .91, 'human', 'bun'),
     'grisha': Style(('202124','353b46','d3a991','231e1d'), mesh='grisha'),
@@ -189,7 +190,7 @@ def accessories(actor, time):
         return (fitted('sphere', (0.,1.72,.035), (.199,.127,.173), shade),
                 fitted('sphere', (-.033,1.758,.111), (.122,.123,.130), shade))
     if hair == 'beanie':
-        color = '#4d3936' if actor.name == 'seryoga' else '#494b3c' if actor.name == 'fisher' else '#536a76'
+        color = '#494b3c' if actor.name == 'fisher' else '#536a76'
         return (fitted('sphere', (0.,1.722,.010), (.208,.144,.230), color),
                 fitted('torus', (0.,1.684,.013), (.213,.041,.224), color))
     if hair == 'scarf':
@@ -278,6 +279,7 @@ class NPCs:
         if self.artem_range is not None:
             with Image.open(artem_portrait) as image:
                 self.artem_texture = gl.texture(image, 2)
+        vertices,indices,self.seryoga_range = build_seryoga(vertices,indices)
         self.jacket = Jacket(vertices,indices,self.artem_range or self.ranges[0])
         self.vertex = gl.buffer(ARRAY_BUFFER, self.jacket.vertices)
         self.index = gl.buffer(ELEMENT_ARRAY_BUFFER, self.jacket.indices)
@@ -318,7 +320,10 @@ class NPCs:
             i = {'human':0, 'rival':1, 'grisha':2}[style.mesh]
             if glasses and i != 2:
                 continue
-            if actor.name == 'artem' and self.artem_range is not None:
+            if actor.name == 'seryoga':
+                count, offset = self.seryoga_range
+                texture = self.portrait
+            elif actor.name == 'artem' and self.artem_range is not None:
                 count, offset = self.artem_range
                 texture = self.artem_texture
             else:
@@ -352,6 +357,8 @@ class Hero:
             '        p.y+=max(0.,.13*sin(uPose.x)-.10)+.065*sin(uPose.x)*(1.-guard)+uActor.w;')
         self.program = Program(gl, vertex, b'#define ACTOR_PASS\n' + (assets / 'world.frag').read_bytes(), 'game hero skin')
         self.mesh = GameMesh(gl, packs / 'hero.pmesh', assets / 'hero.bin')
+        pocket = assets / 'seryoga-pocket.pmesh'
+        self.pocket = GameMesh(gl, pocket, pocket) if pocket.is_file() else None
         self.gait = np.fromfile(assets / 'gait.bin', dtype='<f4').reshape((2,64,18))
         self.neutral_lean = self.gait[0,:,12].mean()
         self.program.use()
@@ -409,3 +416,5 @@ class Hero:
         program.vectors('uSkeleton[0]', 4, self._skeleton(actor, time))
         program.vectors('uClimbHands[0]', 4, actor.hands or (0.,)*8)
         self.mesh.draw()
+        if actor.pocket_seryoga and self.pocket is not None:
+            self.pocket.draw()

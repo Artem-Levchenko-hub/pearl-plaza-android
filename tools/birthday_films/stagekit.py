@@ -1,9 +1,12 @@
 """World-space types and interpolation helpers shared by birthday shots."""
 from dataclasses import dataclass
 import math
-from typing import Optional, Sequence, Tuple, Union
+from typing import Optional, Sequence, Tuple, TYPE_CHECKING, Union
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from mark_dog import DogActor
 
 Vec3 = Tuple[float, float, float]
 Angles = Tuple[float, float, float, float]
@@ -43,6 +46,7 @@ class Actor:
     hands: Optional[Tuple[Angles, Angles]] = None
     jacket: Optional[Tuple[float, float]] = None
     head_lift: float = 0.
+    pocket_seryoga: bool = False
 
 
 @dataclass(frozen=True)
@@ -72,6 +76,9 @@ class Frame:
     subtitle: str = ''
     tag: str = ''
     checklist: Optional[int] = None
+    cutout: Optional[Tuple[Vec3, Vec3]] = None
+    sun: Optional[Tuple[float, float]] = None
+    dogs: Sequence['DogActor'] = ()
 
 
 def clamp(value, low=0., high=1.):

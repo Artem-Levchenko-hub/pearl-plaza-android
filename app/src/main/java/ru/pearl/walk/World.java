@@ -192,13 +192,128 @@ final class World {
                     ground00+u*(ground11-ground01)+v*(ground01-ground00);
             return base+height;
         }
-        void contact(float x,float z,float r,Contact out){
+        void contact(float x,float z,float r,Contact out,Footprint footprint){
             if(x<minX-r||x>maxX+r||z<minZ-r||z>maxZ+r)return;
+            if(footprint!=null&&!footprint.overlaps(this))return;
             out.nearestReset();
             for(float[] ring:rings)out.nearest(ring,x,z);
             float nx=out.edgeZ,nz=-out.edgeX;
             if(contains(out.nearX+nx*.002f,out.nearZ+nz*.002f)){nx=-nx;nz=-nz;}
+            float before=out.depth;
             out.offer(x,z,r,contains(x,z),nx,nz,true);
+            if(out.depth>before)out.solid=this;
+        }
+    }
+
+    /** Convex chassis silhouette. Circle probes handle broad-phase and vertical support. */
+    static final class Footprint {
+        private static final float SKIN=.0015f;
+        private static final int EDGE_FIELDS=5;
+        private final Contact vertexContact=new Contact();
+        private float[] edges;
+        private float x,z,c,s,radius;
+        float strikeX,strikeZ,strikeNX,strikeNZ;
+        private float strikeScore;
+        private int strikeCount;
+
+        static float[] planes(float[] outline){
+            float[] edges=new float[outline.length/2*EDGE_FIELDS];
+            for(int at=0,i=0;at<outline.length;at+=2,i+=EDGE_FIELDS){
+                int next=(at+2)%outline.length;
+                float ax=outline[at],az=outline[at+1];
+                float dx=outline[next]-ax,dz=outline[next+1]-az;
+                float inverse=1f/(float)Math.hypot(dx,dz);
+                float nx=-dz*inverse,nz=dx*inverse;
+                edges[i]=nx;edges[i+1]=nz;edges[i+2]=SKIN-nx*ax-nz*az;
+                edges[i+3]=ax;edges[i+4]=az;
+            }
+            return edges;
+        }
+
+        void place(float[] edges,float x,float z,float c,float s,float radius){
+            this.edges=edges;this.x=x;this.z=z;this.c=c;this.s=s;this.radius=radius+SKIN;
+        }
+
+        boolean overlaps(Solid solid){
+            if(x<solid.minX-radius||x>solid.maxX+radius||z<solid.minZ-radius||z>solid.maxZ+radius)return false;
+            if(solid.contains(x,z))return true;
+            for(float[] ring:solid.rings){
+                for(int i=2;i<ring.length;i+=2){
+                    if(segment(ring[i-2],ring[i-1],ring[i],ring[i+1]))return true;
+                }
+            }
+            return false;
+        }
+
+        boolean overlapsBox(float[] box){
+            float left=box[0],top=box[1],right=box[2],bottom=box[3];
+            if(x<left-radius||x>right+radius||z<top-radius||z>bottom+radius)return false;
+            return x>left&&x<right&&z>top&&z<bottom||
+                    segment(left,top,right,top)||segment(right,top,right,bottom)||
+                    segment(right,bottom,left,bottom)||segment(left,bottom,left,top);
+        }
+
+        private boolean segment(float ax,float az,float bx,float bz){
+            ax-=x;bx-=x;az-=z;bz-=z;
+            if(Math.min(ax,bx)>radius||Math.max(ax,bx)<-radius||
+                    Math.min(az,bz)>radius||Math.max(az,bz)<-radius)return false;
+            // Clip the obstacle segment to the car's local half-planes.
+            float p=c*ax+s*az,q=c*az-s*ax,u=c*bx+s*bz,v=c*bz-s*bx;
+            float enter=0f,leave=1f;
+            for(int i=0;i<edges.length;i+=EDGE_FIELDS){
+                float first=edges[i]*p+edges[i+1]*q+edges[i+2];
+                float last=edges[i]*u+edges[i+1]*v+edges[i+2];
+                if(first>=0f&&last>=0f)continue;
+                if(first<0f&&last<0f)return false;
+                float t=first/(first-last);
+                if(first<0f)enter=Math.max(enter,t);
+                else leave=Math.min(leave,t);
+                if(enter>leave)return false;
+            }
+            return true;
+        }
+
+        boolean impact(Solid solid,float ux,float uz){
+            strikeScore=0f;strikeCount=0;strikeX=strikeZ=0f;
+            // An obstacle tip entering a bumper face uses the bumper plane.
+            // A bumper corner entering a wall uses the actual wall plane.
+            for(float[] ring:solid.rings){
+                for(int i=0;i<ring.length-2;i+=2){
+                    float dx=ring[i]-x,dz=ring[i+1]-z;
+                    if(Math.abs(dx)>radius||Math.abs(dz)>radius)continue;
+                    float across=dx*c+dz*s,along=dz*c-dx*s;
+                    int closest=0;float depth=Float.POSITIVE_INFINITY;
+                    for(int j=0;j<edges.length;j+=EDGE_FIELDS){
+                        float distance=edges[j]*across+edges[j+1]*along+edges[j+2];
+                        if(distance<depth){depth=distance;closest=j;}
+                    }
+                    if(depth>=-.002f){
+                        float n=edges[closest],m=edges[closest+1];
+                        offerStrike(ring[i],ring[i+1],n*c-m*s,n*s+m*c,ux,uz);
+                    }
+                }
+            }
+            for(int i=0;i<edges.length;i+=EDGE_FIELDS){
+                float across=edges[i+3],along=edges[i+4];
+                float px=x+across*c-along*s,pz=z+across*s+along*c;
+                vertexContact.depth=0;
+                solid.contact(px,pz,.0035f,vertexContact,null);
+                if(vertexContact.depth>0)offerStrike(px,pz,vertexContact.nx,vertexContact.nz,ux,uz);
+            }
+            if(strikeCount==0)return false;
+            strikeX/=strikeCount;strikeZ/=strikeCount;
+            return true;
+        }
+
+        private void offerStrike(float x,float z,float nx,float nz,float ux,float uz){
+            float score=-(ux*nx+uz*nz);
+            if(score<=0f||score<strikeScore-.012f)return;
+            if(strikeCount==0||score>strikeScore+.012f){
+                strikeScore=score;strikeX=x;strikeZ=z;strikeCount=1;
+                strikeNX=nx;strikeNZ=nz;
+            }else if(nx*strikeNX+nz*strikeNZ>.98f){
+                strikeX+=x;strikeZ+=z;strikeCount++;
+            }
         }
     }
 
@@ -206,6 +321,7 @@ final class World {
     static final class Contact {
         float nx,nz,depth;
         boolean obstacle;
+        Solid solid;
         private float nearestSquared,nearX,nearZ,edgeX,edgeZ;
         void nearestReset(){nearestSquared=Float.MAX_VALUE;}
         void nearest(float[] ring,float x,float z){
@@ -230,7 +346,7 @@ final class World {
             float rx=x-nearX,rz=z-nearZ;
             if(distance>1e-6f){float sign=blocked?-1:1;nx=sign*rx/distance;nz=sign*rz/distance;}
             else {nx=fallbackX;nz=fallbackZ;}
-            depth=penetration;obstacle=wall;
+            depth=penetration;obstacle=wall;solid=null;
         }
         void box(float[] b,float x,float z,float radius){
             if(x<b[0]-radius||x>b[2]+radius||z<b[1]-radius||z>b[3]+radius)return;
@@ -258,10 +374,11 @@ final class World {
         return contact(x,z,radius,maxFloor,maxFloor,out);
     }
     boolean contact(float x,float z,float radius,float maxFloor,float sole,Contact out){
-        return contact(x,z,radius,maxFloor,sole,out,null);
+        return contact(x,z,radius,maxFloor,sole,out,null,null);
     }
-    private boolean contact(float x,float z,float radius,float maxFloor,float sole,Contact out,Set<Solid> ignored){
-        out.depth=0;out.obstacle=false;
+    private boolean contact(float x,float z,float radius,float maxFloor,float sole,Contact out,
+                            Set<Solid> ignored,Footprint footprint){
+        out.depth=0;out.obstacle=false;out.solid=null;
         out.nearestReset();out.nearest(boundary,x,z);
         float nx=out.edgeZ,nz=-out.edgeX;
         if(!inside(boundary,out.nearX+nx*.002f,out.nearZ+nz*.002f)){nx=-nx;nz=-nz;}
@@ -273,20 +390,21 @@ final class World {
             for(int i=0;i<nearby.size();i++){
                 Solid s=nearby.get(i);
                 if(ignored!=null&&ignored.contains(s))continue;
-                if(Float.isInfinite(s.height))s.contact(x,z,radius,out);
+                if(Float.isInfinite(s.height))s.contact(x,z,radius,out,footprint);
                 else if(s.step){
-                    if(localFloor+s.height>maxFloor+.001f)s.contact(x,z,radius,out);
+                    if(localFloor+s.height>maxFloor+.001f)s.contact(x,z,radius,out,footprint);
                 }else if(x>=s.minX-radius&&x<=s.maxX+radius&&z>=s.minZ-radius&&z<=s.maxZ+radius){
                     // Rails remain finite. Sample their own footprint rather
                     // than the runner's side of a sharp terrain transition.
                     out.nearestReset();
                     for(float[] ring:s.rings)out.nearest(ring,x,z);
                     float top=s.railTop(out.nearX,out.nearZ);
-                    if(top>sole+.001f)s.contact(x,z,radius,out);
+                    if(top>sole+.001f)s.contact(x,z,radius,out,footprint);
                 }
             }
         }
-        for(float[] b:supports)if(b[4]>maxFloor+.001f)out.box(b,x,z,radius);
+        for(float[] b:supports)
+            if(b[4]>maxFloor+.001f&&(footprint==null||footprint.overlapsBox(b)))out.box(b,x,z,radius);
         return out.depth>0;
     }
     boolean solid(float x,float z,float r){
@@ -308,7 +426,12 @@ final class World {
     }
 
     boolean blocksVehicle(float x,float z,float radius){
-        return interior!=null&&interior.overlaps(x,z,radius);
+        return blocksVehicle(x,z,radius,null);
+    }
+
+    boolean blocksVehicle(float x,float z,float radius,Footprint footprint){
+        return interior!=null&&interior.overlaps(x,z,radius)&&
+                (footprint==null||interior.overlaps(footprint));
     }
 
     float floorNear(float x,float z,float referenceY){
@@ -334,8 +457,15 @@ final class World {
     }
     boolean contactHeightIgnoring(float x,float z,float radius,float maxFloor,float bottom,float top,
                                   Contact out,Set<Solid> ignored){
-        boolean legacy=contact(x,z,radius,maxFloor,bottom,out,ignored);
+        boolean legacy=contact(x,z,radius,maxFloor,bottom,out,ignored,null);
         return interior!=null&&interior.contact(x,z,radius,maxFloor,bottom+CONTACT_SKIN,top-CONTACT_SKIN,out)||legacy;
+    }
+
+    boolean vehicleContact(float x,float z,float radius,float maxFloor,float bottom,Contact out,
+                           Footprint footprint){
+        boolean legacy=contact(x,z,radius,maxFloor,bottom,out,null,footprint);
+        return interior!=null&&interior.contact(x,z,radius,maxFloor,bottom+CONTACT_SKIN,
+                bottom+Runner.STANDING_HEIGHT-CONTACT_SKIN,out,footprint)||legacy;
     }
 
     boolean solidAt(float x,float z,float radius,float y){

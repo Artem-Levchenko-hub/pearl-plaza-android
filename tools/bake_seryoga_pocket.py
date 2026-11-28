@@ -8,7 +8,7 @@ import numpy as np
 
 VERTEX = np.dtype([('xyz', '<f4', 3), ('uv', '<f4', 2), ('rgba', 'u1', 4)])
 NPC = np.dtype([('xyz', '<f4', 3), ('normal', 'i1', 3), ('part', 'u1'), ('rgb', 'u1', 3), ('material', 'u1')])
-PALETTE = np.array([(170, 87, 61), (51, 63, 71), (214, 167, 143), (87, 66, 57), (255, 255, 255)])
+PALETTE = np.array([(211, 199, 214), (52, 50, 56), (202, 157, 133), (66, 44, 36), (255, 255, 255)])
 POCKET = 53
 X = -.130
 LIP = 1.252
@@ -122,40 +122,87 @@ def rotate_y(points, angle):
     return np.c_[c*x-s*z,y,s*x+c*z]
 
 
+def closed_profile(rings):
+    count, span, _ = rings.shape
+    points = np.vstack((rings.reshape(-1,3), rings[0].mean(axis=0), rings[-1].mean(axis=0)))
+    faces = [join(i*span,(i+1)*span,span,True) for i in range(count-1)]
+    i = np.arange(span)
+    j = np.roll(i,-1)
+    last = (count-1)*span
+    faces.extend((np.c_[np.full(span,len(points)-2),i,j],
+                  np.c_[np.full(span,len(points)-1),last+j,last+i]))
+    return points,outward(points,np.vstack(faces))
+
+
+def fitted_ribbon(surface, curve, half_width, offset):
+    center = np.asarray(curve)
+    direction = np.gradient(center,axis=0)
+    side = np.c_[-direction[:,1],direction[:,0]]/np.linalg.norm(direction,axis=1,keepdims=True)
+    width = np.broadcast_to(np.asarray(half_width),len(center))[:,None]
+    xy = np.stack((center-side*width,center+side*width),axis=1).reshape(-1,2)
+    points = np.c_[xy,front_depth(surface,xy)-offset]
+    faces = np.vstack([join(i*2,(i+1)*2,2) for i in range(len(center)-1)])[:,::-1]
+    return points,faces
+
+
 def miniature(torso, cast):
     src = np.fromfile(cast/'vertices.bin', NPC)
     count, offset = map(int,(cast/'ranges.txt').read_text().splitlines()[0].split())
     face = np.fromfile(cast/'indices.bin','<u2',count=count,offset=offset).reshape(-1,3)
-    upper = (src['part'][face] == 0) | (src['part'][face] >= 7)
-    kept = face[upper.all(axis=1)]
+    part, material = src['part'][face[:,0]],src['material'][face[:,0]]
+    old_zipper = (part == 0) & (material == 4)
+    old_hair = (part == 11) & (material == 3)
+    old_mouth = (part == 11) & (material == 4) & (src['xyz'][face,1].max(axis=1) < 1.56)
+    kept = face[((part == 0) | (part >= 7)) & ~(old_zipper | old_hair | old_mouth)]
+    face_surface = src['xyz'][face[(part == 11) & (material == 2)]]
+    cloth_surface = src['xyz'][face[(part == 0) & (material == 0)]]
     used, reverse = np.unique(kept,return_inverse=True)
     src = src[used]
     faces = reverse.reshape(-1,3)
     depth = front_depth(torso,np.array([[X, LIP]]))[0]
     anchor = np.array([X, LIP - .152, depth - .022])
     # Turn the tiny figure slightly outwards, with the angle of the jacket.
-    angle = -.46
+    yaw = -.46
     scale = SCALE*np.array([.92,.96,.92])
-    p = anchor + rotate_y(src['xyz']*scale, angle)
-    n = rotate_y(src['normal'].astype(float)/scale,angle)
-    n /= np.maximum(1e-12,np.linalg.norm(n,axis=1,keepdims=True))
-    colors = np.rint(src['rgb']*PALETTE[src['material']]/255.)
-    yield mesh(p,faces,colors,n)
+    def attach(points, triangles, colors, normal=None):
+        p = anchor + rotate_y(points*scale,yaw)
+        if normal is not None:
+            normal = rotate_y(normal.astype(float)/scale,yaw)
+            normal /= np.maximum(1e-12,np.linalg.norm(normal,axis=1,keepdims=True))
+        return mesh(p,triangles,colors,normal)
 
-    # The film uses a brown knit cap to identify the miniature at this scale.
-    hat_rows = ((1.671,.095,.096),(1.682,.105,.108),(1.701,.104,.109),(1.744,.089,.092),
-                (1.774,.066,.071),(1.800,.028,.036),(1.806,.010,.014))
-    steps = 14
-    t = np.arange(steps)*(2*np.pi/steps)
-    shape = np.vstack([np.c_[a*np.cos(t), np.full(steps,y), .014+b*np.sin(t)] for y,a,b in hat_rows])
-    shape = np.vstack((shape,(0.,hat_rows[0][0],.014),(0.,hat_rows[-1][0],.014)))
-    p = anchor + rotate_y(shape*scale,angle)
-    f = [join(i*steps,(i+1)*steps,steps,True) for i in range(len(hat_rows)-1)]
-    i = np.arange(steps); j = np.roll(i,-1); last = (len(hat_rows)-1)*steps
-    f.extend((np.c_[np.full(steps,len(p)-2),i,j],np.c_[np.full(steps,len(p)-1),last+j,last+i]))
-    f = outward(p,np.vstack(f))
-    cap = np.array([77,57,54]) + np.r_[np.tile(3*np.cos(7*t),len(hat_rows)),[0,0]][:,None]
-    yield mesh(p,f,np.rint(cap))
+    colors = np.rint(src['rgb']*PALETTE[src['material']]/255.)
+    sleeve = np.isin(src['part'],(7,8)) & (src['material'] == 0) & (src['xyz'][:,0] < -.222)
+    colors[sleeve] *= .57
+    yield attach(src['xyz'],faces,colors,src['normal'])
+
+    angle = np.arange(24)*(2*np.pi/24)
+    u,v = np.cos(angle),np.sin(angle)
+    # Folded hood behind the collar, with a soft asymmetric hairline above it.
+    hood = ((1.377,.047,.055,.039),(1.429,.058,.112,.070),(1.506,.075,.106,.064),
+            (1.551,.086,.077,.052),(1.581,.083,.033,.028))
+    rings = np.array([np.c_[rx*u,np.full_like(u,y),z+rz*v] for y,z,rx,rz in hood])
+    yield attach(*closed_profile(rings), (175,164,181))
+
+    forehead = np.maximum(0.,-v)
+    hair = ((1.638,.097,.098,0.,.040),(1.686,.096,.108,.004,.021),
+            (1.734,.078,.087,.011,.016),(1.769,.058,.059,.018,.018),
+            (1.794,.026,.030,.021,.009))
+    rings = np.array([np.c_[x+rx*u,y+front*forehead+.004*np.sin(3*angle+y*9),.011+rz*v]
+                      for y,rx,rz,x,front in hair])
+    variation = [(i*2.+3*np.cos(8*angle-i*.45)+2*np.sin(3*angle)) for i in range(len(hair))]
+    shade = np.r_[np.concatenate(variation),0.,8.]
+    yield attach(*closed_profile(rings),np.rint(PALETTE[3]+shade[:,None]))
+
+    for side in (-1,1):
+        collar = [(side*x,y) for x,y in ((.100,1.424),(.074,1.397),(.053,1.380),(.016,1.365))]
+        cord = [(side*x,y) for x,y in ((.034,1.376),(.038,1.333),(.033,1.292),(.039,1.245))]
+        yield attach(*fitted_ribbon(cloth_surface,collar,.004,.0035), (163,151,171))
+        yield attach(*fitted_ribbon(cloth_surface,cord,[.0022,.0020,.0020,.0027],.005), (234,224,235))
+        brow = ((side*.019,1.643),(side*.032,1.637),(side*.050,1.629),(side*.059,1.625))
+        yield attach(*fitted_ribbon(face_surface,brow,[.003,.0037,.0031,.0015],.003), (80,52,41))
+    mouth = ((-.027,1.541),(-.013,1.547),(0.,1.549),(.014,1.546),(.027,1.540))
+    yield attach(*fitted_ribbon(face_surface,mouth,[.0017,.0024,.0024,.0021,.0014],.0025), (115,69,64))
 
 
 def bake(hero, cast, output):

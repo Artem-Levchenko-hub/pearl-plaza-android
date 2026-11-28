@@ -141,6 +141,32 @@ try {
   await call("Page.enable");
   await call("Runtime.enable");
   await call("Network.enable");
+  await call("Page.addScriptToEvaluateOnNewDocument", {source: `
+    Object.defineProperty(window, "PearlRenderer", {
+      configurable: true,
+      set(api) {
+        const trace = {};
+        window.grishaDrawTrace = trace;
+        Object.defineProperty(window, "PearlRenderer", {
+          value: {async create(...args) {
+            const renderer = await api.create(...args);
+            const draw = renderer.draw;
+            renderer.draw = (view, frame) => {
+              draw(view, frame);
+              const actor = frame.actors.find(person => person.id === "grisha");
+              if (!actor) return;
+              const {x, y, z, yaw} = frame.player;
+              const rendered = {view, actor, player: {x, y, z, yaw}, hour: frame.hour,
+                filmOpen: document.querySelector("#film").open};
+              trace.first ??= rendered;
+              trace.last = rendered;
+            };
+            return renderer;
+          }},
+        });
+      },
+    });
+  `});
   await call("Page.navigate", {url: origin});
   await poll(() => page('document.querySelector("#resume") && !document.querySelector("#resume").disabled'), "WebGL and story initialization", 65000);
   assert(await page('document.querySelector("#world").width >= 1024'), "game canvas uses desktop resolution");
@@ -204,6 +230,48 @@ try {
   await click("#end-trial");
   await hudOpen();
 
+  const balcony = stages.find(stage => stage.id === "grisha_balcony");
+  await key("F2");
+  await poll(() => page('document.querySelector("#stages").open'), "balcony checkpoint");
+  await click(`#stage-list [data-stage="${balcony.code}"]`);
+  await objectiveReady();
+  assert(await page('!document.querySelector("#film").open'), "the balcony waits for the normal invitation action");
+  const ordinarySave = await page('localStorage.getItem("pearl-plaza-pc-story")');
+  await key("KeyE", "у");
+  await sleepForFilm("grisha_balcony");
+  await poll(() => page('document.querySelector("#video").currentTime > .25'), "balcony film playback");
+  assert.equal(await page('window.grishaDrawTrace.first === undefined'), true, "Grisha is absent before the landing");
+  await click("#skip");
+  await hudOpen();
+  const handoff = await page("window.PearlStory.filmHandoffs.grisha_balcony");
+  const first = await page("window.grishaDrawTrace.first");
+  assert(first.filmOpen, "the exact first game frame must be drawn behind the open film");
+  assert.deepEqual(first.view, handoff.view);
+  assert.deepEqual(first.player, handoff.player);
+  assert.deepEqual(first.actor, handoff.actors.find(actor => actor.id === "grisha"));
+  assert.equal(first.hour, handoff.hour);
+  assert.equal(await page('document.querySelector("#objective").textContent'),
+    stages.find(stage => stage.code === handoff.stage).objective);
+  const resting = await poll(() => page("window.grishaDrawTrace.last?.filmOpen === false && window.grishaDrawTrace.last"),
+    "the matched camera stays in place while Denis stands");
+  assert.deepEqual(resting.view, handoff.view);
+  await screenshot("pc-grisha-landing");
+  await call("Input.dispatchKeyEvent", {type: "keyDown", code: "KeyW", key: "ц"});
+  try {
+    await poll(() => page(`Math.abs(window.grishaDrawTrace.last.player.x - ${handoff.player.x}) > .05`),
+      "Denis can move immediately after the film");
+  } finally {
+    await call("Input.dispatchKeyEvent", {type: "keyUp", code: "KeyW", key: "ц"});
+  }
+  await poll(() => page("window.grishaDrawTrace.last?.view.fov === 61 && !window.grishaDrawTrace.last.filmOpen"),
+    "follow camera resumed after the matched frame");
+  assert.equal(await page('localStorage.getItem("pearl-plaza-pc-story")'), ordinarySave);
+  await key("F2");
+  await click("#end-trial");
+  await hudOpen();
+  assert.equal(await page('document.querySelector("#objective").textContent'),
+    stages.find(stage => stage.code === normalStage).objective);
+
   for (const id of ["artem_wake", "canal_snake", "canal_bucket", "denis_home"]) {
     await key("F2");
     await poll(() => page('document.querySelector("#stages").open'), "checkpoint dialog");
@@ -235,7 +303,7 @@ try {
   await poll(() => page('document.querySelector("#resume")?.textContent === "Продолжить"'), "saved story");
   assert.deepEqual(errors, []);
   assert.deepEqual([...external], []);
-  console.log("Chromium 3D, W, G, E, Seryoga in the pocket, checkpoint button, separate story save and director ending passed.");
+  console.log("Chromium 3D, controls, pocket navigator, Grisha film handoff, separate checkpoint save and director ending passed.");
 } finally {
   if (errors.length) console.error(errors);
   socket?.close();
