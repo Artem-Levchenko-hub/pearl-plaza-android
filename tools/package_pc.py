@@ -40,8 +40,8 @@ def package(args):
     clip_ids = [clip['id'] for clip in story['clips']]
     if set(clip_ids) != {path.stem for path in (ASSETS / 'birthday').glob('*.mp4')}:
         raise ValueError('The story clip list must match the shipped videos.')
-    if not args.cast.is_dir():
-        raise ValueError('The Android NPC export is required.')
+    if not (args.cast / 'clinic-bench.bin').is_file():
+        raise ValueError('Run the current Android ExportCast.java before packaging the PC version.')
 
     out = args.output
     out.mkdir(parents=True, exist_ok=True)

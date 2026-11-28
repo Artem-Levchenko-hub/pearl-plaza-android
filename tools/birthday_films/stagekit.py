@@ -41,6 +41,8 @@ class Actor:
     head_pitch: float = 0
     roll: float = 0
     hands: Optional[Tuple[Angles, Angles]] = None
+    jacket: Optional[Tuple[float, float]] = None
+    head_lift: float = 0.
 
 
 @dataclass(frozen=True)

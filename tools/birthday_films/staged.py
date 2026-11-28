@@ -2,6 +2,7 @@
 from dataclasses import replace
 from math import acos, cos, pi, sin, tau
 
+from cast import artem_jacket_grasp
 from hero_shots import ASHTRAY, ashtray_sergei, ashtray_set, cigarette
 from stagekit import Actor, Camera, Frame, Prop, beam, facing, local, mix, progress, smooth
 
@@ -224,9 +225,14 @@ def loaf(at, *, yaw=0, scale=1):
 
 
 def sleeping_artem():
-    return Actor('artem', shift(CLINIC, .006, .674, -.57), yaw=0., motion='sleep',
-                 pitch=-1.38, arms=(-.20, -.55, -.24, -.61), legs=(.2, .27, .15, .42),
-                 shadow=False)
+    return Actor('artem', shift(CLINIC, .006, .702, -.57), yaw=0., motion='sleep',
+                 pitch=-1.458, head_pitch=.14, arms=(-.20, -.55, -.24, -.61), legs=(.2, .27, .15, .42),
+                 shadow=False, jacket=(0., 0.))
+
+
+def artem_closeup():
+    # One camera for the entire gesture so the eye line has a fixed reference.
+    return Camera(shift(CLINIC, .69, 1.52, -.32), shift(CLINIC, -.025, .97, .82), fov=44, near=.029)
 
 
 def clinic_bench(t):
@@ -243,8 +249,7 @@ def clinic_bench(t):
     cam = camera(t, 5.8, shift(CLINIC, 4.65, 1.67, -2.43), shift(CLINIC, 3.67, 1.50, -2.02),
                  shift(CLINIC, .39, .81, .56), fov=50)
     if t < 1.04:
-        cam = camera(t, 1.04, shift(CLINIC, 1.25, 2.16, 2.01), shift(CLINIC, 1.05, 2.24, 1.94),
-                     shift(CLINIC, .02, .84, .91), fov=46)
+        cam = artem_closeup()
     subtitle = line(t, (1.01, ''), (2.41, 'Денис\nАртём? Ты меня слышишь?'),
                     (3.81, 'Медсестра\nОн так всё утро лежит.'),
                     (5.76, 'Серёга\nУ Хлебника возьми хлеб. На запах проснётся.'))
@@ -292,40 +297,70 @@ def bakery_liza(t):
     return Frame(cam, (denis, liza), props, subtitle=subtitle, checklist=3)
 
 
+def wake_hand(actor, point, weight):
+    """Convert the world-space prop contact to the hero's palm target."""
+    dx, y, dz = (target - root for target, root in zip(point, actor.at))
+    c, s = cos(actor.yaw), sin(actor.yaw)
+    return c*dx+s*dz, y, -s*dx+c*dz, weight
+
+
 def artem_wakes(t):
-    start = shift(CLINIC, 1.98, 0., -2.30)
-    near = shift(CLINIC, .99, 0., -.63)
-    if t < .80:
-        denis = walk('denis', start, near, t, .02, .80, pose={'arms': (-1.02, -.63, -.62, -.70)})
+    slide = smooth(t, 4.14, 4.99)
+    lift = smooth(t, 3.90, 4.34) * (1. - smooth(t, 4.44, 5.02))
+    awake = smooth(t, 2.76, 3.28)
+    sit = smooth(t, 6.41, 7.71)
+    resting = sleeping_artem()
+    seated = shift(CLINIC, .085, .045, .29)
+    nod = smooth(t,4.56,5.12)
+    artem = replace(resting, at=mix(resting.at, seated, sit), yaw=pi/2*sit,
+                    pitch=(resting.pitch+.071*nod)*(1.-sit), jacket=(slide,lift),
+                    motion='sit' if sit > 0. else 'sleep', drop=.326*sit,
+                    head_pitch=(.14+.036*awake-.418*nod)*(1.-sit)-.09*sit,
+                    head_lift=.126*nod*(1.-sit),
+                    gaze=-.16*slide*(1.-sit)+.16*sin(t*2.4)*sit,
+                    legs=mix(resting.legs, (1.42,-.25,1.37,-.26), sit),
+                    arms=mix(resting.arms, (.42,.91,.52,.96), sit))
+    grasp = artem_jacket_grasp(artem,t)
+    start = shift(CLINIC, 1.60, 0., -2.11)
+    base = shift(CLINIC, .61, 0., 1.16)
+    finish = shift(CLINIC, 1.12, 0., -.28)
+    walk_in = progress(t,.06,1.97)
+    back_off = smooth(t,5.91,7.32)
+    denis_at = mix(mix(start,base,walk_in),finish,back_off)
+    grip = smooth(t,3.72,4.02)*(1.-smooth(t,4.98,5.49))
+    approach = smooth(t,1.48,2.23)*(1.-smooth(t,5.52,6.31))
+    face = shift(CLINIC, .049, .96, .93)
+    heading = mix(facing(start,base), facing(base,face), smooth(t,1.62,2.05))
+    denis = Actor('denis',denis_at,yaw=heading,
+                  motion='walk' if 0.<walk_in<1. or 0.<back_off<1. else 'idle',
+                  phase=walk_in*13.4+back_off*4.1,head_pitch=.21*approach,
+                  lean=.26*approach+.14*grip,drop=.17*approach+.17*grip,
+                  arms=(.25,.62,.24,.56))
+    carry = local(denis.at,denis.yaw,.148,1.114,-.333)
+    sniff = shift(CLINIC,.126,1.236,1.114)
+    bench_edge = shift(CLINIC,.185,.588,.936)
+    bread = mix(mix(carry,sniff,smooth(t,1.92,2.75)),bench_edge,smooth(t,3.19,3.86))
+    bread_in_hand = 1.-smooth(t,3.79,3.95)
+    left = wake_hand(denis,shift(bread,-.018,-.062,.021),bread_in_hand)
+    right = wake_hand(denis,grasp,grip)
+    denis = replace(denis,hands=(left,right))
+    if t < 2.06:
+        view = camera(t,2.06,shift(CLINIC,3.99,1.74,-2.12),shift(CLINIC,3.20,1.50,-1.90),
+                      shift(CLINIC, -.24, .88, .49), fov=49)
+    elif t < 6.31:
+        view = artem_closeup()
     else:
-        denis = looked('denis', near, CLINIC, arms=(-1.14, -.44, -.91, -.79), lean=.16)
-    bread = local(denis.at, denis.yaw, -.14, 1.12, -.52)
-    if t < 1.45:
-        artem = sleeping_artem()
-    else:
-        rising = smooth(t, 1.45, 2.55)
-        slip = .29 * smooth(t, 1.92, 2.56) - .06 * smooth(t, 3.80, 4.95)
-        artem = Actor('artem', mix(sleeping_artem().at, shift(CLINIC, .10, .02, .25), rising),
-                      yaw=rising * pi / 2, pitch=-1.38 * (1. - rising),
-                      motion='sit' if t >= 2.17 else 'idle', drop=slip,
-                      arms=(mix(-.20, .72, rising), mix(-.55, .96, rising),
-                            mix(-.24, .84, rising), mix(-.61, 1.25, rising)),
-                      head_pitch=.04 - .16 * rising, shadow=False)
-        bread = mix(bread, shift(CLINIC, .50, 1.03, .23), smooth(t, 2.57, 3.31))
-    grip = smooth(t, .02, .33) * (1. - smooth(t, 2.58, 3.22))
-    denis = replace(denis, hands=((0., 0., 0., 0.),(-.14, 1.066, -.50, grip)))
-    cam = camera(t, 6.4, shift(CLINIC, 3.75, 1.35, -1.92), shift(CLINIC, 3.07, 1.52, -1.45),
-                 shift(CLINIC, .21, .91, -.19), shift(CLINIC, .24, 1.18, -.18), fov=46)
-    if 2.52 <= t < 3.44:
-        cam = camera(t - 2.52, .92, shift(CLINIC, 2.30, 1.62, 1.23), shift(CLINIC, 2.00, 1.62, 1.21),
-                     shift(CLINIC, .25, 1.08, .22), fov=43)
-    subtitle = line(t, (1.71, 'Денис\nАртём, ещё тёплый!'),
-                    (3.22, 'Артём\nЭто хлеб от Лизы?'),
-                    (4.58, 'Серёга\nЕсть зелье, чтобы я вырос обратно?'),
-                    (6.25, 'Артём\nПринесу на вечеринку.'))
-    tiny, rim = pocket(denis, t, pointing=3.4 <= t <= 4.55)
-    return Frame(cam, (denis, artem, tiny), (*clinic_set(), *loaf(bread, yaw=.1), rim),
-                 subtitle=subtitle, checklist=3 if t < 5.5 else 4)
+        view = camera(t-6.31,4.59,shift(CLINIC,2.58,1.55,1.53),shift(CLINIC,2.32,1.58,1.31),
+                      shift(CLINIC, .11, .98, .42),shift(CLINIC, .23,1.08,.31),fov=47)
+    subtitle = line(t,(.66,''),(2.36,'Денис\nАртём, я хлеб принёс.'),(3.29,''),
+                    (4.07,'Артём\nПоднимите мои сиськи.'),(5.36,''),
+                    (6.30,'Артём\nВот. Теперь вижу.'),(7.68,''),
+                    (9.10,'Артём\nПройду медкомиссию и навайбкодю зелье.'),
+                    (10.82,'Артём\nНа день рождения привезу его Серёге.'))
+    tiny,rim = pocket(denis,t,pointing=t>=9.09)
+    bread_turn = mix(heading-.30,pi/2,smooth(t,3.21,3.86))
+    return Frame(view,(denis,artem,tiny),(*clinic_set(),*loaf(bread,yaw=bread_turn,scale=.83),rim),
+                 subtitle=subtitle,checklist=3 if t<10.30 else 4)
 
 
 def grisha_call(t):
@@ -781,7 +816,7 @@ SHOTS = {
     'pocket_route': (6.2, pocket_route),
     'clinic_bench': (5.8, clinic_bench),
     'bakery_liza': (6.7, bakery_liza),
-    'artem_wakes': (6.4, artem_wakes),
+    'artem_wakes': (10.9, artem_wakes),
     'grisha_call': (4.9, grisha_call),
     'grisha_wait': (6.5, grisha_wait),
     'grisha_hall': (6.8, grisha_hall),

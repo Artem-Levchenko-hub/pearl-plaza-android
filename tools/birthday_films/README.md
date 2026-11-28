@@ -20,7 +20,7 @@ java --class-path "app/build/intermediates/javac/debug/compileDebugJavaWithJavac
   tools/birthday_films/ExportCast.java app/src/main/assets /path/to/npc-export
 ```
 
-Pass the built `app/build/generated/gameMeshes` directory through `--packed` to use its optimized buffers. When a pack is unavailable the renderer reads the original raw meshes. The NPC export contains `vertices.bin`, `indices.bin`, `ranges.txt`, `shader.vert`, and `shader.frag`. An optional `grisha-portrait.webp` in that directory takes precedence over the app's texture. The four rows of `ranges.txt` describe the human, rival, Grisha opaque, and Grisha lens ranges. Each row stores the index count followed by its byte offset.
+Pass the built `app/build/generated/gameMeshes` directory through `--packed` to use its optimized buffers. When a pack is unavailable the renderer reads the original raw meshes. The NPC export contains `vertices.bin`, `indices.bin`, `ranges.txt`, `shader.vert`, and `shader.frag`. An optional `grisha-portrait.webp` in that directory takes precedence over the app's texture. The rows of `ranges.txt` describe the human, rival, Grisha opaque, Grisha lens, and Artem ranges in that order. Each row stores the index count followed by its byte offset. The exporter also writes the bench geometry for the PC scene.
 
 ```sh
 python tools/birthday_films/film.py \

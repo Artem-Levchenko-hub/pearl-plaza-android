@@ -52,6 +52,11 @@ public final class ExportCast {
                 (art == 0 ? "" : art + " " + 2 * (human + rival + grisha + lenses) + "\n"));
         Files.writeString(output.resolve("shader.vert"), (String) field(renderer, "VERTEX").get(null));
         Files.writeString(output.resolve("shader.frag"), (String) field(renderer, "FRAGMENT").get(null));
+
+        Class<?> sites = Class.forName("ru.pearl.walk.BirthdaySiteRenderer");
+        Method bench = sites.getDeclaredMethod("clinicBenchVertices");
+        bench.setAccessible(true);
+        Files.write(output.resolve("clinic-bench.bin"), bytes(bench.invoke(null)));
     }
 
     private static Field field(Class<?> owner, String name) throws ReflectiveOperationException {

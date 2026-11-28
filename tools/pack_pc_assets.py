@@ -43,6 +43,9 @@ def pack(assets, packed, cast, output, *, district_only=False):
         npc = {'ranges': dict(zip(('human', 'rival', 'grisha', 'glass', 'artem'), ranges))}
         files['npc-vertices.bin'] = cast / 'vertices.bin'
         files['npc-indices.bin'] = cast / 'indices.bin'
+        bench = cast / 'clinic-bench.bin'
+        if bench.is_file():
+            files[bench.name] = bench
         for name in ('grisha-portrait.webp', 'artem-portrait.webp'):
             portrait = cast / name
             if not portrait.is_file():

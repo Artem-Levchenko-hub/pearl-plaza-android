@@ -143,6 +143,7 @@ try {
   await poll(() => page('document.querySelector("#resume") && !document.querySelector("#resume").disabled'), "WebGL and story initialization", 65000);
   assert(await page('document.querySelector("#world").width >= 1024'), "game canvas uses desktop resolution");
   assert(await page('window.PearlAssets.npc.ranges.artem[0] > 80000'), "Artem mesh loaded");
+  assert(await page('window.PearlAssets.files["clinic-bench.bin"].size > 0'), "original clinic bench loaded");
   await click("#resume");
   await sleepForFilm("arrival");
   await poll(() => page('document.querySelector("#video").currentTime > .25'), "video playback with sound");
@@ -180,6 +181,9 @@ try {
     const edge = stage.edges[0];
     for (const clip of edge.clips) {
       await sleepForFilm(clip);
+      if (clip === "artem_wakes") {
+        assert(await page('document.querySelector("#video").duration > 10'), "extended Artem film loaded");
+      }
       if (clip === "canal_lift") {
         await poll(() => page('document.querySelector("#video").currentTime > .25'), "new canal film playback");
         await screenshot("pc-canal-film");
@@ -201,5 +205,5 @@ try {
   chrome.kill();
   host.close();
   await closed;
-  await rm(profile, {recursive: true, force: true});
+  await rm(profile, {recursive: true, force: true, maxRetries: 4, retryDelay: 120});
 }

@@ -1,13 +1,15 @@
 """The shipped hero and NPC renderers driven by continuous storyboard poses."""
 from dataclasses import dataclass
+from ctypes import c_ssize_t
 import math
 import struct
 
 import numpy as np
 from PIL import Image
 
-from glscene import ARRAY_BUFFER, BYTE, ELEMENT_ARRAY_BUFFER, FLOAT, UNSIGNED_BYTE, U, GameMesh, Program
-from stagekit import Prop, clamp, local, mix, rgb
+from artem_cloth import Jacket, deform
+from glscene import ARRAY_BUFFER, BYTE, ELEMENT_ARRAY_BUFFER, FLOAT, P, UNSIGNED_BYTE, U, GameMesh, Program
+from stagekit import Prop, clamp, local, mix, rgb, smooth
 
 
 @dataclass(frozen=True)
@@ -136,6 +138,7 @@ def actor_point(actor, xyz, time, *, head=False):
     if head:
         y, z = _rotate(y-1.52, z+.014, actor.head_pitch)
         y, z = y+1.52, z-.014
+        z -= actor.head_lift*smooth(y,1.462,1.531)
         x, z = _rotate(x, z+.014, actor.gaze)
         z -= .014
     y, z = _rotate(y-.875, z, lean)
@@ -156,6 +159,12 @@ def npc_hand(actor, time, *, right):
     dy1,dz1 = _rotate(.866-1.112,-.005,forearm)
     x,y = _rotate(0.,dy0+dy1,actor.spread*side)
     return actor_point(actor,(x+.196*side,y+1.395,dz0+dz1),time)
+
+
+def artem_jacket_grasp(actor, time):
+    """Follow the deformed forward fabric at the visible side of the chest."""
+    point, = deform(((.137,1.272,-.068),),*actor.jacket,abs(math.sin(actor.pitch)))
+    return actor_point(actor, (point[0]+.014,point[1],point[2]-.013), time)
 
 
 def accessories(actor, time):
@@ -193,6 +202,8 @@ def accessories(actor, time):
                 fitted('capsule', (-.107,1.690,.024), (.074,.224,.106), '#604638', roll=-.33),
                 fitted('capsule', (.107,1.690,.024), (.074,.224,.106), '#604638', roll=.33))
     if hair == 'chest':
+        if actor.jacket is not None:
+            return ()
         return tuple(fitted('sphere', (x,1.304,-.082), (.180,.252,.264), style.palette[0], head=False,
                             yaw=actor.yaw, pitch=-actor.pitch, shine=.025) for x in (-.093,.093))
     return ()
@@ -215,7 +226,9 @@ def with_artem_head(vertices, indices, human_range, head):
     human_triangles = np.frombuffer(indices, dtype='<u2', offset=human_offset,
                                     count=human_count).reshape(-1,3)
     body_parts = np.frombuffer(vertices, dtype=np.uint8).reshape(-1,20)[:,15]
-    unchanged_body = human_triangles[~np.any(body_parts[human_triangles] == 11, axis=1)]
+    materials = np.frombuffer(vertices, dtype=np.uint8).reshape(-1,20)[:,19]
+    covered = (body_parts == 11) | ((body_parts == 0) & (materials == 2))
+    unchanged_body = human_triangles[~np.any(covered[human_triangles], axis=1)]
     dispatch = np.concatenate((unchanged_body.ravel(), order.astype(np.uint32) + offset)).astype('<u2')
     return vertices+head[12:cutoff], indices+dispatch.tobytes(), (dispatch.size, len(indices))
 
@@ -227,9 +240,10 @@ class NPCs:
         source = (directory / 'shader.vert').read_text()
         if 'vec2 loweredHip=' not in source or 'vec3 scale=uPose[7].xyx' not in source:
             raise ValueError('NPC shader does not have the expected production skinning interface')
-        source = 'uniform vec4 uFilmPose;\n' + source
+        source = 'uniform vec4 uFilmPose;\nuniform float uFilmHeadLift;\n' + source
         source = source.replace('vec2 neck=', '''vec2 tilt=vec2(cos(uFilmPose.y),sin(uFilmPose.y));
       p.yz=vec2(1.52,-.014)+rot(p.yz-vec2(1.52,-.014),tilt);n.yz=rot(n.yz,tilt);
+      p.z-=uFilmHeadLift*smoothstep(1.462,1.531,p.y);
       vec2 neck=''')
         source = source.replace('    p.yz=loweredHip+', '''    if(part>=7.&&part<11.){
       float side=part<=8.?-1.:1.;
@@ -246,18 +260,27 @@ class NPCs:
         vertices = (directory / 'vertices.bin').read_bytes()
         indices = (directory / 'indices.bin').read_bytes()
         self.ranges = [tuple(int(x) for x in row.split()) for row in (directory / 'ranges.txt').read_text().splitlines() if row.strip()]
-        if len(self.ranges) != 4:
-            raise ValueError('Expected four game NPC index ranges')
+        if len(self.ranges) not in (4,5):
+            raise ValueError('Expected four game NPC index ranges and optional Artem range')
         self.artem_range = None
         self.artem_texture = 0
-        artem_head = artem_head or assets / 'artem-head.bin'
-        artem_portrait = artem_portrait or assets / 'artem-portrait.webp'
-        if artem_head.is_file() or artem_portrait.is_file():
-            vertices,indices,self.artem_range = with_artem_head(vertices,indices,self.ranges[0],artem_head.read_bytes())
+        if len(self.ranges) == 5 and artem_head is None:
+            self.artem_range = self.ranges[4]
+            artem_portrait = directory / 'artem-portrait.webp'
+            if not artem_portrait.is_file():
+                artem_portrait = assets / artem_portrait.name
+        else:
+            artem_head = artem_head or assets / 'artem-head.bin'
+            artem_portrait = artem_portrait or assets / 'artem-portrait.webp'
+            if artem_head.is_file() or artem_portrait.is_file():
+                body_range = self.ranges[-1] if len(self.ranges) == 5 else self.ranges[0]
+                vertices,indices,self.artem_range = with_artem_head(vertices,indices,body_range,artem_head.read_bytes())
+        if self.artem_range is not None:
             with Image.open(artem_portrait) as image:
                 self.artem_texture = gl.texture(image, 2)
-        self.vertex = gl.buffer(ARRAY_BUFFER, vertices)
-        self.index = gl.buffer(ELEMENT_ARRAY_BUFFER, indices)
+        self.jacket = Jacket(vertices,indices,self.artem_range or self.ranges[0])
+        self.vertex = gl.buffer(ARRAY_BUFFER, self.jacket.vertices)
+        self.index = gl.buffer(ELEMENT_ARRAY_BUFFER, self.jacket.indices)
         portrait = directory / 'grisha-portrait.webp'
         if not portrait.is_file():
             portrait = assets / portrait.name
@@ -304,10 +327,16 @@ class NPCs:
             if texture != active_texture:
                 gl.bind_texture(2, texture)
                 active_texture = texture
+            if actor.name == 'artem' and actor.jacket is not None:
+                cloth = self.jacket.pose(*actor.jacket,abs(math.sin(actor.pitch)))
+                gl.fn('glBufferSubData', None, U, c_ssize_t, c_ssize_t, P)(
+                    ARRAY_BUFFER,self.jacket.byte_offset,len(cloth),cloth)
+                count,offset = self.jacket.draw_range
             program.vectors('uPose[0]', 4, _npc_pose(actor, style, time))
             program.vectors('uPalette[0]', 3, [rgb(x) for x in style.palette])
             spread = actor.spread + (.38*actor.power + .20*math.sin(actor.phase) if actor.motion == 'dance' else 0.)
             program.floats('uFilmPose', spread, actor.head_pitch, actor.roll, actor.scale)
+            program.floats('uFilmHeadLift', actor.head_lift)
             gl.elements(count, offset)
 
 

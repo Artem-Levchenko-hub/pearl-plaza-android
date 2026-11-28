@@ -375,13 +375,17 @@
   function npcPose(actor, time, defaultWidth) {
     const speed = Math.abs(actor.speed ?? 0), run = smooth(2.1, 3.5, speed), moving = smooth(.06, .95, speed);
     const phase = (actor.phase ?? (time * speed / mix(1.3, 1.77, run)));
-    const wave = Math.cos(phase * TAU), drop = moving * (.061 + .017*Math.cos(2*phase*TAU));
+    const resting = actor.resting === true;
+    const wave = Math.cos(phase * TAU);
+    const drop = resting ? .875 - .605 / (actor.height ?? 1) : moving * (.061 + .017*Math.cos(2*phase*TAU));
     const arm = (.34 + .24*run)*moving*wave;
-    const yaw = actor.yaw ?? 0, lean = -.018 -.042*moving -.12*run + .012*Math.sin(time*2.1);
+    const yaw = actor.yaw ?? 0;
+    const lean = (resting ? -.22 : -.018 -.042*moving -.12*run) + .012*Math.sin(time*2.1);
     const scale = actor.scale ?? 1;
     const scales = [actor.width ?? scale * defaultWidth, actor.height ?? scale];
-    const angles = [...npcLeg(phase, run, moving, drop), ...npcLeg(phase+.5, run, moving, drop),
-      -.04-arm, .142-arm, -.04+arm, .142+arm];
+    const angles = resting ? [1.258, 0, 1.258, 0, .34, .72, .29, .70] :
+      [...npcLeg(phase, run, moving, drop), ...npcLeg(phase+.5, run, moving, drop),
+        -.04-arm, .142-arm, -.04+arm, .142+arm];
     const result = [actor.x, actor.y, actor.z, Math.cos(yaw), Math.sin(yaw), drop, Math.cos(lean), Math.sin(lean)];
     for (const angle of angles) result.push(Math.cos(angle), Math.sin(angle));
     result.push(0, 0, 1, 0, ...scales, Math.cos(actor.lookYaw ?? 0), Math.sin(actor.lookYaw ?? 0));
@@ -482,6 +486,13 @@
         await texture(gl, assets, 'artem-portrait.webp', 2, false) : null;
       npcs = new Npcs(gl, assets, portrait, artemPortrait);
     }
+    const benchData = assets.files['clinic-bench.bin'] && bytes(assets, 'clinic-bench.bin');
+    const benchBuffer = benchData && makeBuffer(gl, gl.ARRAY_BUFFER, benchData);
+    const benchProgram = benchBuffer && new Program(gl,
+      'attribute vec3 aPos;attribute vec4 aColor;uniform mat4 uVP;uniform vec3 uOrigin;uniform float uLight;' +
+      'varying mediump vec3 color;void main(){color=aColor.rgb*uLight;gl_Position=uVP*vec4(aPos+uOrigin,1.);}',
+      'precision mediump float;varying mediump vec3 color;void main(){gl_FragColor=vec4(color,1.);}',
+      'clinic bench', ['aPos', 'aColor']);
     const region = assets.world?.interior?.region;
     validateGl(gl, 'Asset initialization');
 
@@ -512,6 +523,21 @@
       city.draw(stat, shot.planes);
       grass.draw(stat, shot.planes, view.eye, 32**2);
       stat.worldTriangles = stat.triangles - 1;
+      if (benchProgram && frame.clinic) {
+        benchProgram.use();
+        benchProgram.matrix('uVP', shot.m);
+        benchProgram.vec3('uOrigin', frame.clinic);
+        benchProgram.number('uLight', Math.max(.36, 1 - .68 * sun[0]));
+        gl.bindBuffer(gl.ARRAY_BUFFER, benchBuffer);
+        gl.enableVertexAttribArray(0);
+        gl.enableVertexAttribArray(1);
+        gl.disableVertexAttribArray(2);
+        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 16, 0);
+        gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 16, 12);
+        gl.drawArrays(gl.TRIANGLES, 0, benchData.byteLength / 16);
+        stat.drawCalls++;
+        stat.triangles += benchData.byteLength / 48;
+      }
       if (hero && player && !player.hidden) {
         bindTexture(gl, 2, atlases[2]);
         hero.draw(player, shot.m, view.eye, sun, time, region, stat);

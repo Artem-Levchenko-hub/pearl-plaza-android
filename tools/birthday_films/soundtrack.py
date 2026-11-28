@@ -194,6 +194,15 @@ def soundtrack(shot, seconds):
         m.add(1.32,swish(m,.13),.067,.15)
         steps(m,1.89,3.06,3,.076)
         m.add(6.15,swish(m,.41),.093,-.15)
+    if shot == 'artem_wakes':
+        steps(m,.22,1.81,5,.069)
+        m.add(2.00,swish(m,.63),.053,.13)
+        m.add(3.77,contact(m,.24),.071,.16)
+        m.add(3.86,swish(m,.57),.127,.09)
+        m.add(4.31,swish(m,.82),.166,-.11)
+        m.add(4.93,contact(m,.28),.080,-.09)
+        m.add(6.47,swish(m,1.08),.102,.02)
+        m.add(7.34,contact(m,.33),.110,-.03)
     if shot == 'grisha_balcony':
         m.add(1.33,swish(m,2.39),.117,-.30)
         m.add(3.76,contact(m),.29,.20)

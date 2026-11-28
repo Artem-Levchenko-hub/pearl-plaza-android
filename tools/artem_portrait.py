@@ -17,26 +17,30 @@ from photohead import _boundaries
 
 ASSETS = Path(__file__).resolve().parents[1] / 'app/src/main/assets'
 SKIN = np.array([218., 178., 159.])
-CHESTNUT = np.array([54., 37., 32.])
+CHESTNUT = np.array([52., 37., 33.])
 HAIRLINE = PchipInterpolator(
     [0., .35, .62, .84, 1.13, 1.42, 1.73, 2.13, 2.60, math.pi],
-    [1.696, 1.700, 1.708, 1.711, 1.682, 1.650, 1.647, 1.635, 1.617, 1.609],
+    [1.694, 1.697, 1.706, 1.707, 1.681, 1.646, 1.640, 1.630, 1.612, 1.604],
 )
 
 
 def hairline(angle):
     a = abs(angle)
     front = np.exp(-(a / .94)**4)
-    return HAIRLINE(a) + front * (.0031 * np.cos(8. * angle - .7) + .0017 * np.sin(29. * angle))
+    edge = .0014 * np.sin(23. * angle + .8) + .0009 * np.cos(47. * angle - .65)
+    fringe = .0039 * np.cos(7. * angle - .84) + .0021 * np.sin(17. * angle + .56)
+    return HAIRLINE(a) + edge + front * fringe
 
 
 def crown_volume(angle, rise):
-    thickness = smooth(rise / .049)
-    lobes = 1. + .30 * math.sin(8. * angle + 179. * rise) + .18 * math.cos(15. * angle - 72. * rise)
-    return .0007 + thickness * (.0098 + .0053 * max(0., math.cos(angle))) * lobes
+    front = max(0., math.cos(angle))
+    temple = math.exp(-((abs(angle) - 1.27) / .71)**2)
+    lobes = 1. + .18 * math.sin(7. * angle + 134. * rise) + .13 * math.cos(15. * angle - 91. * rise)
+    sides = .0043 * temple * smooth(rise / .023)
+    return .00042 + sides + (.0117 + .0071 * front) * smooth(rise / .038) * lobes
 
 
-def sculpt(points):
+def sculpt(points, faces):
     """Fit the long face, rounded nasal tip and angulated mandible."""
     x, y, z = points.T
     a = abs(x)
@@ -46,19 +50,46 @@ def sculpt(points):
     chin = gaussian(x, y, 0., 1.508, .029, .016)
     cheek = gaussian(a, y, .058, 1.593, .019, .025)
     brow = gaussian(a, y, .036, 1.653, .030, .012)
-    tip = gaussian(x, y, .0008, 1.586, .0137, .0131)
+    tip = gaussian(x, y, .0008, 1.585, .0151, .0127)
+    apex = gaussian(x, y, .0007, 1.593, .0094, .0096)
     bridge = gaussian(x, y, .0005, 1.620, .011, .029)
     ala = gaussian(a, y, .0152, 1.580, .0063, .0083)
     rounded_forehead = 1. - .041 * gaussian(a, y, .078, 1.686, .042, .054)
     width = x * rounded_forehead + np.sign(x) * front * (.0017 * jaw + .0014 * cheek - .0022 * chin)
     height = y - front * (.0042 * lower + .0014 * jaw - .0012 * tip)
-    depth = z - front * (.0037 * tip + .0026 * bridge + .0018 * ala + .0019 * brow + .0021 * jaw + .0029 * chin)
-    depth -= front * .00068 * gaussian(x, y, 0., 1.539, .020, .0049)
-    return np.column_stack([width, height, depth])
+    depth = z - front * (.0025 * tip + .0023 * bridge + .0017 * ala + .0019 * brow + .0021 * jaw + .0029 * chin)
+    depth += .0048 * front * apex
+    lower_lip = gaussian(x, y, 0., 1.539, .023, .0051)
+    upper_lip = gaussian(a, y, .007, 1.549, .018, .0036)
+    depth -= front * (.00235 * lower_lip + .00068 * upper_lip)
+    fitted = np.column_stack([width, height, depth])
+    for ring in _boundaries(faces):
+        opening = fitted[ring]
+        centre = (opening.min(axis=0) + opening.max(axis=0)) * .5
+        dx, dy = width - centre[0], height - centre[1]
+        eye = np.exp(-(dx / .024)**4 - (dy / .016)**4) * front
+        fitted[:, 0] += .11 * eye * dx
+        fitted[:, 1] += eye * (.23 * np.maximum(dy, 0.) + .19 * np.minimum(dy, 0.))
+    return fitted
+
+
+def spaced_roots(vertices, faces, normal, weights, count, separation, rng):
+    choices = rng.choice(len(faces), 28 * count, p=weights / weights.sum())
+    barycentric = rng.dirichlet([1.6, 1.6, 1.6], len(choices))
+    roots = np.einsum('ni,nij->nj', barycentric, vertices[choices])
+    directions = unit(np.einsum('ni,nij->nj', barycentric, normal[faces[choices]]))
+    accepted = []
+    for i, root in enumerate(roots):
+        if accepted and np.min(np.sum((roots[accepted] - root)**2, axis=1)) < separation**2:
+            continue
+        accepted.append(i)
+        if len(accepted) == count:
+            break
+    return roots[accepted], directions[accepted]
 
 
 def append_curls(mesh, scalp, faces):
-    """Sweep individually oriented tapered locks across the crown and fringe."""
+    """Layer short open curls over the tapered scalp mass."""
     rng = np.random.default_rng(721103)
     vertices = scalp[faces]
     normal = normals(scalp, faces)
@@ -66,37 +97,33 @@ def append_curls(mesh, scalp, faces):
     a = longitude(at)
     rise = at[:, 1] - hairline(a)
     weights = np.linalg.norm(np.cross(vertices[:, 1] - vertices[:, 0], vertices[:, 2] - vertices[:, 0]), axis=1)
-    t = np.linspace(0., 1., 14)
-    front = (abs(a) < .94) & (rise < .022) & (at[:, 1] > 1.696)
-    crown = (at[:, 1] > 1.726) & (rise > .016)
-    side = (at[:, 1] > 1.687) & (abs(a) > 1.04) & (rise > .011) & ~crown
-    for region, count, fringe, scale in ((front, 22, True, 1.), (crown, 43, False, 1.), (side, 5, False, .59)):
+    t = np.linspace(0., 1., 13)
+    middle = np.sin(math.pi * t)
+    front = (abs(a) < 1.00) & (rise < .022) & (at[:, 1] > 1.696)
+    crown = (at[:, 1] > 1.727) & (rise > .018) & ~front
+    side = (at[:, 1] > 1.681) & (abs(a) > .94) & (rise > .012) & ~crown
+    for region, count, scale, separation in ((front, 18, 1., .0095), (crown, 30, 1.05, .019), (side, 14, .66, .015)):
         density = weights * region
-        chosen = rng.choice(len(vertices), count, p=density / density.sum())
-        for face in chosen:
-            barycentric = rng.dirichlet([2., 2., 2.])
-            root = barycentric @ vertices[face]
-            n = unit(barycentric @ normal[faces[face]])
-            longitude_at_root = longitude(root)
-            tangent = np.array([math.cos(longitude_at_root), 0., math.sin(longitude_at_root)])
+        roots, directions = spaced_roots(vertices, faces, normal, density, count, separation, rng)
+        for root, n in zip(roots, directions, strict=True):
+            azimuth = longitude(root)
+            tangent = np.array([math.cos(azimuth), 0., math.sin(azimuth)])
             tangent = unit(tangent - (tangent @ n) * n)
-            down = np.cross(n, tangent)
-            direction = rng.uniform(.46, 2.76) if fringe else rng.uniform(-math.pi, math.pi)
-            sweep = math.cos(direction) * tangent + math.sin(direction) * down
-            axis = unit(.93 * sweep + (.25 if fringe else .41) * n)
-            first = unit(np.cross(axis, n))
-            second = np.cross(axis, first)
-            turn = rng.uniform(.82, 1.36) * rng.choice([-1., 1.])
+            downward = np.cross(n, tangent)
+            yaw = rng.uniform(-math.pi, math.pi)
+            along = math.cos(yaw) * tangent + math.sin(yaw) * downward
+            across = np.cross(n, along)
+            turn = rng.uniform(.46, .83) * rng.choice([-1., 1.])
             theta = math.tau * turn * t + rng.uniform(-math.pi, math.pi)
-            radius = scale * rng.uniform(.0054, .0096) * np.sin(math.pi * t)**.72
-            trail = scale * rng.uniform(.017, .035) * t
-            lift = scale * rng.uniform(.008, .017) * np.sin(math.pi * t)
-            drift = np.cos(theta)[:, None] * first + np.sin(theta)[:, None] * second
-            path = root - .0023 * n + trail[:, None] * axis + lift[:, None] * n + radius[:, None] * drift
-            diameter = scale * rng.uniform(.0027, .0044) * np.sin(math.pi * t)**.56 + .00047
-            points, triangles = _tube(path, diameter, diameter * .82, sides=6, hint=first)
-            fleck = (6. * np.sin(20. * t + rng.uniform(0., math.tau)))[:, None]
-            fiber = np.array([2., -3., -4., 0., 5., 6.])
+            radius = scale * rng.uniform(.0063, .0138) * (.63 + .37 * middle)
+            lift = scale * rng.uniform(.0055, .013) * middle**1.12 - .0037
+            drift = scale * rng.uniform(.007, .014) * (t - .5)
+            curl = radius[:, None] * (np.cos(theta)[:, None] * along + .74 * np.sin(theta)[:, None] * across)
+            path = root + drift[:, None] * along + lift[:, None] * n + curl
+            thickness = scale * rng.uniform(.0034, .0056) * middle**.62 + .00052
+            points, triangles = _tube(path, thickness, thickness * .79, sides=7, hint=n)
+            fleck = (5.3 * np.sin(24. * t + rng.uniform(0., math.tau)))[:, None]
+            fiber = np.array([5., 3., -1., -5., -3., 0., 3.])
             shade = (fleck + fiber).ravel()
             color = CHESTNUT + rng.normal(0., 5.) + np.r_[shade, 0., -6.][:, None]
             mesh.add(points, _outward(points, triangles), color)
@@ -104,21 +131,20 @@ def append_curls(mesh, scalp, faces):
 
 def add_ears(mesh):
     cartilage, faces, rgb = _pinna(outline_steps=2)
-    u, v, w = cartilage.T * np.array([.65, .65, .52])[:, None]
-    # Use the same helix and concha construction at normal proportions.
+    u, v, w = cartilage.T * np.array([.54, .61, .46])[:, None]
     colors = rgb.astype(float) + SKIN - [220., 178., 160.]
     for side in (-1., 1.):
-        x = side * (.078 + .74 * u + .673 * w)
+        x = side * (.0747 + .66 * u + .7513 * w)
         y = 1.608 + v + .0009 * side
-        z = .005 + .673 * u - .74 * w + .085 * v
+        z = .005 + .7513 * u - .66 * w + .085 * v
         points = np.column_stack([x, y, z])
         mesh.add(points, _outward(points, faces), colors)
 
         # The graphite in-ear enclosure sits at the concha with a short stem.
-        case = ((.086, 1.596, .018), (.088, 1.598, .019), (.0895, 1.602, .0199),
-                (.0888, 1.606, .0211), (.0868, 1.608, .0207))
-        stem = ((.0902, 1.601, .0174), (.0922, 1.594, .016),
-                (.0931, 1.585, .0151), (.0928, 1.5817, .015))
+        case = ((.0818, 1.597, .0175), (.0835, 1.599, .0184), (.0849, 1.603, .0191),
+                (.0845, 1.607, .0200), (.0829, 1.609, .0196))
+        stem = ((.0854, 1.602, .0169), (.0870, 1.596, .0156),
+                (.0883, 1.586, .0147), (.0880, 1.583, .0145))
         for path, depth, width, tone in (
             (case, (.0017, .0045, .0052, .0041, .0013), (.0015, .0046, .0054, .0043, .0014), [43., 39., 41.]),
             (stem, (.0025, .0028, .0025, .0012), (.0025, .0030, .0024, .0011), [34., 32., 35.]),
@@ -132,28 +158,28 @@ def add_ears(mesh):
 def paint_brows(color, x, y, front, rng):
     shape = PchipInterpolator(
         [.011, .022, .035, .047, .054, .065],
-        [1.6478, 1.651, 1.6541, 1.6554, 1.6515, 1.647],
+        [1.6483, 1.650, 1.6532, 1.6551, 1.6530, 1.6477],
     )
     rows = (y[:, 0] > 1.636) & (y[:, 0] < 1.671)
     xx, yy, field = x[rows], y[rows], color[rows].copy()
-    cocoa = np.array([62., 43., 37.])
+    cocoa = np.array([75., 55., 47.])
     for side in (-1., 1.):
         u = side * xx
-        asym = .0006 * side
-        band = np.exp(-((yy - shape(u.clip(.011, .065)) - asym) / .0037)**2)
-        coverage = .38 * band * front * smooth((u - .011) / .0077) * smooth((.067 - u) / .011)
+        asym = .00049 * side + .00045 * np.sin(112. * u + side)
+        band = np.exp(-((yy - shape(u.clip(.011, .065)) - asym) / .00355)**2)
+        coverage = .32 * band * front * smooth((u - .012) / .0087) * smooth((.067 - u) / .011)
         field += coverage[..., None] * (cocoa - field)
-        roots = .012 + .050 * rng.beta(1.40, 1.68, 206)
+        roots = .0119 + .050 * rng.beta(1.48 + .12 * side, 1.54, 198)
         for root in roots:
             q = (root - .012) / .050
-            foot = shape(root) + asym + rng.normal(-.00184, .00142 - .00057 * q)
-            length = rng.uniform(.0020, .0067) * (1. - .31 * q)
-            direction = 1.20 - 1.77 * smooth(q) + rng.uniform(-.22, .22)
+            foot = shape(root) + .00049 * side + rng.normal(-.00148, .00135 - .00048 * q)
+            length = rng.uniform(.0020, .0064) * (1. - .35 * q)
+            direction = 1.13 - 1.64 * smooth(q) + rng.uniform(-.30, .30)
             dx, dy = length * np.cos(direction), length * np.sin(direction)
             t = (((u-root)*dx + (yy-foot)*dy) / length**2).clip(0., 1.)
-            radius = rng.uniform(.00033, .00055) * (1. - .38 * t)
-            mask = gaussian(u-dx*t, yy-dy*t, root, foot, radius, radius) * front * (.80 - .30 * q)
-            field += mask[..., None] * (cocoa + rng.normal(0., 10.) - field)
+            radius = rng.uniform(.00030, .00052) * (1. - .38 * t)
+            mask = gaussian(u-dx*t, yy-dy*t, root, foot, radius, radius) * front * (.76 - .31 * q)
+            field += mask[..., None] * (cocoa + rng.normal(0., 14.) - field)
     color[rows] = field
 
 
@@ -175,7 +201,7 @@ def atlas(points, faces, neck, neck_faces, path):
 
     tint(gaussian(a, y, .047, 1.594, .029, .020), [9., -6., -8.])
     tint(gaussian(a, y, .055, 1.561, .025, .020), [-9., -12., -9.])
-    tint(gaussian(a, y, .036, 1.611, .025, .0105), [-12., -16., -10.])
+    tint(gaussian(a, y, .036, 1.611, .025, .0105), [-10., -14., -9.])
     tint(gaussian(a, y, .039, 1.637, .027, .0090), [-8., -14., -11.])
     tint(gaussian(a, y, .066, 1.636, .021, .032), [-10., -10., -7.])
     tint(gaussian(x, y, .001, 1.591, .018, .0130), [9., -3., -7.])
@@ -188,11 +214,11 @@ def atlas(points, faces, neck, neck_faces, path):
     eyelid_relief = np.zeros_like(x)
     for ring in _boundaries(faces):
         top, bottom, taper = eyelid_curves(points[ring], x)
-        shadow = taper * np.exp(-((y - top - .00105) / .00145)**2)
-        lower = taper * np.exp(-((y - bottom + .0025) / .00148)**2)
-        tint(shadow, [-23., -29., -25.])
-        tint(lower, [4., 3., 3.])
-        eyelid_relief += .043 * lower - .025 * shadow
+        shadow = taper * np.exp(-((y - top - .00128) / .00164)**2)
+        lower = taper * np.exp(-((y - bottom + .0026) / .00150)**2)
+        tint(shadow, [-19., -23., -21.])
+        tint(lower, [4., 2., 2.])
+        eyelid_relief += .035 * lower - .021 * shadow
     paint_brows(skin, x, y, front, rng)
 
     dots = (rng.random(x.shape) > .928) * rng.uniform(.32, 1.0, x.shape)
@@ -205,25 +231,30 @@ def atlas(points, faces, neck, neck_faces, path):
     tint(beard * (.22 + stubble), [-40., -32., -26.])
 
     line = mouth_line(x) - .0015
-    support = 1. - smooth((a - .017) / .016)
+    support = 1. - smooth((a - .0175) / .0165)
     peak = .0023 * np.exp(-((a - .007) / .0045)**2)
-    top, bottom = line + support * (.0055 + peak), line - .0111 * support
+    top, bottom = line + support * (.0057 + peak), line - .0128 * support
     lips = support * smooth((top - y) / .0026) * smooth((y - bottom) / .0032)
     ridge = .50 + .36 * np.sin(3573. * x + 2.1 * np.sin((y-line)*219.)) + .14 * np.cos(6231. * x)
-    tint(lips, [-10., -34., -28.])
+    tint(lips, [-9., -33., -27.])
     tint(lips * ridge, [-2., -7., -6.])
-    tint(lips * np.exp(-((y - line + .0047) / .0033)**2), [11., 6., 7.])
+    tint(lips * np.exp(-((y - line + .0051) / .0037)**2), [10., 6., 7.])
     tint(support * np.exp(-((y - line) / .00081)**2), [-33., -34., -31.])
 
     height = .50 + .049 * pores + .007 * grain + front * (eyelid_relief + .035 * lips * ridge + .039 * beard * stubble)
     rise = y - hairline(angle)
-    flow = angle + .37 * np.sin(28. * y) + .072 * np.sin(24. * angle - 165. * y)
-    fibers = .66 * np.sin(225. * flow) + .24 * np.cos(507. * flow) + .17 * np.sin(687. * flow)
-    clusters = .85 * np.cos(20. * angle + 163. * rise) + .44 * np.sin(39. * angle - 201. * rise)
-    hair = CHESTNUT + (7. * fibers + 5. * clusters + 2. * grain)[..., None]
-    side = smooth((.88 - np.cos(angle)) / .59)
-    cover = .85 - .62 * side + (.15 + .62 * side) * smooth(rise / (.004 + .014 * side))
-    cover += (1. - cover) * .32 * smooth((pores + .07) / .47)
+    weave = .50 * np.sin(13. * angle + 194. * rise) + .34 * np.cos(23. * angle - 130. * rise)
+    flow = angle + .42 * np.sin(26. * y) + .22 * np.sin(11. * angle - 167. * y) + .063 * weave
+    fibers = .60 * np.sin(239. * flow) + .30 * np.cos(443. * flow) + .15 * np.sin(673. * flow)
+    clusters = .74 * np.cos(24. * angle + 167. * rise + 3. * weave) + .46 * np.sin(33. * angle - 214. * rise - weave)
+    hair = CHESTNUT + (7.5 * fibers + 6. * clusters + 1.6 * grain)[..., None]
+    side = smooth((.89 - np.cos(angle)) / .63)
+    edge = rise + .0019 * np.sin(41. * angle - 197. * rise) + .0011 * pores
+    trace = side * smooth((edge + .009) / .0135) * (1. - smooth(edge / .0061))
+    trace *= .064 + .20 * smooth((pores + .14) / .73)
+    skin += trace[..., None] * (CHESTNUT - skin)
+    cover = .68 - .54 * side + (.32 + .54 * side) * smooth(edge / (.0037 + .0133 * side))
+    cover += (1. - cover) * .23 * smooth((pores + .04) / .54)
     hair = cover[..., None] * hair + (1. - cover[..., None]) * skin
     hair_height = cover * (.5 + .063 * fibers + .029 * clusters) + (1. - cover) * height
     rgb = np.vstack([skin, hair])
@@ -235,14 +266,14 @@ def atlas(points, faces, neck, neck_faces, path):
 def bake(output):
     output.mkdir(parents=True, exist_ok=True)
     face, triangles = face_and_skull()
-    face = sculpt(face)
+    face = sculpt(face, triangles)
     neck, neck_faces = neck_mesh()
     scalp, scalp_faces = scalp_mesh(face, triangles, line=hairline, volume=crown_volume)
     mesh = PortraitMesh()
     mesh.textured(face, triangles)
     mesh.textured(neck, neck_faces)
     for ring in _boundaries(triangles):
-        mesh.add(*eye_surface(face[ring], iris_color=(76., 54., 47.)))
+        mesh.add(*eye_surface(face[ring], iris_color=(81., 61., 51.)))
     mesh.textured(scalp, scalp_faces, hair=True)
     append_curls(mesh, scalp, scalp_faces)
     add_ears(mesh)

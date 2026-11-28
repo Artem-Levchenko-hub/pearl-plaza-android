@@ -32,6 +32,9 @@
     const collision = window.PearlCollision.create(window.PearlCollisionData);
     const story = window.PearlStoryRuntime.create(data, saved?.story);
     const renderer = await window.PearlRenderer.create(canvas, window.PearlAssets);
+    const clinic = data.stages.find(stage => stage.id === "clinic_bench").position;
+    const clinicFloor = collision.floor(clinic.x, clinic.z, clinic.y);
+    const clinicStages = new Set(["clinic_bench", "bakery_liza", "artem_wake", "grisha_call"]);
     const player = {...data.spawn, speed: 0};
     let mode = "pause";
     let wasLocked = false;
@@ -170,7 +173,9 @@
       const stage = story.current();
       const target = stage.position;
       if (!target) return false;
-      const point = stage.approach ?? collision.approach(target, player.yaw);
+      const clinicGoal = stage.id === "clinic_bench" || stage.id === "artem_wake";
+      const frontOfBench = clinicGoal ? collision.approach(target, -Math.PI / 2 + .32) : null;
+      const point = frontOfBench ?? stage.approach ?? collision.approach(target, player.yaw);
       if (!point) {
         notice = {text: "Здесь не нашлось свободного места. Подойди к цели пешком.", until: time + 3};
         return false;
@@ -307,7 +312,10 @@
     function camera() {
       const sin = Math.sin(player.yaw);
       const cos = Math.cos(player.yaw);
-      const target = [player.x + sin * .55, player.y + 1.46, player.z - cos * .55];
+      const clinicDistance = Math.hypot(clinic.x - player.x, clinic.z - player.z);
+      const shoulder = clinicStages.has(targetStage.id) ? .74 * clamp(1 - clinicDistance / 8, 0, 1) : 0;
+      const target = [player.x + sin * .55 + cos * shoulder, player.y + 1.46,
+        player.z - cos * .55 + sin * shoulder];
       const direction = [sin * Math.cos(pitch), Math.sin(pitch), -cos * Math.cos(pitch)];
       let distance = cameraBack;
       for (let step = .7; step <= cameraBack; step += .25) {
@@ -357,14 +365,20 @@
       const target = targetStage.position;
       const view = camera();
       const actors = [];
-      if (target && (targetStage.trigger.kind === "actor" ||
-                     targetStage.id === "clinic_bench" || targetStage.id === "artem_wake")) {
-        const artem = targetStage.trigger.kind !== "actor";
-        actors.push({id: artem ? "artem" : targetStage.id, appearance: targetStage.trigger.appearance,
+      if (targetStage.trigger?.kind === "actor") {
+        actors.push({id: targetStage.id, appearance: targetStage.trigger.appearance,
           x: target.x, y: markerFloor, z: target.z,
           yaw: Math.atan2(player.x - target.x, target.z - player.z)});
       }
-      renderer.draw(view, {time, hour: 15 + time / 240, player, actors});
+      const atClinic = clinicStages.has(targetStage.id) &&
+        Math.hypot(clinic.x - view.eye[0], clinic.z - view.eye[2]) < 45;
+      if (atClinic) {
+        const resting = targetStage.id !== "grisha_call";
+        actors.push({id: "artem", appearance: 7, resting,
+          x: clinic.x + (resting ? .22 : .40), y: clinicFloor, z: clinic.z + .28, yaw: Math.PI / 2});
+      }
+      renderer.draw(view, {time, hour: 15 + time / 240, player, actors,
+        clinic: atClinic ? [clinic.x, clinicFloor, clinic.z] : null});
       putMarker(view);
       rendered = true;
     }

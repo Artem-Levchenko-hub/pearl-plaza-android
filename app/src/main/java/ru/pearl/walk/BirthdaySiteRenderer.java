@@ -110,6 +110,14 @@ final class BirthdaySiteRenderer {
         glEnableVertexAttribArray(color);
     }
 
+    static ByteBuffer clinicBenchVertices() {
+        Geometry geometry = new Geometry();
+        geometry.begin(0f, .003f, 0f);
+        buildBench(geometry);
+        geometry.vertices.flip();
+        return geometry.vertices;
+    }
+
     private static void buildAshtray(Geometry g) {
         g.ring(0f, .17f, .033f, .16f, 0x444847);
         g.ring(.033f, .13f, .818f, .14f, 0x444847);
@@ -234,10 +242,14 @@ final class BirthdaySiteRenderer {
         private int first;
 
         void begin(World world, BirthdayScenario.Stage stage) {
+            begin(stage.x, world.floorNear(stage.x, stage.z, stage.y) + .003f, stage.z);
+        }
+
+        void begin(float x, float y, float z) {
             first = vertices.position() / STRIDE;
-            x = stage.x;
-            z = stage.z;
-            y = world.floorNear(x, z, stage.y) + .003f;
+            this.x = x;
+            this.y = y;
+            this.z = z;
             bounds = new float[] {
                     Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY,
                     Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NEGATIVE_INFINITY

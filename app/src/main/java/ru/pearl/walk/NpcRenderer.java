@@ -484,7 +484,7 @@ final class NpcRenderer {
             int bodyIndices = body == null ? 0 : body.indexCount;
             int extraVertices = artem == null ? 0 : artem.vertexCount;
             int extraIndices = artem == null ? 0 : artem.indexCount;
-            // The extra actor reuses the human outfit vertices and their indices.
+            // Artëm shares the original legs and hands, with a fitted jacket.
             int generatedIndexBytes = artem == null ? 39_000 : 78_000;
             vertices = ByteBuffer.allocateDirect(90_000 + (head.vertexCount + bodyVertices + extraVertices) * STRIDE)
                     .order(ByteOrder.nativeOrder());
@@ -500,7 +500,7 @@ final class NpcRenderer {
             grishaIndices = indices.position() / 2 - humanIndices - rivalIndices;
             int artemStart = indices.position();
             if (artem != null) {
-                appendHumanOutfit();
+                appendArtemClothes();
                 appendMesh(artem);
             }
             artemIndices = (indices.position() - artemStart) / Short.BYTES;
@@ -508,15 +508,98 @@ final class NpcRenderer {
             indices.flip();
         }
 
-        private void appendHumanOutfit() {
+        private void appendArtemClothes() {
             for (int at = 0; at < humanIndices * Short.BYTES; at += 3 * Short.BYTES) {
                 int vertex = (indices.getShort(at) & 0xffff) * STRIDE;
                 int part = vertices.get(vertex + 15), material = vertices.get(vertex + 19);
-                // The baked head includes the neck above the existing jacket collar.
-                if (part == HEAD || (part == TORSO && material == SKIN)) continue;
+                boolean trousers = part >= LEFT_THIGH && part < LEFT_ARM || part == TORSO && material == TROUSERS;
+                boolean hands = (part == LEFT_ARM + 1 || part == RIGHT_ARM + 1) && material == SKIN;
+                if (!trousers && !hands) continue;
                 indices.putShort(indices.getShort(at)).putShort(indices.getShort(at + 2))
                        .putShort(indices.getShort(at + 4));
             }
+            jacket();
+        }
+
+        private void jacket() {
+            float[] torso = {
+                .904f,.004f,.151f,.091f, .923f,.003f,.157f,.093f, .951f,.005f,.159f,.093f,
+                1.003f,.007f,.151f,.086f, 1.063f,.006f,.151f,.093f, 1.128f,.002f,.160f,.102f,
+                1.180f,.001f,.167f,.104f, 1.248f,.001f,.181f,.105f, 1.311f,.005f,.189f,.101f,
+                1.365f,.006f,.193f,.094f, 1.404f,.004f,.175f,.087f, 1.432f,.004f,.132f,.073f,
+                1.450f,.004f,.077f,.061f
+            };
+            profile(TORSO, COAT, WHITE, 32, 0f, torso);
+            profile(TORSO, COAT, 0xa5b3bb, 32, 0f,
+                    .898f,.004f,.148f,.089f, .907f,.004f,.153f,.093f,
+                    .925f,.003f,.158f,.095f, .941f,.004f,.159f,.094f);
+            profile(TORSO, COAT, 0xb8c4c9, 32, 0f,
+                    1.443f,.005f,.081f,.063f, 1.451f,.005f,.075f,.063f,
+                    1.461f,.006f,.066f,.060f, 1.469f,.007f,.061f,.056f);
+
+            float[] centre = {0f,.941f, 0f,1.003f, 0f,1.063f, 0f,1.128f, 0f,1.180f, 0f,1.248f,
+                              0f,1.311f, 0f,1.365f, 0f,1.404f, 0f,1.432f, 0f,1.449f};
+            jacketSeam(torso, COAT, 0xb3c0c7, .013f, .0018f, centre);
+            jacketSeam(torso, PAINT, 0x354148, .0048f, .0028f, centre);
+            jacketSeam(torso, PAINT, 0x7e8c91, .0064f, .0036f, .002f,1.415f, .0035f,1.435f);
+            for (int side = -1; side <= 1; side += 2) {
+                float[] pocket = {side*.081f,1.162f, side*.101f,1.133f, side*.119f,1.104f};
+                jacketSeam(torso, COAT, 0xa7b6bf, .012f, .0014f, pocket);
+                jacketSeam(torso, PAINT, 0x36474f, .0033f, .0023f, pocket);
+                jacketSeam(torso, COAT, 0xaebcc5, .0036f, .0015f,
+                           side*.017f,1.305f, side*.066f,1.306f, side*.111f,1.310f, side*.149f,1.319f);
+
+                int arm = side < 0 ? LEFT_ARM : RIGHT_ARM;
+                float axis = side * .196f;
+                int sleeve = vertexCount();
+                profile(arm, COAT, WHITE, 20, axis,
+                        1.090f,.003f,.046f,.049f, 1.136f,.002f,.049f,.051f, 1.191f,.003f,.052f,.055f,
+                        1.250f,.004f,.057f,.061f, 1.316f,.004f,.064f,.064f, 1.366f,.006f,.067f,.064f,
+                        1.398f,.007f,.061f,.057f, 1.429f,.008f,.020f,.028f);
+                fitSleeve(sleeve, side);
+                profile(arm + 1, COAT, WHITE, 20, axis,
+                        .913f,-.001f,.034f,.036f, .949f,.001f,.038f,.040f, .994f,.003f,.042f,.044f,
+                        1.052f,.005f,.047f,.046f, 1.106f,.004f,.050f,.050f, 1.146f,.002f,.049f,.050f);
+                profile(arm + 1, COAT, 0xb4c0c5, 20, axis,
+                        .907f,-.001f,.033f,.034f, .915f,-.001f,.035f,.036f, .941f,.001f,.038f,.041f,
+                        .948f,.001f,.037f,.040f);
+            }
+        }
+
+        private void fitSleeve(int start, int side) {
+            // The shoulder cap blends into the torso while its vertices keep the arm joint.
+            for (int at = start * STRIDE; at < vertices.position(); at += STRIDE) {
+                float y = vertices.getFloat(at + 4);
+                float t = Math.max(0f, Math.min(1f, (y - 1.378f) / .048f));
+                if (t == 0f) continue;
+                float shift = -.048f * side * t * t * (3f - 2f * t);
+                float dxdy = -6f * side * t * (1f - t);
+                vertices.putFloat(at, vertices.getFloat(at) + shift);
+                float nx = vertices.get(at + 12), ny = vertices.get(at + 13) - dxdy * nx;
+                float nz = vertices.get(at + 14);
+                float scale = 127f / (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+                vertices.put(at + 12, (byte) Math.round(nx * scale));
+                vertices.put(at + 13, (byte) Math.round(ny * scale));
+                vertices.put(at + 14, (byte) Math.round(nz * scale));
+            }
+        }
+
+        private void jacketSeam(float[] fit, int material, int color, float width, float inset, float... line) {
+            for (int n = 2; n < line.length; n += 2) {
+                float ax = line[n - 2], ay = line[n - 1], bx = line[n], by = line[n + 1];
+                strip(TORSO, material, color, ax, ay, jacketFront(fit, ax, ay) - inset,
+                      bx, by, jacketFront(fit, bx, by) - inset, width);
+            }
+        }
+
+        private static float jacketFront(float[] fit, float x, float y) {
+            int k = 0;
+            while (k + 8 < fit.length && fit[k + 4] < y) k += 4;
+            float t = (y - fit[k]) / (fit[k + 4] - fit[k]);
+            float centre = fit[k + 1] + t * (fit[k + 5] - fit[k + 1]);
+            float width = fit[k + 2] + t * (fit[k + 6] - fit[k + 2]);
+            float depth = fit[k + 3] + t * (fit[k + 7] - fit[k + 3]);
+            return centre - depth * (float) Math.sqrt(Math.max(0f, 1f - x * x / (width * width)));
         }
 
         private void appendMesh(PortraitMesh mesh) {
