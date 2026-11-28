@@ -105,11 +105,14 @@ public final class BirthdayScenarioCheck {
         take(story, "park_nastya");
         require(story.pollClip() == null, "Opening clips were duplicated");
         checkArrivalAndLegacy(story);
+        checkPublishedFinales(story);
+        story.restoreState(3);
         checkRestOfStory(world, runner, story);
         checkEnding(world, runner, story, true);
         story.restoreState(BirthdayScenario.Stage.DENIS_HOME.saveCode);
         checkEnding(world, runner, story, false);
-        System.out.println("Birthday scenario passed: legacy saves, 5/5, both endings, and the saved film queue.");
+        checkQueuedCanal(world, runner, story);
+        System.out.println("Birthday scenario passed: legacy and 0.7.0 saves, canal and door films, and both endings at 5/5.");
     }
 
     private static void checkArrivalAndLegacy(BirthdayScenario story) {
@@ -127,7 +130,25 @@ public final class BirthdayScenarioCheck {
         story.restoreState(story.saveState());
         story.queueArrival();
         require(story.pollClip() == null, "Arrival resumed as a duplicate request");
-        story.restoreState(3);
+
+        // These are serialized 0.7.0 values, independent of the current clip enum.
+        story.restoreState(0x44000020);
+        story.queueArrival();
+        require(story.saveState() == 0x44000020, "The 0.7.0 arrival queue changed on load");
+        take(story, "arrival");
+        require(story.saveState() == 0x44000000, "The 0.7.0 arrival flag moved");
+        story.restoreState(0x44000000);
+        story.queueArrival();
+        require(story.pollClip() == null, "An already viewed 0.7.0 arrival replayed");
+    }
+
+    private static void checkPublishedFinales(BirthdayScenario story) {
+        for (boolean director : new boolean[]{true, false}) {
+            int published = director ? 0x47b00011 : 0x47d00012;
+            story.restoreState(published);
+            require(story.saveState() == published, "A 0.7.0 finale queue changed on load");
+            finishEnding(story, director);
+        }
     }
 
     private static void checkRestOfStory(World world, Runner runner, BirthdayScenario story) {
@@ -157,18 +178,49 @@ public final class BirthdayScenarioCheck {
         take(story, "grisha_balcony");
         require(story.stage().collected == 5, "The balcony scene did not count Grisha");
         reach(world, runner, story, BirthdayScenario.Stage.CANAL_SNAKE);
-        require(story.pollClip() == null, "Snake resolved before collecting water");
+        story.restoreState(story.saveState());
+        take(story, "canal_lift");
+        require(story.pollClip() == null, "Collecting the bucket was skipped");
         reach(world, runner, story, BirthdayScenario.Stage.CANAL_BUCKET);
-        require(story.pollClip() == null, "Snake resolved before using the bucket");
+        story.restoreState(story.saveState());
+        take(story, "canal_bucket");
+        require(story.pollClip() == null, "Using the bucket was skipped");
         reach(world, runner, story, BirthdayScenario.Stage.CANAL_DOUSE);
         take(story, "canal_snake");
         require(story.checklist().contains("Собрано: 5/5"), "Checklist dropped a friend");
     }
 
+    private static void checkQueuedCanal(World world, Runner runner, BirthdayScenario story) {
+        story.restoreState(0x4404000d); // 0.7.0 at the canal, with the balcony video still queued.
+        reach(world, runner, story, BirthdayScenario.Stage.CANAL_SNAKE);
+        reach(world, runner, story, BirthdayScenario.Stage.CANAL_BUCKET);
+        reach(world, runner, story, BirthdayScenario.Stage.CANAL_DOUSE);
+        require(story.saveState() == 0x5c0c0010, "Canal clips or the arrival flag use the wrong save bits");
+        story.restoreState(0x5c0c0010);
+        take(story, "grisha_balcony");
+        take(story, "canal_lift");
+        take(story, "canal_bucket");
+        take(story, "canal_snake");
+        require(story.pollClip() == null, "Canal clips were duplicated after load");
+    }
+
     private static void checkEnding(World world, Runner runner, BirthdayScenario story, boolean director) {
         story.setDirectorEnding(director);
         reach(world, runner, story, BirthdayScenario.Stage.DENIS_HOME);
-        story.restoreState(story.saveState());
+        int saved = story.saveState();
+        require((saved & 0x20000000) != 0, "The door film changed the save layout");
+        story.restoreState(saved);
+        BirthdayScenario.Stage party = director ? BirthdayScenario.Stage.PARTY_DIRECTOR : BirthdayScenario.Stage.PARTY_FIRED;
+        require(story.stage() == party, "The door did not preserve the selected branch");
+        take(story, "denis_door");
+        story.restoreState(story.saveState()); // UI keeps the active clip separately.
+        story.completeClip("denis_door");
+        require(story.stage() == party, "The door ended the party before it played");
+        finishEnding(story, director);
+        require(story.action(runner, true) == null, "The birthday replayed after the ending");
+    }
+
+    private static void finishEnding(BirthdayScenario story, boolean director) {
         take(story, "denis_party");
         story.restoreState(story.saveState()); // UI keeps the active clip separately.
         story.completeClip("denis_party");
@@ -184,7 +236,6 @@ public final class BirthdayScenarioCheck {
         }
         require(story.stage() == BirthdayScenario.Stage.COMPLETE && story.pollClip() == null,
                 "The finale did not terminate without duplicates");
-        require(story.action(runner, true) == null, "The birthday replayed after the ending");
     }
 
     private static void reach(World world, Runner runner, BirthdayScenario story, BirthdayScenario.Stage expected) {

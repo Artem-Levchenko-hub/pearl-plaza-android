@@ -1,4 +1,5 @@
 """World-space staging for the second Birthday Scenario film."""
+from dataclasses import replace
 from math import acos, cos, pi, sin, tau
 
 from hero_shots import ASHTRAY, ashtray_sergei, ashtray_set, cigarette
@@ -223,8 +224,8 @@ def loaf(at, *, yaw=0, scale=1):
 
 
 def sleeping_artem():
-    return Actor('artem', shift(CLINIC, .006, .597, -.57), yaw=pi, motion='sleep',
-                 pitch=1.38, arms=(-.20, -.55, -.24, -.61), legs=(.2, .27, .15, .42),
+    return Actor('artem', shift(CLINIC, .006, .674, -.57), yaw=0., motion='sleep',
+                 pitch=-1.38, arms=(-.20, -.55, -.24, -.61), legs=(.2, .27, .15, .42),
                  shadow=False)
 
 
@@ -241,6 +242,9 @@ def clinic_bench(t):
     passer = looked('man', shift(CLINIC, 1.1, 0., 3.52), CLINIC, gaze=.16)
     cam = camera(t, 5.8, shift(CLINIC, 4.65, 1.67, -2.43), shift(CLINIC, 3.67, 1.50, -2.02),
                  shift(CLINIC, .39, .81, .56), fov=50)
+    if t < 1.04:
+        cam = camera(t, 1.04, shift(CLINIC, 1.25, 2.16, 2.01), shift(CLINIC, 1.05, 2.24, 1.94),
+                     shift(CLINIC, .02, .84, .91), fov=46)
     subtitle = line(t, (1.01, ''), (2.41, 'Денис\nАртём? Ты меня слышишь?'),
                     (3.81, 'Медсестра\nОн так всё утро лежит.'),
                     (5.76, 'Серёга\nУ Хлебника возьми хлеб. На запах проснётся.'))
@@ -300,13 +304,21 @@ def artem_wakes(t):
         artem = sleeping_artem()
     else:
         rising = smooth(t, 1.45, 2.55)
-        artem = Actor('artem', mix(shift(CLINIC, .015, .597, -.57), shift(CLINIC, .10, .02, .25), rising),
-                      yaw=mix(pi, pi / 2, rising), pitch=1.38 * (1. - rising),
-                      motion='sit' if t >= 2.17 else 'idle', drop=.23 * smooth(t, 3.8, 4.95),
-                      arms=(-1.04, -.49, -.65, -.56), head_pitch=.04 - .16 * rising, shadow=False)
+        slip = .29 * smooth(t, 1.92, 2.56) - .06 * smooth(t, 3.80, 4.95)
+        artem = Actor('artem', mix(sleeping_artem().at, shift(CLINIC, .10, .02, .25), rising),
+                      yaw=rising * pi / 2, pitch=-1.38 * (1. - rising),
+                      motion='sit' if t >= 2.17 else 'idle', drop=slip,
+                      arms=(mix(-.20, .72, rising), mix(-.55, .96, rising),
+                            mix(-.24, .84, rising), mix(-.61, 1.25, rising)),
+                      head_pitch=.04 - .16 * rising, shadow=False)
         bread = mix(bread, shift(CLINIC, .50, 1.03, .23), smooth(t, 2.57, 3.31))
+    grip = smooth(t, .02, .33) * (1. - smooth(t, 2.58, 3.22))
+    denis = replace(denis, hands=((0., 0., 0., 0.),(-.14, 1.066, -.50, grip)))
     cam = camera(t, 6.4, shift(CLINIC, 3.75, 1.35, -1.92), shift(CLINIC, 3.07, 1.52, -1.45),
                  shift(CLINIC, .21, .91, -.19), shift(CLINIC, .24, 1.18, -.18), fov=46)
+    if 2.52 <= t < 3.44:
+        cam = camera(t - 2.52, .92, shift(CLINIC, 2.30, 1.62, 1.23), shift(CLINIC, 2.00, 1.62, 1.21),
+                     shift(CLINIC, .25, 1.08, .22), fov=43)
     subtitle = line(t, (1.71, 'Денис\nАртём, ещё тёплый!'),
                     (3.22, 'Артём\nЭто хлеб от Лизы?'),
                     (4.58, 'Серёга\nЕсть зелье, чтобы я вырос обратно?'),

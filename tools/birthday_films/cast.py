@@ -1,6 +1,7 @@
 """The shipped hero and NPC renderers driven by continuous storyboard poses."""
 from dataclasses import dataclass
 import math
+import struct
 
 import numpy as np
 from PIL import Image
@@ -197,8 +198,30 @@ def accessories(actor, time):
     return ()
 
 
+def with_artem_head(vertices, indices, human_range, head):
+    """Append an articulated Artem draw using the human body and a GRP1 head."""
+    if len(head) < 12 or head[:4] != b'GRP1':
+        raise ValueError('Artem head must be a GRP1 mesh')
+    total, count = struct.unpack_from('<2I', head, 4)
+    cutoff = 12 + 20*total
+    offset = len(vertices)//20
+    if not total or not count or count % 3 or cutoff+count*2 != len(head) or total+offset > 65536:
+        raise ValueError('Invalid Artem mesh bounds')
+    parts = np.frombuffer(head, dtype=np.uint8, count=20*total, offset=12).reshape(-1,20)
+    order = np.frombuffer(head, dtype='<u2', offset=cutoff)
+    if np.any(parts[:,15] != 11) or np.any((parts[:,19] < 4) | (parts[:,19] > 5)) or np.any(order >= total):
+        raise ValueError('Artem requires valid opaque head-part triangles')
+    human_count, human_offset = human_range
+    human_triangles = np.frombuffer(indices, dtype='<u2', offset=human_offset,
+                                    count=human_count).reshape(-1,3)
+    body_parts = np.frombuffer(vertices, dtype=np.uint8).reshape(-1,20)[:,15]
+    unchanged_body = human_triangles[~np.any(body_parts[human_triangles] == 11, axis=1)]
+    dispatch = np.concatenate((unchanged_body.ravel(), order.astype(np.uint32) + offset)).astype('<u2')
+    return vertices+head[12:cutoff], indices+dispatch.tobytes(), (dispatch.size, len(indices))
+
+
 class NPCs:
-    def __init__(self, gl, directory, assets):
+    def __init__(self, gl, directory, assets, *, artem_head=None, artem_portrait=None):
         self.gl = gl
         directory = directory if directory else assets / 'birthday-cast'
         source = (directory / 'shader.vert').read_text()
@@ -220,11 +243,21 @@ class NPCs:
   vec2 yaw=''')
         source = source.replace('+.19*r.y;', '+.19*r.y*uFilmPose.w;')
         self.program = Program(gl, source, (directory / 'shader.frag').read_bytes(), 'game NPC skin')
-        self.vertex = gl.buffer(ARRAY_BUFFER, (directory / 'vertices.bin').read_bytes())
-        self.index = gl.buffer(ELEMENT_ARRAY_BUFFER, (directory / 'indices.bin').read_bytes())
+        vertices = (directory / 'vertices.bin').read_bytes()
+        indices = (directory / 'indices.bin').read_bytes()
         self.ranges = [tuple(int(x) for x in row.split()) for row in (directory / 'ranges.txt').read_text().splitlines() if row.strip()]
         if len(self.ranges) != 4:
             raise ValueError('Expected four game NPC index ranges')
+        self.artem_range = None
+        self.artem_texture = 0
+        artem_head = artem_head or assets / 'artem-head.bin'
+        artem_portrait = artem_portrait or assets / 'artem-portrait.webp'
+        if artem_head.is_file() or artem_portrait.is_file():
+            vertices,indices,self.artem_range = with_artem_head(vertices,indices,self.ranges[0],artem_head.read_bytes())
+            with Image.open(artem_portrait) as image:
+                self.artem_texture = gl.texture(image, 2)
+        self.vertex = gl.buffer(ARRAY_BUFFER, vertices)
+        self.index = gl.buffer(ELEMENT_ARRAY_BUFFER, indices)
         portrait = directory / 'grisha-portrait.webp'
         if not portrait.is_file():
             portrait = assets / portrait.name
@@ -249,6 +282,7 @@ class NPCs:
                      (1-.46*night)*(1-.17*twilight))
         program.floats('uLighting', *light)
         gl.bind_texture(2, self.portrait)
+        active_texture = self.portrait
         gl.fn('glBindBuffer', None, U, U)(ARRAY_BUFFER, self.vertex)
         gl.fn('glBindBuffer', None, U, U)(ELEMENT_ARRAY_BUFFER, self.index)
         gl.attribute(0, 3, FLOAT, 0, 20, 0)
@@ -261,7 +295,15 @@ class NPCs:
             i = {'human':0, 'rival':1, 'grisha':2}[style.mesh]
             if glasses and i != 2:
                 continue
-            count, offset = self.ranges[3 if glasses else i]
+            if actor.name == 'artem' and self.artem_range is not None:
+                count, offset = self.artem_range
+                texture = self.artem_texture
+            else:
+                count, offset = self.ranges[3 if glasses else i]
+                texture = self.portrait
+            if texture != active_texture:
+                gl.bind_texture(2, texture)
+                active_texture = texture
             program.vectors('uPose[0]', 4, _npc_pose(actor, style, time))
             program.vectors('uPalette[0]', 3, [rgb(x) for x in style.palette])
             spread = actor.spread + (.38*actor.power + .20*math.sin(actor.phase) if actor.motion == 'dance' else 0.)

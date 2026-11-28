@@ -1,0 +1,537 @@
+(async () => {
+  "use strict";
+
+  const byId = id => document.getElementById(id);
+  const canvas = byId("world");
+  const hud = byId("hud");
+  const pause = byId("pause");
+  const checkpoints = byId("stages");
+  const film = byId("film");
+  const video = byId("video");
+  const status = byId("status");
+  const resume = byId("resume");
+  const choose = byId("choose");
+  const interact = byId("interact");
+  const subtitle = byId("subtitle");
+  const marker = byId("marker");
+  const keys = new Set();
+  const storageKey = "pearl-plaza-pc-story";
+  const releaseKeys = () => keys.clear();
+  const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
+  const movement = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ShiftLeft", "ShiftRight", "Space"]);
+
+  let saved;
+  try {
+    saved = JSON.parse(localStorage.getItem(storageKey));
+  } catch {
+    // Private windows can still play with an in-memory session.
+  }
+
+  try {
+    const data = window.PearlStory;
+    const collision = window.PearlCollision.create(window.PearlCollisionData);
+    const story = window.PearlStoryRuntime.create(data, saved?.story);
+    const renderer = await window.PearlRenderer.create(canvas, window.PearlAssets);
+    const player = {...data.spawn, speed: 0};
+    let mode = "pause";
+    let wasLocked = false;
+    let pitch = -.21;
+    let cameraBack = 4;
+    let verticalSpeed = 0;
+    let grounded = true;
+    let time = 0;
+    let lastFrame;
+    let lastSave = 0;
+    let activeClip;
+    let lines = [];
+    let lineEnds = 0;
+    let notice;
+    let dragging = false;
+    let markerFloor;
+    let targetStage;
+    let hudTime = 0;
+    let rendered = false;
+
+    function restorePosition(value) {
+      if (!value || ![value.x, value.y, value.z, value.yaw].every(Number.isFinite)) return;
+      const floor = collision.floor(value.x, value.z, value.y);
+      if (!Number.isFinite(floor) || !collision.walkable(value.x, value.z, undefined, floor)) return;
+      Object.assign(player, {x: value.x, y: floor, z: value.z, yaw: value.yaw, speed: 0});
+      grounded = true;
+      verticalSpeed = 0;
+    }
+
+    function save() {
+      try {
+        const {x, y, z, yaw} = player;
+        localStorage.setItem(storageKey, JSON.stringify({story: story.save(), position: {x, y, z, yaw}}));
+      } catch {
+        // Saving is optional for a portable session.
+      }
+    }
+
+    function stopPointer() {
+      releaseKeys();
+      dragging = false;
+      if (document.pointerLockElement === canvas) document.exitPointerLock();
+    }
+
+    function lockPointer() {
+      if (document.pointerLockElement || !canvas.requestPointerLock) return;
+      try {
+        canvas.requestPointerLock()?.catch(() => {});
+      } catch {
+        // With mouse capture unavailable, holding the mouse button rotates the camera.
+      }
+    }
+
+    function showPause() {
+      mode = "pause";
+      hud.hidden = true;
+      stopPointer();
+      save();
+      if (!pause.open) pause.showModal();
+      resume.focus();
+    }
+
+    function runCamera() {
+      mode = "play";
+      hud.hidden = false;
+      if (pause.open) pause.close();
+      if (checkpoints.open) checkpoints.close();
+      updateHud();
+    }
+
+    function playCurrent() {
+      if (story.clip()) {
+        openFilm();
+      } else {
+        runCamera();
+        lockPointer();
+      }
+    }
+
+    function playVideo() {
+      video.play().then(() => {
+        byId("film-message").textContent = "";
+        byId("film-play").hidden = true;
+      }).catch(error => {
+        if (error.name === "AbortError") return;
+        byId("film-play").hidden = false;
+      });
+    }
+
+    function openFilm() {
+      activeClip = story.clip();
+      if (!activeClip) return;
+      mode = "film";
+      stopPointer();
+      if (pause.open) pause.close();
+      if (checkpoints.open) checkpoints.close();
+      hud.hidden = true;
+      byId("film-message").textContent = "Загружается ролик…";
+      byId("film-play").hidden = true;
+      video.src = `clips/${activeClip}.mp4`;
+      video.playbackRate = byId("film-speed").getAttribute("aria-pressed") === "true" ? 2 : 1;
+      if (!film.open) film.showModal();
+      save();
+      playVideo();
+    }
+
+    function finishFilm() {
+      if (mode !== "film" || !activeClip || !story.finish(activeClip)) return;
+      activeClip = null;
+      video.pause();
+      if (story.clip()) {
+        openFilm();
+      } else {
+        film.close();
+        video.removeAttribute("src");
+        video.load();
+        lines = story.takeDialogue();
+        lineEnds = 0;
+        save();
+        runCamera();
+      }
+    }
+
+    function refreshTarget() {
+      const stage = story.current();
+      if (targetStage === stage) return;
+      targetStage = stage;
+      markerFloor = stage.position && collision.floor(stage.position.x, stage.position.z, stage.position.y);
+      byId("progress").textContent = stage.progress;
+      byId("objective").textContent = stage.objective;
+      byId("marker-name").textContent = stage.marker;
+      interact.querySelector("span").textContent = stage.action ?? "";
+    }
+
+    function jumpToTarget() {
+      const stage = story.current();
+      const target = stage.position;
+      if (!target) return false;
+      const point = stage.approach ?? collision.approach(target, player.yaw);
+      if (!point) {
+        notice = {text: "Здесь не нашлось свободного места. Подойди к цели пешком.", until: time + 3};
+        return false;
+      }
+      Object.assign(player, point, {yaw: Math.atan2(target.x - point.x, point.z - target.z), speed: 0});
+      grounded = true;
+      verticalSpeed = 0;
+      pitch = -.21;
+      // Leave the camera near the player at narrow courtyards and building doors.
+      cameraBack = 3.2;
+      save();
+      return true;
+    }
+
+    function showCheckpoints() {
+      if (mode === "film") return;
+      if (pause.open) pause.close();
+      mode = "checkpoints";
+      hud.hidden = true;
+      stopPointer();
+      const savedEnding = story.save().director ? "director" : "fired";
+      checkpoints.querySelector(`input[value="${savedEnding}"]`).checked = true;
+      for (const control of byId("stage-list").children) {
+        if (+control.dataset.stage === story.current().code) control.setAttribute("aria-current", "step");
+        else control.removeAttribute("aria-current");
+      }
+      byId("jump").disabled = !story.current().position;
+      if (!checkpoints.open) checkpoints.showModal();
+    }
+
+    function chooseStage(code) {
+      const director = checkpoints.querySelector('input[name="ending"]:checked').value === "director";
+      if (!story.select(code, director)) return;
+      notice = null;
+      lines = [];
+      lineEnds = 0;
+      jumpToTarget();
+      save();
+      playCurrent();
+    }
+
+    function available(distance) {
+      const stage = story.current();
+      if (mode !== "play" || !stage.trigger || !grounded || distance > stage.trigger.radius
+          || Math.abs(markerFloor - player.y) > stage.trigger.levelTolerance) return false;
+      const dx = stage.position.x - player.x;
+      const dz = stage.position.z - player.z;
+      const probes = Math.max(1, Math.ceil(distance / .15));
+      for (let step = 1; step <= probes; step++) {
+        const t = step / probes;
+        if (collision.solidAt(player.x + dx * t, player.z + dz * t, .08,
+          player.y + (markerFloor - player.y) * t + .6)) return false;
+      }
+      return true;
+    }
+
+    function advance() {
+      refreshTarget();
+      const target = story.current().position;
+      if (!target || !available(Math.hypot(target.x - player.x, target.z - player.z))
+          || !story.interact()) return;
+      notice = null;
+      save();
+      if (story.clip()) {
+        openFilm();
+      } else {
+        lines = story.takeDialogue();
+        lineEnds = 0;
+        updateHud();
+      }
+    }
+
+    function updateHud() {
+      refreshTarget();
+      const target = story.current().position;
+      const distance = target ? Math.hypot(target.x - player.x, target.z - player.z) : Infinity;
+      let indication = "";
+      if (target) {
+        const angle = Math.atan2(target.x - player.x, player.z - target.z) - player.yaw;
+        const relative = Math.atan2(Math.sin(angle), Math.cos(angle));
+        const arrows = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"];
+        const arrow = arrows[(Math.round(relative / (Math.PI / 4)) + arrows.length) % arrows.length];
+        indication = `${arrow} ${Math.round(distance)} м`;
+      }
+      byId("distance").textContent = indication;
+      interact.hidden = !available(distance);
+      byId("mouse-hint").hidden = document.pointerLockElement === canvas;
+      if (notice?.until < time) notice = null;
+      if (time >= lineEnds) {
+        subtitle.textContent = lines.shift() ?? "";
+        lineEnds = time + clamp(subtitle.textContent.length * .045, 1.8, 4.5);
+      }
+      if (notice) {
+        subtitle.textContent = notice.text;
+        lineEnds = notice.until;
+      }
+      subtitle.hidden = !subtitle.textContent;
+    }
+
+    function move(dt) {
+      const direction = Number(keys.has("KeyW")) - Number(keys.has("KeyS"));
+      const sideways = Number(keys.has("KeyD")) - Number(keys.has("KeyA"));
+      const inputLength = Math.hypot(direction, sideways);
+      const running = keys.has("ShiftLeft") || keys.has("ShiftRight");
+      const speed = running ? 6.7 : 3.5;
+      const sin = Math.sin(player.yaw);
+      const cos = Math.cos(player.yaw);
+      const previousX = player.x;
+      const previousZ = player.z;
+      if (inputLength > 0) {
+        const step = speed * dt / inputLength;
+        const next = collision.move(player, (sin * direction + cos * sideways) * step,
+          (-cos * direction + sin * sideways) * step);
+        player.x = next.x;
+        player.z = next.z;
+        if (grounded) player.y = next.y;
+      }
+      const targetSpeed = Math.hypot(player.x - previousX, player.z - previousZ) / Math.max(dt, .001);
+      player.speed += (targetSpeed - player.speed) * Math.min(1, dt * 12);
+      if (!grounded) {
+        const floor = collision.floor(player.x, player.z, player.y);
+        verticalSpeed -= 11 * dt;
+        const nextY = player.y + verticalSpeed * dt;
+        if (verticalSpeed <= 0 && nextY <= floor) {
+          player.y = floor;
+          verticalSpeed = 0;
+          grounded = true;
+        } else {
+          player.y = nextY;
+        }
+      }
+    }
+
+    function camera() {
+      const sin = Math.sin(player.yaw);
+      const cos = Math.cos(player.yaw);
+      const target = [player.x + sin * .55, player.y + 1.46, player.z - cos * .55];
+      const direction = [sin * Math.cos(pitch), Math.sin(pitch), -cos * Math.cos(pitch)];
+      let distance = cameraBack;
+      for (let step = .7; step <= cameraBack; step += .25) {
+        const x = target[0] - step * direction[0];
+        const y = target[1] - step * direction[1];
+        const z = target[2] - step * direction[2];
+        if (collision.solidAt(x, z, .16, y)) {
+          distance = Math.max(.55, step - .27);
+          break;
+        }
+      }
+      const eye = direction.map((axis, i) => target[i] - axis * distance);
+      eye[1] = Math.max(eye[1], collision.floor(eye[0], eye[2], player.y) + .32);
+      return {target, eye, fov: 61};
+    }
+
+    function putMarker(view) {
+      if (mode !== "play" || !targetStage?.position) {
+        marker.hidden = true;
+        return;
+      }
+      const {x, z} = targetStage.position;
+      const point = [x - view.eye[0], markerFloor + (targetStage.trigger.kind === "actor" ? 2.16 : 1.5) - view.eye[1], z - view.eye[2]];
+      const direction = view.target.map((value, i) => value - view.eye[i]);
+      const length = Math.hypot(...direction);
+      const forward = direction.map(value => value / length);
+      const sin = Math.sin(player.yaw);
+      const cos = Math.cos(player.yaw);
+      const right = [cos, 0, sin];
+      const up = [-forward[1] * sin, forward[2] * -cos + forward[0] * sin, forward[1] * cos];
+      const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      const depth = dot(point, forward);
+      marker.hidden = true;
+      if (depth < .45 || depth > 75) return;
+      const focal = canvas.clientHeight / (2 * Math.tan(view.fov * Math.PI / 360));
+      const screenX = canvas.clientWidth / 2 + focal * dot(point, right) / depth;
+      const screenY = canvas.clientHeight / 2 - focal * dot(point, up) / depth;
+      if (screenX < 48 || screenX > canvas.clientWidth - 48 || screenY < 45
+          || screenY > canvas.clientHeight - 45) return;
+      marker.style.left = `${Math.round(screenX)}px`;
+      marker.style.top = `${Math.round(screenY)}px`;
+      marker.hidden = false;
+    }
+
+    function playingFrame() {
+      refreshTarget();
+      const target = targetStage.position;
+      const view = camera();
+      const actors = [];
+      if (target && (targetStage.trigger.kind === "actor" ||
+                     targetStage.id === "clinic_bench" || targetStage.id === "artem_wake")) {
+        const artem = targetStage.trigger.kind !== "actor";
+        actors.push({id: artem ? "artem" : targetStage.id, appearance: targetStage.trigger.appearance,
+          x: target.x, y: markerFloor, z: target.z,
+          yaw: Math.atan2(player.x - target.x, target.z - player.z)});
+      }
+      renderer.draw(view, {time, hour: 15 + time / 240, player, actors});
+      putMarker(view);
+      rendered = true;
+    }
+
+    function resizeCanvas() {
+      const width = Math.max(1, canvas.clientWidth);
+      const height = Math.max(1, canvas.clientHeight);
+      const cap = Math.sqrt((1920 * 1080) / (width * height));
+      const scale = Math.min(window.devicePixelRatio || 1, 1.5, cap);
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      rendered = false;
+    }
+
+    function frame(now) {
+      const dt = lastFrame === undefined ? 0 : Math.min(.25, (now - lastFrame) / 1000);
+      lastFrame = now;
+      if (mode === "play") {
+        time += dt;
+        // Keep collision and gravity steps short even when rendering misses a frame.
+        const steps = Math.max(1, Math.ceil(dt / .05));
+        for (let step = 0; step < steps; step++) move(dt / steps);
+        if (time - hudTime >= .1) {
+          updateHud();
+          hudTime = time;
+        }
+        playingFrame();
+        if (time - lastSave > 2) {
+          lastSave = time;
+          save();
+        }
+      } else if (!rendered) {
+        playingFrame();
+      }
+      requestAnimationFrame(frame);
+    }
+
+    for (const stage of data.stages) {
+      if (!stage.position && !stage.completion) continue;
+      const control = document.createElement("button");
+      control.textContent = stage.id === "party_director" || stage.id === "party_fired"
+        ? stage.objective + (stage.id === "party_director" ? " · директор" : " · новая глава")
+        : stage.objective;
+      control.dataset.stage = stage.code;
+      control.addEventListener("click", () => chooseStage(stage.code));
+      byId("stage-list").append(control);
+    }
+
+    resume.addEventListener("click", () => {
+      story.start();
+      playCurrent();
+    });
+    choose.addEventListener("click", showCheckpoints);
+    byId("checkpoints").addEventListener("click", showCheckpoints);
+    byId("close-stages").addEventListener("click", () => {
+      checkpoints.close();
+      showPause();
+    });
+    byId("restart").addEventListener("click", () => {
+      story.reset();
+      Object.assign(player, data.spawn, {speed: 0});
+      grounded = true;
+      verticalSpeed = 0;
+      time = 0;
+      lastSave = 0;
+      hudTime = 0;
+      lines = [];
+      notice = null;
+      lineEnds = 0;
+      story.start();
+      save();
+      playCurrent();
+    });
+    byId("jump").addEventListener("click", () => {
+      story.setDirector(checkpoints.querySelector('input[name="ending"]:checked').value === "director");
+      jumpToTarget();
+      playCurrent();
+    });
+    checkpoints.addEventListener("cancel", event => {
+      event.preventDefault();
+      checkpoints.close();
+      showPause();
+    });
+    pause.addEventListener("cancel", event => {
+      event.preventDefault();
+      playCurrent();
+    });
+    interact.addEventListener("click", advance);
+    video.addEventListener("ended", finishFilm);
+    video.addEventListener("error", () => {
+      if (mode !== "film" || !activeClip) return;
+      byId("film-message").textContent = `Не удалось открыть ${activeClip}.mp4. Этап можно продолжить.`;
+      byId("film-play").hidden = true;
+    });
+    film.addEventListener("cancel", event => {
+      event.preventDefault();
+      finishFilm();
+    });
+    byId("skip").addEventListener("click", finishFilm);
+    byId("film-play").addEventListener("click", playVideo);
+    byId("film-speed").addEventListener("click", event => {
+      const fast = event.currentTarget.getAttribute("aria-pressed") !== "true";
+      event.currentTarget.setAttribute("aria-pressed", String(fast));
+      video.playbackRate = fast ? 2 : 1;
+    });
+
+    document.addEventListener("keydown", event => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (event.code === "F2" && mode !== "film") {
+        event.preventDefault();
+        if (!event.repeat) showCheckpoints();
+        return;
+      }
+      if (mode !== "play") return;
+      if (movement.has(event.code) || ["Escape", "KeyE", "KeyG"].includes(event.code)) event.preventDefault();
+      if (movement.has(event.code)) keys.add(event.code);
+      if (event.repeat) return;
+      if (event.code === "Space" && grounded) {
+        grounded = false;
+        verticalSpeed = 4.5;
+      }
+      if (event.code === "KeyE") advance();
+      if (event.code === "KeyG" && jumpToTarget()) updateHud();
+      if (event.code === "Escape") showPause();
+    });
+    document.addEventListener("keyup", event => keys.delete(event.code));
+    document.addEventListener("pointerlockchange", () => {
+      const locked = document.pointerLockElement === canvas;
+      if (wasLocked && !locked && mode === "play") showPause();
+      wasLocked = locked;
+    });
+    canvas.addEventListener("pointerdown", () => {
+      if (mode !== "play") return;
+      dragging = true;
+      lockPointer();
+    });
+    window.addEventListener("pointerup", () => { dragging = false; });
+    document.addEventListener("mousemove", event => {
+      if (mode !== "play" || (document.pointerLockElement !== canvas && !dragging)) return;
+      player.yaw += event.movementX * .0027;
+      pitch = clamp(pitch - event.movementY * .0027, -.95, .82);
+    });
+    canvas.addEventListener("wheel", event => {
+      if (mode !== "play") return;
+      event.preventDefault();
+      cameraBack = clamp(cameraBack + Math.sign(event.deltaY) * .5, 1.4, 7);
+    }, {passive: false});
+    window.addEventListener("blur", releaseKeys);
+    window.addEventListener("resize", resizeCanvas);
+    window.addEventListener("pagehide", save);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) return;
+      releaseKeys();
+      save();
+    });
+
+    restorePosition(saved?.position);
+    refreshTarget();
+    resizeCanvas();
+    playingFrame();
+    status.textContent = saved?.story ? "Продолжи с сохранённого этапа." : "Пешая история по району Плазы.";
+    resume.textContent = saved?.story ? "Продолжить" : "Играть";
+    resume.disabled = false;
+    choose.disabled = false;
+    requestAnimationFrame(frame);
+  } catch (error) {
+    console.error(error);
+    status.textContent = "Район не загрузился. Распакуй всю папку и открой index.html в Chrome или Edge с включённым WebGL.";
+  }
+})();

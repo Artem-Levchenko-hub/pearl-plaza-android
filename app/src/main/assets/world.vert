@@ -90,7 +90,7 @@ void main(){
     vec3 normal=aColor.rgb*2.-1.;
     float kind=floor(aColor.a*255.+.5);
     vReflect=vec3(0.,1.,0.);
-    if(kind==1.||kind==31.||kind==23.||kind==24.||kind==37.||kind==38.||kind==52.)vReflect=uEye-p;
+    if(kind==1.||kind==2.||kind==7.||kind==31.||kind==23.||kind==24.||kind==37.||kind==38.||kind==52.)vReflect=uEye-p;
     if(kind==26.||kind==27.){
         float horizontal=sqrt(max(0.,1.-aUv.y*aUv.y));
         vec3 carNormal=vec3(cos(aUv.x)*horizontal,aUv.y,sin(aUv.x)*horizontal);

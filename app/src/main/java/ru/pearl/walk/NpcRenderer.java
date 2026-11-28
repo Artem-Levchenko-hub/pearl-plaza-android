@@ -22,9 +22,12 @@ final class NpcRenderer {
     private static final int PORTRAIT_UNIT = 2;
     private static final String PORTRAIT_HEAD = "grisha-head.bin";
     private static final String PORTRAIT_BODY = "grisha-body.bin";
+    private static final String ARTEM_HEAD = "artem-head.bin";
+    private static final String ARTEM_ATLAS = "artem-portrait.webp";
     private static final float GLASS_DISTANCE_SQUARED = 100f;
     private static final int WHITE = 0xffffff;
     private static final Style GRISHA = new Style(0x202124, 0x353b46, 0xd3a991, 0x231e1d, 1f, 1f);
+    private static final Style ARTEM = new Style(0x5d7d8a, 0x353b47, 0xc29c83, 0x403238, 1f, 1.19f);
 
     private enum Model { HUMAN, RIVAL, GRISHA }
 
@@ -69,20 +72,22 @@ final class NpcRenderer {
     private final float[] grips = new float[32];
     private final int[] glassSlots = new int[NpcSystem.CAPACITY];
     private int program, matrix, poseUniform, paletteUniform, lightingUniform, sunUniform, eyeUniform;
-    private int humanIndices, rivalIndices, grishaIndices, grishaGlassIndices;
-    private int portraitTexture, bodyTexture;
+    private int humanIndices, rivalIndices, grishaIndices, grishaGlassIndices, artemIndices;
+    private int portraitTexture, artemTexture, bodyTexture;
 
     /** Recreates handles in the current context, including after GLSurfaceView context loss. */
     void load(Scene scene, boolean useVao, int bodyTexture) throws Exception {
-        program = buffers[0] = buffers[1] = vao[0] = portraitTexture = 0;
+        program = buffers[0] = buffers[1] = vao[0] = portraitTexture = artemTexture = 0;
         this.bodyTexture = bodyTexture;
         try {
             PortraitMesh head = PortraitMesh.read(scene.context.getAssets().open(PORTRAIT_HEAD), false);
-            MeshData mesh = new MeshData(head, readBody(scene));
+            PortraitMesh artem = readOptional(scene, ARTEM_HEAD, false);
+            MeshData mesh = new MeshData(head, readOptional(scene, PORTRAIT_BODY, true), artem);
             humanIndices = mesh.humanIndices;
             rivalIndices = mesh.rivalIndices;
             grishaIndices = mesh.grishaIndices;
             grishaGlassIndices = head.glassIndices;
+            artemIndices = mesh.artemIndices;
             program = scene.link(VERTEX, FRAGMENT);
             matrix = glGetUniformLocation(program, "uVP");
             poseUniform = glGetUniformLocation(program, "uPose[0]");
@@ -105,6 +110,7 @@ final class NpcRenderer {
             glBindBuffer(GL_ARRAY_BUFFER, 0);
             try {
                 portraitTexture = scene.texture("grisha-portrait.webp", PORTRAIT_UNIT, false);
+                if (artem != null) artemTexture = scene.texture(ARTEM_ATLAS, PORTRAIT_UNIT, false);
             } finally {
                 glActiveTexture(GL_TEXTURE0 + PORTRAIT_UNIT);
                 glBindTexture(GL_TEXTURE_2D, bodyTexture);
@@ -117,14 +123,14 @@ final class NpcRenderer {
         }
     }
 
-    private static PortraitMesh readBody(Scene scene) throws IOException {
+    private static PortraitMesh readOptional(Scene scene, String name, boolean body) throws IOException {
         InputStream source;
         try {
-            source = scene.context.getAssets().open(PORTRAIT_BODY);
+            source = scene.context.getAssets().open(name);
         } catch (FileNotFoundException missingOnOlderBuild) {
             return null;
         }
-        return PortraitMesh.read(source, true);
+        return PortraitMesh.read(source, body, name);
     }
 
     /** Call only on the owning GL context if the renderer is discarded before context loss. */
@@ -133,7 +139,8 @@ final class NpcRenderer {
         if (buffers[0] != 0 || buffers[1] != 0) glDeleteBuffers(2, buffers, 0);
         if (program != 0) glDeleteProgram(program);
         if (portraitTexture != 0) glDeleteTextures(1, new int[]{portraitTexture}, 0);
-        program = buffers[0] = buffers[1] = vao[0] = portraitTexture = bodyTexture = 0;
+        if (artemTexture != 0) glDeleteTextures(1, new int[]{artemTexture}, 0);
+        program = buffers[0] = buffers[1] = vao[0] = portraitTexture = artemTexture = bodyTexture = 0;
     }
 
     private void bindBuffers() {
@@ -176,23 +183,30 @@ final class NpcRenderer {
             }
             boolean rival = a.kind == NpcSystem.Kind.RIVAL;
             boolean grisha = a.kind == NpcSystem.Kind.STORY && a.appearance == NpcSystem.GRISHA_APPEARANCE;
+            boolean artem = a.kind == NpcSystem.Kind.STORY && a.appearance == NpcSystem.ARTEM_APPEARANCE;
             Style[] styles = rival ? COURIERS : HUMANS;
             int index = a.appearance % styles.length;
-            Style style = grisha ? GRISHA : styles[index < 0 ? index + styles.length : index];
+            Style style = grisha ? GRISHA : artem ? ARTEM : styles[index < 0 ? index + styles.length : index];
             uploadPose(scene, a, rival, style);
             glUniform3fv(paletteUniform, 4, style.palette, 0);
             int first = grisha ? humanIndices + rivalIndices : rival ? humanIndices : 0;
             int count = grisha ? grishaIndices - grishaGlassIndices : rival ? rivalIndices : humanIndices;
-            if (grisha) {
-                if (grishaGlassIndices > 0 && glassesNear(a, eyeX, eyeY, eyeZ))
-                    glassSlots[glassCount++] = slot;
+            int texture = grisha ? portraitTexture : 0;
+            if (grisha && grishaGlassIndices > 0 && glassesNear(a, eyeX, eyeY, eyeZ)) {
+                glassSlots[glassCount++] = slot;
+            } else if (artem && artemIndices > 0) {
+                first = humanIndices + rivalIndices + grishaIndices;
+                count = artemIndices;
+                texture = artemTexture;
+            }
+            if (texture != 0) {
                 glActiveTexture(GL_TEXTURE0 + PORTRAIT_UNIT);
-                glBindTexture(GL_TEXTURE_2D, portraitTexture);
+                glBindTexture(GL_TEXTURE_2D, texture);
             }
             try {
                 glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
             } finally {
-                if (grisha) glBindTexture(GL_TEXTURE_2D, bodyTexture);
+                if (texture != 0) glBindTexture(GL_TEXTURE_2D, bodyTexture);
             }
         }
         if (lightingZone < 0) return;
@@ -402,7 +416,10 @@ final class NpcRenderer {
         }
 
         static PortraitMesh read(InputStream source, boolean body) throws IOException {
-            String name = body ? PORTRAIT_BODY : PORTRAIT_HEAD;
+            return read(source, body, body ? PORTRAIT_BODY : PORTRAIT_HEAD);
+        }
+
+        static PortraitMesh read(InputStream source, boolean body, String name) throws IOException {
             int magic = body ? 0x47524231 : 0x47525031;
             try (DataInputStream in = new DataInputStream(source)) {
                 if (in.readInt() != magic) throw new IOException("Invalid magic in " + name);
@@ -437,8 +454,10 @@ final class NpcRenderer {
                         throw new IOException("Mixed rendering materials in " + name + " triangle");
                     if (material == GLASS) glassIndices += 3;
                     else if (glassIndices != 0)
-                        throw new IOException("Lenses must form the final triangles in grisha-head.bin");
+                        throw new IOException("Lenses must form the final triangles in " + name);
                 }
+                if (name.equals(ARTEM_HEAD) && glassIndices != 0)
+                    throw new IOException("Unexpected lenses in " + name);
                 return new PortraitMesh(data, vertices, indices, glassIndices);
             }
         }
@@ -454,14 +473,22 @@ final class NpcRenderer {
 
     private static final class MeshData {
         final ByteBuffer vertices, indices;
-        final int humanIndices, rivalIndices, grishaIndices;
+        final int humanIndices, rivalIndices, grishaIndices, artemIndices;
 
         MeshData(PortraitMesh head, PortraitMesh body) {
+            this(head, body, null);
+        }
+
+        MeshData(PortraitMesh head, PortraitMesh body, PortraitMesh artem) {
             int bodyVertices = body == null ? 0 : body.vertexCount;
             int bodyIndices = body == null ? 0 : body.indexCount;
-            vertices = ByteBuffer.allocateDirect(90_000 + (head.vertexCount + bodyVertices) * STRIDE)
+            int extraVertices = artem == null ? 0 : artem.vertexCount;
+            int extraIndices = artem == null ? 0 : artem.indexCount;
+            // The extra actor reuses the human outfit vertices and their indices.
+            int generatedIndexBytes = artem == null ? 39_000 : 78_000;
+            vertices = ByteBuffer.allocateDirect(90_000 + (head.vertexCount + bodyVertices + extraVertices) * STRIDE)
                     .order(ByteOrder.nativeOrder());
-            indices = ByteBuffer.allocateDirect(39_000 + (head.indexCount + bodyIndices) * Short.BYTES)
+            indices = ByteBuffer.allocateDirect(generatedIndexBytes + (head.indexCount + bodyIndices + extraIndices) * Short.BYTES)
                     .order(ByteOrder.nativeOrder());
             person(Model.HUMAN);
             humanIndices = indices.position() / 2;
@@ -471,8 +498,25 @@ final class NpcRenderer {
             else appendMesh(body);
             appendMesh(head);
             grishaIndices = indices.position() / 2 - humanIndices - rivalIndices;
+            int artemStart = indices.position();
+            if (artem != null) {
+                appendHumanOutfit();
+                appendMesh(artem);
+            }
+            artemIndices = (indices.position() - artemStart) / Short.BYTES;
             vertices.flip();
             indices.flip();
+        }
+
+        private void appendHumanOutfit() {
+            for (int at = 0; at < humanIndices * Short.BYTES; at += 3 * Short.BYTES) {
+                int vertex = (indices.getShort(at) & 0xffff) * STRIDE;
+                int part = vertices.get(vertex + 15), material = vertices.get(vertex + 19);
+                // The baked head includes the neck above the existing jacket collar.
+                if (part == HEAD || (part == TORSO && material == SKIN)) continue;
+                indices.putShort(indices.getShort(at)).putShort(indices.getShort(at + 2))
+                       .putShort(indices.getShort(at + 4));
+            }
         }
 
         private void appendMesh(PortraitMesh mesh) {

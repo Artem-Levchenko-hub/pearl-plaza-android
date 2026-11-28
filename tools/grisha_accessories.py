@@ -123,8 +123,8 @@ def _pinna_occlusion(uv, depth):
     return np.maximum(opposite, 0.).mean(axis=1) / (np.pi / 2.)
 
 
-def _pinna():
-    outline = _sample_curve(EAR_OUTLINE, steps=3, closed=True)
+def _pinna(outline_steps=3):
+    outline = _sample_curve(EAR_OUTLINE, steps=outline_steps, closed=True)
     count = len(outline)
     radial = np.array([1., .972, .940, .908, .874, .830, .783, .732, .676,
                        .617, .552, .473, .395, .307, .226, .147, .073])

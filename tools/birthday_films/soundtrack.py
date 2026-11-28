@@ -162,6 +162,7 @@ def score(mix, start, level, *, exposed=True):
 # contact and motion times in render/hero_shots.py and staging/staged.py.
 ROOMS = {'grisha_hall','ending_director','ending_fired','epilogue'}
 DANCE = {'sample','vlad_dance','vlad_again','credits'}
+CANAL = {'canal_lift','canal_bucket','canal_snake'}
 
 
 def soundtrack(shot, seconds):
@@ -171,7 +172,7 @@ def soundtrack(shot, seconds):
         if seconds > 1.69:
             m.ambient('room',start=1.69)
     else:
-        m.ambient('room' if shot in ROOMS else 'canal' if shot=='canal_snake' else 'city')
+        m.ambient('room' if shot in ROOMS else 'canal' if shot in CANAL else 'city')
     if shot in DANCE:
         score(m,.03,.94 if shot=='credits' else .67,exposed=shot=='credits')
     elif shot in ('denis_party','ending_director','ending_fired','epilogue'):
@@ -205,6 +206,32 @@ def soundtrack(shot, seconds):
         m.add(4.14,metal(m,.21),.11,-.16)
         m.add(4.53,pour(m),.245,.19)
         m.add(4.92,pour(m)[:round(.43*RATE)],.072,-.08)
+    if shot == 'canal_lift':
+        steps(m,.30,1.65,4,.074)
+        for at,side in ((2.21,-.18),(3.94,.12)):
+            m.add(at,swish(m,.74),.136,side)
+            m.add(at+.29,contact(m,.24),.179,side)
+            m.add(at+.59,contact(m,.32),.105,-side)
+        m.add(5.42,swish(m,.40),.103,-.11)
+    if shot == 'canal_bucket':
+        steps(m,.20,.86,3,.075)
+        m.add(1.34,metal(m,.40),.181,-.21)
+        m.add(1.76,metal(m,.27),.081,-.12)
+        steps(m,2.49,4.45,5,.073)
+        m.add(4.63,pour(m),.205,-.15)
+        m.add(4.91,metal(m,.20),.063,-.15)
+        m.add(5.53,pour(m)[:round(.79*RATE)],.144,-.17)
+        m.add(6.02,metal(m,.31),.075,-.05)
+        m.add(6.83,pour(m)[:round(.44*RATE)],.058,.06)
+    if shot == 'denis_door':
+        steps(m,.25,4.26,9,.072)
+        steps(m,.59,4.63,8,.040)
+        m.add(4.86,note(86,.16,True),.084,.22)
+        m.add(5.68,metal(m,.31),.177,.18)
+        m.add(5.78,contact(m,.36),.203,.13)
+        m.add(6.14,swish(m,.45),.078,.03)
+        steps(m,6.67,7.58,3,.069)
+        score(m,6.01,.23,exposed=False)
     if shot == 'denis_party':
         steps(m,.21,1.51,4,.044)
     if shot == 'ending_director':

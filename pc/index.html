@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Жемчужный переполох · ПК</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="world" aria-label="Игровой район"></canvas>
+  <div id="hud" hidden>
+    <section class="objective" aria-label="Цель">
+      <div class="objective-bar"><span id="progress"></span><span id="distance"></span></div>
+      <h1 id="objective"></h1>
+    </section>
+    <div id="marker" hidden><span></span><div id="marker-name"></div></div>
+    <div id="subtitle" aria-live="polite" hidden></div>
+    <button id="interact" class="interact" hidden><kbd>E</kbd> <span></span></button>
+    <button id="checkpoints" class="checkpoints"><kbd>F2</kbd> Этапы</button>
+    <span id="mouse-hint" hidden>Щёлкни по игре, чтобы управлять камерой</span>
+  </div>
+
+  <dialog id="pause" class="panel" open>
+    <p class="episode">День рождения Дениса</p>
+    <h2>Жемчужный<br>переполох</h2>
+    <p id="status" role="status">Загружается район…</p>
+    <div class="buttons">
+      <button id="resume" class="primary" disabled>Играть</button>
+      <button id="choose" disabled>Выбрать этап</button>
+    </div>
+    <dl class="controls">
+      <div><dt>Ходьба</dt><dd><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dd></div>
+      <div><dt>Камера</dt><dd>Мышь</dd></div>
+      <div><dt>Бег</dt><dd><kbd>Shift</kbd></dd></div>
+      <div><dt>Прыжок</dt><dd><kbd>Пробел</kbd></dd></div>
+      <div><dt>Действие</dt><dd><kbd>E</kbd></dd></div>
+      <div><dt>Быстрый переход</dt><dd><kbd>G</kbd></dd></div>
+    </dl>
+    <a class="help" href="README.txt" target="_blank" rel="noopener">Инструкция и материалы</a>
+  </dialog>
+
+  <dialog id="stages" class="panel" aria-labelledby="stages-title">
+    <div class="panel-title">
+      <h2 id="stages-title">Этапы сюжета</h2>
+      <button id="close-stages" aria-label="Закрыть">Esc</button>
+    </div>
+    <fieldset>
+      <legend>Концовка для теста</legend>
+      <label><input type="radio" name="ending" value="director"> Денис остаётся директором</label>
+      <label><input type="radio" name="ending" value="fired" checked> У Дениса новая глава</label>
+    </fieldset>
+    <div id="stage-list" class="stage-list"></div>
+    <div class="buttons">
+      <button id="restart">Новая игра</button>
+      <button id="jump" class="primary">К текущей цели</button>
+    </div>
+  </dialog>
+
+  <dialog id="film" aria-label="Кат-сцена">
+    <video id="video" playsinline preload="auto" controls></video>
+    <div class="film-options">
+      <span id="film-message" role="status"></span>
+      <button id="film-play" hidden>Смотреть</button>
+      <button id="film-speed" aria-label="Ускорить ролик" aria-pressed="false">2×</button>
+      <button id="skip">Пропустить <kbd>Esc</kbd></button>
+    </div>
+  </dialog>
+
+  <script defer src="assets.js"></script>
+  <script defer src="story-data.js"></script>
+  <script defer src="collision-data.js"></script>
+  <script defer src="ground-relief.js"></script>
+  <script defer src="collision.js"></script>
+  <script defer src="renderer.js"></script>
+  <script defer src="story.js"></script>
+  <script defer src="game.js"></script>
+</body>
+</html>

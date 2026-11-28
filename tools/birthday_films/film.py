@@ -151,11 +151,11 @@ class Titles:
 
 
 class Film:
-    def __init__(self, assets, packed, cast, width, height):
+    def __init__(self, assets, packed, cast, width, height, *, artem_head=None, artem_portrait=None):
         self.gl = GL(width, height)
         try:
             self.backdrop = Backdrop(self.gl, assets, packed)
-            self.npcs = NPCs(self.gl, cast, assets)
+            self.npcs = NPCs(self.gl, cast, assets, artem_head=artem_head, artem_portrait=artem_portrait)
             self.hero = Hero(self.gl, packed, assets)
             self.props = PropModels(self.gl)
             self.titles = Titles(width, height)
@@ -266,6 +266,8 @@ def main():
     parser.add_argument('--assets', required=True, type=Path, help='Android app/src/main/assets path')
     parser.add_argument('--packed', type=Path, help='Generated gameMesh directory. Raw original .bin meshes are also supported')
     parser.add_argument('--cast', type=Path, help='Game NPC desktop export directory')
+    parser.add_argument('--artem-head', type=Path, help='Override the game’s Artem GRP1 head')
+    parser.add_argument('--artem-portrait', type=Path, help='Override the game’s Artem portrait texture')
     parser.add_argument('--module', required=True, type=Path, action='append', help='Shot module with a SHOTS dictionary. Repeat for additional modules')
     parser.add_argument('--output', required=True, type=Path, help='Destination directory')
     parser.add_argument('--width', default=640, type=int)
@@ -276,6 +278,10 @@ def main():
     options = parser.parse_args()
     if options.width < 2 or options.height < 2 or options.width % 2 or options.height % 2 or options.fps < 1:
         parser.error('width and height must be positive even numbers, and fps must be positive')
+    if bool(options.artem_head) != bool(options.artem_portrait):
+        parser.error('--artem-head and --artem-portrait must be supplied together')
+    if options.artem_head and not all(p.is_file() for p in (options.artem_head, options.artem_portrait)):
+        parser.error('the Artem head and portrait must both exist')
     shots = load_shots(options.module)
     names = options.shots or list(shots)
     unknown = [name for name in names if name not in shots]
@@ -283,7 +289,8 @@ def main():
         parser.error(f'unknown shot: {", ".join(unknown)}')
     options.output.mkdir(parents=True, exist_ok=True)
     packed = options.packed or options.assets.parents[2] / 'build' / 'generated' / 'gameMeshes'
-    with Film(options.assets, packed, options.cast, options.width, options.height) as film:
+    with Film(options.assets, packed, options.cast, options.width, options.height,
+              artem_head=options.artem_head, artem_portrait=options.artem_portrait) as film:
         print(film.gl.fn('glGetString', S, U)(0x1F01).decode(), flush=True)
         for name in names:
             duration, stage = shots[name]

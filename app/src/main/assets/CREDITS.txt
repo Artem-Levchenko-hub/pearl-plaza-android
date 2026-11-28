@@ -56,3 +56,14 @@ https://creativecommons.org/licenses/by-sa/4.0/
 https://commons.wikimedia.org/wiki/File:Katernikov_Street_SPB_01.jpg
 https://creativecommons.org/licenses/by-sa/4.0/
 
+
+Городские PBR-покрытия: Concrete Pavers (Amal Kumar), Concrete Pavement 02 и Asphalt 07 (Charlotte Baglioni),
+Concrete Wall 004 (съёмка Charlotte Baglioni, обработка Dario Barresi) — Poly Haven, CC0 1.0.
+Использованы адаптированные цвет, Normal GL и высота. Карты упакованы в существующий surfaces.webp.
+https://polyhaven.com/a/concrete_pavers
+https://polyhaven.com/a/concrete_pavement_02
+https://polyhaven.com/a/asphalt_07
+https://polyhaven.com/a/concrete_wall_004
+https://polyhaven.com/license
+https://creativecommons.org/publicdomain/zero/1.0/
+

@@ -16,6 +16,7 @@ final class BirthdayScenario {
     private static final float NASTYA_X = 169.32f, NASTYA_Z = 382.89f;
     private static final float[][] PARK_RUN = {{162.67f, 382.92f}, {162.51f, 385.47f}, {162.52f, 388.15f}};
     private static final float CLINIC_X = -91.35f, CLINIC_Z = -247.50f;
+    private static final float CLINIC_SEAT_X = CLINIC_X + .035f, CLINIC_SEAT_Z = CLINIC_Z + .28f;
     private static final float GRISHA_YARD_X = 173.40f, GRISHA_YARD_Z = 346.60f;
     private static final float GRISHA_LANDING_X = 172.20f, GRISHA_LANDING_Z = 341.90f;
     // The balcony, corridor and apartment scenes use the playable outdoor approaches.
@@ -38,32 +39,48 @@ final class BirthdayScenario {
             "Марк: Сходи в магазин. Я пока отмоюсь."
     };
 
-    // Append new entries to keep the bit positions used by saves.
+    // Declaration order is playback order. Save bits 5–25 are fixed by 0.7.0.
     private enum Clip {
-        ARRIVAL("arrival"), VLAD_DANCE("vlad_dance"), PARK_MARK("park_mark"), PARK_NASTYA("park_nastya"),
-        SERYOGA_ASH_TRAY("seryoga_ashtray"), POCKET_ROUTE("pocket_route"), CLINIC_BENCH("clinic_bench"),
-        BAKERY_LIZA("bakery_liza"), ARTEM_WAKES("artem_wakes"), GRISHA_CALL("grisha_call"),
-        GRISHA_WAIT("grisha_wait"), GRISHA_HALL("grisha_hall"), VLAD_AGAIN("vlad_again"),
-        GRISHA_BALCONY("grisha_balcony"), CANAL_SNAKE("canal_snake"), DENIS_PARTY("denis_party"),
-        ENDING_DIRECTOR("ending_director"), ENDING_FIRED("ending_fired"), EPILOGUE("epilogue"),
-        CREDITS("credits"), POST_CREDITS("post_credits");
+        ARRIVAL("arrival", 5),
+        VLAD_DANCE("vlad_dance", 6),
+        PARK_MARK("park_mark", 7),
+        PARK_NASTYA("park_nastya", 8),
+        SERYOGA_ASH_TRAY("seryoga_ashtray", 9),
+        POCKET_ROUTE("pocket_route", 10),
+        CLINIC_BENCH("clinic_bench", 11),
+        BAKERY_LIZA("bakery_liza", 12),
+        ARTEM_WAKES("artem_wakes", 13),
+        GRISHA_CALL("grisha_call", 14),
+        GRISHA_WAIT("grisha_wait", 15),
+        GRISHA_HALL("grisha_hall", 16),
+        VLAD_AGAIN("vlad_again", 17),
+        GRISHA_BALCONY("grisha_balcony", 18),
+        CANAL_LIFT("canal_lift", 27),
+        CANAL_BUCKET("canal_bucket", 28),
+        CANAL_SNAKE("canal_snake", 19),
+        DENIS_DOOR("denis_door", 29),
+        DENIS_PARTY("denis_party", 20),
+        ENDING_DIRECTOR("ending_director", 21),
+        ENDING_FIRED("ending_fired", 22),
+        EPILOGUE("epilogue", 23),
+        CREDITS("credits", 24),
+        POST_CREDITS("post_credits", 25);
 
         final String id;
         final int bit;
 
-        Clip(String id) {
+        Clip(String id, int saveBit) {
             this.id = id;
-            this.bit = 1 << ordinal();
+            this.bit = 1 << saveBit;
         }
     }
 
     private static final Clip[] CLIPS = Clip.values();
-    private static final int STAGE_BITS = 5;
-    private static final int STAGE_MASK = (1 << STAGE_BITS) - 1;
-    private static final int CLIP_MASK = (1 << CLIPS.length) - 1;
-    private static final int ARRIVAL_SEEN = 1 << (STAGE_BITS + CLIPS.length);
+    private static final int STAGE_MASK = (1 << 5) - 1;
+    private static final int ARRIVAL_SEEN = 1 << 26;
     private static final int SAVE_FORMAT = 1 << 30;
-    private static final int SAVE_MASK = SAVE_FORMAT | ARRIVAL_SEEN | (CLIP_MASK << STAGE_BITS) | STAGE_MASK;
+    private static final int CLIP_MASK = (SAVE_FORMAT - 1) & ~(ARRIVAL_SEEN | STAGE_MASK);
+    private static final int SAVE_MASK = SAVE_FORMAT | ARRIVAL_SEEN | CLIP_MASK | STAGE_MASK;
 
     enum Stage {
         VLAD(0, 0, "Найди Влада у заднего входа", "Влад", "Поговорить с Владом", VLAD_X, VLAD_Z),
@@ -129,7 +146,7 @@ final class BirthdayScenario {
     private String[] dialogue;
     private int line;
     private float lineTime;
-    private int vlad = -1, mark = -1, nastya = -1, grisha = -1, parkLeg;
+    private int vlad = -1, mark = -1, nastya = -1, grisha = -1, artem = -1, parkLeg;
     private float delay;
     private boolean running;
     private int pendingClips;
@@ -143,7 +160,7 @@ final class BirthdayScenario {
     String subtitle() { return subtitle; }
 
     synchronized int saveState() {
-        int state = (pendingClips << STAGE_BITS) | (arrivalSeen ? ARRIVAL_SEEN : 0);
+        int state = pendingClips | (arrivalSeen ? ARRIVAL_SEEN : 0);
         return state == 0 ? stage.saveCode : SAVE_FORMAT | state | stage.saveCode;
     }
 
@@ -151,7 +168,8 @@ final class BirthdayScenario {
         cast.removeStoryActor(vlad);
         clearParkCast();
         cast.removeStoryActor(grisha);
-        vlad = grisha = -1;
+        cast.removeStoryActor(artem);
+        vlad = grisha = artem = -1;
         parkLeg = 0;
         delay = 0f;
         running = false;
@@ -167,7 +185,7 @@ final class BirthdayScenario {
             if (candidate.saveCode != code) continue;
             stage = candidate;
             if (hasFilmState) {
-                pendingClips = (saved >>> STAGE_BITS) & CLIP_MASK;
+                pendingClips = saved & CLIP_MASK;
                 arrivalSeen = (saved & ARRIVAL_SEEN) != 0;
             }
             return;
@@ -182,9 +200,12 @@ final class BirthdayScenario {
 
     synchronized String pollClip() {
         if (pendingClips == 0) return null;
-        Clip next = CLIPS[Integer.numberOfTrailingZeros(pendingClips)];
-        pendingClips &= ~next.bit;
-        return next.id;
+        for (Clip next : CLIPS) {
+            if ((pendingClips & next.bit) == 0) continue;
+            pendingClips &= ~next.bit;
+            return next.id;
+        }
+        return null;
     }
 
     synchronized void completeClip(String id) {
@@ -221,6 +242,7 @@ final class BirthdayScenario {
 
     synchronized void update(float dt, Runner runner, boolean onFoot) {
         updateDialogue(dt);
+        updateArtem(dt, runner);
         if (vlad < 0 && near(runner, VLAD_X, VLAD_Z, ACTOR_RANGE)) {
             vlad = cast.spawn(NpcSystem.Kind.STORY, VLAD_X, VLAD_Z, .9f, VLAD_APPEARANCE);
         }
@@ -251,6 +273,23 @@ final class BirthdayScenario {
         if (stage == Stage.NASTYA && delay == 0f && nastya < 0 && near(runner, NASTYA_X, NASTYA_Z, ACTOR_RANGE)) {
             nastya = cast.spawn(NpcSystem.Kind.STORY, NASTYA_X, NASTYA_Z, -.6f, NASTYA_APPEARANCE);
         }
+    }
+
+    private void updateArtem(float dt, Runner runner) {
+        boolean resting = stage == Stage.CLINIC_BENCH || stage == Stage.BAKERY_LIZA || stage == Stage.ARTEM_WAKE;
+        if (!resting && stage != Stage.GRISHA_CALL) {
+            if (artem >= 0) cast.removeStoryActor(artem);
+            artem = -1;
+            return;
+        }
+        if (artem < 0 && near(runner, CLINIC_X, CLINIC_Z, ACTOR_RANGE)) {
+            artem = cast.spawn(NpcSystem.Kind.STORY, CLINIC_SEAT_X, CLINIC_SEAT_Z,
+                               (float) (Math.PI / 2.), NpcSystem.ARTEM_APPEARANCE);
+            NpcSystem.Actor newcomer = cast.find(artem);
+            if (newcomer != null) newcomer.storyCrouch = resting ? .96f : 0f;
+        }
+        NpcSystem.Actor actor = cast.find(artem);
+        if (actor != null && !resting) actor.storyCrouch *= Math.max(0f, 1f - dt * 5f);
     }
 
     private void updateMark(float dt, Runner runner, boolean onFoot, NpcSystem.Actor actor) {
@@ -342,13 +381,13 @@ final class BirthdayScenario {
                         "Денис: Все в сборе. Пойдём вдоль канала.");
                 break;
             case CANAL_SNAKE:
-                advance(Stage.CANAL_BUCKET, null,
+                advance(Stage.CANAL_BUCKET, Clip.CANAL_LIFT,
                         "Серёга: Матисовский змей. Ну-ка, подними!",
                         "Серёга: Что, тяжело? Триста миллионов тонн.",
                         "Марк: Он весь горячий. Давай ведро холодной воды.");
                 break;
             case CANAL_BUCKET:
-                advance(Stage.CANAL_DOUSE, null, "Денис набрал холодную воду.");
+                advance(Stage.CANAL_DOUSE, Clip.CANAL_BUCKET, "Денис набрал холодную воду.");
                 break;
             case CANAL_DOUSE:
                 advance(Stage.DENIS_HOME, Clip.CANAL_SNAKE,
@@ -356,7 +395,8 @@ final class BirthdayScenario {
                         "Рыбак: Опять эти из ЖП.");
                 break;
             case DENIS_HOME:
-                advance(directorEnding ? Stage.PARTY_DIRECTOR : Stage.PARTY_FIRED, Clip.DENIS_PARTY);
+                advance(directorEnding ? Stage.PARTY_DIRECTOR : Stage.PARTY_FIRED, Clip.DENIS_DOOR);
+                queue(Clip.DENIS_PARTY);
                 queue(directorEnding ? Clip.ENDING_DIRECTOR : Clip.ENDING_FIRED);
                 queue(Clip.EPILOGUE);
                 queue(Clip.CREDITS);

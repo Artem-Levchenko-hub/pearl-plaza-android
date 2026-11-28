@@ -21,6 +21,7 @@ final class NpcSystem {
     static final int MAX_COURIERS = 3;
     static final int MAX_STORY = 3;
     static final int GRISHA_APPEARANCE = 6;
+    static final int ARTEM_APPEARANCE = 7;
     static final int CAPACITY = MAX_HUMANS + MAX_COURIERS + MAX_STORY;
     static final float RADIUS = .30f;
     static final float FALL_ANGLE = 1.53f;

@@ -201,7 +201,7 @@ def normals(points, faces):
     return result / np.maximum(1e-12, np.linalg.norm(result, axis=1, keepdims=True))
 
 
-def eye_surface(rim):
+def eye_surface(rim, iris_color=(68., 89., 101.)):
     # The final rows turn back into the fitted skin margin. They carry the wet
     # edge and the lash roots, while the iris and sclera form a single dome.
     bounds = np.stack([rim.min(axis=0), rim.max(axis=0)])
@@ -224,7 +224,7 @@ def eye_surface(rim):
         angle = np.arctan2(coordinates[:, 1], coordinates[:, 0])
         fibers = (.55 * np.sin(31. * angle + 6. * ir) + .39 * np.cos(21. * angle - 9. * ir)
                   + .25 * np.sin(13. * angle + 18. * ir))
-        iris = [68., 89., 101.] + (18. * fibers)[:, None]
+        iris = iris_color + (18. * fibers)[:, None]
         iris += np.exp(-((ir - .52) / .20)**2)[:, None] * [18., 13., 5.]
         iris *= (1. - .61 * smooth((ir - .79) / .18))[:, None]
         pupil = smooth((ir - .39) / .105)[:, None]
@@ -290,9 +290,19 @@ def clip(poly, distances, keep):
     return np.asarray(result)
 
 
-def scalp_mesh(points, faces):
+def hair_volume(angle, rise):
+    # A close taper follows the sides. Footprints of short, diagonal locks
+    # lift the front and the side the hair is combed toward.
+    edge = .00062 + .00038 * max(0., math.cos(angle))
+    front = math.exp(-((angle - .34) / .91)**4)
+    wave = math.sin(12. * angle + 83. * rise + .39 * math.sin(29. * angle))
+    bulk = edge + (.0052 + .0085 * front) * smooth(rise / .045)
+    return bulk + (.0015 + .00125 * front) * smooth(rise / .027) * wave
+
+
+def scalp_mesh(points, faces, *, line=hairline, volume=hair_volume):
     normal = normals(points, faces)
-    signed = points[:, 1] - hairline(longitude(points))
+    signed = points[:, 1] - line(longitude(points))
     skin = np.column_stack([points, normal])
     indices = {}
     out, triangles = [], []
@@ -307,15 +317,8 @@ def scalp_mesh(points, faces):
         for p in polygon:
             position = p[:3]
             angle = longitude(position)
-            rise = max(0., position[1] - hairline(angle))
-            # A close taper follows the sides. Footprints of short, diagonal
-            # locks lift the front and the side the hair is combed toward.
-            edge = .00062 + .00038 * max(0., math.cos(angle))
-            front = math.exp(-((angle - .34) / .91)**4)
-            wave = math.sin(12. * angle + 83. * rise + .39 * math.sin(29. * angle))
-            bulk = edge + (.0052 + .0085 * front) * smooth(rise / .045)
-            bulk += (.0015 + .00125 * front) * smooth(rise / .027) * wave
-            vertex = position + p[3:] * bulk
+            rise = max(0., position[1] - line(angle))
+            vertex = position + p[3:] * volume(angle, rise)
             key = tuple(np.round(position, 8))
             if key not in indices:
                 indices[key] = len(out)
@@ -375,7 +378,7 @@ def append_hair_locks(mesh, scalp, faces):
 
 
 def unit(vectors):
-    return vectors / np.maximum(1.e-9, np.linalg.norm(vectors, axis=1, keepdims=True))
+    return vectors / np.maximum(1.e-9, np.linalg.norm(vectors, axis=-1, keepdims=True))
 
 
 def fit_portrait(points):
@@ -474,7 +477,7 @@ class PortraitMesh:
             out.write(struct.pack('<4sII', b'GRP1', len(vertices), len(indices)))
             out.write(vertices.tobytes())
             out.write(indices.astype('<u2').tobytes())
-        print(f'Grisha portrait: {len(vertices)} vertices, {len(indices) // 3} triangles')
+        print(f'{path.stem}: {len(vertices)} vertices, {len(indices) // 3} triangles')
 
 
 def unwrap(points, faces):

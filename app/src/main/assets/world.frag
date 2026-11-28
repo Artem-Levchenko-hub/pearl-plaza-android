@@ -28,7 +28,8 @@ varying mediump float vFog;
 varying mediump vec3 vReflect;
 varying mediump vec3 vFoot;
 // Four columns and four rows. Insets protect neighbours under mobile filtering.
-vec3 grainTile(float column,float row,vec2 cell,bool mirrored){
+vec3 grainRegion(vec2 origin,vec2 size,vec2 cell,bool mirrored){
+    vec2 span=.992*size;
     vec2 phase=fract(cell);
     vec2 axes=vec2(1.);
     if(mirrored){
@@ -38,11 +39,11 @@ vec3 grainTile(float column,float row,vec2 cell,bool mirrored){
         phase=1.-abs(cycle-1.);
         axes=1.-2.*step(vec2(1.),cycle);
     }
-    vec2 uv=(vec2(column,row)+.004+.992*phase)*.25;
+    vec2 uv=(origin+(.004+.992*phase)*size)*.25;
     // Base the mip footprint on continuous metre coordinates at tile edges.
     vec3 detail;
     #if defined(GL_EXT_shader_texture_lod) && defined(GL_OES_standard_derivatives)
-    detail=texture2DGradEXT(uGrain,uv,.248*axes*dFdx(cell),.248*axes*dFdy(cell)).rgb;
+    detail=texture2DGradEXT(uGrain,uv,.25*span*axes*dFdx(cell),.25*span*axes*dFdy(cell)).rgb;
     #elif defined(GL_OES_standard_derivatives)
     vec2 seam=step(fwidth(cell)+.35,fwidth(phase));
     detail=texture2D(uGrain,uv,-4.*max(seam.x,seam.y)).rgb;
@@ -50,8 +51,11 @@ vec3 grainTile(float column,float row,vec2 cell,bool mirrored){
     detail=texture2D(uGrain,uv).rgb;
     #endif
     // Packed relief stores tangent normals in R/G and height in B.
-    if(mirrored&&row==2.)detail.rg=.5+(detail.rg-.5)*axes;
+    if(mirrored&&origin.y==2.)detail.rg=.5+(detail.rg-.5)*axes;
     return detail;
+}
+vec3 grainTile(float column,float row,vec2 cell,bool mirrored){
+    return grainRegion(vec2(column,row),vec2(1.),cell,mirrored);
 }
 vec3 grainTile(float column,float row,vec2 cell){
     return grainTile(column,row,cell,false);
@@ -168,16 +172,19 @@ vec2 streetCell(float type){
 vec4 originalSign(vec2 uv){
     return texture2D(uSign,vec2(uv.x*.5,uv.y));
 }
-vec3 reliefTile(float column,float row,float normalsRow,vec2 cell,vec2 direction,float grazing,float amplitude,bool mirrored){
+vec3 reliefRegion(vec2 colour,vec2 normal,vec2 size,vec2 cell,vec2 direction,float grazing,float amplitude,bool mirrored){
     float strength=(1.-smoothstep(7.,18.,length(vReflect)))*amplitude;
     vec2 offset=vec2(0.);
     float sunlight=0.;
     if(strength>=.002){
-        vec3 relief=grainTile(column,normalsRow,cell,mirrored);
+        vec3 relief=grainRegion(normal,size,cell,mirrored);
         offset=direction/max(.34,grazing)*(relief.b-.5)*strength*.010;
         sunlight=dot((relief.rg-.5)*2.,vec2(-.48,-.34));
     }
-    return grainTile(column,row,cell+offset,mirrored)*(1.+strength*sunlight*.48);
+    return grainRegion(colour,size,cell+offset,mirrored)*(1.+strength*sunlight*.48);
+}
+vec3 reliefTile(float column,float row,float normalsRow,vec2 cell,vec2 direction,float grazing,float amplitude,bool mirrored){
+    return reliefRegion(vec2(column,row),vec2(column,normalsRow),vec2(1.),cell,direction,grazing,amplitude,mirrored);
 }
 vec3 reliefTile(float column,float row,float normalsRow,vec2 cell,vec2 direction,float grazing,float amplitude){
     return reliefTile(column,row,normalsRow,cell,direction,grazing,amplitude,false);
@@ -262,7 +269,17 @@ void main(){
     else if(material==38.){
         float type=clamp(floor(vUv.x+.5),0.,3.);
         vec3 ray=normalize(vReflect);
-        vec3 detail=reliefTile(type,0.,2.,streetCell(type),ray.xz,abs(ray.y),1.,type==2.);
+        vec2 cell=streetCell(type);
+        // Match the unshaded outer_district walk tint within one RGB8 step.
+        // Type 2 also covers playgrounds, soil, and decks, which retain their finish.
+        vec3 walkTint=vec3(151.,152.,141.)/255.;
+        bool sidewalk=type==2.&&all(lessThan(abs(vColor-walkTint),vec3(1.5/255.)));
+        vec3 detail;
+        // Each eight-cell origin shift spans eleven whole paving repeats.
+        if(type==0.)detail=reliefTile(1.,1.,3.,cell*1.375,ray.xz,abs(ray.y),1.);
+        else if(sidewalk)detail=reliefRegion(vec2(0.,1.),vec2(.5,1.),vec2(.5,1.),
+                                           cell*1.375,ray.xz,abs(ray.y),1.,false);
+        else detail=reliefTile(type,0.,2.,cell,ray.xz,abs(ray.y),1.,type==2.);
         color*=mix(vec3(1.),detail*1.97,.89);
         // Retain the baked ground tint when filtered relief is non-finite.
         if(!all(lessThanEqual(abs(color),vec3(3.))))color=vColor;
@@ -485,7 +502,7 @@ void main(){
     else if(material==15.){
         vec2 trim=fract(vUv/vec2(1.05,.27));
         float seam=smoothstep(.015,.075,min(trim.y,1.-trim.y));
-        float grain=grainTile(3.,0.,vUv*vec2(.44,.65)).r;
+        float grain=grainTile(2.,1.,vUv*.5).r;
         color=vec3(.66,.62,.53)*(.78+.20*seam+.16*grain);
         vec2 frame=vec2(fract(vUv.x/2.34),vUv.y);
         float aperture=min(min(frame.x-.105,.895-frame.x)*2.34,min(frame.y-.80,2.47-frame.y));
@@ -529,6 +546,15 @@ void main(){
         vec2 cell=fract(vUv/vec2(3.25,3.05));
         float pane=step(.18,cell.x)*step(cell.x,.77)*step(.24,cell.y)*step(cell.y,.81);
         float mull=step(.035,abs(cell.x-.45));
+        float scanWeight=(1.-pane)*(1.-smoothstep(13.,35.,length(vReflect)));
+        if(scanWeight>.003){
+            // Material 2/7 walls have metre UVs. Keep glass and the address-specific photographs on their own paths.
+            vec2 scan=vUv*.5;
+            vec3 relief=grainTile(2.,3.,scan);
+            float reliefLight=dot(relief.rg-.5,vec2(-.29,.35))+.11*(relief.b-.5);
+            vec3 concrete=grainTile(2.,1.,scan)*1.992;
+            color*=mix(vec3(1.),concrete*(1.+reliefLight),scanWeight*.78);
+        }
         if(material==2.){
             float bay=mod(floor(vUv.x/3.25),7.);
             float balcony=step(bay,1.1);

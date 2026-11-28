@@ -11,7 +11,8 @@ from zipfile import ZIP_STORED, ZipFile
 STEMS = """
 arrival vlad_dance park_mark park_nastya seryoga_ashtray pocket_route
 clinic_bench bakery_liza artem_wakes grisha_call grisha_wait grisha_hall vlad_again
-grisha_balcony canal_snake denis_party ending_director ending_fired epilogue credits post_credits
+grisha_balcony canal_lift canal_bucket canal_snake denis_door denis_party
+ending_director ending_fired epilogue credits post_credits
 """.split()
 
 

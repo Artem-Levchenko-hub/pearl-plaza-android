@@ -345,8 +345,8 @@ elevation_atlas=katernikov_materials.pack(canal_housing.add_to_signs(sign),
 elevation_atlas.save(assets/'sign.png')
 house_facades.pack(assets/'cladding.jpg')
 with Image.open(Path(__file__).with_name('surfaces-base.jpg')) as surface_source:
-    import asphalt_scan
-    atlas=asphalt_scan.pack_into(surface_source.convert('RGB'))
+    import open_city_materials
+    atlas=open_city_materials.pack_into(surface_source.convert('RGB'))
     katernikov_odd.pack_into(atlas).save(assets/'surfaces.webp',lossless=True,method=4)
 def plaque(x,y,z,width,height,row):
     lo=row*.25+.004;hi=(row+1)*.25-.004

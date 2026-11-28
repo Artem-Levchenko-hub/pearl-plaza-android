@@ -28,10 +28,15 @@ python tools/birthday_films/film.py \
   --packed app/build/generated/gameMeshes \
   --cast /path/to/npc-export \
   --module tools/birthday_films/staged.py --module tools/birthday_films/hero_shots.py \
+  --module tools/birthday_films/extra_shots.py \
   --output /path/to/encoded
 ```
 
 The default is 640×360 at 24 frames per second. Supply shot stems to render a subset, or use `--still 2.25` for a framing preview. The ashtray and balcony clips can be rendered at 960×540 with `--width 960 --height 540 seryoga_ashtray grisha_balcony`. Set `LP_NUM_THREADS` to a suitable number of CPU threads and `MESA_SHADER_CACHE_DIR` to a writable directory when needed.
+
+The canal lift, bucket, and entry scenes are filmed at 854×480. To render just this extension, use `--module tools/birthday_films/extra_shots.py --width 854 --height 480 canal_lift canal_bucket denis_door` with the same assets, cast, and output options.
+
+For the compact APK versions, encode the three silent masters with two-pass libx264 at 1490, 1660, and 1275 kbps respectively. Use the `slow` preset, `main` profile, and `yuv420p`. Then run the soundtrack command on the compact files.
 
 The renderer writes H.264 yuv420p MP4s. The soundtrack script adds the original AAC mix while preserving the video streams. Verify the mixed clips before placing them in `app/src/main/assets/birthday`.
 
@@ -39,5 +44,6 @@ The renderer writes H.264 yuv420p MP4s. The soundtrack script adds the original 
 python tools/birthday_films/soundtrack.py /path/to/encoded /path/to/mixed
 python tools/birthday_films/verify_films.py /path/to/mixed --audio \
   --module tools/birthday_films/staged.py --module tools/birthday_films/hero_shots.py \
+  --module tools/birthday_films/extra_shots.py \
   --manifest film-manifest.json
 ```

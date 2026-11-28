@@ -68,6 +68,7 @@ final class BirthdaySiteRenderer {
             case CLINIC_BENCH:
             case BAKERY_LIZA:
             case ARTEM_WAKE:
+            case GRISHA_CALL:
                 primary = bench;
                 break;
             case CANAL_SNAKE:
