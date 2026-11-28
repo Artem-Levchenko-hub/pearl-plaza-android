@@ -233,13 +233,21 @@ final class WaterSystem {
     }
 
     float cameraFloor(float x,float z,float terrainFloor) {
-        if (!ownsRunner()) return terrainFloor;
+        return cameraFloor(x,z,terrainFloor,false);
+    }
+
+    float cameraFloor(float x,float z,float terrainFloor,boolean vehicleDrop) {
+        if (!vehicleDrop && !ownsRunner()) return terrainFloor;
         if (!extendedShore || ramp!=null) return Math.max(terrainFloor,level);
         return cameraWet(x,z) ? level : terrainFloor;
     }
 
     boolean cameraSolid(float x,float z,float radius,float eyeY) {
-        if (!ownsRunner()) return world.solidAt(x,z,radius,eyeY);
+        return cameraSolid(x,z,radius,eyeY,false);
+    }
+
+    boolean cameraSolid(float x,float z,float radius,float eyeY,boolean vehicleDrop) {
+        if (!vehicleDrop && !ownsRunner()) return world.solidAt(x,z,radius,eyeY);
         if (!extendedShore || ramp!=null) return cameraSolid(x,z,radius);
         float floor=cameraWet(x,z)?level:world.interiorAt(x,z)?world.floorNear(x,z,eyeY):GroundRelief.height(x,z);
         float underside=eyeY-radius;
@@ -320,6 +328,49 @@ final class WaterSystem {
             mountY = runner.y;
         }
         player = runner;
+        return true;
+    }
+
+    boolean vehicleShoreApproach(float x,float z,float y) {
+        if (!extendedShore || ownsRunner() || y<level+.04f || y-level>MAX_BANK_DROP) return false;
+        int cell=localCell(x,z);
+        return cell>=0 && shoreCells[cell]==SHORE_CELL && !inWater(x,z,0);
+    }
+
+    boolean vehicleOverWater(float x,float z) {
+        return inWater(x,z,0);
+    }
+
+    boolean vehicleSplashFits(float x,float z,float radius) {
+        if (!inWater(x,z,radius) || !swimFits(boards,x,z,-1)) return false;
+        for (Board board:boards) if (board.gapSquared(x,z)<radius*radius) return false;
+        return true;
+    }
+
+    boolean vehicleShoreContact(float x,float z,float radius,float sole,float step,World.Contact out) {
+        return world.contactHeightIgnoring(x,z,radius,sole+step,sole,
+                sole+Runner.STANDING_HEIGHT,out,shoreGuards);
+    }
+
+    boolean enterFromVehicle(Runner r,float bankX,float bankZ,float directionX,float directionZ) {
+        if (!extendedShore || ownsRunner() || !swimFits(boards,r.x,r.z,-1)) return false;
+        World.Solid body=waterArea(r.x,r.z,0);
+        haveDryAnchor=false;
+        for (int i=2;i<=7;i++) {
+            float x=bankX-directionX*i*BANK_SAMPLE,z=bankZ-directionZ*i*BANK_SAMPLE;
+            if (!sharesBank(body,x,z) || !dryPoint(x,z)) continue;
+            dryX=x;dryZ=z;haveDryAnchor=true;
+            break;
+        }
+        floating=true;player=r;reentryLocked=false;
+        swimWeight=.48f;stroke=0;
+        clothingWet=Math.max(clothingWet,.48f);
+        hairWet=Math.max(hairWet,.18f);
+        r.y=level-.045f;r.vy=r.turnRate=r.stride=0;
+        r.vx=directionX*.42f;r.vz=directionZ*.42f;r.speed=.42f;
+        r.grounded=false;r.fallen=false;
+        r.clearBufferedJump();r.resetBackwardRun();
+        publishStance(r);
         return true;
     }
 

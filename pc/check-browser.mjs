@@ -97,7 +97,9 @@ const sleepForFilm = id => poll(() => page(`
   document.querySelector("#video").currentSrc.endsWith("/clips/${id}.mp4") &&
   document.querySelector("#video").readyState >= 2
 `), id);
-const objectiveReady = () => poll(() => page('!document.querySelector("#interact").hidden && !document.querySelector("#hud").hidden'), "goal within reach");
+const objectiveReady = () => poll(() => page(`!document.querySelector("#interact").hidden &&
+  !document.querySelector("#hud").hidden && document.querySelector("#interact span").textContent !== "Спросить Серёгу"`),
+  "goal within reach");
 const hudOpen = () => poll(() => page('!document.querySelector("#hud").hidden'), "game HUD");
 
 async function screenshot(name) {
@@ -181,6 +183,27 @@ try {
   await hudOpen();
   assert.equal(await page('document.querySelector("#objective").textContent'),
     stages.find(stage => stage.code === normalStage).objective);
+
+  const seryoga = stages.find(stage => stage.id === "seryoga");
+  await key("F2");
+  await poll(() => page('document.querySelector("#stages").open'), "Seryoga checkpoint");
+  await click(`[data-stage="${seryoga.code}"]`);
+  await objectiveReady();
+  await key("KeyE", "у");
+  await sleepForFilm("seryoga_ashtray");
+  await click("#skip");
+  await hudOpen();
+  await poll(() => page(`!document.querySelector("#interact").hidden &&
+    document.querySelector("#interact span").textContent === "Спросить Серёгу"`), "pocket navigator action");
+  await key("KeyE", "у");
+  await poll(() => page('document.querySelector("#subtitle").textContent.startsWith("Серёга: «Путь к поликлинике»")'),
+    "Seryoga gives a hint without advancing the goal");
+  assert.equal(await page('document.querySelector("#objective").textContent'),
+    stages.find(stage => stage.id === "pocket_route").objective);
+  await key("F2");
+  await click("#end-trial");
+  await hudOpen();
+
   for (const id of ["artem_wake", "canal_snake", "canal_bucket", "denis_home"]) {
     await key("F2");
     await poll(() => page('document.querySelector("#stages").open'), "checkpoint dialog");
@@ -212,7 +235,7 @@ try {
   await poll(() => page('document.querySelector("#resume")?.textContent === "Продолжить"'), "saved story");
   assert.deepEqual(errors, []);
   assert.deepEqual([...external], []);
-  console.log("Chromium 3D, W, G, E, checkpoint button, separate story save, 11 MP4s and director ending passed.");
+  console.log("Chromium 3D, W, G, E, Seryoga in the pocket, checkpoint button, separate story save and director ending passed.");
 } finally {
   if (errors.length) console.error(errors);
   socket?.close();

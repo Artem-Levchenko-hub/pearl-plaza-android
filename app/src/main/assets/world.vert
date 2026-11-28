@@ -278,6 +278,11 @@ void main(){
         vec3 light=vec3(-.481,.816,.317);
         float key=max(0.,dot(n,light));
         vColor=vec3(.90,.93,.97)+key*vec3(.22,.17,.095);
+        // Material 53 is the chest pocket and miniature, with baked palette RGB.
+        if(kind==53.){
+            vColor*=vec3(floor(aUv.x/256.)/255.,mod(aUv.x,256.)/255.,aUv.y);
+            vUv=vec2(0.);
+        }
         bool head=kind==40.&&aUv.x>.5;
         if(head){
             float sky=.5+.5*n.y;

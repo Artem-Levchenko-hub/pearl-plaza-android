@@ -64,7 +64,7 @@ final class Scene implements GLSurfaceView.Renderer {
     final float[] proj=new float[16],view=new float[16],vp=new float[16],planes=new float[24];
     private int skyBuffer,skyArray;
     private boolean vertexArrays;
-    private Mesh[] city,hero,heroShadow,grass;
+    private Mesh[] city,hero,heroShadow,grass,seryogaPocket;
     private MeshGroup[] cityGroups;
     private int bodyTexture,shadowMap,shadowTarget,skeletonLocation;
     volatile int width,height,depthBits,samples,textureLimit;
@@ -106,6 +106,7 @@ final class Scene implements GLSurfaceView.Renderer {
             }
         };
         npcs=new NpcSystem(npcGround);
+        try(InputStream in=c.getAssets().open("pedestrian-routes.bin")){npcs.loadStreetRoutes(in);}
         birthday=new BirthdayScenario(npcs);
         if(w.interiorAt(inventory.pickupX,inventory.pickupZ)){
             npcs.spawn(NpcSystem.Kind.HUMAN,-54.0f,452.6f,.3f,0);
@@ -250,7 +251,7 @@ final class Scene implements GLSurfaceView.Renderer {
     }
     private void createVertexArrays(){
         if(vertexArrays){
-            for(Mesh[] group:new Mesh[][]{city,hero,heroShadow,grass})
+            for(Mesh[] group:new Mesh[][]{city,hero,heroShadow,grass,seryogaPocket})
                 for(Mesh mesh:group)mesh.prepareVertexArray(p,uv,col);
         }
         FloatBuffer vertices=ByteBuffer.allocateDirect(24).order(ByteOrder.nativeOrder()).asFloatBuffer();
@@ -318,6 +319,7 @@ final class Scene implements GLSurfaceView.Renderer {
             for(int i=0;i<uniforms.length;i++)glUniform1i(glGetUniformLocation(streetsProgram,uniforms[i]),i);
             city=Mesh.load(context,"world.bin");hero=Mesh.load(context,"hero.bin");
             heroShadow=Mesh.load(context,"hero-lod.bin");
+            seryogaPocket=Mesh.load(context,"seryoga-pocket.pmesh");
             grass=Mesh.load(context,"grass.bin");
             MeshVisibility.load(context,city);
             cityGroups=MeshGroup.build(city);
@@ -409,8 +411,17 @@ final class Scene implements GLSurfaceView.Renderer {
             }
             vehicle=rides.active;
             if(vehicle!=null){
-                for(int i=0;i<steps;i++)rides.step(runner,sx,sy,gas,brake,back,dt/steps);
-                water.dryOnLand(dt);
+                float step=dt/steps;
+                for(int i=0;i<steps;i++){
+                    if(rides.active!=null)rides.step(runner,sx,sy,gas,brake,back,step,water);
+                    else if(water.ownsRunner())water.step(runner,dx,dz,step);
+                    if(!water.ownsRunner())water.dryOnLand(step);
+                }
+                if(vehicle!=rides.active){
+                    changeRide(rides.active);
+                    skeleton.afterRide();
+                    vehicle=rides.active;
+                }
             }else{
                 boolean movingInWater=water.ownsRunner();
                 if(attack)combat.requestAttack(inventory,canAttack());
@@ -574,6 +585,8 @@ final class Scene implements GLSurfaceView.Renderer {
             glUniform1f(actorCoverageUniform,coverage);
             glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
             for(Mesh m:hero)m.draw(p,uv,col);
+            if(birthday.stage().hasPocketSeryoga())
+                for(Mesh m:seryogaPocket)m.draw(p,uv,col);
             glDisable(GL_BLEND);
         }
         rideRenderer.draw(this,eyeX,eyeY,eyeZ);
@@ -590,7 +603,7 @@ final class Scene implements GLSurfaceView.Renderer {
         territoryStatus=scenario?couriers.status(inventory.isEquipped()):null;
         RideSystem.Vehicle nearby=vehicle==null&&!water.ownsRunner()?rides.nearby(runner):null;
         nearRide=nearby==null?null:nearby.kind;riding=vehicle==null?null:vehicle.kind;
-        rideKph=vehicle==null?0:Math.round(Math.abs(vehicle.speed)*3.6f);
+        rideKph=vehicle==null?0:Math.round(vehicle.groundSpeed()*3.6f);
         inWater=water.ownsRunner();paddling=water.riding();swimStamina=water.stamina();
         attackAvailable=scenario&&paintProgress==0f&&inventory.isEquipped()&&canAttack();
         actionLabel=interactionLabel(vehicle,nearby);
@@ -600,11 +613,11 @@ final class Scene implements GLSurfaceView.Renderer {
 
     private float cameraFloor(float x,float z){
         float floor=world.interiorAt(x,z)?world.floorNear(x,z,runner.y):GroundRelief.height(x,z);
-        return water.cameraFloor(x,z,floor);
+        return water.cameraFloor(x,z,floor,rides.droppingIntoWater());
     }
 
     private boolean cameraSolid(float x,float z,float radius,float y){
-        return water.cameraSolid(x,z,radius,y)||
+        return water.cameraSolid(x,z,radius,y,rides.droppingIntoWater())||
                 rides.carSolidAt(x,z,radius,y);
     }
 
@@ -713,7 +726,13 @@ final class Scene implements GLSurfaceView.Renderer {
         if(territoryMode&&couriers.canPickUp(runner))return "Взять краску";
         if(territoryMode&&couriers.paintingAt(runner)>=0)return "Красить";
         if(inventory.canPickUp(runner.x,runner.y,runner.z))return "Подобрать";
-        return nearby==null?null:nearby.kind.label;
+        if(nearby!=null)return nearby.kind.label;
+        return canAskSeryoga()?"Спросить Серёгу":null;
+    }
+
+    private boolean canAskSeryoga(){
+        BirthdayScenario.Stage stage=birthday.stage();
+        return vitals.alive()&&runner.grounded&&!runner.fallen&&stage.hasPocketSeryoga()&&stage.hasMarker();
     }
 
     private void interactInWorld(){
@@ -755,8 +774,11 @@ final class Scene implements GLSurfaceView.Renderer {
             }
             rideNotice=null;noticeTime=0;
         }else if(wasRiding){
-            rideNotice=Math.abs(rides.active.speed)>.4f?"Сначала остановитесь":"Для выхода нужно свободное место";
+            rideNotice=rides.active.groundSpeed()>.4f?"Сначала остановитесь":"Для выхода нужно свободное место";
             noticeTime=1.6f;
+        }else if(canAskSeryoga()){
+            rideNotice=birthday.stage().pocketHint(runner.x,runner.z,yaw);
+            noticeTime=4f;
         }
     }
 }

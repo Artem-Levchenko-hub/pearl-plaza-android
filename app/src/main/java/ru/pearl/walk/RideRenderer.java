@@ -12,7 +12,7 @@ final class RideRenderer {
     private static final int MODELS=RideSystem.Model.values().length;
     private static final float DRAW_RANGE=120f;
     private final int[] buffers=new int[MODELS], arrays=new int[MODELS], solid=new int[MODELS], blend=new int[MODELS];
-    private int program,vp,body,motion,wheel,surface,eye,bikeSteering,cabinHeight,paint;
+    private int program,vp,body,motion,wheel,wheelGround,surface,eye,bikeSteering,cabinHeight,paint;
     private boolean vao;
     private RideSystem.Vehicle[] nearby;
     void load(Scene scene,boolean useVao)throws IOException{
@@ -21,6 +21,7 @@ final class RideRenderer {
         program=scene.link(World.text(scene.context,"ride.vert"),World.text(scene.context,"ride.frag"));
         vp=glGetUniformLocation(program,"uVP");body=glGetUniformLocation(program,"uBody");
         motion=glGetUniformLocation(program,"uMotion");wheel=glGetUniformLocation(program,"uWheel");
+        wheelGround=glGetUniformLocation(program,"uWheelGround");
         surface=glGetUniformLocation(program,"uSurface");
         paint=glGetUniformLocation(program,"uPaint");cabinHeight=glGetUniformLocation(program,"uCabinHeight");
         bikeSteering=glGetUniformLocation(program,"uBikeSteering");
@@ -81,8 +82,11 @@ final class RideRenderer {
             }
             glUniform4f(body,v.x,v.y,v.z,v.heading);
             glUniform4f(motion,v.spin,v.steer,v.pedal,v.lean);
-            glUniform3f(surface,v.grade,v.crossfall,v.pitch);
+            boolean airborne=v==scene.rides.active&&scene.rides.airborne();
+            glUniform4f(surface,v.grade,v.crossfall,v.pitch,airborne?1f:0f);
             glUniform4f(wheel,model.frontAxle,model.rearAxle,model.radius,model.track);
+            glUniform4f(wheelGround,v.ground.frontLeft-v.y,v.ground.frontRight-v.y,
+                    v.ground.rearLeft-v.y,v.ground.rearRight-v.y);
             glUniform1f(cabinHeight,model.seatHeight);
             glUniform4f(paint,((v.paint>>16)&255)/255f,((v.paint>>8)&255)/255f,(v.paint&255)/255f,v.paint<0?0:1);
             glUniform4f(bikeSteering,BikeRig.STEER_Y,BikeRig.STEER_Z,BikeRig.STEER_RAKE,v.kind==RideSystem.Kind.BICYCLE?1:0);

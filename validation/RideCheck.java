@@ -11,8 +11,12 @@ public final class RideCheck {
         r.y=w.floor(r.x,r.z);
     }
     static World fixture(String obstacles)throws Exception{
+        return fixture(obstacles,"","");
+    }
+    private static World fixture(String obstacles,String raised,String vehicles)throws Exception{
         String json="{\"play\":[[-140,-700],[140,-700],[140,700],[-140,700],[-140,-700]],\"supports\":[],"+
-                "\"spawn\":[0,100],\"yaw\":0,\"obstacles\":["+obstacles+"]}";
+                "\"spawn\":[0,100],\"yaw\":0,\"obstacles\":["+obstacles+"],\"raised\":["+raised+
+                "],\"vehicles\":["+vehicles+"]}";
         return new World(new android.content.Context(){
             public android.content.res.AssetManager getAssets(){return new android.content.res.AssetManager(){
                 public java.io.InputStream open(String name){return new java.io.ByteArrayInputStream(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));}
@@ -420,6 +424,138 @@ public final class RideCheck {
         check(bike.x<-41.2f&&bike.y<.025f,"bicycle comes back down the same curb using rear stick");
     }
 
+    private static String raised(String shape,float height,boolean driveOver){
+        return "["+shape+","+height+","+driveOver+"]";
+    }
+
+    private static void startCar(RideSystem fleet,RideSystem.Vehicle car,float x,float z,float heading){
+        car.x=x;car.z=z;car.heading=heading;car.stop();car.settle(fleet.world);
+        check(fleet.fits(car,x,z,heading),"car starts on a supported footprint");
+        fleet.active=car;
+    }
+
+    private static void mappedCarObstacles(World world){
+        RideSystem rides=new RideSystem(world);
+        RideSystem.Vehicle car=rides.vehicles[2];
+        Runner runner=new Runner(world);
+        startCar(rides,car,-70.788f,486f,0);
+        float rise=0,bank=0;
+        for(int i=0;i<960&&car.z>476.5f;i++){
+            safeStep(rides,runner,0,.32f,false,false,false);
+            rise=Math.max(rise,car.ground.frontRight);
+            bank=Math.max(bank,Math.abs(car.crossfall));
+        }
+        check(car.z<=476.5f&&rise>.32f&&bank>.09f,"car crosses a 33 cm obstacle of the shipped forecourt");
+
+        World.Contact clearance=new World.Contact();
+        for(float[] point:new float[][]{{-59.7f,484.5f},{-43,484.5f},{-61,493},{-41,493}}){
+            float floor=world.floor(point[0],point[1]);
+            check(!world.contactHeight(point[0],point[1],.14f,floor+.35f,floor,floor+1.45f,clearance),
+                    "The forecourt crossing is still blocked at "+point[0]+", "+point[1]);
+        }
+        System.out.println("33 cm forecourt obstacle and both unblocked forecourt crossings verified on the baked map.");
+    }
+
+    private static void carObstacles()throws Exception{
+        World w=fixture("",raised(box(0,99,10,6),.33f,true),"");
+        RideSystem rides=new RideSystem(w);
+        Runner r=new Runner(w);
+        RideSystem.Vehicle car=rides.vehicles[2];
+        startCar(rides,car,0,107,0);
+        boolean climbed=false,restoredOnStep=false;
+        for(int i=0;i<1100&&car.z>92;i++){
+            safeStep(rides,r,0,.38f,false,false,false);
+            climbed|=car.y>.32f;
+            if(!restoredOnStep&&car.grade>.10f){
+                RideSystem loaded=new RideSystem(w);
+                loaded.restore(rides.snapshot(),new Runner(w));
+                check(loaded.active!=null&&loaded.active.x==car.x&&loaded.active.z==car.z
+                        &&Math.abs(loaded.active.y-car.y)<.005f,"restore while the front axle is on the ledge");
+                restoredOnStep=true;
+            }
+        }
+        check(car.z<=92&&car.y<.01f&&climbed&&restoredOnStep,"car climbs then descends a 33 cm ledge, z="+car.z);
+        for(int i=0;i<1250&&car.z<107;i++)safeStep(rides,r,0,0,false,false,true);
+        check(car.z>=107&&car.y<.01f,"car can use the same ledge in reverse");
+
+        w=fixture("",raised(box(.79f,100,.46f,1.5f),.29f,true),"");
+        rides=new RideSystem(w);r=new Runner(w);car=rides.vehicles[2];
+        startCar(rides,car,0,105,0);
+        float bank=0,oneWheelRise=0;
+        for(int i=0;i<760&&car.z>95;i++){
+            safeStep(rides,r,0,.34f,false,false,false);
+            bank=Math.max(bank,car.crossfall);
+            oneWheelRise=Math.max(oneWheelRise,car.y);
+        }
+        check(car.z<=95&&bank>.075f&&oneWheelRise>.055f,"one wheel climbs a block and banks the car");
+
+        for(String obstacle:new String[]{raised(box(0,100,10,.7f),.24f,false),raised(box(0,100,10,1),.62f,true)}){
+            w=fixture("",obstacle,"");rides=new RideSystem(w);r=new Runner(w);car=rides.vehicles[2];
+            startCar(rides,car,0,107,0);
+            car.speed=20;
+            for(int i=0;i<190;i++)safeStep(rides,r,0,1,false,false,false);
+            check(car.z>102&&car.speed==0&&car.y<.01f,"fence and high wall still stop the swept car");
+        }
+        System.out.println("Car crosses a 33 cm ledge both ways, restores on the step, banks on one wheel and stops at barriers.");
+
+        w=fixture("",raised(box(0,100,10,5),.43f,true),"[5,\"suv\",0,10,107,0],[6,\"sports_car\",0,-10,107,0]");
+        rides=new RideSystem(w);r=new Runner(w);car=rides.vehicles[3];
+        startCar(rides,car,0,107,0);
+        for(int i=0;i<1000&&car.z>95;i++)safeStep(rides,r,0,.45f,false,false,false);
+        check(car.z<=95&&car.y<.01f,"SUV crosses a 43 cm ledge");
+        startCar(rides,car,10,107,0);
+        car=rides.vehicles[4];
+        startCar(rides,car,0,107,0);
+        for(int i=0;i<460;i++)safeStep(rides,r,0,.45f,false,false,false);
+        check(car.z>102&&car.speed==0&&car.y<.01f,"sports car stops on an obstacle above its clearance");
+    }
+
+    private static void carRebound(World baked)throws Exception{
+        for(float speed:new float[]{1.2f,14f}){
+            World w=fixture(box(0,100,.24f,.24f));
+            RideSystem rides=new RideSystem(w);
+            Runner runner=new Runner(w);
+            RideSystem.Vehicle car=rides.vehicles[2];
+            startCar(rides,car,0,speed>2?107:103,0);
+            car.speed=speed;
+            float closest=car.z;
+            for(int i=0;i<300;i++){
+                safeStep(rides,runner,0,0,false,false,false);
+                closest=Math.min(closest,car.z);
+            }
+            check(closest<103.01f&&closest>102.6f,"car reached the post without clipping it, z="+closest);
+            float rebound=car.z-closest;
+            check(speed>2?rebound>.30f&&rebound<.85f:rebound<.015f,"post impact at "+speed+" m/s travelled back "+rebound+" m");
+        }
+
+        World w=fixture(box(.66f,100,.25f,.25f),"","[5,\"sedan\",0,10,107,0]");
+        RideSystem rides=new RideSystem(w);
+        Runner runner=new Runner(w);
+        RideSystem.Vehicle car=rides.vehicles[3];
+        startCar(rides,car,0,107,.05f);
+        car.speed=14f;
+        float approachX=0,closest=car.z;
+        for(int i=0;i<300;i++){
+            safeStep(rides,runner,0,0,false,false,false);
+            if(car.z<closest){closest=car.z;approachX=car.x;}
+        }
+        check(Math.abs(car.heading-.05f)>.055f&&Math.abs(car.x-approachX)>.08f&&car.z-closest>.17f,
+                "an off-centre post contact turns and deflects the car");
+        System.out.printf(java.util.Locale.ROOT,"Off-centre post impact: %.2f m lateral, %.2f m return, %.1f° yaw.%n",
+                car.x-approachX,car.z-closest,Math.toDegrees(car.heading-.05f));
+
+        rides=new RideSystem(baked);runner=new Runner(baked);car=rides.vehicles[2];
+        startCar(rides,car,-63.68f,515f,0);
+        car.speed=14;
+        float nearest=car.z;
+        for(int i=0;i<250;i++){
+            safeStep(rides,runner,0,0,false,false,false);
+            nearest=Math.min(nearest,car.z);
+        }
+        check(nearest>510.5f&&nearest<511.2f&&car.z-nearest>.27f&&car.x>-63.42f&&car.heading>.08f,
+                "the baked plaza post deflects and turns the car without penetration");
+    }
+
     private static void plazaEntry(World w){
         RideSystem rides=new RideSystem(w);
         RideSystem.Vehicle bike=rides.vehicles[0];
@@ -588,6 +724,8 @@ public final class RideCheck {
         if(args.length>0){
             switch(args[0]){
                 case "curb": mappedCurb(w); return;
+                case "car-obstacles": carObstacles(); mappedCarObstacles(w); return;
+                case "car-rebound": carRebound(w); return;
                 case "entry": plazaEntry(w); return;
                 case "fleet": districtFleet(w); return;
                 case "scooter": check(Math.abs(RideSystem.Kind.SCOOTER.topSpeed*3.6f-35)<.001f,"35 km/h scooter cap"); return;
@@ -636,6 +774,9 @@ public final class RideCheck {
         buttonOwnership();
         parkedOcclusionAndJump();
         mappedCurb(w);
+        carObstacles();
+        mappedCarObstacles(w);
+        carRebound(w);
         plazaEntry(w);
         districtFleet(w);
         check(Math.abs(RideSystem.Kind.SCOOTER.topSpeed*3.6f-35)<.001f,"35 km/h scooter cap");

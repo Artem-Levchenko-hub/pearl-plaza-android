@@ -5,7 +5,8 @@ uniform mat4 uVP;
 uniform vec4 uBody;  // x, ground, z, heading
 uniform vec4 uMotion; // wheel rotation, steering, crank rotation, roll
 uniform vec4 uWheel;  // front and rear axle Z, radius, half track
-uniform vec3 uSurface; // longitudinal grade, crossfall and sprung chassis pitch
+uniform vec4 uWheelGround; // ground relative to the chassis at front-left, front-right, rear-left, rear-right
+uniform vec4 uSurface; // longitudinal grade, crossfall, chassis pitch, airborne
 uniform vec4 uBikeSteering; // bearing Y/Z, rake from vertical, bicycle flag
 uniform vec3 uEye;
 uniform vec4 uPaint;
@@ -54,7 +55,8 @@ void main(){
         n.yz=rot(n.yz,-uMotion.z);
     }
     bool car=uWheel.w>0.;
-    if((aColor.a>.90 || aColor.b>.45) && (!car || part<.5 || part>4.5)){
+    bool airborne=uSurface.w>.5;
+    if(airborne || ((aColor.a>.90 || aColor.b>.45) && (!car || part<.5 || part>4.5))){
         float pivot=car?.42:0.;
         p.y-=pivot;
         p.xy=rot(p.xy,uMotion.w);n.xy=rot(n.xy,uMotion.w);
@@ -63,6 +65,14 @@ void main(){
     }
     p.xy=rot(p.xy,uSurface.y);n.xy=rot(n.xy,uSurface.y);
     p.yz=rot(p.yz,uSurface.x);n.yz=rot(n.yz,uSurface.x);
+    if(car && !airborne && part>.5 && part<2.5){
+        bool front=part>1.5,left=aPos.x<0.;
+        float ground=front?(left?uWheelGround.x:uWheelGround.y):(left?uWheelGround.z:uWheelGround.w);
+        float axle=front?uWheel.x:uWheel.y;
+        float hubX=left?-uWheel.w:uWheel.w;
+        float chassisAtWheel=hubX*sin(uSurface.y)*cos(uSurface.x)-axle*sin(uSurface.x);
+        p.y+=ground-chassisAtWheel;
+    }
     p.xz=rot(p.xz,uBody.w);n.xz=rot(n.xz,uBody.w);
     gl_Position=uVP*vec4(p+uBody.xyz,1.);
     float light=.82+.12*abs(n.y)+.13*dot(n,vec3(-.48,.816,.317));

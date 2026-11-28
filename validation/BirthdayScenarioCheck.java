@@ -152,8 +152,18 @@ public final class BirthdayScenarioCheck {
     }
 
     private static void checkRestOfStory(World world, Runner runner, BirthdayScenario story) {
+        require(!story.stage().hasPocketSeryoga() && story.stage().pocketHint(runner.x, runner.z, 0) == null,
+                "Seryoga was in the pocket before being found");
         reach(world, runner, story, BirthdayScenario.Stage.SERYOGA);
         require(story.stage().collected == 3, "Pocket navigator did not count as 3/5");
+        story.restoreState(story.saveState());
+        BirthdayScenario.Stage route = story.stage();
+        require(route.hasPocketSeryoga() && route.pocketHint(route.x, route.z + 11, 0).endsWith("11 м прямо."),
+                "The saved pocket navigator did not give the distance and direction to the next goal");
+        require(route.pocketHint(route.x - 6, route.z, 0).endsWith("6 м справа.")
+                        && route.pocketHint(route.x + 6, route.z, 0).endsWith("6 м слева.")
+                        && route.pocketHint(route.x, route.z + 11, (float) Math.PI).endsWith("11 м позади."),
+                "The navigator did not take the camera direction into account");
         take(story, "seryoga_ashtray");
         reach(world, runner, story, BirthdayScenario.Stage.POCKET_ROUTE);
         take(story, "pocket_route");
@@ -230,9 +240,11 @@ public final class BirthdayScenarioCheck {
         String ending = director ? "ending_director" : "ending_fired";
         take(story, ending);
         story.completeClip(ending);
+        require(story.stage().hasPocketSeryoga(), "Seryoga disappeared before the epilogue");
         for (String clip : new String[]{"epilogue", "credits", "post_credits"}) {
             take(story, clip);
             story.completeClip(clip);
+            require(!story.stage().hasPocketSeryoga(), "Seryoga stayed miniature after the epilogue");
         }
         require(story.stage() == BirthdayScenario.Stage.COMPLETE && story.pollClip() == null,
                 "The finale did not terminate without duplicates");

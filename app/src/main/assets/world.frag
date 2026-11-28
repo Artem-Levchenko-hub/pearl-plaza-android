@@ -573,7 +573,7 @@ void main(){
     }
     #else
     float wetCloth=0.,wetHair=0.;
-    if(material>=40.){
+    if(material>=40.&&material!=53.){
         vec3 clothOrSkin=texture2D(uFace,vUv).rgb;
         color=clothOrSkin*vColor;
         color+=vReflect.x*smoothstep(.22,.65,clothOrSkin.r)*vec3(.023,.021,.018);

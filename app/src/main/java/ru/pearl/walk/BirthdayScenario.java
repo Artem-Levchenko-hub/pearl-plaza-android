@@ -138,6 +138,23 @@ final class BirthdayScenario {
         }
 
         boolean hasMarker() { return action != null; }
+
+        boolean hasPocketSeryoga() {
+            return saveCode >= POCKET_ROUTE.saveCode && saveCode <= EPILOGUE.saveCode;
+        }
+
+        String pocketHint(float fromX, float fromZ, float yaw) {
+            if (!hasPocketSeryoga() || !hasMarker()) return null;
+            long distance = Math.round(Math.hypot(x - fromX, z - fromZ));
+            String destination = "Серёга: «" + marker + "»";
+            if (distance < 3) return destination + " рядом.";
+
+            double angle = Math.IEEEremainder(Math.atan2(x - fromX, fromZ - z) - yaw, 2 * Math.PI);
+            double offset = Math.abs(angle);
+            String direction = offset < Math.PI / 4 ? "прямо" : offset > 3 * Math.PI / 4 ? "позади"
+                    : angle > 0 ? "справа" : "слева";
+            return destination + " — " + distance + " м " + direction + ".";
+        }
     }
 
     private final NpcSystem cast;

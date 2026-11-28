@@ -75,6 +75,7 @@ public final class OfflineStoryWitness {
     private JSONObject stage(BirthdayScenario.Stage stage) throws Exception {
         JSONObject result = object("id", stage.name().toLowerCase(Locale.ROOT), "javaName", stage.name(),
                 "code", stage.saveCode, "collected", stage.collected, "progress", stage.progress,
+                "pocketSeryoga", stage.hasPocketSeryoga(),
                 "objective", stage.objective, "marker", stage.marker, "action", stage.action,
                 "position", null, "approach", null, "trigger", null, "edges", new JSONArray(), "completion", null);
         if (stage.hasMarker()) {

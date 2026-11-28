@@ -32,6 +32,9 @@ def pack(assets, packed, cast, output, *, district_only=False):
                 files[visibility.name] = visibility
     if not district_only:
         files['gait.bin'] = assets / 'gait.bin'
+        pocket = assets / 'seryoga-pocket.pmesh'
+        if pocket.is_file():
+            files[pocket.name] = pocket
     npc = None
     if cast and not district_only:
         index_bytes = (cast / 'indices.bin').stat().st_size

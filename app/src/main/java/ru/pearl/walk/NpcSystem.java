@@ -1,5 +1,9 @@
 package ru.pearl.walk;
 
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+
 /** Local pedestrian simulation. Positions and distances use the world's metre coordinates. */
 final class NpcSystem {
     enum Kind { HUMAN, RIVAL, STORY }
@@ -17,7 +21,11 @@ final class NpcSystem {
         void hit(int amount, float attackerX, float attackerZ);
     }
 
-    static final int MAX_HUMANS = 6;
+    static final int MAX_HUMANS = 12;
+    static final int STREET_APPEARANCE = 8, STREET_MODELS = 6;
+    private static final int MAX_STREET = 8;
+    private static final float STREET_NEAR = 12f, STREET_FAR = 60f, STREET_REMOVE = 80f;
+    private static final float STREET_DRIFT = .44f;
     static final int MAX_COURIERS = 3;
     static final int MAX_STORY = 3;
     static final int GRISHA_APPEARANCE = 6;
@@ -81,6 +89,8 @@ final class NpcSystem {
         private boolean scanning, relocated;
         private int health, targetId, blockedTargetId;
         private float blockedX, blockedZ;
+        private StreetRoute street;
+        private int streetTarget, streetDirection;
 
         boolean livingHuman() { return id >= 0 && kind == Kind.HUMAN && health > 0; }
 
@@ -102,16 +112,84 @@ final class NpcSystem {
         }
     }
 
+    /** A dry footway clipped to the space between buildings, roads and water. */
+    private static final class StreetRoute {
+        final float[] points;
+        final int appearance, seed;
+        final float x, z;
+        int actor = -1;
+
+        StreetRoute(float[] points, int index) {
+            this.points = points;
+            appearance = STREET_APPEARANCE + index % STREET_MODELS;
+            float longest = -1f;
+            int edge = 0;
+            for (int i = 0; i < points.length - 2; i += 2) {
+                float gap = distance2(points[i], points[i+1], points[i+2], points[i+3]);
+                if (gap > longest) {
+                    longest = gap;
+                    edge = i;
+                }
+            }
+            seed = edge;
+            float fraction = (index & 1) == 0 ? .42f : .58f;
+            x = points[edge] + fraction * (points[edge+2] - points[edge]);
+            z = points[edge+1] + fraction * (points[edge+3] - points[edge+1]);
+        }
+
+        boolean contains(float x, float z) {
+            for (int i = 0; i < points.length - 2; i += 2) {
+                float ax = points[i], az = points[i+1];
+                float dx = points[i+2] - ax, dz = points[i+3] - az;
+                float lengthSquared = dx*dx + dz*dz;
+                float t = clampUnit(((x-ax)*dx + (z-az)*dz) / lengthSquared);
+                if (distance2(x,z,ax + dx*t,az + dz*t) <= STREET_DRIFT * STREET_DRIFT) return true;
+            }
+            return false;
+        }
+    }
+
     private final Environment environment;
     private final Actor[] actors = new Actor[CAPACITY];
     private int nextId;
     private int noiseRevision, previousHalf;
     private float noiseX, noiseY, noiseZ, noiseRadius, noiseTime;
     private boolean previousHero, previousGrounded;
+    private StreetRoute[] streets = new StreetRoute[0];
+    private float streetRefresh;
 
     NpcSystem(Environment environment) {
         this.environment = environment;
         for (int i = 0; i < CAPACITY; i++) actors[i] = new Actor();
+    }
+
+    void loadStreetRoutes(InputStream source) throws IOException {
+        DataInputStream in = new DataInputStream(source);
+        if (in.readInt() != 0x4e505231) throw new IOException("Invalid NPR1 pedestrian routes");
+        int count = in.readUnsignedShort();
+        if (count == 0 || count > 2048) throw new IOException("Invalid pedestrian route count");
+        StreetRoute[] routes = new StreetRoute[count];
+        for (int index = 0; index < count; index++) {
+            int size = in.readUnsignedByte();
+            if (size < 2 || size > 64) throw new IOException("Invalid pedestrian route point count");
+            float[] points = new float[size * 2];
+            for (int i = 0; i < points.length; i++) {
+                points[i] = in.readFloat();
+                if (!finite(points[i])) throw new IOException("Invalid pedestrian route coordinate");
+            }
+            for (int i = 0; i < points.length - 2; i += 2) {
+                float gap = distance2(points[i], points[i+1], points[i+2], points[i+3]);
+                if (gap < .00000004f || gap > 58f * 58f) throw new IOException("Invalid pedestrian route segment");
+            }
+            routes[index] = new StreetRoute(points, index);
+        }
+        if (in.read() != -1) throw new IOException("Trailing pedestrian route data");
+        for (Actor a : actors) if (a.street != null) {
+            a.id = -1;
+            a.street = null;
+        }
+        streets = routes;
+        streetRefresh = 0f;
     }
 
     /** Returns a stable ID, or -1 if the location or kind cannot be spawned. Heading zero faces -Z. */
@@ -133,6 +211,7 @@ final class NpcSystem {
 
         slot.id = nextId++;
         slot.kind = kind;
+        slot.street = null;
         slot.appearance = appearance;
         slot.x = slot.homeX = slot.goalX = x;
         slot.z = slot.homeZ = slot.goalZ = z;
@@ -270,6 +349,7 @@ final class NpcSystem {
         dt = Math.min(dt, .10f);
         heroTargetable &= finite(heroX) && finite(heroY) && finite(heroZ);
         recordFootfall(dt, heroX, heroY, heroZ, heroTargetable, heroSpeed, heroPhase, heroGrounded);
+        if (streets.length != 0 && finite(heroX) && finite(heroZ)) refreshStreets(dt, heroX, heroZ);
         for (Actor a : actors) {
             if (a.id < 0) continue;
             a.elapsed += dt;
@@ -288,6 +368,46 @@ final class NpcSystem {
                     : a.state == State.SEARCH ? .36f : 0f;
             a.aggression = approach(a.aggression, threat, dt * 2.8f);
         }
+    }
+
+    private void refreshStreets(float dt, float heroX, float heroZ) {
+        streetRefresh -= dt;
+        if (streetRefresh > 0f) return;
+        int count = 0;
+        for (Actor a : actors) {
+            if (a.id < 0 || a.street == null) continue;
+            if (distance2(heroX, heroZ, a.x, a.z) > STREET_REMOVE * STREET_REMOVE) {
+                a.street.actor = a.id = -1;
+                a.street = null;
+            } else count++;
+        }
+        streetRefresh = count >= MAX_STREET ? .55f : .17f;
+        if (count >= MAX_STREET) return;
+        StreetRoute choice = null;
+        float best = Float.POSITIVE_INFINITY;
+        for (StreetRoute route : streets) {
+            if (route.actor >= 0) continue;
+            float distance = distance2(heroX,heroZ,route.x,route.z);
+            if (distance < STREET_NEAR * STREET_NEAR || distance > STREET_FAR * STREET_FAR) continue;
+            float score = Math.abs(distance - 22f * 22f);
+            if (score >= best) continue;
+            float y = environment.floor(route.x, route.z);
+            if (!finite(y) || occupied(null,route.x,y,route.z,2.1f)
+                    || !environment.canOccupy(route.x,route.z,RADIUS,y)) continue;
+            choice = route;
+            best = score;
+        }
+        if (choice == null) return;
+        int direction = (nextId & 1) == 0 ? 1 : -1;
+        int target = choice.seed + (direction > 0 ? 2 : 0);
+        float heading = bearing(choice.points[target] - choice.x, choice.points[target+1] - choice.z);
+        int actorId = spawn(Kind.HUMAN, choice.x, choice.z, heading, choice.appearance);
+        if (actorId < 0) return;
+        Actor a = find(actorId);
+        choice.actor = actorId;
+        a.street = choice;
+        a.streetTarget = target;
+        a.streetDirection = direction;
     }
 
     private void recordFootfall(float dt, float x, float y, float z, boolean targetable,
@@ -363,10 +483,14 @@ final class NpcSystem {
                     pause(a, .75f + a.nextFloat() * 1.25f);
                     break;
                 }
-                turn(a, bearing(dx, dz), 1.95f * dt);
+                float heading = bearing(dx, dz);
+                turn(a, heading, 1.95f * dt);
                 float cruise = .98f + (a.appearance & 3) * .065f;
                 float speed = Math.min(cruise, .23f + distance * 1.55f);
-                if (!advance(a, dt, speed, distance, a.heading, heroX, heroY, heroZ)) pause(a, .22f + a.nextFloat() * .38f);
+                if (!advance(a, dt, speed, distance, a.street == null ? a.heading : heading, heroX, heroY, heroZ)) {
+                    if (a.street != null) reverseStreet(a);
+                    pause(a, .22f + a.nextFloat() * .38f);
+                }
                 break;
             default:
                 break;
@@ -590,6 +714,7 @@ final class NpcSystem {
         for (int i = 0; i <= count; i++) {
             float fraction = i == 0 ? .004f / length : (float) i / count;
             float px = a.x + dx * fraction, pz = a.z + dz * fraction;
+            if (a.street != null && !a.street.contains(px, pz)) return false;
             float nextY = environment.floor(px, pz);
             if (!validStep(px, pz, y, nextY) || occupied(a, px, nextY, pz, RADIUS)) return false;
             y = nextY;
@@ -598,6 +723,10 @@ final class NpcSystem {
     }
 
     private void choosePatrol(Actor a) {
+        if (a.street != null) {
+            followStreet(a);
+            return;
+        }
         for (int i = 0; i < 6; i++) {
             float angle = a.nextFloat() * TAU;
             float radius = 1.4f + a.nextFloat() * 2.65f;
@@ -613,6 +742,24 @@ final class NpcSystem {
             return;
         }
         pause(a, .50f + a.nextFloat() * .75f);
+    }
+
+    private static void followStreet(Actor a) {
+        float[] path = a.street.points;
+        int target = a.streetTarget;
+        if (distance2(a.x, a.z, path[target], path[target+1]) <= .23f * .23f) {
+            int next = target + 2 * a.streetDirection;
+            if (next < 0 || next >= path.length) reverseStreet(a);
+            else a.streetTarget = next;
+        }
+        a.goalX = path[a.streetTarget];
+        a.goalZ = path[a.streetTarget+1];
+        a.state = State.TURN;
+    }
+
+    private static void reverseStreet(Actor a) {
+        a.streetDirection = -a.streetDirection;
+        a.streetTarget = Math.max(0, Math.min(a.street.points.length - 2, a.streetTarget + 2 * a.streetDirection));
     }
 
     private static void pause(Actor a, float seconds) {
@@ -1035,6 +1182,7 @@ final class NpcSystem {
                 && distance2(x, z, heroX, heroZ) <= distance2(a.x, a.z, heroX, heroZ)) return false;
         if (a.kind == Kind.RIVAL && !withinLeash(a, x, z) &&
                 distance2(x, z, a.homeX, a.homeZ) >= distance2(a.x, a.z, a.homeX, a.homeZ)) return false;
+        if (a.street != null && !a.street.contains(x, z)) return false;
         float y = environment.floor(x, z);
         if (!validStep(x, z, a.y, y) || occupied(a, x, y, z, RADIUS)) return false;
         a.x = x;

@@ -15,6 +15,8 @@
   const subtitle = byId("subtitle");
   const marker = byId("marker");
   const keys = new Set();
+  const askSeryoga = "Спросить Серёгу";
+  const actionText = interact.querySelector("span");
   const storageKey = "pearl-plaza-pc-story";
   const releaseKeys = () => keys.clear();
   const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
@@ -170,7 +172,6 @@
       byId("progress").textContent = (savedRun ? "Тест · " : "") + stage.progress;
       byId("objective").textContent = stage.objective;
       byId("marker-name").textContent = stage.marker;
-      interact.querySelector("span").textContent = stage.action ?? "";
     }
 
     function jumpToTarget() {
@@ -185,6 +186,7 @@
         return false;
       }
       Object.assign(player, point, {yaw: Math.atan2(target.x - point.x, point.z - target.z), speed: 0});
+      notice = null;
       grounded = true;
       verticalSpeed = 0;
       pitch = -.21;
@@ -260,11 +262,33 @@
       return true;
     }
 
+    function canAskSeryoga() {
+      return mode === "play" && grounded && targetStage.pocketSeryoga === true && Boolean(targetStage.position);
+    }
+
+    function targetDirection(target) {
+      const angle = Math.atan2(target.x - player.x, player.z - target.z) - player.yaw;
+      return Math.atan2(Math.sin(angle), Math.cos(angle));
+    }
+
     function advance() {
       refreshTarget();
-      const target = story.current().position;
-      if (!target || !available(Math.hypot(target.x - player.x, target.z - player.z))
-          || !story.interact()) return;
+      const target = targetStage.position;
+      if (!target) return;
+      const distance = Math.hypot(target.x - player.x, target.z - player.z);
+      if (!available(distance)) {
+        if (!canAskSeryoga()) return;
+        const angle = targetDirection(target);
+        const offset = Math.abs(angle);
+        const direction = offset < Math.PI / 4 ? "прямо" : offset > 3 * Math.PI / 4 ? "позади"
+          : angle > 0 ? "справа" : "слева";
+        const meters = Math.round(distance);
+        const hint = meters < 3 ? " рядом." : ` — ${meters} м ${direction}.`;
+        notice = {text: `Серёга: «${targetStage.marker}»${hint}`, started: time, until: time + 4, pocket: true};
+        updateHud();
+        return;
+      }
+      if (!story.interact()) return;
       notice = null;
       save();
       if (story.clip()) {
@@ -278,18 +302,19 @@
 
     function updateHud() {
       refreshTarget();
-      const target = story.current().position;
+      const target = targetStage.position;
       const distance = target ? Math.hypot(target.x - player.x, target.z - player.z) : Infinity;
       let indication = "";
       if (target) {
-        const angle = Math.atan2(target.x - player.x, player.z - target.z) - player.yaw;
-        const relative = Math.atan2(Math.sin(angle), Math.cos(angle));
+        const relative = targetDirection(target);
         const arrows = ["↑", "↗", "→", "↘", "↓", "↙", "←", "↖"];
         const arrow = arrows[(Math.round(relative / (Math.PI / 4)) + arrows.length) % arrows.length];
         indication = `${arrow} ${Math.round(distance)} м`;
       }
       byId("distance").textContent = indication;
-      interact.hidden = !available(distance);
+      const label = available(distance) ? targetStage.action : canAskSeryoga() ? askSeryoga : "";
+      if (actionText.textContent !== label) actionText.textContent = label;
+      interact.hidden = !label;
       byId("mouse-hint").hidden = document.pointerLockElement === canvas;
       if (notice?.until < time) notice = null;
       if (time >= lineEnds) {
@@ -307,6 +332,7 @@
       const direction = Number(keys.has("KeyW")) - Number(keys.has("KeyS"));
       const sideways = Number(keys.has("KeyD")) - Number(keys.has("KeyA"));
       const inputLength = Math.hypot(direction, sideways);
+      if (notice?.pocket && (inputLength || !grounded)) notice.pocket = false;
       const running = keys.has("ShiftLeft") || keys.has("ShiftRight");
       const speed = running ? 6.7 : 3.5;
       const sin = Math.sin(player.yaw);
@@ -338,15 +364,20 @@
     }
 
     function camera() {
-      const sin = Math.sin(player.yaw);
-      const cos = Math.cos(player.yaw);
+      const glance = notice?.pocket ? clamp(Math.min(time - notice.started, notice.until - time) / .55, 0, 1) : 0;
+      const focus = glance * glance * (3 - 2 * glance);
+      const yaw = player.yaw + focus * Math.PI * .87;
+      const tilt = pitch + (-.10 - pitch) * focus;
+      const sin = Math.sin(yaw);
+      const cos = Math.cos(yaw);
       const clinicDistance = Math.hypot(clinic.x - player.x, clinic.z - player.z);
       const shoulder = clinicStages.has(targetStage.id) ? .74 * clamp(1 - clinicDistance / 8, 0, 1) : 0;
-      const target = [player.x + sin * .55 + cos * shoulder, player.y + 1.46,
-        player.z - cos * .55 + sin * shoulder];
-      const direction = [sin * Math.cos(pitch), Math.sin(pitch), -cos * Math.cos(pitch)];
-      let distance = cameraBack;
-      for (let step = .7; step <= cameraBack; step += .25) {
+      const target = [player.x + (sin * .55 + cos * shoulder) * (1 - focus), player.y + 1.46,
+        player.z + (-cos * .55 + sin * shoulder) * (1 - focus)];
+      const direction = [sin * Math.cos(tilt), Math.sin(tilt), -cos * Math.cos(tilt)];
+      const cameraDistance = cameraBack + (1.75 - cameraBack) * focus;
+      let distance = cameraDistance;
+      for (let step = .7; step <= cameraDistance; step += .25) {
         const x = target[0] - step * direction[0];
         const y = target[1] - step * direction[1];
         const z = target[2] - step * direction[2];
@@ -357,7 +388,7 @@
       }
       const eye = direction.map((axis, i) => target[i] - axis * distance);
       eye[1] = Math.max(eye[1], collision.floor(eye[0], eye[2], player.y) + .32);
-      return {target, eye, fov: 61};
+      return {target, eye, yaw, fov: 61};
     }
 
     function putMarker(view) {
@@ -370,8 +401,8 @@
       const direction = view.target.map((value, i) => value - view.eye[i]);
       const length = Math.hypot(...direction);
       const forward = direction.map(value => value / length);
-      const sin = Math.sin(player.yaw);
-      const cos = Math.cos(player.yaw);
+      const sin = Math.sin(view.yaw);
+      const cos = Math.cos(view.yaw);
       const right = [cos, 0, sin];
       const up = [-forward[1] * sin, forward[2] * -cos + forward[0] * sin, forward[1] * cos];
       const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -405,7 +436,7 @@
         actors.push({id: "artem", appearance: 7, resting,
           x: clinic.x + (resting ? .22 : .40), y: clinicFloor, z: clinic.z + .28, yaw: Math.PI / 2});
       }
-      renderer.draw(view, {time, hour: 15 + time / 240, player, actors,
+      renderer.draw(view, {time, hour: 15 + time / 240, player, actors, pocketSeryoga: targetStage.pocketSeryoga === true,
         clinic: atClinic ? [clinic.x, clinicFloor, clinic.z] : null});
       putMarker(view);
       rendered = true;
@@ -547,6 +578,7 @@
     window.addEventListener("pointerup", () => { dragging = false; });
     document.addEventListener("mousemove", event => {
       if (mode !== "play" || (document.pointerLockElement !== canvas && !dragging)) return;
+      if (notice?.pocket && (event.movementX || event.movementY)) notice.pocket = false;
       player.yaw += event.movementX * .0027;
       pitch = clamp(pitch - event.movementY * .0027, -.95, .82);
     });

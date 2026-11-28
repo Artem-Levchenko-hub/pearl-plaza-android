@@ -24,8 +24,11 @@ final class NpcRenderer {
     private static final String PORTRAIT_BODY = "grisha-body.bin";
     private static final String ARTEM_HEAD = "artem-head.bin";
     private static final String ARTEM_ATLAS = "artem-portrait.webp";
+    private static final String PEDESTRIANS = "pedestrians.bin";
+    private static final float PEDESTRIAN_DETAIL_DISTANCE_SQUARED = 30f * 30f;
     private static final float GLASS_DISTANCE_SQUARED = 100f;
     private static final int WHITE = 0xffffff;
+    private static final Style PEDESTRIAN_STYLE = new Style(WHITE, WHITE, WHITE, WHITE, 1f, 1f);
     private static final Style GRISHA = new Style(0x202124, 0x353b46, 0xd3a991, 0x231e1d, 1f, 1f);
     private static final Style ARTEM = new Style(0x5d7d8a, 0x353b47, 0xc29c83, 0x403238, 1f, 1.19f);
 
@@ -74,6 +77,7 @@ final class NpcRenderer {
     private int program, matrix, poseUniform, paletteUniform, lightingUniform, sunUniform, eyeUniform;
     private int humanIndices, rivalIndices, grishaIndices, grishaGlassIndices, artemIndices;
     private int portraitTexture, artemTexture, bodyTexture;
+    private int[] pedestrianStarts, pedestrianCounts;
 
     /** Recreates handles in the current context, including after GLSurfaceView context loss. */
     void load(Scene scene, boolean useVao, int bodyTexture) throws Exception {
@@ -82,12 +86,14 @@ final class NpcRenderer {
         try {
             PortraitMesh head = PortraitMesh.read(scene.context.getAssets().open(PORTRAIT_HEAD), false);
             PortraitMesh artem = readOptional(scene, ARTEM_HEAD, false);
-            MeshData mesh = new MeshData(head, readOptional(scene, PORTRAIT_BODY, true), artem);
+            MeshData mesh = new MeshData(head, readOptional(scene, PORTRAIT_BODY, true), artem, readPedestrians(scene));
             humanIndices = mesh.humanIndices;
             rivalIndices = mesh.rivalIndices;
             grishaIndices = mesh.grishaIndices;
             grishaGlassIndices = head.glassIndices;
             artemIndices = mesh.artemIndices;
+            pedestrianStarts = mesh.pedestrianStarts;
+            pedestrianCounts = mesh.pedestrianCounts;
             program = scene.link(VERTEX, FRAGMENT);
             matrix = glGetUniformLocation(program, "uVP");
             poseUniform = glGetUniformLocation(program, "uPose[0]");
@@ -131,6 +137,16 @@ final class NpcRenderer {
             return null;
         }
         return PortraitMesh.read(source, body, name);
+    }
+
+    private static PortraitMesh[] readPedestrians(Scene scene) throws IOException {
+        InputStream source;
+        try {
+            source = scene.context.getAssets().open(PEDESTRIANS);
+        } catch (FileNotFoundException missingOnOlderBuild) {
+            return new PortraitMesh[0];
+        }
+        return PortraitMesh.readPedestrians(source);
     }
 
     /** Call only on the owning GL context if the renderer is discarded before context loss. */
@@ -184,9 +200,14 @@ final class NpcRenderer {
             boolean rival = a.kind == NpcSystem.Kind.RIVAL;
             boolean grisha = a.kind == NpcSystem.Kind.STORY && a.appearance == NpcSystem.GRISHA_APPEARANCE;
             boolean artem = a.kind == NpcSystem.Kind.STORY && a.appearance == NpcSystem.ARTEM_APPEARANCE;
+            int pedestrian = a.kind == NpcSystem.Kind.HUMAN ? a.appearance - NpcSystem.STREET_APPEARANCE : -1;
+            float dx = a.x - eyeX, dz = a.z - eyeZ;
+            boolean detailedPedestrian = pedestrian >= 0 && pedestrian < pedestrianCounts.length
+                    && dx * dx + dz * dz <= PEDESTRIAN_DETAIL_DISTANCE_SQUARED;
             Style[] styles = rival ? COURIERS : HUMANS;
             int index = a.appearance % styles.length;
-            Style style = grisha ? GRISHA : artem ? ARTEM : styles[index < 0 ? index + styles.length : index];
+            Style style = grisha ? GRISHA : artem ? ARTEM : detailedPedestrian ? PEDESTRIAN_STYLE
+                    : styles[index < 0 ? index + styles.length : index];
             uploadPose(scene, a, rival, style);
             glUniform3fv(paletteUniform, 4, style.palette, 0);
             int first = grisha ? humanIndices + rivalIndices : rival ? humanIndices : 0;
@@ -198,6 +219,9 @@ final class NpcRenderer {
                 first = humanIndices + rivalIndices + grishaIndices;
                 count = artemIndices;
                 texture = artemTexture;
+            } else if (detailedPedestrian) {
+                first = pedestrianStarts[pedestrian];
+                count = pedestrianCounts[pedestrian];
             }
             if (texture != 0) {
                 glActiveTexture(GL_TEXTURE0 + PORTRAIT_UNIT);
@@ -423,43 +447,59 @@ final class NpcRenderer {
             int magic = body ? 0x47524231 : 0x47525031;
             try (DataInputStream in = new DataInputStream(source)) {
                 if (in.readInt() != magic) throw new IOException("Invalid magic in " + name);
-                int vertices = Integer.reverseBytes(in.readInt());
-                int indices = Integer.reverseBytes(in.readInt());
-                if (vertices <= 0 || vertices > MAX_VERTICES
-                        || indices <= 0 || indices > MAX_INDICES || indices % 3 != 0)
-                    throw new IOException("Invalid counts in " + name);
-                int vertexBytes = vertices * STRIDE;
-                byte[] payload = new byte[vertexBytes + indices * Short.BYTES];
-                in.readFully(payload);
+                PortraitMesh mesh = readPayload(in, body, false, name);
                 if (in.read() != -1) throw new IOException("Trailing data in " + name);
-                ByteBuffer data = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN);
-                for (int i = 0; i < vertexBytes; i += STRIDE) {
-                    int part = data.get(i + 15) & 255;
-                    int material = data.get(i + 19) & 255;
-                    boolean invalidPart = body ? part >= HEAD : part != HEAD;
-                    if (!finite(data.getFloat(i)) || !finite(data.getFloat(i + 4)) || !finite(data.getFloat(i + 8))
-                            || (data.get(i + 12) | data.get(i + 13) | data.get(i + 14)) == 0
-                            || invalidPart || material > (body ? PAINT : GLASS))
-                        throw new IOException("Invalid vertex " + i / STRIDE + " in " + name);
-                }
-                int glassIndices = 0;
-                for (int i = vertexBytes; i < payload.length; i += 3 * Short.BYTES) {
-                    int a = data.getShort(i) & 0xffff;
-                    int b = data.getShort(i + 2) & 0xffff;
-                    int c = data.getShort(i + 4) & 0xffff;
-                    if (a >= vertices || b >= vertices || c >= vertices)
-                        throw new IOException("Index outside " + name + " vertex range");
-                    int material = renderMaterial(data, a);
-                    if (renderMaterial(data, b) != material || renderMaterial(data, c) != material)
-                        throw new IOException("Mixed rendering materials in " + name + " triangle");
-                    if (material == GLASS) glassIndices += 3;
-                    else if (glassIndices != 0)
-                        throw new IOException("Lenses must form the final triangles in " + name);
-                }
-                if (name.equals(ARTEM_HEAD) && glassIndices != 0)
-                    throw new IOException("Unexpected lenses in " + name);
-                return new PortraitMesh(data, vertices, indices, glassIndices);
+                return mesh;
             }
+        }
+
+        static PortraitMesh[] readPedestrians(InputStream source) throws IOException {
+            try (DataInputStream in = new DataInputStream(source)) {
+                if (in.readInt() != 0x4e504331 || in.readUnsignedByte() != NpcSystem.STREET_MODELS)
+                    throw new IOException("Invalid NPC1 pedestrian mesh bank");
+                PortraitMesh[] models = new PortraitMesh[NpcSystem.STREET_MODELS];
+                for (int i = 0; i < models.length; i++) models[i] = readPayload(in, false, true, PEDESTRIANS);
+                if (in.read() != -1) throw new IOException("Trailing pedestrian mesh data");
+                return models;
+            }
+        }
+
+        private static PortraitMesh readPayload(DataInputStream in, boolean body, boolean street, String name) throws IOException {
+            int vertices = Integer.reverseBytes(in.readInt());
+            int indices = Integer.reverseBytes(in.readInt());
+            if (vertices <= 0 || vertices > MAX_VERTICES
+                    || indices <= 0 || indices > MAX_INDICES || indices % 3 != 0)
+                throw new IOException("Invalid counts in " + name);
+            int vertexBytes = vertices * STRIDE;
+            byte[] payload = new byte[vertexBytes + indices * Short.BYTES];
+            in.readFully(payload);
+            ByteBuffer data = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN);
+            for (int i = 0; i < vertexBytes; i += STRIDE) {
+                int part = data.get(i + 15) & 255;
+                int material = data.get(i + 19) & 255;
+                boolean invalidPart = street ? part > HEAD : body ? part >= HEAD : part != HEAD;
+                if (!finite(data.getFloat(i)) || !finite(data.getFloat(i + 4)) || !finite(data.getFloat(i + 8))
+                        || (data.get(i + 12) | data.get(i + 13) | data.get(i + 14)) == 0
+                        || invalidPart || material > (street || body ? PAINT : GLASS))
+                    throw new IOException("Invalid vertex " + i / STRIDE + " in " + name);
+            }
+            int glassIndices = 0;
+            for (int i = vertexBytes; i < payload.length; i += 3 * Short.BYTES) {
+                int a = data.getShort(i) & 0xffff;
+                int b = data.getShort(i + 2) & 0xffff;
+                int c = data.getShort(i + 4) & 0xffff;
+                if (a >= vertices || b >= vertices || c >= vertices)
+                    throw new IOException("Index outside " + name + " vertex range");
+                int material = renderMaterial(data, a);
+                if (renderMaterial(data, b) != material || renderMaterial(data, c) != material)
+                    throw new IOException("Mixed rendering materials in " + name + " triangle");
+                if (material == GLASS) glassIndices += 3;
+                else if (glassIndices != 0)
+                    throw new IOException("Lenses must form the final triangles in " + name);
+            }
+            if (name.equals(ARTEM_HEAD) && glassIndices != 0)
+                throw new IOException("Unexpected lenses in " + name);
+            return new PortraitMesh(data, vertices, indices, glassIndices);
         }
 
         private static boolean finite(float value) {
@@ -474,16 +514,25 @@ final class NpcRenderer {
     private static final class MeshData {
         final ByteBuffer vertices, indices;
         final int humanIndices, rivalIndices, grishaIndices, artemIndices;
+        final int[] pedestrianStarts, pedestrianCounts;
 
         MeshData(PortraitMesh head, PortraitMesh body) {
             this(head, body, null);
         }
 
         MeshData(PortraitMesh head, PortraitMesh body, PortraitMesh artem) {
+            this(head, body, artem, new PortraitMesh[0]);
+        }
+
+        MeshData(PortraitMesh head, PortraitMesh body, PortraitMesh artem, PortraitMesh[] pedestrians) {
             int bodyVertices = body == null ? 0 : body.vertexCount;
             int bodyIndices = body == null ? 0 : body.indexCount;
             int extraVertices = artem == null ? 0 : artem.vertexCount;
             int extraIndices = artem == null ? 0 : artem.indexCount;
+            for (PortraitMesh pedestrian : pedestrians) {
+                extraVertices += pedestrian.vertexCount;
+                extraIndices += pedestrian.indexCount;
+            }
             // Artëm shares the original legs and hands, with a fitted jacket.
             int generatedIndexBytes = artem == null ? 39_000 : 78_000;
             vertices = ByteBuffer.allocateDirect(90_000 + (head.vertexCount + bodyVertices + extraVertices) * STRIDE)
@@ -504,6 +553,13 @@ final class NpcRenderer {
                 appendMesh(artem);
             }
             artemIndices = (indices.position() - artemStart) / Short.BYTES;
+            pedestrianStarts = new int[pedestrians.length];
+            pedestrianCounts = new int[pedestrians.length];
+            for (int i = 0; i < pedestrians.length; i++) {
+                pedestrianStarts[i] = indices.position() / Short.BYTES;
+                pedestrianCounts[i] = pedestrians[i].indexCount;
+                appendMesh(pedestrians[i]);
+            }
             vertices.flip();
             indices.flip();
         }

@@ -470,7 +470,8 @@ for x,z in [(-66.4,474),(-30.2,474),(-15.4,473),(27.6,474),(41.7,487.3),(46.7,49
         xx=x+math.cos(angle)*r;zz=z+math.sin(angle)*r;yy=.76+rng.uniform(0,.15)
         m.rings([(xx,yy,zz,.025,.026),(xx,yy+.035,zz,.060,.049),(xx,yy+.084,zz,.030,.026)],(232,227,191),n=5)
     block(Point(x,z).buffer(.68,quad_segs=5),.41)
-for x,z in [(-61,493),(-41,493),(-64,508),(-37,508),(-67,522),(-33,522),(-59.7,484.5),(-43,484.5)]:
+# Leave two open crossings between the mall forecourt and the parking lanes.
+for x,z in [(-64,508),(-37,508),(-67,522),(-33,522)]:
     m.rings([(x,0,z,.15,.15),(x,.50,z,.145,.145),(x,.61,z,.145,.145),(x,.67,z,.125,.125)],(81,88,88),n=10)
     m.rings([(x,.53,z,.149,.149),(x,.568,z,.149,.149)],(202,199,182),n=10)
     shade(Point(x+.17,z-.12).buffer(.18),57)

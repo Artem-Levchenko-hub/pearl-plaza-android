@@ -92,7 +92,8 @@ public final class GaitCheck {
             minimumHeight=Math.min(minimumHeight,headHeight(stair,steps));
         }
         if(firstHeight-minimumHeight<.70f)throw new AssertionError("Head did not follow the stair descent");
-        Runner fall=new Runner(world);fall.x=-61;fall.z=502;fall.heading=0;fall.y=world.floor(fall.x,fall.z);
+        // Use a post still present at the parking island after opening the forecourt crossings.
+        Runner fall=new Runner(world);fall.x=-64;fall.z=517;fall.heading=0;fall.y=world.floor(fall.x,fall.z);
         GaitPose falling=pose();float low=2;
         for(int i=0;i<120*7;i++){
             fall.step(0,fall.impacts==0?-1:0,DT);falling.update(world,fall,DT);

@@ -303,6 +303,7 @@
     constructor(gl, assets) {
       this.program = new Program(gl, assets.shaders['world.vert'], '#define ACTOR_PASS\n' + assets.shaders['world.frag'], 'game hero');
       this.mesh = new GameMesh(gl, assets, 'hero');
+      this.pocket = assets.files['seryoga-pocket.pmesh'] ? new GameMesh(gl, assets, 'seryoga-pocket') : null;
       const capture = bytes(assets, 'gait.bin');
       if (capture.byteLength !== 2 * 64 * 18 * 4) throw new Error('Unexpected gait capture length');
       this.gait = new Float32Array(capture.buffer);
@@ -333,7 +334,7 @@
       p[19]=(actor.lookYaw ?? 0)-.67*p[13]; p[23]=-.64*p[14]; p[29]=(actor.lookPitch ?? 0)-.42*p[12];
       return p;
     }
-    draw(actor, m, eye, light, time, region, stat) {
+    draw(actor, m, eye, light, time, region, stat, showPocket) {
       const p = this.program;
       p.use(); p.matrix('uVP', m); p.vec3('uEye', eye); p.vec4('uDayCycle', light); p.number('uTime', time);
       p.vec4('uActor', [actor.x, actor.z, actor.yaw ?? 0, actor.y]);
@@ -343,6 +344,7 @@
       p.number('uInteriorLight', indoors(actor, region) ? 1 : 0);
       p.vec2('uWetness', actor.wetness ?? 0, (actor.wetness ?? 0) * .4);
       this.mesh.draw(stat);
+      if (showPocket && this.pocket) this.pocket.draw(stat);
     }
   }
 
@@ -540,7 +542,7 @@
       }
       if (hero && player && !player.hidden) {
         bindTexture(gl, 2, atlases[2]);
-        hero.draw(player, shot.m, view.eye, sun, time, region, stat);
+        hero.draw(player, shot.m, view.eye, sun, time, region, stat, frame.pocketSeryoga === true);
       }
       if (npcs && frame.actors?.length) npcs.draw(frame.actors, shot.m, view.eye, sun, time, region, stat);
       return stat;
