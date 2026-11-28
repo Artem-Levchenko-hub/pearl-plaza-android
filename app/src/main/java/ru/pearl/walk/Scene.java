@@ -18,6 +18,7 @@ final class Scene implements GLSurfaceView.Renderer {
     final RideSystem rides;
     final WaterSystem water;
     final CourierTerritories couriers;
+    final BirthdayScenario birthday;
     final DayCycle day=new DayCycle();
     final HeroVitals vitals=new HeroVitals();
     final HeroInventory inventory=new HeroInventory(-47.7f,0f,445.1f);
@@ -101,6 +102,7 @@ final class Scene implements GLSurfaceView.Renderer {
             }
         };
         npcs=new NpcSystem(npcGround);
+        birthday=new BirthdayScenario(npcs);
         if(w.interiorAt(inventory.pickupX,inventory.pickupZ)){
             npcs.spawn(NpcSystem.Kind.HUMAN,-54.0f,452.6f,.3f,0);
             npcs.spawn(NpcSystem.Kind.HUMAN,-45.5f,438.2f,2.2f,1);
@@ -410,6 +412,7 @@ final class Scene implements GLSurfaceView.Renderer {
         }
         boolean afloat=water.swimming()||water.riding();
         boolean npcOnFoot=vehicle==null&&!water.ownsRunner()&&vitals.alive();
+        birthday.update(dt,runner,npcOnFoot);
         npcs.step(dt,runner.x,runner.y,runner.z,npcOnFoot,runner.fallen?0f:runner.speed,runner.phase,runner.grounded,rivalDamage);
         int painting=scenario&&npcOnFoot&&!runner.climb.active()&&runner.speed<.22f&&Math.hypot(sx,sy)<.09f
                 ?couriers.paintingAt(runner):-1;
@@ -604,6 +607,8 @@ final class Scene implements GLSurfaceView.Renderer {
         if(water.riding())return "Сойти с SUP";
         if(water.action(runner)==WaterSystem.Action.MOUNT)return "Сесть на SUP";
         if(water.ownsRunner())return null;
+        String storyAction=birthday.action(runner,vitals.alive());
+        if(storyAction!=null)return storyAction;
         if(territoryMode&&couriers.canPickUp(runner))return "Взять краску";
         if(territoryMode&&couriers.paintingAt(runner)>=0)return "Красить";
         if(inventory.canPickUp(runner.x,runner.y,runner.z))return "Подобрать";
@@ -624,6 +629,11 @@ final class Scene implements GLSurfaceView.Renderer {
                 return;
             }
             if(water.ownsRunner())return;
+            if(birthday.interact(runner,vitals.alive())){
+                combat.cancelAttack();
+                rideNotice=null;noticeTime=0;
+                return;
+            }
             if(territoryMode&&couriers.pickUp(runner)){
                 rideNotice="Краска найдена. Подойдите к вывеске";noticeTime=2.5f;
                 return;

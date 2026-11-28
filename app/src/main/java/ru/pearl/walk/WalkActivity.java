@@ -28,6 +28,7 @@ import static ru.pearl.walk.RideButtons.Button.*;
 public final class WalkActivity extends Activity implements Choreographer.FrameCallback,DisplayManager.DisplayListener {
     private static final int VOICE_PERMISSION=41;
     private static final long VOICE_CHECK_NANOS=200_000_000L;
+    private static final String BIRTHDAY_PROGRESS="birthdayProgress";
     private GLSurfaceView surface;
     private NpcVoiceInput voiceInput;
     private boolean voiceEnabled,voicePermissionPrompted,lastVoiceNearby;
@@ -39,6 +40,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private long spaceReadySince=Long.MAX_VALUE,handledSpaceTime=-1;
     private RenderProfile profile;
     private int bufferWidth,bufferHeight;
+    private int savedBirthdayProgress;
     private int displayId=-1,hintedFps=-1;
     private Runnable stopThermal;
     private final FrameClock frameClock=new FrameClock();
@@ -54,6 +56,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         try{scene=new Scene(this,new World(this));}catch(Exception e){throw new IllegalStateException(e);}
         SharedPreferences saved=getPreferences(MODE_PRIVATE);
+        int birthdayProgress=saved.getInt(BIRTHDAY_PROGRESS,0);
+        scene.birthday.restoreState(state==null?birthdayProgress:state.getInt(BIRTHDAY_PROGRESS,birthdayProgress));
+        savedBirthdayProgress=scene.birthday.saveState();
         scene.inventory.restoreState(state==null?saved.getInt("inventory",0):state.getInt("inventory",saved.getInt("inventory",0)));
         scene.setTerritoryMode(saved.getBoolean("territoryMode",saved.getBoolean("apocalypse",true)));
         int captured=saved.getInt("territoryProgress",0);
@@ -169,7 +174,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
     private void showMap(){
         View mapView=scene.map.overview(this,scene.world.boundary,scene.hudX,scene.hudZ,scene.hudHeading,
-                scene.territoryMode()?scene.couriers.progress:null);
+                scene.territoryMode()?scene.couriers.progress:null,scene.birthday.stage());
         openPanel(new AlertDialog.Builder(this).setTitle("Балтийская жемчужина · "+scene.day.clockText()).setView(mapView)
                 .setNeutralButton("Источники",(dlg,id)->sources())
                 .setNegativeButton("День",(dlg,id)->{
@@ -177,6 +182,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                     getPreferences(MODE_PRIVATE).edit().putFloat("dayHour",DayCycle.DEFAULT_HOUR).apply();
                 })
                 .setPositiveButton("К игре",null).create());
+    }
+    private void showBirthdayChecklist(){
+        openPanel(new AlertDialog.Builder(this).setTitle("Собрать пацанов")
+                .setMessage(scene.birthday.checklist()).setPositiveButton("К игре",null).create());
     }
     private void showInventory(){
         String item=scene.inventory.hasItem()?(scene.inventory.isEquipped()?"Приливные клинки · снять":"Приливные клинки · экипировать")
@@ -340,6 +349,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             b.putInt("inventory",scene.inventory.saveState());
             b.putInt("health",scene.vitals.health());
             b.putInt("territoryProgress",scene.couriers.progress.snapshot());
+            b.putInt(BIRTHDAY_PROGRESS,scene.birthday.saveState());
         }
     }
     @Override public boolean onKeyDown(int keyCode,KeyEvent event){
@@ -417,7 +427,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         applyProfile();nextFrame();resetInteraction();surface.onPause();
         getPreferences(MODE_PRIVATE).edit().putFloat("dayHour",scene.day.hour())
                 .putInt("inventory",scene.inventory.saveState()).putInt("health",scene.vitals.health())
-                .putInt("territoryProgress",scene.couriers.progress.snapshot()).apply();
+                .putInt("territoryProgress",scene.couriers.progress.snapshot())
+                .putInt(BIRTHDAY_PROGRESS,scene.birthday.saveState()).apply();
         scene.footfalls.pause();super.onPause();
     }
     @Override protected void onDestroy(){
@@ -428,6 +439,11 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
     @Override public void doFrame(long now){
         if(!active||!hasSurface||panel!=null)return;
+        int birthdayProgress=scene.birthday.saveState();
+        if(birthdayProgress!=savedBirthdayProgress){
+            savedBirthdayProgress=birthdayProgress;
+            getPreferences(MODE_PRIVATE).edit().putInt(BIRTHDAY_PROGRESS,birthdayProgress).apply();
+        }
         boolean nearby=scene.voiceNearby;
         if(nearby!=lastVoiceNearby||now>=nextVoiceCheck){
             lastVoiceNearby=nearby;
@@ -513,8 +529,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             }
             if(firstReady<0)firstReady=SystemClock.uptimeMillis();
             float radarR=Math.min(40*d,h*.095f);
+            BirthdayScenario.Stage birthday=scene.birthday.stage();
             scene.map.drawRadar(c,radarR+13*d,radarR+12*d,radarR,scene.hudX,scene.hudZ,scene.hudYaw,scene.hudHeading,scene.world.boundary,
-                    scene.territoryMode()?scene.couriers.progress:null);
+                    scene.territoryMode()?scene.couriers.progress:null,birthday);
             drawHealth(c,health,radarR*2+22*d,d);
             drawVoiceStatus(c,radarR*2+50*d,d);
             String territory=scene.territoryStatus;
@@ -524,6 +541,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 fill(0xcd2d4141);c.drawRoundRect(w/2-half,42*d,w/2+half,61*d,7*d,7*d,paint);
                 label(c,territory,w/2,55*d,11*d,0xfffaf4e4,true,true);
             }
+            drawBirthday(c,birthday,w/2,d);
             fill(0x862a383a);c.drawRoundRect(w-122*d,13*d,w-14*d,34*d,8*d,8*d,paint);
             label(c,"Карта района  ⓘ",w-68*d,27*d,11*d,0xfff6f3e5,false,true);
             fill(0x862a383a);c.drawRoundRect(w-212*d,13*d,w-130*d,34*d,8*d,8*d,paint);
@@ -573,6 +591,21 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 paint.setTypeface(plain);paint.setTextSize(12*d);float half=paint.measureText(hint)/2+12*d;
                 fill(0xb02c3939);c.drawRoundRect(w/2-half,h-38*d,w/2+half,h-12*d,12*d,12*d,paint);
                 label(c,hint,w/2,h-20*d,12*d,0xfffcf6e7,false,true);
+            }
+        }
+        private void drawBirthday(Canvas c,BirthdayScenario.Stage stage,float centre,float d){
+            String line=scene.birthday.subtitle();
+            float width=Math.min(centre-6*d,144*d);
+            fill(0xca293b39);c.drawRoundRect(centre-width,66*d,centre+width,105*d,7*d,7*d,paint);
+            label(c,stage.progress,centre,81*d,13*d,0xffffdd96,true,true);
+            label(c,stage.objective,centre,97*d,11*d,0xfff8f5e7,false,true);
+            if(line!=null){
+                paint.setTypeface(plain);paint.setTextSize(12*d);
+                float half=Math.min(centre-6*d,paint.measureText(line)/2+9*d);
+                fill(0xde203332);c.drawRoundRect(centre-half,112*d,centre+half,136*d,7*d,7*d,paint);
+                c.save();c.clipRect(centre-half,112*d,centre+half,136*d);
+                label(c,line,centre,128*d,12*d,0xfffcf4df,false,true);
+                c.restore();
             }
         }
         private void drawHealth(Canvas c,int health,float top,float d){
@@ -649,6 +682,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             if(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_POINTER_DOWN){
                 float radarR=Math.min(40*density,getHeight()*.095f);
                 boolean mapTap=Math.hypot(x-radarR-13*density,y-radarR-12*density)<=radarR;
+                if(action==MotionEvent.ACTION_DOWN&&y>=66*density&&y<=105*density&&Math.abs(x-getWidth()/2f)<=144*density){
+                    reset();((WalkActivity)getContext()).showBirthdayChecklist();return true;
+                }
                 if(action==MotionEvent.ACTION_DOWN&&y<44*density&&x>=getWidth()-220*density&&x<getWidth()-127*density){
                     reset();((WalkActivity)getContext()).showInventory();return true;
                 }

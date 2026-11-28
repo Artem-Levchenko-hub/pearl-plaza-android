@@ -2,7 +2,7 @@ package ru.pearl.walk;
 
 /** Local pedestrian simulation. Positions and distances use the world's metre coordinates. */
 final class NpcSystem {
-    enum Kind { HUMAN, RIVAL }
+    enum Kind { HUMAN, RIVAL, STORY }
     enum State { PAUSE, TURN, WALK, STARTLED, RETREAT, HOLD, LURK, ALERT, CHASE, SEARCH, RETURN, WINDUP, RECOVERY, STAGGER, FALL, DOWN }
     enum Cue { NONE, BUMP, STARTLE, RETREAT, FLEE, WARN, SHELTER, RECOVER }
 
@@ -19,7 +19,9 @@ final class NpcSystem {
 
     static final int MAX_HUMANS = 6;
     static final int MAX_COURIERS = 3;
-    static final int CAPACITY = MAX_HUMANS + MAX_COURIERS;
+    static final int MAX_STORY = 3;
+    static final int GRISHA_APPEARANCE = 6;
+    static final int CAPACITY = MAX_HUMANS + MAX_COURIERS + MAX_STORY;
     static final float RADIUS = .30f;
     static final float FALL_ANGLE = 1.53f;
     private static final float PI = (float) Math.PI;
@@ -63,6 +65,7 @@ final class NpcSystem {
         float phase, swing, aggression, elapsed, recoil, fall, kneel;
         float impactX, impactZ;
         float startle, guard, running, lookYaw, stepClearance, attackPose;
+        float storyDance, storyCrouch;
         boolean onBicycle;
         Cue cue = Cue.NONE;
         int cueRevision;
@@ -122,7 +125,8 @@ final class NpcSystem {
                 count++;
             }
         }
-        if (slot == null || count >= (kind == Kind.HUMAN ? MAX_HUMANS : MAX_COURIERS)) return -1;
+        int limit = kind == Kind.STORY ? MAX_STORY : kind == Kind.HUMAN ? MAX_HUMANS : MAX_COURIERS;
+        if (slot == null || count >= limit) return -1;
         float y = environment.floor(x, z);
         if (!finite(y) || !environment.canOccupy(x, z, RADIUS, y) || occupied(null, x, y, z, RADIUS)) return -1;
 
@@ -150,6 +154,7 @@ final class NpcSystem {
         slot.recoil = slot.fall = slot.kneel = slot.impactX = slot.impactZ = 0f;
         slot.fallExtent = 1f;
         slot.startle = slot.guard = slot.dangerMissing = slot.attackPose = 0f;
+        slot.storyDance = slot.storyCrouch = 0f;
         slot.health = kind == Kind.HUMAN ? SURVIVOR_HEALTH : 0;
         slot.targetId = slot.blockedTargetId = NO_TARGET;
         slot.dangerId = -1;
@@ -162,7 +167,7 @@ final class NpcSystem {
         slot.senseIn = slot.nextFloat() * .17f;
         slot.pace = 1.18f + ((appearance & 3) * .22f) + slot.nextFloat() * .12f;
         slot.contactsLeft = kind == Kind.RIVAL ? 2 : 0;
-        slot.state = kind == Kind.HUMAN ? State.PAUSE : State.LURK;
+        slot.state = kind == Kind.RIVAL ? State.LURK : State.PAUSE;
         slot.timer = .32f + slot.nextFloat() * .73f;
         return slot.id;
     }
@@ -179,6 +184,40 @@ final class NpcSystem {
     Actor find(int id) {
         if (id >= 0) for (Actor a : actors) if (a.id == id) return a;
         return null;
+    }
+
+    void removeStoryActor(int id) {
+        Actor actor = find(id);
+        if (actor != null && actor.kind == Kind.STORY) actor.id = -1;
+    }
+
+    boolean storyActorInReach(Actor actor, Runner runner, float range) {
+        return actor != null && actor.kind == Kind.STORY && Math.abs(actor.y - runner.y) <= .45f &&
+                distance2(actor.x, actor.z, runner.x, runner.z) <= range * range &&
+                environment.lineClear(runner.x, runner.y + 1.2f, runner.z, actor.x, actor.y + 1.2f, actor.z);
+    }
+
+    void faceStoryActor(Actor actor, Runner runner) {
+        actor.heading = bearing(runner.x - actor.x, runner.z - actor.z);
+    }
+
+    boolean moveStoryActor(Actor actor, float x, float z, float pace, float dt, Runner runner) {
+        float dx = x - actor.x, dz = z - actor.z;
+        float remaining = (float) Math.hypot(dx, dz);
+        if (remaining <= .14f) {
+            actor.speed = 0f;
+            return true;
+        }
+        if (dt > 0f) {
+            float direction = bearing(dx, dz);
+            turn(actor, direction, 8f * dt);
+            advance(actor, dt, pace, remaining, direction, runner.x, runner.y, runner.z);
+        }
+        return false;
+    }
+
+    void stopStoryActor(Actor actor) {
+        actor.speed = 0f;
     }
 
     void leaveBicycle(Actor a, float x, float y, float z, float heading, boolean pursue, float heroX, float heroZ) {
@@ -238,8 +277,8 @@ final class NpcSystem {
             if (a.onBicycle) continue;
             if (a.kind == Kind.RIVAL) tickRival(a, dt, heroX, heroY, heroZ, heroTargetable, heroDamage);
             else if (a.livingHuman()) tickHuman(a, dt, heroX, heroY, heroZ);
-            else react(a, dt, heroX, heroY, heroZ);
-            float normalSpeed = a.kind == Kind.HUMAN ? 1.12f : 1.52f;
+            else if (a.kind == Kind.HUMAN) react(a, dt, heroX, heroY, heroZ);
+            float normalSpeed = a.kind == Kind.RIVAL ? 1.52f : 1.12f;
             a.swing = approach(a.swing, Math.min(1f, a.speed / normalSpeed), dt * (a.speed > 0f ? 5.5f : 10f));
             float run = clampUnit((a.speed - 1.18f) / 1.28f);
             a.running = approach(a.running, run, dt * 5f);
@@ -977,11 +1016,12 @@ final class NpcSystem {
         }
         float traveled = (float) Math.hypot(a.x - x, a.z - z);
         a.speed = traveled / dt;
-        float probe = a.kind == Kind.HUMAN ? .255f : .16f;
+        float probe = a.kind == Kind.RIVAL ? .16f : .255f;
         boolean clear = environment.canOccupy(a.x + forwardX * probe, a.z + forwardZ * probe, RADIUS, a.y);
         a.stepClearance = clear ? approach(a.stepClearance, 1f, 7f * dt) : 0f;
-        float stride = a.kind == Kind.HUMAN ? 1.19f + .45f * clampUnit((a.speed - 1.18f) / 1.28f)
-                : 1.18f + .15f * (a.appearance & 3) + .32f * clampUnit((a.speed - 1.72f) / 1.25f);
+        float stride = a.kind == Kind.RIVAL
+                ? 1.18f + .15f * (a.appearance & 3) + .32f * clampUnit((a.speed - 1.72f) / 1.25f)
+                : 1.19f + .45f * clampUnit((a.speed - 1.18f) / 1.28f);
         a.phase += traveled / stride;
         if (a.phase >= 1f) a.phase -= 1f;
         return traveled > .00001f;

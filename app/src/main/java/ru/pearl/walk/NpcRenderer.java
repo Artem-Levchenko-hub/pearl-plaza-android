@@ -6,7 +6,7 @@ import java.nio.ByteOrder;
 
 import static android.opengl.GLES20.*;
 
-/** Two original articulated meshes in shared static buffers. One opaque draw per visible NPC. */
+/** Original articulated meshes in shared static buffers. One opaque draw per visible NPC. */
 final class NpcRenderer {
     private static final int STRIDE = 20;
     private static final float HIP = .875f, KNEE = .485f, ANKLE = .112f;
@@ -16,6 +16,9 @@ final class NpcRenderer {
     private static final int TORSO = 0, LEFT_THIGH = 1, RIGHT_THIGH = 4, LEFT_ARM = 7, RIGHT_ARM = 9, HEAD = 11;
     private static final int COAT = 0, TROUSERS = 1, SKIN = 2, HAIR = 3, PAINT = 4;
     private static final int WHITE = 0xffffff;
+    private static final Style GRISHA = new Style(0x202124, 0x353b46, 0xc78f76, 0x231e1d, 1f, 1f);
+
+    private enum Model { HUMAN, RIVAL, GRISHA }
 
     private static final Style[] HUMANS = {
         new Style(0x3f728a, 0x364354, 0xb9856f, 0x322c27, 1.00f, 1.00f),
@@ -57,7 +60,7 @@ final class NpcRenderer {
     private final float[] pose = new float[32];
     private final float[] grips = new float[32];
     private int program, matrix, poseUniform, paletteUniform, lightingUniform, sunUniform, eyeUniform;
-    private int humanIndices, rivalIndices;
+    private int humanIndices, rivalIndices, grishaIndices;
 
     /** Recreates handles in the current context, including after GLSurfaceView context loss. */
     void load(Scene scene, boolean useVao) {
@@ -66,6 +69,7 @@ final class NpcRenderer {
             MeshData mesh = new MeshData();
             humanIndices = mesh.humanIndices;
             rivalIndices = mesh.rivalIndices;
+            grishaIndices = mesh.grishaIndices;
             program = scene.link(VERTEX, FRAGMENT);
             matrix = glGetUniformLocation(program, "uVP");
             poseUniform = glGetUniformLocation(program, "uPose[0]");
@@ -146,16 +150,18 @@ final class NpcRenderer {
                 lightingZone = zone;
             }
             boolean rival = a.kind == NpcSystem.Kind.RIVAL;
+            boolean grisha = a.kind == NpcSystem.Kind.STORY && a.appearance == NpcSystem.GRISHA_APPEARANCE;
             Style[] styles = rival ? COURIERS : HUMANS;
             int index = a.appearance % styles.length;
-            Style style = styles[index < 0 ? index + styles.length : index];
+            Style style = grisha ? GRISHA : styles[index < 0 ? index + styles.length : index];
             setPose(a, rival, style.height, style.width);
             RideSystem.Vehicle bicycle = scene.couriers.bicycleFor(a);
             if (bicycle != null) setBicyclePose(bicycle, scene.world, style);
             glUniform4fv(poseUniform, 8, pose, 0);
             glUniform3fv(paletteUniform, 4, style.palette, 0);
-            glDrawElements(GL_TRIANGLES, rival ? rivalIndices : humanIndices, GL_UNSIGNED_SHORT,
-                           rival ? humanIndices * 2 : 0);
+            int first = grisha ? humanIndices + rivalIndices : rival ? humanIndices : 0;
+            int count = grisha ? grishaIndices : rival ? rivalIndices : humanIndices;
+            glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
         }
         if (lightingZone < 0) return;
         if (vao[0] != 0) GLES30.glBindVertexArray(0);
@@ -187,8 +193,15 @@ final class NpcRenderer {
         float run = a.running;
         float drawBack = Math.max(0f, -a.attackPose);
         float extension = Math.max(0f, a.attackPose);
+        boolean story = a.kind == NpcSystem.Kind.STORY;
+        float dance = story ? a.storyDance * (1f - a.fall) : 0f;
+        float crouch = story ? a.storyCrouch * (1f - a.fall) : 0f;
+        boolean gesturing = dance > 0f || crouch > 0f;
+        float beat = dance > 0f ? (float) Math.sin(a.elapsed * 3.2f * PI) : 0f;
+        float rock = dance * beat;
         float drop = swing * (.061f + (.011f + .016f * run) * bob) + .27f * a.kneel
                 + .09f * drawBack + .05f * extension;
+        if (gesturing) drop += .068f * rock * beat + .24f * crouch;
         pose[0] = a.x;
         pose[1] = a.y;
         pose[2] = a.z;
@@ -198,6 +211,7 @@ final class NpcRenderer {
         float breathing = .018f * (float) Math.sin(a.elapsed * .6f * PI);
         float lean = rival ? -.05f - .16f * run - .07f * a.aggression + .36f * a.recoil - .20f * drawBack + .45f * extension
                 : -.02f - .045f * swing - .13f * run + .23f * a.startle - .08f * a.guard;
+        if (gesturing) lean += .12f * rock - .36f * crouch;
         rotation(6, (lean + breathing) * (1f - a.fall));
         float stance = .55f - .075f * run;
         // NpcSystem advances the phase by actual travel divided by this cycle length.
@@ -220,6 +234,12 @@ final class NpcRenderer {
         float right = rival ? .08f + a.aggression * .29f + armSwing : -.04f + armSwing + .61f * a.startle;
         float elbow = rival ? .27f + a.recoil * .35f + .31f * drawBack - .19f * extension
                 : .18f + .53f * a.guard;
+        if (gesturing) {
+            float raise = .52f * dance + .23f * crouch;
+            left += raise - .62f * rock;
+            right += raise + .62f * rock;
+            elbow += .42f * dance + .32f * crouch;
+        }
         left += -.74f * drawBack + .10f * extension;
         right += -1.56f * drawBack + .31f * extension;
         rotation(16, left);
@@ -231,7 +251,7 @@ final class NpcRenderer {
         rotation(26, a.fall * NpcSystem.FALL_ANGLE);
         pose[28] = width;
         pose[29] = height;
-        rotation(30, a.lookYaw);
+        rotation(30, gesturing ? a.lookYaw + .13f * rock : a.lookYaw);
     }
 
     private void setBicyclePose(RideSystem.Vehicle bicycle, World world, Style style) {
@@ -295,26 +315,38 @@ final class NpcRenderer {
     }
 
     private static final class MeshData {
+        // The auricle outline is mirrored so both sides deform with the head.
+        private static final float[] EAR_OUTLINE = {
+                -.036f,.032f,0f, -.026f,.050f,.004f, -.003f,.062f,.010f,
+                .025f,.055f,.014f, .043f,.036f,.020f, .046f,.007f,.020f,
+                .034f,-.025f,.016f, .013f,-.048f,.010f, -.012f,-.056f,.003f,
+                -.040f,-.034f,-.003f
+        };
+        private static final int GLASSES = 0x25262d;
         final ByteBuffer vertices = ByteBuffer.allocateDirect(81_920).order(ByteOrder.nativeOrder());
-        final ByteBuffer indices = ByteBuffer.allocateDirect(24_576).order(ByteOrder.nativeOrder());
-        final int humanIndices, rivalIndices;
+        final ByteBuffer indices = ByteBuffer.allocateDirect(26_624).order(ByteOrder.nativeOrder());
+        final int humanIndices, rivalIndices, grishaIndices;
 
         MeshData() {
-            person(false);
+            person(Model.HUMAN);
             humanIndices = indices.position() / 2;
-            person(true);
+            person(Model.RIVAL);
             rivalIndices = indices.position() / 2 - humanIndices;
+            person(Model.GRISHA);
+            grishaIndices = indices.position() / 2 - humanIndices - rivalIndices;
             vertices.flip();
             indices.flip();
         }
 
-        private void person(boolean rival) {
+        private void person(Model model) {
+            boolean rival = model == Model.RIVAL;
+            boolean grisha = model == Model.GRISHA;
             profile(TORSO, TROUSERS, WHITE, 8, 0f,
                     .79f,.007f,.116f,.064f, .86f,.01f,.158f,.085f, .98f,.005f,.137f,.09f);
             profile(TORSO, COAT, WHITE, 10, 0f,
                     .9f,.004f,.165f,.111f, 1.02f,.007f,.159f,.105f, 1.20f,-.008f,.176f,.114f,
                     1.37f,-.004f,.196f,.108f, 1.439f,.004f,.147f,.074f, 1.46f,.005f,.082f,.062f);
-            profile(TORSO, COAT, 0xc4cbd0, 8, 0f,
+            if (!grisha) profile(TORSO, COAT, 0xc4cbd0, 8, 0f,
                     1.422f,.003f,.082f,.067f, 1.474f,.003f,.066f,.062f);
             profile(TORSO, SKIN, WHITE, 6, 0f,
                     1.449f,0f,.052f,.046f, 1.531f,-.01f,.052f,.052f);
@@ -326,16 +358,18 @@ final class NpcRenderer {
                 for (int side = -1; side <= 1; side += 2)
                     strip(TORSO, PAINT, 0x454951, side*.143f,1.373f,-.06f,side*.129f,1.059f,-.086f,.030f);
             }
-            int zipper = 0x95a2a3;
-            strip(TORSO, PAINT, zipper, 0f,.931f,-.101f,0f,1.02f,-.096f,.005f);
-            strip(TORSO, PAINT, zipper, 0f,1.02f,-.096f,0f,1.2f,-.120f,.005f);
-            strip(TORSO, PAINT, zipper, 0f,1.2f,-.120f,0f,1.37f,-.110f,.005f);
-            strip(TORSO, PAINT, zipper, 0f,1.37f,-.110f,0f,1.436f,-.073f,.005f);
+            if (!grisha) {
+                int zipper = 0x95a2a3;
+                strip(TORSO, PAINT, zipper, 0f,.931f,-.101f,0f,1.02f,-.096f,.005f);
+                strip(TORSO, PAINT, zipper, 0f,1.02f,-.096f,0f,1.2f,-.120f,.005f);
+                strip(TORSO, PAINT, zipper, 0f,1.2f,-.120f,0f,1.37f,-.110f,.005f);
+                strip(TORSO, PAINT, zipper, 0f,1.37f,-.110f,0f,1.436f,-.073f,.005f);
+            }
             for (int side = -1; side <= 1; side += 2) {
-                strip(TORSO, COAT, 0xc4cad1, side*.052f,1.122f,-.117f,side*.122f,1.075f,-.084f,.011f);
+                if (!grisha) strip(TORSO, COAT, 0xc4cad1, side*.052f,1.122f,-.117f,side*.122f,1.075f,-.084f,.011f);
                 int thigh = side < 0 ? LEFT_THIGH : RIGHT_THIGH;
                 int arm = side < 0 ? LEFT_ARM : RIGHT_ARM;
-                float x = side * .089f, ax = side * .196f;
+                float x = side * .089f, ax = side * (grisha ? .183f : .196f);
                 profile(thigh, TROUSERS, WHITE, 6, x,
                         .447f,-.002f,.056f,.051f, .57f,.005f,.067f,.063f, .73f,.012f,.083f,.073f,
                         .897f,.008f,.079f,.079f);
@@ -347,13 +381,22 @@ final class NpcRenderer {
                 profile(thigh+2, PAINT, 0x778187, 6, x,
                         .010f,-.039f,.067f,.129f, .025f,-.039f,.069f,.132f);
 
-                profile(arm, COAT, WHITE, 6, ax,
-                        1.079f,0f,.049f,.049f, 1.205f,0f,.062f,.061f,
-                        1.348f,.005f,.073f,.073f, 1.415f,.006f,.064f,.062f);
-                profile(arm+1, COAT, WHITE, 6, ax,
-                        .914f,0f,.035f,.036f, 1.041f,.004f,.046f,.049f, 1.152f,.001f,.05f,.052f);
-                profile(arm+1, COAT, 0xafb6bd, 6, ax,
-                        .91f,0f,.037f,.04f, .946f,0f,.038f,.042f);
+                if (grisha) {
+                    profile(arm, COAT, WHITE, 6, ax,
+                            1.255f,0f,.061f,.061f, 1.348f,.005f,.072f,.071f, 1.422f,.003f,.049f,.053f);
+                    profile(arm, SKIN, WHITE, 6, ax,
+                            1.079f,0f,.047f,.049f, 1.282f,.003f,.054f,.053f);
+                    profile(arm+1, SKIN, WHITE, 6, ax,
+                            .914f,0f,.033f,.034f, 1.041f,.004f,.044f,.046f, 1.152f,.001f,.049f,.051f);
+                } else {
+                    profile(arm, COAT, WHITE, 6, ax,
+                            1.079f,0f,.049f,.049f, 1.205f,0f,.062f,.061f,
+                            1.348f,.005f,.073f,.073f, 1.415f,.006f,.064f,.062f);
+                    profile(arm+1, COAT, WHITE, 6, ax,
+                            .914f,0f,.035f,.036f, 1.041f,.004f,.046f,.049f, 1.152f,.001f,.05f,.052f);
+                    profile(arm+1, COAT, 0xafb6bd, 6, ax,
+                            .91f,0f,.037f,.04f, .946f,0f,.038f,.042f);
+                }
                 profile(arm+1, SKIN, WHITE, 6, ax,
                         .803f,-.007f,.022f,.026f, .835f,-.007f,.037f,.029f,
                         .886f,-.002f,.036f,.029f, .924f,0f,.029f,.027f);
@@ -363,7 +406,10 @@ final class NpcRenderer {
                     1.488f,-.020f,.034f,.042f, 1.534f,-.013f,.066f,.074f,
                     1.576f,-.017f,.087f,.076f, 1.635f,-.007f,.093f,.089f,
                     1.692f, .002f,.087f,.089f, 1.746f,.011f,.055f,.064f, 1.765f,.01f,.021f,.023f);
-            profile(HEAD, HAIR, WHITE, 12, 0f,
+            if (grisha) profile(HEAD, HAIR, WHITE, 12, 0f,
+                    1.658f,-.004f,.093f,.092f, 1.700f,.008f,.094f,.097f,
+                    1.748f,.012f,.066f,.074f, 1.775f,.008f,.023f,.027f);
+            else profile(HEAD, HAIR, WHITE, 12, 0f,
                     1.647f,.016f,.094f,.090f, 1.696f,.016f,.094f,.108f,
                     1.748f,.016f,.067f,.073f, 1.778f,.013f,.021f,.023f);
             if (rival) profile(HEAD, COAT, 0xe5e8f0, 12, 0f,
@@ -373,13 +419,87 @@ final class NpcRenderer {
                     1.554f,-.091f,.012f,.011f, 1.577f,-.100f,.018f,.021f, 1.616f,-.091f,.010f,.013f);
             strip(HEAD, PAINT, 0x855c52, -.023f,1.543f,-.0895f,.022f,1.544f,-.0895f,.007f);
             for (int side = -1; side <= 1; side += 2) {
-                profile(HEAD, SKIN, 0xe6dbd2, 5, side*.086f,
+                if (grisha) ear(side);
+                else profile(HEAD, SKIN, 0xe6dbd2, 5, side*.086f,
                         1.57f,-.002f,.008f,.018f, 1.599f,.003f,.018f,.023f, 1.632f,.002f,.013f,.018f);
                 float x = side * .038f;
                 profile(HEAD, PAINT, 0x554941, 4, x,
                         1.604f,-.087f,.010f,.006f, 1.614f,-.092f,.018f,.008f, 1.622f,-.087f,.013f,.004f);
                 strip(HEAD, HAIR, 0xa9a6a0,
                         x-.018f,1.631f,-.092f,x+.018f,1.635f,-.090f,.008f);
+                if (grisha) lensFrame(side);
+            }
+            if (grisha) strip(HEAD, PAINT, GLASSES, -.011f,1.620f,-.109f,.011f,1.620f,-.109f,.0035f);
+        }
+
+        private void ear(int side) {
+            int base = vertexCount(), sides = EAR_OUTLINE.length / 3;
+            float[] radii = {1f, .76f, .44f};
+            float[] depth = {0f, -.012f, .005f};
+            float[] slope = {13f, 5f, -10f};
+            int[] color = {0xf2d7cb, 0xffe7db, 0xcb9c92};
+            for (int ring = 0; ring < radii.length; ring++) {
+                for (int s = 0; s < sides; s++) {
+                    int at = (side > 0 ? s : sides - 1 - s) * 3;
+                    float x = EAR_OUTLINE[at], y = EAR_OUTLINE[at+1], z = EAR_OUTLINE[at+2];
+                    float nx = side * x * slope[ring], ny = y * slope[ring];
+                    float scale = 1f / (float) Math.sqrt(nx * nx + ny * ny + 1f);
+                    vertex(side * (.123f + x * radii[ring]), 1.612f + y * radii[ring], z + depth[ring],
+                           nx * scale, ny * scale, -scale, HEAD, SKIN, color[ring]);
+                }
+            }
+            int concha = vertexCount();
+            vertex(side*.117f, 1.609f,.015f, 0f,0f,-1f, HEAD, SKIN, 0xb78c83);
+            int back = vertexCount();
+            vertex(side*.112f, 1.613f,.041f, side*.36f,0f,.93f, HEAD, SKIN, 0xf0d0bd);
+            for (int s = 0; s < sides; s++) {
+                int next = (s + 1) % sides;
+                for (int ring = 0; ring < radii.length - 1; ring++) {
+                    int outer = base + ring * sides, inner = outer + sides;
+                    triangle(outer+s, outer+next, inner+next);
+                    triangle(outer+s, inner+next, inner+s);
+                }
+                int inner = base + (radii.length - 1) * sides;
+                triangle(inner+s, inner+next, concha);
+                triangle(base+next, base+s, back);
+            }
+        }
+
+        private void lensFrame(int side) {
+            int base = vertexCount(), sides = 12;
+            float[] radius = {.033f, .0294f, .0314f};
+            float[] depth = {0f, -.001f, .003f};
+            float[] normalRadius = {.43f, -.43f, 0f};
+            float[] normalZ = {-.90f, -.90f, 1f};
+            for (int s = 0; s < sides; s++) {
+                double angle = 2.0 * Math.PI * s / sides;
+                float c = (float) Math.cos(angle), sin = (float) Math.sin(angle);
+                for (int r = 0; r < radius.length; r++) {
+                    float x = side*.040f + radius[r] * c;
+                    vertex(x, 1.612f + radius[r] * sin, -.112f + .30f * Math.abs(x) + depth[r],
+                           normalRadius[r] * c, normalRadius[r] * sin, normalZ[r], HEAD, PAINT, GLASSES);
+                }
+            }
+            for (int s = 0; s < sides; s++) {
+                int a = base + s * radius.length, b = base + (s + 1) % sides * radius.length;
+                for (int r = 0; r < radius.length; r++) {
+                    int next = (r + 1) % radius.length;
+                    triangle(a+r, a+next, b+next);
+                    triangle(a+r, b+next, b+r);
+                }
+            }
+
+            int temple = vertexCount();
+            vertex(side*.071f,1.621f,-.091f, side*.94f,0f,-.34f, HEAD, PAINT, GLASSES);
+            vertex(side*.071f,1.617f,-.091f, side*.94f,0f,-.34f, HEAD, PAINT, GLASSES);
+            vertex(side*.104f,1.602f,.011f, side*.94f,0f,-.34f, HEAD, PAINT, GLASSES);
+            vertex(side*.104f,1.606f,.011f, side*.94f,0f,-.34f, HEAD, PAINT, GLASSES);
+            if (side > 0) {
+                triangle(temple, temple+2, temple+1);
+                triangle(temple, temple+3, temple+2);
+            } else {
+                triangle(temple, temple+1, temple+2);
+                triangle(temple, temple+2, temple+3);
             }
         }
 
