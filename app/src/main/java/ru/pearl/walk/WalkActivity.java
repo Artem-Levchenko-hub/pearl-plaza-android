@@ -632,12 +632,12 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         Bundle saved=ordinaryRun;
         if(saved==null){saved=new Bundle();saveRun(saved);}
         persistRun(saved);
-        scene.footfalls.pause();super.onPause();
+        scene.audio.pause();super.onPause();
     }
     @Override protected void onDestroy(){
         if(film!=null)film.dispose();
         if(voiceInput!=null)voiceInput.close();
-        if(scene!=null){scene.footfalls.release();scene.encounters.close();}
+        if(scene!=null){scene.audio.release();scene.encounters.close();}
         keyWork.shutdown();
         super.onDestroy();
     }
@@ -659,7 +659,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         storeBirthdayProgress();
         stopVoice();
         resetInteraction();
-        scene.footfalls.pause();
+        scene.audio.pause();
         film.play(pendingFilm,restoredFilmPosition,BirthdayScenario.endsAtGrishaLanding(pendingFilm));
         applyProfile();
         return true;

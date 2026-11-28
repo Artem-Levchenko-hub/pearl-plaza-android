@@ -880,6 +880,47 @@ public final class RideCheck {
         System.out.println("Roof-aware car occlusion and free pedestrian retreat after a bike jump OK");
     }
 
+    private static void walkingBesideRollingCar() throws Exception {
+        World world = fixture("", "", "[5,\"sedan\",0,0,105,0]");
+        RideSystem rides = new RideSystem(world);
+        RideSystem.Vehicle driver = rides.vehicles[2];
+        RideSystem.Vehicle rolling = rides.vehicles[3];
+        Runner driverRunner = new Runner(world);
+        startCar(rides, driver, .025f, 112f, 0f);
+        driver.speed = 14f;
+        for (int i = 0; i < 90 && rolling.groundSpeed() == 0f; i++) safeStep(rides, driverRunner, 0, 0, false);
+        check(rolling.groundSpeed() > 3f, "the sedan is rolling from a resolved vehicle impact");
+
+        rides.active = null;
+        driver.stop();
+        Runner hero = new Runner(world);
+        hero.x = rolling.x;
+        hero.z = rolling.z - rolling.model.length * .5f - .31f;
+        hero.y = world.floor(hero.x, hero.z);
+        float startZ = hero.z;
+        check(!rides.overlapsParked(hero.x, hero.z, .28f), "Denis starts clear of the sedan");
+        for (int i = 0; i < 60; i++) {
+            float x = hero.x, z = hero.z;
+            rides.stepUnoccupied(DT);
+            hero.stepOnFoot(0, 0, 0, 0, DT);
+            rides.guardWalker(hero, x, z);
+            check(!rides.overlapsParked(hero.x, hero.z, .28f), "a rolling sedan cannot leave Denis inside its footprint");
+            check(world.walkable(hero.x, hero.z, hero.y) && Math.hypot(hero.x - x, hero.z - z) < .2f,
+                    "each push keeps Denis supported and within one vehicle substep");
+        }
+        check(startZ - hero.z > .16f, "the moving sedan nudged Denis out of its way");
+        check(hero.impacts == 1, "a fast roll makes Denis stumble once");
+        for (int i = 0; i < 600; i++) {
+            float x = hero.x, z = hero.z;
+            rides.stepUnoccupied(DT);
+            hero.stepOnFoot(0, 0, 0, 0, DT);
+            rides.guardWalker(hero, x, z);
+        }
+        check(hero.grounded && !hero.fallen && hero.impacts == 1 &&
+                !rides.overlapsParked(hero.x, hero.z, .28f), "Denis regains his footing outside the car");
+        System.out.printf(java.util.Locale.ROOT, "Rolling sedan stays clear of Denis, pedestrian moved %.2f m.%n", startZ - hero.z);
+    }
+
     public static void main(String[] args)throws Exception{
         World w=new World(new android.content.Context());
         if(args.length>0){
@@ -889,6 +930,7 @@ public final class RideCheck {
                 case "car-rebound": carRebound(w); return;
                 case "car-momentum": mappedParkingImpact(w); fastParkingImpact(); return;
                 case "car-contact": carWallAtSpeed(); carRebound(w); return;
+                case "pedestrian-push": walkingBesideRollingCar(); return;
                 case "single-stick": singleStickDirections(); return;
                 case "entry": plazaEntry(w); return;
                 case "fleet": districtFleet(w); return;
@@ -936,6 +978,7 @@ public final class RideCheck {
         scooterPose();
         bicyclePose();
         parkedOcclusionAndJump();
+        walkingBesideRollingCar();
         mappedCurb(w);
         carObstacles();
         mappedCarObstacles(w);

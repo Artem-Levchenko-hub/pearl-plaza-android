@@ -60,7 +60,8 @@ final class Scene implements GLSurfaceView.Renderer {
     private volatile boolean territoryMode=true;
     private float lookHold,noticeTime;
     final DistrictMap map;
-    final Footfalls footfalls;
+    final GameAudio audio;
+    private final ImpactAudio impactAudio;
     final GaitPose skeleton;
     private final FenceClimbPose fencePose=new FenceClimbPose();
     private final FenceClimb.Obstruction climbObstruction;
@@ -111,6 +112,7 @@ final class Scene implements GLSurfaceView.Renderer {
             }
         };
         npcs=new NpcSystem(npcGround);
+        audio=new GameAudio(c);impactAudio=new ImpactAudio(audio::impact);
         rides.impactListener=new RideSystem.ImpactListener(){
             @Override public void moved(RideSystem.Vehicle ride,float fromX,float fromY,float fromZ,
                                         float fromHeading,float dt){
@@ -120,8 +122,9 @@ final class Scene implements GLSurfaceView.Renderer {
             }
             @Override public void collided(RideSystem.Vehicle ride,RideSystem.Vehicle other,World.Solid solid,
                                            float x,float y,float z,float nx,float nz,float closingSpeed){
-                impacts.contact(solid,other!=null,x,y,z,nx,nz,closingSpeed,
+                ImpactEffects.Surface surface=impacts.contact(solid,other!=null,x,y,z,nx,nz,closingSpeed,
                         ride==rides.active||other!=null&&other==rides.active);
+                impactAudio.offer(surface,x,y,z,closingSpeed);
                 impacts.crumple(ride,x,y,z,nx,nz,closingSpeed);
                 if(other!=null)impacts.crumple(other,x,y,z,-nx,-nz,closingSpeed);
             }
@@ -142,7 +145,7 @@ final class Scene implements GLSurfaceView.Renderer {
         couriers=new CourierTerritories(w,npcs,rides,npcGround);
         npcKeys=new NpcKeyStore(c);
         encounters=new NpcEncounters(npcs,new NpcDialogue(npcKeys),this::npcLineClear);
-        map=new DistrictMap(c);footfalls=new Footfalls(c);
+        map=new DistrictMap(c);
         try(InputStream in=c.getAssets().open("gait.bin")){skeleton=new GaitPose(in);}
     }
     private boolean npcLineClear(float x,float y,float z,float tx,float ty,float tz){
@@ -521,7 +524,7 @@ final class Scene implements GLSurfaceView.Renderer {
         float turn=Math.max(-1,Math.min(1,runner.turnRate/5f))*Math.min(1,runner.speed/5.8f);
         float drive=Math.max(-1,Math.min(1,(runner.speed-priorSpeed)/Math.max(.0001f,8f*dt)));
         turnWeight+=(turn-turnWeight)*response;driveWeight+=(drive-driveWeight)*response;
-        if(vehicle==null&&!water.ownsRunner()&&vitals.alive())footfalls.update(runner,map);
+        if(vehicle==null&&!water.ownsRunner()&&vitals.alive())audio.footsteps(runner,map);
         boolean inCar=vehicle!=null&&vehicle.kind==RideSystem.Kind.CAR;
         float chasePitch=pitch+(inCar?.13f:vehicle!=null?.065f:0);
         if(vehicle!=null)chasePitch+=impacts.cameraPitch();
@@ -549,6 +552,7 @@ final class Scene implements GLSurfaceView.Renderer {
         float backX=-sn*horizontal,backZ=cs*horizontal;
         camera.place(cameraObstacles,cameraSupport,pivotX,originY,pivotZ,backX,vertical,backZ,requested,dt);
         float eyeX=camera.eyeX,eyeY=camera.eyeY,eyeZ=camera.eyeZ;
+        impactAudio.frame(dt,eyeX,eyeY,eyeZ,cs,sn);
         if(camera.distance>.001f)Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,pivotX,camera.targetY,pivotZ,0,1,0);
         else Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,eyeX-backX,eyeY-vertical,eyeZ-backZ,0,1,0);
         Matrix.multiplyMM(vp,0,proj,0,view,0);frustum();

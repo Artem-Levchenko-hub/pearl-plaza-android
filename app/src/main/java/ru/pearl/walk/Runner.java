@@ -193,10 +193,7 @@ final class Runner {
             if(inward<0){vx-=bodyNX*inward;vz-=bodyNZ*inward;}
             if(bodyNX*bodyNX+bodyNZ*bodyNZ<.5f){vx*=.25f;vz*=.25f;}
         }
-        if(hit>4.75f&&grounded&&!fallen&&guard<=0){
-            startStumble(hit,hitNX,hitNZ);
-            vx+=hitNX*hit*.17f;vz+=hitNZ*hit*.17f;
-        }
+        stumbleOnImpact(hit,hitNX,hitNZ);
 
         // Only a surface the sole can reach belongs to this step or landing.
         // The legacy exterior still supplies its single terrain height.
@@ -304,6 +301,13 @@ final class Runner {
         float nx=distance>.001f?dx/distance:-(float)Math.sin(heading);
         float nz=distance>.001f?dz/distance:(float)Math.cos(heading);
         startStumble(5.6f,nx,nz);
+    }
+
+    void stumbleOnImpact(float hit,float nx,float nz){
+        if(hit>4.75f&&grounded&&!fallen&&guard<=0){
+            startStumble(hit,nx,nz);
+            vx+=nx*hit*.17f;vz+=nz*hit*.17f;
+        }
     }
 
     private void startStumble(float hit,float nx,float nz){

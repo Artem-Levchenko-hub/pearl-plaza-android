@@ -210,6 +210,7 @@ final class RideSystem {
     }
 
     private static final float EXIT_SPEED=.40f;
+    private static final float WALKER_RADIUS=.28f, MAX_WALKER_PUSH=.32f;
     private static final float MOTION_SAMPLE=.12f, PARK_CLEARANCE=.025f;
     private static final float REBOUND_THRESHOLD=3f, REBOUND_RESTITUTION=.28f, REBOUND_DRAG=7.8f;
     private static final float PARKED_DRAG=2.55f, MIN_IMPULSE_SPEED=.12f, IMPACT_EVENT_SPEED=.65f;
@@ -285,13 +286,17 @@ final class RideSystem {
     }
 
     private boolean overlapsVehicles(float x,float z,float radius,float floor,Vehicle ignored){
+        return overlappingVehicle(x,z,radius,floor,ignored)!=null;
+    }
+
+    private Vehicle overlappingVehicle(float x,float z,float radius,float floor,Vehicle ignored){
         int count=collect(x,z,3+radius,neighbors);
         for(int i=0;i<count;i++){
             Vehicle v=neighbors[i];
             if(v==ignored||Math.abs(v.y-floor)>.65f)continue;
-            if(v.gap2(x,z)<radius*radius)return true;
+            if(v.gap2(x,z)<radius*radius)return v;
         }
-        return false;
+        return null;
     }
 
     boolean carSolidAt(float x,float z,float radius,float height){
@@ -304,12 +309,14 @@ final class RideSystem {
         return false;
     }
 
-    // Reject a pedestrian substep into a parked vehicle; ordinary walking uses the original solver.
     void guardWalker(Runner r,float oldX,float oldZ){
         float floor=r.grounded?r.y:world.floorBelow(oldX,oldZ,r.y);
-        if(!overlapsParked(r.x,r.z,.28f,floor))return;
-        boolean xFree=!overlapsParked(r.x,oldZ,.28f,floor)&&world.walkable(r.x,oldZ,floor);
-        boolean zFree=!overlapsParked(oldX,r.z,.28f,floor)&&world.walkable(oldX,r.z,floor);
+        Vehicle blocking=overlappingVehicle(r.x,r.z,WALKER_RADIUS,floor,active);
+        if(blocking==null)return;
+        // A car can drift over a point that was safe before its own substep.
+        if(blocking.gap2(oldX,oldZ)<WALKER_RADIUS*WALKER_RADIUS&&pushWalkerClear(r,blocking,floor))return;
+        boolean xFree=!overlapsParked(r.x,oldZ,WALKER_RADIUS,floor)&&world.walkable(r.x,oldZ,floor);
+        boolean zFree=!overlapsParked(oldX,r.z,WALKER_RADIUS,floor)&&world.walkable(oldX,r.z,floor);
         boolean slideX=xFree&&(!zFree||Math.abs(r.vx)>=Math.abs(r.vz));
         if(!slideX){r.x=oldX;r.vx=0;}
         if(slideX||!zFree){r.z=oldZ;r.vz=0;}
@@ -318,6 +325,41 @@ final class RideSystem {
             float support=world.floorNear(r.x,r.z,r.y);
             if(support>Float.NEGATIVE_INFINITY)r.y=support;
         }
+    }
+
+    private boolean pushWalkerClear(Runner r,Vehicle ride,float floor){
+        float c=(float)Math.cos(ride.heading),s=(float)Math.sin(ride.heading);
+        float dx=r.x-ride.x,dz=r.z-ride.z;
+        float across=c*dx+s*dz,along=-s*dx+c*dz;
+        float halfWidth=ride.model.width*.5f+WALKER_RADIUS+.004f;
+        float halfLength=ride.model.length*.5f+WALKER_RADIUS+.004f;
+        float nearest=MAX_WALKER_PUSH,bestX=r.x,bestZ=r.z,bestSupport=floor;
+        for(int side=0;side<4;side++){
+            boolean lateral=side<2;
+            float edge=(side%2==0?1f:-1f)*(lateral?halfWidth:halfLength);
+            float delta=edge-(lateral?across:along);
+            float distance=Math.abs(delta);
+            if(distance>=nearest)continue;
+            float x=r.x+delta*(lateral?c:-s),z=r.z+delta*(lateral?s:c);
+            float support=world.floorNear(x,z,floor);
+            if(!Float.isFinite(support)||Math.abs(support-floor)>.18f||
+                    !world.walkable(x,z,floor)||overlapsParked(x,z,WALKER_RADIUS,support)||
+                    !clearLine(r.x,r.z,x,z,floor,WALKER_RADIUS))continue;
+            nearest=distance;bestX=x;bestZ=z;bestSupport=support;
+        }
+        if(nearest==MAX_WALKER_PUSH)return false;
+        float nx=(bestX-r.x)/nearest,nz=(bestZ-r.z)/nearest;
+        float normalSpeed=r.vx*nx+r.vz*nz;
+        float inward=Math.min(0,normalSpeed);
+        r.x=bestX;r.z=bestZ;r.vx-=inward*nx;r.vz-=inward*nz;
+        if(r.grounded)r.y=bestSupport;
+        if(ride.kind==Kind.CAR){
+            float movingX=ride.reboundX+s*ride.speed-dz*ride.reboundYaw;
+            float movingZ=ride.reboundZ-c*ride.speed+dx*ride.reboundYaw;
+            r.stumbleOnImpact(movingX*nx+movingZ*nz-normalSpeed,nx,nz);
+        }
+        r.speed=(float)Math.hypot(r.vx,r.vz);
+        return true;
     }
     private boolean clearLine(float x,float z,float tx,float tz,float floor,float radius){
         int n=Math.max(1,(int)Math.ceil(Math.hypot(tx-x,tz-z)/.16));

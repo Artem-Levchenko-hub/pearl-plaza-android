@@ -5,6 +5,8 @@ import java.util.IdentityHashMap;
 
 /** Scene-local deformation and a small pool of independent collision fragments. */
 final class ImpactEffects {
+    enum Surface { CAR, FIXTURE, FACADE }
+
     static final int DRAW_DENTS = 3;
     private static final int DENT_CAPACITY = 40;
     private static final int PIECE_CAPACITY = 36;
@@ -41,11 +43,11 @@ final class ImpactEffects {
         float x, y, z, nx, nz, strength;
     }
 
-    void contact(World.Solid solid, boolean vehicle, float x, float y, float z,
-                 float nx, float nz, float closingSpeed, boolean viewedVehicle) {
-        if (!(closingSpeed >= 1f) || !Float.isFinite(closingSpeed) || !Float.isFinite(x + y + z)) return;
+    Surface contact(World.Solid solid, boolean vehicle, float x, float y, float z,
+                    float nx, float nz, float closingSpeed, boolean viewedVehicle) {
+        if (!(closingSpeed >= 1f) || !Float.isFinite(closingSpeed) || !Float.isFinite(x + y + z)) return null;
         float length = (float) Math.hypot(nx, nz);
-        if (!(length > .01f) || !Float.isFinite(length)) return;
+        if (!(length > .01f) || !Float.isFinite(length)) return null;
         nx /= length;
         nz /= length;
         float force = unit((closingSpeed - 1.15f) / 17f);
@@ -59,6 +61,8 @@ final class ImpactEffects {
             record(x, y, z, nx, nz, force, fixture ? 2f : 1f);
         }
         if (force > .14f) scatter(x, y, z, nx, nz, force, fixture || vehicle);
+        if (vehicle) return Surface.CAR;
+        return fixture ? Surface.FIXTURE : Surface.FACADE;
     }
 
     void crumple(RideSystem.Vehicle ride, float x, float y, float z,
