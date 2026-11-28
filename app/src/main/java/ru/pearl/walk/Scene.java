@@ -28,6 +28,8 @@ final class Scene implements GLSurfaceView.Renderer {
     private final float[] combatPose=new float[32];
     private final SwimPose swimPose=new SwimPose();
     private final RideRenderer rideRenderer=new RideRenderer();
+    final ImpactEffects impacts=new ImpactEffects();
+    private final ImpactRenderer impactRenderer=new ImpactRenderer(impacts.pieces.length);
     private final ChaseCamera camera=new ChaseCamera();
     private final ChaseCamera.Solid cameraObstacles=this::cameraSolid;
     private final ChaseCamera.Floor cameraSupport=this::cameraFloor;
@@ -74,6 +76,8 @@ final class Scene implements GLSurfaceView.Renderer {
     private float anisotropy=1;
     private int streetsProgram,streetsVP,streetsEye,streetsActor,streetsTime;
     private int streetsDay,actorDay,skyDay,actorWetness,waterPoseLocation,actorInteriorLight;
+    private int streetsDentContact,streetsDentSurface;
+    private boolean hadVisibleDents;
     private int actorCoverageUniform,bikeRigUniform,fenceHandsUniform;
     private float interiorLight;
     int program,sky,p,uv,col,matrix,actor,gait,pose,balance,soles,shadow,eye,skyPos,skyAim;
@@ -107,6 +111,21 @@ final class Scene implements GLSurfaceView.Renderer {
             }
         };
         npcs=new NpcSystem(npcGround);
+        rides.impactListener=new RideSystem.ImpactListener(){
+            @Override public void moved(RideSystem.Vehicle ride,float fromX,float fromY,float fromZ,
+                                        float fromHeading,float dt){
+                npcs.vehicleSweep(fromX,fromY,fromZ,fromHeading,ride.x,ride.y,ride.z,ride.heading,
+                        ride.model.width*.5f,ride.model.length*.5f,dt);
+                impacts.disturbPieces(ride,fromX,fromY,fromZ,dt);
+            }
+            @Override public void collided(RideSystem.Vehicle ride,RideSystem.Vehicle other,World.Solid solid,
+                                           float x,float y,float z,float nx,float nz,float closingSpeed){
+                impacts.contact(solid,other!=null,x,y,z,nx,nz,closingSpeed,
+                        ride==rides.active||other!=null&&other==rides.active);
+                impacts.crumple(ride,x,y,z,nx,nz,closingSpeed);
+                if(other!=null)impacts.crumple(other,x,y,z,-nx,-nz,closingSpeed);
+            }
+        };
         try(InputStream in=c.getAssets().open("pedestrian-routes.bin")){npcs.loadStreetRoutes(in);}
         birthday=new BirthdayScenario(npcs);
         if(w.interiorAt(inventory.pickupX,inventory.pickupZ)){
@@ -281,7 +300,17 @@ final class Scene implements GLSurfaceView.Renderer {
             }else anisotropy=1;
             String vertex=World.text(context,"world.vert"),fragment=World.text(context,"world.frag");
             program=link(vertex,"#define ACTOR_PASS\n"+fragment);
-            streetsProgram=link("#define ENVIRONMENT_PASS\n"+vertex,fragment);
+            String environment="#define ENVIRONMENT_PASS\n";
+            String dents="#define IMPACT_DEFORMATION\n";
+            try{
+                streetsProgram=link(environment+dents+vertex,dents+fragment);
+            }catch(IllegalStateException unsupported){
+                Log.w("PearlWalk","Surface deformation shader unavailable",unsupported);
+                streetsProgram=link(environment+vertex,fragment);
+            }
+            streetsDentContact=glGetUniformLocation(streetsProgram,"uDentContact[0]");
+            streetsDentSurface=glGetUniformLocation(streetsProgram,"uDentSurface[0]");
+            hadVisibleDents=false;
             streetsVP=glGetUniformLocation(streetsProgram,"uVP");streetsEye=glGetUniformLocation(streetsProgram,"uEye");
             streetsActor=glGetUniformLocation(streetsProgram,"uActor");streetsTime=glGetUniformLocation(streetsProgram,"uTime");
             streetsDay=glGetUniformLocation(streetsProgram,"uDayCycle");
@@ -324,6 +353,7 @@ final class Scene implements GLSurfaceView.Renderer {
             cityGroups=MeshGroup.build(city);
             createVertexArrays();
             rideRenderer.load(this,vertexArrays);
+            impactRenderer.load(this,vertexArrays);
             npcRenderer.load(this,vertexArrays,bodyTexture);
             birthdayProps.load(this,vertexArrays);
             itemRenderer.load(vertexArrays,this::link);
@@ -412,7 +442,10 @@ final class Scene implements GLSurfaceView.Renderer {
                 float step=dt/steps;
                 for(int i=0;i<steps;i++){
                     if(rides.active!=null)rides.step(runner,sx,sy,brake,step,water);
-                    else if(water.ownsRunner())water.step(runner,dx,dz,step);
+                    else{
+                        rides.stepUnoccupied(step);
+                        if(water.ownsRunner())water.step(runner,dx,dz,step);
+                    }
                     if(!water.ownsRunner())water.dryOnLand(step);
                 }
                 if(vehicle!=rides.active){
@@ -427,6 +460,7 @@ final class Scene implements GLSurfaceView.Renderer {
                         !runner.beginFenceClimb(dx,dz,climbObstruction)&&!climbOnly)runner.jump(dx,dz);
                 for(int i=0;i<steps;i++){
                     float step=dt/steps;
+                    rides.stepUnoccupied(step);
                     if(!runner.climb.active()&&vitals.alive()&&water.step(runner,dx,dz,step)){
                         runner.resetBackwardRun();
                         if(!movingInWater){runner.clearBufferedJump();skeleton.afterRide();}
@@ -448,6 +482,7 @@ final class Scene implements GLSurfaceView.Renderer {
             boolean targetsHero=vehicle==null&&!water.ownsRunner()&&vitals.alive()&&runner.grounded&&!runner.fallen;
             couriers.update(dt,runner,scenario,targetsHero,rivalDamage);
         }
+        impacts.advance(world,dt);
         boolean afloat=water.swimming()||water.riding();
         boolean npcOnFoot=vehicle==null&&!water.ownsRunner()&&vitals.alive();
         birthday.update(dt,runner,npcOnFoot);
@@ -489,6 +524,7 @@ final class Scene implements GLSurfaceView.Renderer {
         if(vehicle==null&&!water.ownsRunner()&&vitals.alive())footfalls.update(runner,map);
         boolean inCar=vehicle!=null&&vehicle.kind==RideSystem.Kind.CAR;
         float chasePitch=pitch+(inCar?.13f:vehicle!=null?.065f:0);
+        if(vehicle!=null)chasePitch+=impacts.cameraPitch();
         float horizontal=(float)Math.cos(chasePitch),vertical=(float)Math.sin(chasePitch);
         float leadResponse=(float)-Math.expm1(-5.8f*dt);
         float glance=desiredDistance<2.1f?0:.112f;
@@ -570,6 +606,14 @@ final class Scene implements GLSurfaceView.Renderer {
         glUniform4f(streetsActor,runner.x,runner.z,runner.heading,afloat?water.level()-3:runner.y);
         float time=(now%128_000_000_000L)*1e-9f;
         glUniform1f(streetsTime,time);
+        if(streetsDentContact>=0){
+            boolean visibleDents=impacts.visibleDents(eyeX,eyeY,eyeZ)>0;
+            if(visibleDents||hadVisibleDents){
+                glUniform4fv(streetsDentContact,ImpactEffects.DRAW_DENTS,impacts.dents,0);
+                glUniform4fv(streetsDentSurface,ImpactEffects.DRAW_DENTS,impacts.surface,0);
+            }
+            hadVisibleDents=visibleDents;
+        }
         if(!vertexArrays){glEnableVertexAttribArray(p);glEnableVertexAttribArray(uv);glEnableVertexAttribArray(col);}
         glBindTexture(GL_TEXTURE_2D,shadowMap);
         for(MeshGroup group:cityGroups)group.drawVisible(p,uv,col,planes);
@@ -593,6 +637,7 @@ final class Scene implements GLSurfaceView.Renderer {
         birthdayProps.draw(this,birthday.stage(),eyeX,eyeZ,lighting);
         if(waterRenderer!=null)waterRenderer.draw(vp,water,swimPose,runner,eyeX,eyeY,eyeZ,lighting);
         float daylight=1f-.68f*lighting[0];
+        impactRenderer.draw(this,impacts,eyeX,eyeY,eyeZ,daylight);
         itemRenderer.drawPickup(vp,inventory,daylight,eyeX,eyeY,eyeZ);
         if(holding&&coverage>0)
             itemRenderer.drawHeld(vp,combat,rig,runner.x,actorY,runner.z,runner.heading,tip,daylight,coverage);
@@ -720,6 +765,7 @@ final class Scene implements GLSurfaceView.Renderer {
         pitch=viewPitch;
         desiredDistance=distance;
         camera.distance=distance;
+        impacts.resetCamera();
         cameraY=runner.y+1.10f;
         leadX=leadZ=lookHold=turnWeight=driveWeight=0f;
         skeleton.afterRide();

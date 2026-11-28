@@ -11,6 +11,8 @@ uniform vec4 uBikeSteering; // bearing Y/Z, rake from vertical, bicycle flag
 uniform vec3 uEye;
 uniform vec4 uPaint;
 uniform float uCabinHeight;
+uniform vec4 uBodyDent;  // chassis-local strike position and strength
+uniform vec2 uBodyDentNormal;
 varying lowp vec4 vPaint;
 vec2 rot(vec2 v,float a){
     float c=cos(a),s=sin(a);
@@ -55,6 +57,14 @@ void main(){
         n.yz=rot(n.yz,-uMotion.z);
     }
     bool car=uWheel.w>0.;
+    float dent=0.;
+    if(car && part<.5 && uBodyDent.w>0.){
+        vec3 delta=p-uBodyDent.xyz;
+        float distance=length(vec3(delta.x,delta.y*1.37,delta.z));
+        dent=(1.-smoothstep(.11,.83,distance))*uBodyDent.w;
+        p.xz+=uBodyDentNormal*dent*.12;
+        n=normalize(n+delta*dent*.9);
+    }
     bool airborne=uSurface.w>.5;
     if(airborne || ((aColor.a>.90 || aColor.b>.45) && (!car || part<.5 || part>4.5))){
         float pivot=car?.42:0.;
@@ -76,7 +86,7 @@ void main(){
     p.xz=rot(p.xz,uBody.w);n.xz=rot(n.xz,uBody.w);
     gl_Position=uVP*vec4(p+uBody.xyz,1.);
     float light=.82+.12*abs(n.y)+.13*dot(n,vec3(-.48,.816,.317));
-    vec3 lit=mix(aColor.rgb,uPaint.rgb,painted*uPaint.a)*light;
+    vec3 lit=mix(aColor.rgb,uPaint.rgb,painted*uPaint.a)*light*(1.-.28*dent);
     if(car && (aColor.a<.6 && aColor.b>.45 || painted>.5)){
         vec3 eye=normalize(uEye-(p+uBody.xyz));
         float grazing=1.-abs(dot(normalize(n),eye));

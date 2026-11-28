@@ -226,6 +226,92 @@ vec3 facadeLight(float night,float twilight){
     return mix(vec3(1.),tint,(1.-night)*(.86+.12*twilight)*(1.-smoothstep(.29,.56,vFog)));
 }
 #endif
+#if defined(IMPACT_DEFORMATION) && !defined(ACTOR_PASS) && defined(GL_FRAGMENT_PRECISION_HIGH)
+#define WORLD_DENTS
+uniform highp vec4 uDentContact[3];
+uniform highp vec4 uDentSurface[3];
+varying highp vec3 vDentPoint;
+
+bool dentMaterial(float material){
+    if(material==2.||material==7.){
+        vec2 pane=fract(vUv/vec2(3.25,3.05));
+        return pane.x<=.18||pane.x>=.77||pane.y<=.24||pane.y>=.81;
+    }
+    if(material==36.){
+        vec2 cell=mod(vUv,vec2(9.6,3.05));
+        return cell.x<=.42||cell.x>=7.20||cell.y<=.26||cell.y>=2.93;
+    }
+    return material==0.||material==3.||material==13.||material==16.||material==20.;
+}
+
+bool dentNearby(highp vec3 delta,highp vec4 contact,highp vec4 surface){
+    return contact.w>0.&&max(abs(delta.x),abs(delta.z))<=surface.z&&abs(delta.y)<=.74*surface.z;
+}
+
+float dentShade(highp vec3 delta,highp vec4 contact,highp vec4 surface,vec3 plane,float material){
+    if(surface.z<=0.||surface.w<1.||surface.w>2.)return 0.;
+    if(surface.w==2.&&material!=0.)return 0.;
+    highp float radius=surface.z;
+    vec2 outward=surface.xy;
+    vec2 tangent=vec2(outward.y,-outward.x);
+    #ifdef GL_OES_standard_derivatives
+    float planeMatch=abs(dot(plane.xz,outward));
+    float onSurface=smoothstep(.65,.88,planeMatch);
+    if(surface.w==2.)onSurface=smoothstep(.20,.49,planeMatch);
+    #else
+    if(surface.w!=1.)return 0.;
+    float onSurface=1.;
+    #endif
+    float band=.08+.17*radius;
+    float separation=abs(float(dot(delta.xz,surface.xy)));
+    if(separation>=band||onSurface<=0.)return 0.;
+    vec2 q=vec2(float(dot(delta.xz,vec2(surface.y,-surface.x))),float(delta.y))/float(radius);
+    // A compact depression, with a curved crease and a lip lit from above.
+    // All slopes go to zero outside the patch, even on one long triangle.
+    q.x+=.14*q.y;
+    q.y=q.y*1.55-.145*q.x*q.x+.05*q.x;
+    float r2=dot(q,q);
+    if(r2>=1.)return 0.;
+    float edge=1.-r2;
+    float cavity=edge*edge;
+    float crease=(1.-smoothstep(.018,.102,abs(q.y+.08*q.x)))*cavity;
+    float rim=smoothstep(.44,.61,r2)*(1.-smoothstep(.65,.86,r2));
+    vec2 key=vec2(.33+.25*dot(tangent,uDayCycle.zw),.85);
+    float profile=.69*dot(q,key)*edge-.31*cavity-.18*crease+.13*rim;
+    return min(1.,contact.w)*onSurface*(1.-smoothstep(.45*band,band,separation))*profile;
+}
+
+vec3 dentTint(vec3 color,float material){
+    if(uDentContact[0].w<=0.&&uDentContact[1].w<=0.&&uDentContact[2].w<=0.)return color;
+    #ifdef GL_OES_standard_derivatives
+    // Keep derivatives in uniform flow. Compute a plane only near a mark.
+    highp vec3 dx=dFdx(vDentPoint),dy=dFdy(vDentPoint);
+    #else
+    // Only wall materials with metre UVs are unambiguous without derivatives.
+    if(!(material==2.||material==7.||material==3.||material==13.||material==36.))return color;
+    #endif
+    highp vec3 q0=vDentPoint-uDentContact[0].xyz;
+    highp vec3 q1=vDentPoint-uDentContact[1].xyz;
+    highp vec3 q2=vDentPoint-uDentContact[2].xyz;
+    bool near0=dentNearby(q0,uDentContact[0],uDentSurface[0]);
+    bool near1=dentNearby(q1,uDentContact[1],uDentSurface[1]);
+    bool near2=dentNearby(q2,uDentContact[2],uDentSurface[2]);
+    if(!(near0||near1||near2)||!dentMaterial(material))return color;
+    #ifdef GL_OES_standard_derivatives
+    highp vec3 area=cross(dx,dy);
+    highp float scale=max(max(abs(area.x),abs(area.y)),abs(area.z));
+    if(scale<.000000001)return color;
+    vec3 plane=normalize(area/scale);
+    #else
+    vec3 plane=vec3(0.);
+    #endif
+    float shade=0.;
+    if(near0)shade+=dentShade(q0,uDentContact[0],uDentSurface[0],plane,material);
+    if(near1)shade+=dentShade(q1,uDentContact[1],uDentSurface[1],plane,material);
+    if(near2)shade+=dentShade(q2,uDentContact[2],uDentSurface[2],plane,material);
+    return color * clamp(1.+shade,.45,1.25);
+}
+#endif
 float shadowTap(vec2 uv,float depth){
     vec3 mask=texture2D(uFace,uv).rgb;
     return mask.r*smoothstep(-.035,.018,mask.g/max(mask.r,.001)-depth);
@@ -663,6 +749,9 @@ void main(){
     #endif
     #endif
     color*=mix(outdoorLight,interiorLight,indoor);
+    #ifdef WORLD_DENTS
+    color=dentTint(color,material);
+    #endif
     #ifndef ACTOR_PASS
     // Leave headroom in pale F2 tile highlights under the gallery lighting.
     if(material==52.&&abs(vTile.z-5.10)<.075){

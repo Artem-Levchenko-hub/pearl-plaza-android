@@ -324,6 +324,7 @@ final class NpcRenderer {
         float run = a.running;
         float drawBack = Math.max(0f, -a.attackPose);
         float extension = Math.max(0f, a.attackPose);
+        float impactRecoil = a.reactingToVehicle() ? a.recoil : 0f;
         boolean story = a.kind == NpcSystem.Kind.STORY;
         float dance = story ? a.storyDance * (1f - a.fall) : 0f;
         float crouch = story ? a.storyCrouch * (1f - a.fall) : 0f;
@@ -342,6 +343,7 @@ final class NpcRenderer {
         float breathing = .018f * (float) Math.sin(a.elapsed * .6f * PI);
         float lean = rival ? -.05f - .16f * run - .07f * a.aggression + .36f * a.recoil - .20f * drawBack + .45f * extension
                 : -.02f - .045f * swing - .13f * run + .23f * a.startle - .08f * a.guard;
+        lean += .11f * impactRecoil;
         if (gesturing) lean += .12f * rock - .36f * crouch;
         rotation(6, (lean + breathing) * (1f - a.fall));
         float stance = .55f - .075f * run;
@@ -373,6 +375,8 @@ final class NpcRenderer {
         }
         left += -.74f * drawBack + .10f * extension;
         right += -1.56f * drawBack + .31f * extension;
+        left -= .47f * impactRecoil;
+        right -= .61f * impactRecoil;
         rotation(16, left);
         rotation(18, left + elbow + Math.max(0f, left * .14f));
         rotation(20, right);

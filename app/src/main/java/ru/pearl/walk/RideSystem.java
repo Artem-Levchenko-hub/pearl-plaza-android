@@ -26,31 +26,33 @@ final class RideSystem {
     }
     // Order matches the mesh table written by tools/ride_models.py.
     enum Model {
-        BICYCLE(Kind.BICYCLE), SCOOTER(Kind.SCOOTER), CAR(Kind.CAR),
-        SEDAN("sedan",4.797f,2.127f,-1.4f,1.35f,.33f,.81f,-.08f,1.465f,.36f,.19f),
-        HATCHBACK("hatchback",4.097f,2.084f,-1.25f,1.2f,.32f,.785f,-.07f,1.505f,.35f,.20f),
-        SUV("suv",4.947f,2.288f,-1.45f,1.45f,.38f,.885f,.16f,1.89f,.46f,.27f),
-        SPORTS_CAR("sports_car",4.697f,2.231f,-1.4f,1.35f,.33f,.87f,-.31f,1.215f,.27f,.15f);
+        BICYCLE(Kind.BICYCLE,15), SCOOTER(Kind.SCOOTER,23), CAR(Kind.CAR,1250),
+        SEDAN("sedan",4.797f,2.127f,-1.4f,1.35f,.33f,.81f,-.08f,1.465f,.36f,.19f,1450),
+        HATCHBACK("hatchback",4.097f,2.084f,-1.25f,1.2f,.32f,.785f,-.07f,1.505f,.35f,.20f,1150),
+        SUV("suv",4.947f,2.288f,-1.45f,1.45f,.38f,.885f,.16f,1.89f,.46f,.27f,1900),
+        SPORTS_CAR("sports_car",4.697f,2.231f,-1.4f,1.35f,.33f,.87f,-.31f,1.215f,.27f,.15f,1380);
 
         final String key;
         final Kind kind;
         final float length,width,frontAxle,rearAxle,radius,track,seatHeight,height;
-        final float step,clearance;
+        final float step,clearance,mass,yawFactor;
 
-        Model(Kind kind){
+        Model(Kind kind,float mass){
             this.kind=kind;key=kind.name().toLowerCase(java.util.Locale.ROOT);
             length=kind.length;width=kind.parkedHalfWidth()*2;
             frontAxle=-kind.wheelbase*.5f;rearAxle=-frontAxle;radius=kind.wheelRadius;
             track=kind==Kind.CAR?.79f:0;seatHeight=0;height=kind==Kind.CAR?1.58f:0f;
             step=kind==Kind.CAR?.35f:kind==Kind.BICYCLE?.17f:.095f;
             clearance=kind==Kind.CAR?.20f:0f;
+            this.mass=mass;yawFactor=12/(length*length+width*width);
         }
 
         Model(String key,float length,float width,float frontAxle,float rearAxle,float radius,float track,
-              float seatHeight,float height,float step,float clearance){
+              float seatHeight,float height,float step,float clearance,float mass){
             this.key=key;kind=Kind.CAR;this.length=length;this.width=width;this.frontAxle=frontAxle;
             this.rearAxle=rearAxle;this.radius=radius;this.track=track;this.seatHeight=seatHeight;
             this.height=height;this.step=step;this.clearance=clearance;
+            this.mass=mass;yawFactor=12/(length*length+width*width);
         }
     }
 
@@ -109,6 +111,7 @@ final class RideSystem {
         final float homeX,homeZ,homeY,homeHeading;
         float x,z,y,heading,speed,steer,spin,pedal,lean,grade,crossfall,slip,pitch;
         private float reboundX,reboundZ,reboundYaw;
+        private boolean queued;
         final GroundSample ground=new GroundSample();
         float backPhase,backBlend;
         float kickTravel,kickBlend;
@@ -155,6 +158,10 @@ final class RideSystem {
             return reboundX==0&&reboundZ==0?Math.abs(speed):(float)Math.hypot(reboundX,reboundZ);
         }
 
+        private boolean drifting(){
+            return reboundX!=0||reboundZ!=0||reboundYaw!=0;
+        }
+
         // Squared distance to the oriented footprint, including the ends.
         float gap2(float px,float pz){
             return gap2(px,pz,x,z,heading);
@@ -168,7 +175,8 @@ final class RideSystem {
     }
     final World world;
     final Vehicle[] vehicles;
-    private final Vehicle[] cellHeads, neighbors;
+    private final Vehicle[] cellHeads, neighbors, drifting;
+    private int driftingCount;
     private final Map<Integer,Vehicle> byId=new HashMap<>();
     final float[] pose=new float[32];
     private final World.Contact contact=new World.Contact();
@@ -177,8 +185,19 @@ final class RideSystem {
     private final GroundSample candidateGround=new GroundSample(),sweepGround=new GroundSample();
     private boolean impactContact;
     private float impactX,impactZ,impactRadius,impactFloor;
+    private Vehicle impactVehicle;
+    private float vehicleNX,vehicleNZ;
     Vehicle active;
+    ImpactListener impactListener;
     private WaterDrop waterDrop;
+
+    interface ImpactListener {
+        /** A committed substep. The vehicle already holds the new pose. */
+        void moved(Vehicle ride,float fromX,float fromY,float fromZ,float fromHeading,float dt);
+        /** A resolved contact. The normal points from the obstacle towards the moving ride. */
+        void collided(Vehicle ride,Vehicle other,World.Solid solid,float x,float y,float z,
+                      float nx,float nz,float closingSpeed);
+    }
 
     private static final class WaterDrop {
         final float x,z,y,heading,ux,uz,rollout,shoreX,shoreZ,radius;
@@ -193,6 +212,8 @@ final class RideSystem {
     private static final float EXIT_SPEED=.40f;
     private static final float MOTION_SAMPLE=.12f, PARK_CLEARANCE=.025f;
     private static final float REBOUND_THRESHOLD=3f, REBOUND_RESTITUTION=.28f, REBOUND_DRAG=7.8f;
+    private static final float PARKED_DRAG=2.55f, MIN_IMPULSE_SPEED=.12f, IMPACT_EVENT_SPEED=.65f;
+    private static final float RIDER_MASS=75f, MAX_IMPACT_SPIN=3.2f;
     private static final float KICK_STROKE=.40f, MIN_KICK_CYCLE=.78f;
     private static final float SCOOTER_DECK=.1625f;
     private static final float[] RESTORE_NUDGE={.025f,.06f,.12f,.24f,.40f};
@@ -206,6 +227,7 @@ final class RideSystem {
         world=w;
         vehicles=new Vehicle[LEGACY_VEHICLES+w.vehicleSpawns.length];
         cellHeads=new Vehicle[w.columns*w.rows];neighbors=new Vehicle[vehicles.length];
+        drifting=new Vehicle[vehicles.length];
         vehicles[0]=new Vehicle(this,1,Model.BICYCLE,-1,-56.8f,518.6f,.05f);
         vehicles[1]=new Vehicle(this,2,Model.SCOOTER,-1,-47.8f,518.9f,-.12f);
         vehicles[2]=new Vehicle(this,3,Model.CAR,-1,-68,506,0);
@@ -329,7 +351,7 @@ final class RideSystem {
         int count=collect(x,z,radius,neighbors);
         for(int i=0;i<count;i++){
             Vehicle v=neighbors[i];
-            if(v.kind!=Kind.BICYCLE||v==active||v.courier||Math.abs(v.y-floor)>.22f)continue;
+            if(v.kind!=Kind.BICYCLE||v==active||v.courier||v.drifting()||Math.abs(v.y-floor)>.22f)continue;
             float dx=v.x-x,dz=v.z-z,distance=dx*dx+dz*dz;
             if(distance<best&&clearLine(x,z,v.x,v.z,floor,.12f)){
                 closest=v;best=distance;
@@ -469,7 +491,7 @@ final class RideSystem {
     }
 
     private boolean fitsAt(Vehicle v,float x,float z,float heading,GroundSample from,WaterSystem shore){
-        if(shore==null)impactContact=false;
+        impactContact=false;impactVehicle=null;
         Model model=v.model;
         boolean car=v.kind==Kind.CAR;
         float step=model.step,s=(float)Math.sin(heading),c=(float)Math.cos(heading);
@@ -480,7 +502,10 @@ final class RideSystem {
         int count=collect(x,z,model.length*.5f+3,neighbors);
         for(int i=0;i<count;i++){
             Vehicle other=neighbors[i];
-            if(other!=v&&Math.abs(y-other.y)<1.6f&&parkedContact(v.model,x,z,s,c,other))return false;
+            if(other!=v&&Math.abs(y-other.y)<1.6f&&parkedContact(v.model,x,z,s,c,other)){
+                impactFloor=Math.max(y,other.y);
+                return false;
+            }
         }
 
         // The discs enclose every section for terrain support and broad-phase.
@@ -502,13 +527,14 @@ final class RideSystem {
                 float px=x-s*along+c*across,pz=z+c*along+s*across;
                 float side=columns==1?.5f:Math.max(0,Math.min(1,.5f+across/(2*model.track)));
                 float sole=candidateGround.floorAt(axle,side);
-                if(v.kind!=Kind.BICYCLE&&world.blocksVehicle(px,pz,radius,footprint))return false;
+                boolean indoorBlock=v.kind!=Kind.BICYCLE&&world.blocksVehicle(px,pz,radius,footprint);
+                if(indoorBlock&&footprint==null)return false;
                 boolean contactHere;
                 if(shore!=null)contactHere=shore.vehicleShoreContact(px,pz,radius,sole,step,contact);
                 else if(footprint!=null)contactHere=world.vehicleContact(px,pz,radius,sole+step,sole,contact,footprint);
                 else contactHere=world.contactHeight(px,pz,radius,sole+step,sole,sole+Runner.STANDING_HEIGHT,contact);
-                if(contactHere){
-                    if(car&&shore==null&&contact.obstacle){
+                if(contactHere||indoorBlock){
+                    if(contactHere&&shore==null&&contact.obstacle){
                         impactContact=true;
                         impactX=px;impactZ=pz;impactRadius=radius;impactFloor=sole;
                     }
@@ -523,7 +549,7 @@ final class RideSystem {
         return true;
     }
 
-    private static boolean parkedContact(Model model,float x,float z,float s,float c,Vehicle other){
+    private boolean parkedContact(Model model,float x,float z,float s,float c,Vehicle other){
         float dx=other.x-x,dz=other.z-z;
         float halfLength=model.length*.5f,otherLength=other.model.length*.5f;
         float range=halfLength+otherLength+.5f;
@@ -531,31 +557,93 @@ final class RideSystem {
         float otherS=(float)Math.sin(other.heading),otherC=(float)Math.cos(other.heading);
         float aligned=Math.abs(c*otherC+s*otherS),skew=Math.abs(s*otherC-c*otherS);
         float halfWidth=model.width*.5f,otherWidth=other.model.width*.5f;
-        // A separating axis on any of the four body sides leaves a gap between the rectangles.
-        return Math.abs(dx*c+dz*s)<=halfWidth+otherWidth*aligned+otherLength*skew+PARK_CLEARANCE
-            &&Math.abs(dz*c-dx*s)<=halfLength+otherLength*aligned+otherWidth*skew+PARK_CLEARANCE
-            &&Math.abs(dx*otherC+dz*otherS)<=otherWidth+halfWidth*aligned+halfLength*skew+PARK_CLEARANCE
-            &&Math.abs(dz*otherC-dx*otherS)<=otherLength+halfLength*aligned+halfWidth*skew+PARK_CLEARANCE;
+        // The shallowest of the four SAT axes gives the separating normal.
+        float near=halfWidth+otherWidth*aligned+otherLength*skew+PARK_CLEARANCE-Math.abs(dx*c+dz*s);
+        if(near<0)return false;
+        float depth=halfLength+otherLength*aligned+otherWidth*skew+PARK_CLEARANCE-Math.abs(dz*c-dx*s);
+        if(depth<0)return false;
+        float nx=c,nz=s;
+        if(depth<near){near=depth;nx=-s;nz=c;}
+        depth=otherWidth+halfWidth*aligned+halfLength*skew+PARK_CLEARANCE-Math.abs(dx*otherC+dz*otherS);
+        if(depth<0)return false;
+        if(depth<near){near=depth;nx=otherC;nz=otherS;}
+        depth=otherLength+halfLength*aligned+halfWidth*skew+PARK_CLEARANCE-Math.abs(dz*otherC-dx*otherS);
+        if(depth<0)return false;
+        if(depth<near){nx=-otherS;nz=otherC;}
+        if(dx*nx+dz*nz>0){nx=-nx;nz=-nz;}
+        vehicleNX=nx;vehicleNZ=nz;impactVehicle=other;
+
+        // Project the facing features onto the tangent. Two parallel faces
+        // share their overlapping span; a skewed corner gives a point.
+        float across=c*nx+s*nz,along=c*nz-s*nx;
+        float otherAcross=otherC*nx+otherS*nz,otherAlong=otherC*nz-otherS*nx;
+        float center=tangentCenter(halfWidth,halfLength,across,along);
+        float otherCenter=dz*nx-dx*nz-tangentCenter(otherWidth,otherLength,otherAcross,otherAlong);
+        float halfSpan=tangentSpan(halfWidth,halfLength,across,along);
+        float otherSpan=tangentSpan(otherWidth,otherLength,otherAcross,otherAlong);
+        float tangent=(Math.max(center-halfSpan,otherCenter-otherSpan)+
+                Math.min(center+halfSpan,otherCenter+otherSpan))*.5f;
+        float normal=-halfWidth*Math.abs(across)-halfLength*Math.abs(along)+PARK_CLEARANCE*.5f;
+        impactX=x+normal*nx-tangent*nz;
+        impactZ=z+normal*nz+tangent*nx;
+        return true;
+    }
+
+    private static float tangentCenter(float width,float length,float across,float along){
+        return (Math.abs(across)>.001f?Math.copySign(width,across)*along:0)-
+                (Math.abs(along)>.001f?Math.copySign(length,along)*across:0);
+    }
+
+    private static float tangentSpan(float width,float length,float across,float along){
+        return (Math.abs(across)<=.001f?width*Math.abs(along):0)+
+                (Math.abs(along)<=.001f?length*Math.abs(across):0);
     }
     private static float approach(float from,float to,float amount){
         return from<to?Math.min(to,from+amount):Math.max(to,from-amount);
     }
+
+    void stepUnoccupied(float dt){
+        if(driftingCount==0||!(dt>0)||!finite(dt))return;
+        // Newly struck vehicles start moving on the next pass. A chain
+        // of contacts never walks the entire parked fleet or recurses.
+        int count=driftingCount;
+        for(int i=0;i<count;i++){
+            Vehicle v=drifting[i];
+            if(v==active||v.courier||!v.placed||!v.drifting())continue;
+            float fromX=v.x,fromY=v.y,fromZ=v.z,fromHeading=v.heading;
+            advanceRebound(v,false,dt,null);
+            notifyMoved(v,fromX,fromY,fromZ,fromHeading,dt);
+        }
+        int keep=0;
+        for(int i=0;i<driftingCount;i++){
+            Vehicle v=drifting[i];
+            if(v!=active&&!v.courier&&v.placed&&v.drifting())drifting[keep++]=v;
+            else v.queued=false;
+        }
+        Arrays.fill(drifting,keep,driftingCount,null);
+        driftingCount=keep;
+    }
+
     void step(Runner r,float steering,float throttle,boolean brake,float dt){
         step(r,steering,throttle,brake,dt,null);
     }
     void step(Runner r,float steering,float longitudinal,boolean brake,float dt,WaterSystem water){
+        if(!(dt>0)||!finite(dt))return;
+        stepUnoccupied(dt);
         Vehicle v=active;
-        if(v==null||dt<=0)return;
+        if(v==null)return;
         if(waterDrop!=null){
             advanceWaterDrop(r,v,water,dt);
             return;
         }
+        float fromX=v.x,fromY=v.y,fromZ=v.z,fromHeading=v.heading;
         float demand=Math.max(-1,Math.min(1,longitudinal));
         if(Math.abs(demand)<=.04f)demand=0;
-        if(v.reboundX!=0||v.reboundZ!=0||v.reboundYaw!=0){
+        if(v.drifting()){
             double along=v.reboundX*Math.sin(v.heading)-v.reboundZ*Math.cos(v.heading);
-            advanceRebound(v,brake||demand*along<0,dt);
+            advanceRebound(v,brake||demand*along<0,dt,water);
             follow(r);
+            notifyMoved(v,fromX,fromY,fromZ,fromHeading,dt);
             return;
         }
         Kind k=v.kind;
@@ -616,13 +704,23 @@ final class RideSystem {
             }
             v.straightAssist=straight;
             if(!moved){
+                boolean touchedRide=impactVehicle!=null;
                 if(water!=null&&!braking&&startWaterDrop(v,distance,turn,water)){
                     advanceWaterDrop(r,v,water,dt);
                     return;
                 }
                 float bearing=v.heading+turn*.5f+v.slip;
-                if(k==Kind.CAR)travel(v,distance,turn,true,null,true);
-                if(impactContact)startRebound(v,water,distance/dt,bearing,contact.nx,contact.nz);
+                if(k==Kind.CAR||touchedRide){
+                    travel(v,distance,turn,true,null,true);
+                    float vx=(float)Math.sin(bearing)*distance/dt;
+                    float vz=-(float)Math.cos(bearing)*distance/dt;
+                    if(impactVehicle!=null){
+                        float yaw=turn/dt;
+                        float axle=k==Kind.CAR?v.model.rearAxle:0;
+                        resolveRideImpact(v,vx+axle*(float)Math.cos(v.heading)*yaw,
+                                vz+axle*(float)Math.sin(v.heading)*yaw,yaw);
+                    }else if(k==Kind.CAR&&impactContact)resolveStaticImpact(v,water,vx,vz);
+                }
                 v.speed=v.slip=turn=0;
             }else if(k!=Kind.CAR&&distance<0){
                 v.backPhase-=distance/BikeRig.PUSH_CYCLE_METRES;
@@ -650,42 +748,107 @@ final class RideSystem {
         float bankLimit=k==Kind.CAR?.075f:.25f;
         v.lean+=(Math.max(-bankLimit,Math.min(bankLimit,lateral*bank))-v.lean)*Math.min(1,dt*7);
         follow(r);
+        notifyMoved(v,fromX,fromY,fromZ,fromHeading,dt);
     }
-    private void startRebound(Vehicle v,WaterSystem water,float speed,float bearing,float nx,float nz){
-        World.Solid obstacle=contact.solid;
-        if(water!=null&&water.vehicleShoreApproach(v.x,v.z,v.y)){
-            if(!water.vehicleShoreContact(impactX,impactZ,impactRadius,impactFloor,v.model.step,contact))return;
-            if(obstacle!=contact.solid){obstacle=null;nx=contact.nx;nz=contact.nz;}
+
+    private void notifyMoved(Vehicle v,float fromX,float fromY,float fromZ,float fromHeading,float dt){
+        if(impactListener!=null&&(fromX!=v.x||fromY!=v.y||fromZ!=v.z||fromHeading!=v.heading))
+            impactListener.moved(v,fromX,fromY,fromZ,fromHeading,dt);
+    }
+
+    private void notifyCollision(Vehicle v,Vehicle other,World.Solid solid,float x,float z,
+                                 float nx,float nz,float closing){
+        if(impactListener!=null&&closing>=IMPACT_EVENT_SPEED)
+            impactListener.collided(v,other,solid,x,impactFloor+.42f,z,nx,nz,closing);
+    }
+
+    private float inverseMass(Vehicle v){
+        return 1/(v.model.mass+(v==active?RIDER_MASS:0));
+    }
+
+    private boolean resolveRideImpact(Vehicle v,float vx,float vz,float yaw){
+        Vehicle other=impactVehicle;
+        float nx=vehicleNX,nz=vehicleNZ;
+        float arm=(impactX-v.x)*nz-(impactZ-v.z)*nx;
+        float otherArm=(impactX-other.x)*nz-(impactZ-other.z)*nx;
+        boolean fixed=other.courier||other==active&&waterDrop!=null;
+        float otherVX=fixed?0:other.reboundX+(float)Math.sin(other.heading)*other.speed;
+        float otherVZ=fixed?0:other.reboundZ-(float)Math.cos(other.heading)*other.speed;
+        // Rotation adds yaw * (r cross n) to velocity at the contact point.
+        float closing=(otherVX-vx)*nx+(otherVZ-vz)*nz-yaw*arm+
+                (fixed?0:other.reboundYaw*otherArm);
+        if(closing<MIN_IMPULSE_SPEED)return false;
+        float invMass=inverseMass(v),otherInvMass=fixed?0:inverseMass(other);
+        float invInertia=invMass*v.model.yawFactor,otherInvInertia=otherInvMass*other.model.yawFactor;
+        float restitution=closing<REBOUND_THRESHOLD?0:REBOUND_RESTITUTION;
+        float impulse=closing*(1+restitution)/(invMass+otherInvMass+
+                arm*arm*invInertia+otherArm*otherArm*otherInvInertia);
+        setDrift(v,vx+impulse*invMass*nx,vz+impulse*invMass*nz,yaw+impulse*arm*invInertia);
+        if(!fixed)setDrift(other,otherVX-impulse*otherInvMass*nx,otherVZ-impulse*otherInvMass*nz,
+                other.reboundYaw-impulse*otherArm*otherInvInertia);
+        notifyCollision(v,other,null,impactX,impactZ,nx,nz,closing);
+        return true;
+    }
+
+    private void setDrift(Vehicle v,float vx,float vz,float yaw){
+        float scale=Math.min(1,v.kind.topSpeed/(float)Math.hypot(vx,vz));
+        v.speed=v.slip=0;
+        v.reboundX=vx*scale;v.reboundZ=vz*scale;
+        v.reboundYaw=Math.max(-MAX_IMPACT_SPIN,Math.min(MAX_IMPACT_SPIN,yaw));
+        if(v!=active&&!v.queued&&v.drifting()){
+            v.queued=true;
+            drifting[driftingCount++]=v;
         }
-        float ux=(float)Math.sin(bearing),uz=-(float)Math.cos(bearing);
+    }
+
+    private boolean resolveStaticImpact(Vehicle v,WaterSystem water,float vx,float vz){
+        World.Solid obstacle=contact.solid;
+        float nx=contact.nx,nz=contact.nz;
+        boolean retest=false;
+        if(water!=null&&water.vehicleShoreApproach(v.x,v.z,v.y)){
+            if(!water.vehicleShoreContact(impactX,impactZ,impactRadius,impactFloor,v.model.step,contact))
+                return false;
+            if(obstacle!=contact.solid){
+                obstacle=contact.solid;nx=contact.nx;nz=contact.nz;retest=true;
+            }
+        }
         float hitX=impactX,hitZ=impactZ;
-        if(obstacle!=null&&chassis.impact(obstacle,ux*Math.signum(speed),uz*Math.signum(speed))){
+        float speed=(float)Math.hypot(vx,vz);
+        if(v.kind==Kind.CAR&&obstacle!=null&&!retest&&speed>0&&chassis.impact(obstacle,vx/speed,vz/speed)){
             nx=chassis.strikeNX;nz=chassis.strikeNZ;
             hitX=chassis.strikeX;hitZ=chassis.strikeZ;
         }
-        float vx=ux*speed,vz=uz*speed;
         float normal=vx*nx+vz*nz;
+        if(normal>=0)return false;
         // Like Box2D's restitution threshold, a slow contact comes to rest without a bounce.
-        if(normal> -REBOUND_THRESHOLD)return;
-        float rebound=-normal*REBOUND_RESTITUTION;
-        float lever=(hitX-v.x)*nz-(hitZ-v.z)*nx;
-        // The off-centre strike also loads the tires laterally as the chassis turns.
-        float shear=Math.max(-1.25f,Math.min(1.25f,lever*(-normal)*.19f));
-        v.reboundX=(vx-normal*nx)*.53f+rebound*nx-shear*nz;
-        v.reboundZ=(vz-normal*nz)*.53f+rebound*nz+shear*nx;
-        float scale=Math.min(1,5.8f/v.groundSpeed());
-        v.reboundX*=scale;v.reboundZ*=scale;
-        v.reboundYaw=Math.max(-1.55f,Math.min(1.55f,lever*(-normal)*.16f));
-        v.pitch=-Math.min(.13f,.028f-normal*.006f);
+        if(v.kind==Kind.CAR&&normal<=-REBOUND_THRESHOLD){
+            float rebound=-normal*REBOUND_RESTITUTION;
+            float lever=(hitX-v.x)*nz-(hitZ-v.z)*nx;
+            // The off-centre strike also loads the tires laterally as the chassis turns.
+            float shear=Math.max(-1.25f,Math.min(1.25f,lever*(-normal)*.19f));
+            v.reboundX=(vx-normal*nx)*.53f+rebound*nx-shear*nz;
+            v.reboundZ=(vz-normal*nz)*.53f+rebound*nz+shear*nx;
+            float scale=Math.min(1,5.8f/v.groundSpeed());
+            v.reboundX*=scale;v.reboundZ*=scale;
+            v.reboundYaw=Math.max(-1.55f,Math.min(1.55f,lever*(-normal)*.16f));
+            v.pitch=-Math.min(.13f,.028f-normal*.006f);
+        }else v.reboundX=v.reboundZ=v.reboundYaw=0;
+        notifyCollision(v,null,obstacle,hitX,hitZ,nx,nz,-normal);
+        return true;
     }
 
-    private void advanceRebound(Vehicle v,boolean brake,float dt){
+    private void advanceRebound(Vehicle v,boolean brake,float dt,WaterSystem water){
         float dx=v.reboundX*dt,dz=v.reboundZ*dt,turn=v.reboundYaw*dt;
         if(!slide(v,dx,dz,turn)){
-            v.reboundYaw=0;
-            if(turn==0||!slide(v,dx,dz,0))v.reboundX=v.reboundZ=0;
+            boolean resolved=impactVehicle!=null?resolveRideImpact(v,v.reboundX,v.reboundZ,v.reboundYaw):
+                    impactContact&&resolveStaticImpact(v,water,v.reboundX,v.reboundZ);
+            if(!resolved){
+                v.reboundYaw=0;
+                if(turn==0)v.reboundX=v.reboundZ=0;
+            }
         }
-        float grip=(float)Math.exp(-(brake?14f:REBOUND_DRAG)*dt);
+        float drag=brake?14f:v==active?REBOUND_DRAG:PARKED_DRAG;
+        float grip=(float)Math.exp(-drag*dt);
         v.reboundX*=grip;v.reboundZ*=grip;v.reboundYaw*=grip;
         v.pitch*=grip;v.lean*=grip;
         if(v.groundSpeed()<.07f&&Math.abs(v.reboundYaw)<.035f)v.reboundX=v.reboundZ=v.reboundYaw=0;
@@ -694,17 +857,34 @@ final class RideSystem {
     private boolean slide(Vehicle v,float dx,float dz,float turn){
         float distance=(float)Math.hypot(dx,dz)+Math.abs(turn)*v.model.length;
         int steps=Math.max(1,(int)Math.ceil(distance/MOTION_SAMPLE));
-        float x=v.x,z=v.z,heading=v.heading;
+        float clear=0f;
+        boolean reached=true;
         sweepGround.copyFrom(v.ground);
         for(int i=1;i<=steps;i++){
             float t=(float)i/steps;
-            x=v.x+dx*t;z=v.z+dz*t;heading=v.heading+turn*t;
-            if(!fitsAt(v,x,z,heading,sweepGround))return false;
+            if(!probeSlide(v,dx,dz,turn,t)){
+                reached=false;
+                float blocked=t;
+                for(int refine=0;refine<6;refine++){
+                    float middle=(clear+blocked)*.5f;
+                    if(probeSlide(v,dx,dz,turn,middle)){
+                        clear=middle;
+                        sweepGround.copyFrom(candidateGround);
+                    }else blocked=middle;
+                }
+                probeSlide(v,dx,dz,turn,blocked);
+                break;
+            }
+            clear=t;
             sweepGround.copyFrom(candidateGround);
         }
-        v.x=x;v.z=z;v.heading=wrap(heading);v.setGround(sweepGround);
-        v.spin=wrap(v.spin-(dx*(float)Math.sin(heading)-dz*(float)Math.cos(heading))/v.model.radius);
-        return true;
+        v.x+=dx*clear;v.z+=dz*clear;v.heading=wrap(v.heading+turn*clear);v.setGround(sweepGround);
+        v.spin=wrap(v.spin-clear*(dx*(float)Math.sin(v.heading)-dz*(float)Math.cos(v.heading))/v.model.radius);
+        return reached;
+    }
+
+    private boolean probeSlide(Vehicle v,float dx,float dz,float turn,float time){
+        return fitsAt(v,v.x+dx*time,v.z+dz*time,v.heading+turn*time,sweepGround);
     }
 
     boolean droppingIntoWater(){return waterDrop!=null;}
@@ -745,6 +925,7 @@ final class RideSystem {
             cancelWaterDrop(r,v,drop);
             return;
         }
+        float fromX=v.x,fromY=v.y,fromZ=v.z,fromHeading=v.heading;
         if(drop.travelled<drop.rollout){
             float distance=Math.min(drop.rollout-drop.travelled,drop.speed*dt);
             int samples=Math.max(1,(int)Math.ceil(distance/MOTION_SAMPLE));
@@ -763,6 +944,7 @@ final class RideSystem {
             v.x=x;v.z=z;v.setGround(sweepGround);
             v.spin=wrap(v.spin-Math.copySign(distance,v.speed)/v.model.radius);
             follow(r);
+            notifyMoved(v,fromX,fromY,fromZ,fromHeading,dt);
             return;
         }
 
@@ -783,8 +965,12 @@ final class RideSystem {
         v.pitch=approach(v.pitch,-.12f*Math.signum(v.speed),.25f*dt);
         follow(r);
         r.grounded=false;r.vy=drop.vy;
-        if(v.y>water.level())return;
+        if(v.y>water.level()){
+            notifyMoved(v,fromX,fromY,fromZ,fromHeading,dt);
+            return;
+        }
         if(water.enterFromVehicle(r,drop.shoreX,drop.shoreZ,drop.ux,drop.uz)){
+            notifyMoved(v,fromX,fromY,fromZ,fromHeading,dt);
             active=null;waterDrop=null;
             recoverDryVehicle(v,drop);
         }else cancelWaterDrop(r,v,drop);
@@ -942,8 +1128,10 @@ final class RideSystem {
             break;
         }
         active=r==null?null:seat;
+        Arrays.fill(drifting,0,driftingCount,null);
+        driftingCount=0;
         for(Vehicle v:vehicles){
-            v.stop();v.courier=false;
+            v.stop();v.courier=false;v.queued=false;
         }
         if(r!=null){
             if(active!=null)follow(r);

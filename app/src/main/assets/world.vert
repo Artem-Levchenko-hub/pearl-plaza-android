@@ -31,6 +31,21 @@ varying mediump vec4 vTile;
 varying lowp vec3 vColor;
 varying mediump float vMat;
 varying mediump float vFog;
+#if defined(IMPACT_DEFORMATION) && defined(ENVIRONMENT_PASS) && defined(GL_FRAGMENT_PRECISION_HIGH)
+#define WORLD_DENTS
+uniform highp vec4 uDentContact[3]; // world x, y, z, severity (zero is inactive)
+uniform highp vec4 uDentSurface[3]; // outward X/Z normal, radius, surface type
+varying highp vec3 vDentPoint;
+
+float finitePush(vec3 p,vec4 contact,vec4 surface){
+    if(contact.w<=0.||surface.w!=2.||surface.z<=0.)return 0.;
+    float radius=surface.z;
+    vec3 q=(p-contact.xyz)/radius;
+    float reach=max(0.,1.-dot(q.xz,q.xz));
+    float flex=smoothstep(-.53,.25,q.y)*(1.-smoothstep(.63,1.25,q.y));
+    return min(.14,.22*radius)*min(1.,contact.w)*reach*reach*flex;
+}
+#endif
 
 vec2 rotate2(vec2 pt,float angle){
     float s=sin(angle),c=cos(angle);
@@ -248,6 +263,19 @@ void main(){
         float tip=1.-clamp((aUv.y-.501)/.498,0.,1.);
         p.x+=.018*tip*sin(uTime*1.13+p.x*1.62+p.z*.91);
     }
+    #ifdef WORLD_DENTS
+    vDentPoint=p;
+    // Small finite props made from solid-colour pieces can flex locally.
+    // Keep large facade faces and their door, window and ground joins fixed.
+    if(kind==0.&&(uDentSurface[0].w==2.||uDentSurface[1].w==2.||uDentSurface[2].w==2.)){
+        float a=finitePush(p,uDentContact[0],uDentSurface[0]);
+        float b=finitePush(p,uDentContact[1],uDentSurface[1]);
+        float c=finitePush(p,uDentContact[2],uDentSurface[2]);
+        vec2 displacement=a*uDentSurface[0].xy+b*uDentSurface[1].xy+c*uDentSurface[2].xy;
+        p.xz-=displacement*min(1.,.14/max(a+b+c,.0001));
+        p.y-=.09*min(.14,a+b+c);
+    }
+    #endif
     gl_Position=uVP*vec4(p,1.);
     if(kind==37.)gl_Position.z-=.000002*gl_Position.w;
     vFog=smoothstep(65.,290.,gl_Position.w)*.60;

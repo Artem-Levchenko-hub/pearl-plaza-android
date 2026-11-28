@@ -13,6 +13,8 @@ final class RideRenderer {
     private static final float DRAW_RANGE=120f;
     private final int[] buffers=new int[MODELS], arrays=new int[MODELS], solid=new int[MODELS], blend=new int[MODELS];
     private int program,vp,body,motion,wheel,wheelGround,surface,eye,bikeSteering,cabinHeight,paint;
+    private int bodyDent,bodyDentNormal;
+    private boolean dentBound;
     private boolean vao;
     private RideSystem.Vehicle[] nearby;
     void load(Scene scene,boolean useVao)throws IOException{
@@ -26,6 +28,9 @@ final class RideRenderer {
         paint=glGetUniformLocation(program,"uPaint");cabinHeight=glGetUniformLocation(program,"uCabinHeight");
         bikeSteering=glGetUniformLocation(program,"uBikeSteering");
         eye=glGetUniformLocation(program,"uEye");
+        bodyDent=glGetUniformLocation(program,"uBodyDent");
+        bodyDentNormal=glGetUniformLocation(program,"uBodyDentNormal");
+        dentBound=false;
         glGenBuffers(MODELS,buffers,0);
         if(vao)GLES30.glGenVertexArrays(MODELS,arrays,0);
         try(DataInputStream in=new DataInputStream(scene.context.getAssets().open("ride.bin"))){
@@ -90,6 +95,12 @@ final class RideRenderer {
             glUniform1f(cabinHeight,model.seatHeight);
             glUniform4f(paint,((v.paint>>16)&255)/255f,((v.paint>>8)&255)/255f,(v.paint&255)/255f,v.paint<0?0:1);
             glUniform4f(bikeSteering,BikeRig.STEER_Y,BikeRig.STEER_Z,BikeRig.STEER_RAKE,v.kind==RideSystem.Kind.BICYCLE?1:0);
+            ImpactEffects.BodyDent damage=scene.impacts.bodyDent(v);
+            if(damage!=null){
+                glUniform4f(bodyDent,damage.x,damage.y,damage.z,damage.strength);
+                glUniform2f(bodyDentNormal,damage.nx,damage.nz);
+            }else if(dentBound)glUniform4f(bodyDent,0f,0f,0f,0f);
+            dentBound=damage!=null;
             glDrawArrays(GL_TRIANGLES,0,solid[i]);
             glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(false);
             glDrawArrays(GL_TRIANGLES,solid[i],blend[i]);

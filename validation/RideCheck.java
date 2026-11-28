@@ -226,25 +226,28 @@ public final class RideCheck {
         World w=fixture("");
         Runner r=new Runner(w);
         for(RideSystem.Kind kind:RideSystem.Kind.values()){
-            RideSystem rides=new RideSystem(w);
-            RideSystem.Vehicle v=rides.vehicles[kind.ordinal()];
-            RideSystem.Vehicle other=rides.vehicles[kind==RideSystem.Kind.CAR?1:2];
-            other.x=0;other.z=100;other.heading=0;other.settle(w);
-            v.x=0;v.z=106;v.heading=0;v.settle(w);rides.active=v;
-            float bodyGap=(v.kind.length+other.kind.length)*.5f;
-            for(int i=0;i<730;i++)safeStep(rides,r,0,1,false);
-            check(v.speed==0&&v.z-other.z>=bodyGap&&v.z-other.z<bodyGap+.14f,
-                    kind+" front contact with parked "+other.kind);
-            for(int i=0;i<240;i++)safeStep(rides,r,0,-1,false);
-            check(v.z-other.z>bodyGap+1.1f,kind+" reverses from a parked "+other.kind);
-            v.z=94;v.speed=0;v.settle(w);
-            for(int i=0;i<1100;i++)safeStep(rides,r,0,-1,false);
-            check(v.speed==0&&other.z-v.z>=bodyGap&&other.z-v.z<bodyGap+.14f,
-                    kind+" rear contact with parked "+other.kind);
-            for(int i=0;i<240;i++)safeStep(rides,r,0,1,false);
-            check(other.z-v.z>bodyGap+1.1f,kind+" pulls forward from a parked "+other.kind);
+            for(float direction:new float[]{1,-1}){
+                RideSystem rides=new RideSystem(w);
+                RideSystem.Vehicle v=rides.vehicles[kind.ordinal()];
+                RideSystem.Vehicle other=rides.vehicles[kind==RideSystem.Kind.CAR?1:2];
+                other.x=0;other.z=100;other.heading=0;other.settle(w);
+                v.x=0;v.z=100+direction*6;v.heading=0;v.settle(w);rides.active=v;
+                float bodyGap=(v.model.length+other.model.length)*.5f,closest=Float.POSITIVE_INFINITY;
+                for(int i=0;i<1100&&other.groundSpeed()==0;i++){
+                    safeStep(rides,r,0,direction,false);
+                    closest=Math.min(closest,direction*(v.z-other.z));
+                }
+                check(closest>=bodyGap&&closest<bodyGap+.14f,kind+" safely contacts parked "+other.kind);
+                for(int i=0;i<240;i++){
+                    safeStep(rides,r,0,0,true);
+                    check(rides.fits(other,other.x,other.z,other.heading),"parked footprint stays clear");
+                }
+                float stoppedGap=direction*(v.z-other.z);
+                for(int i=0;i<240;i++)safeStep(rides,r,0,-direction,false);
+                check(direction*(v.z-other.z)>stoppedGap+1.1f,kind+" drives away from contact");
+            }
         }
-        System.out.println("All vehicles: stop at both ends of parked traffic and drive away without overlap");
+        System.out.println("All vehicles: contact at both ends of parked traffic and drive away without overlap");
     }
 
     private static void legacyRestore()throws Exception{
@@ -600,6 +603,120 @@ public final class RideCheck {
                 "the baked plaza post deflects and turns the car at the visible contact: "+nearest);
     }
 
+    private static final class ImpactLog implements RideSystem.ImpactListener {
+        final java.util.IdentityHashMap<RideSystem.Vehicle,Integer> lastMove=new java.util.IdentityHashMap<>();
+        final RideSystem.Vehicle driver,target,third;
+        int tick,moves,directHits,chainHits,solidHits;
+        float directSpeed,chainSpeed;
+
+        ImpactLog(RideSystem.Vehicle driver,RideSystem.Vehicle target,RideSystem.Vehicle third){
+            this.driver=driver;this.target=target;this.third=third;
+        }
+
+        public void moved(RideSystem.Vehicle ride,float x,float y,float z,float heading,float dt){
+            Integer last=lastMove.put(ride,tick);
+            check((last==null||last!=tick)&&dt==DT,"only one committed movement per ride and tick");
+            check(ride.x!=x||ride.y!=y||ride.z!=z||ride.heading!=heading,"movement hook has a changed pose");
+            check(Math.hypot(ride.x-x,ride.z-z)<ride.kind.topSpeed*DT*1.2f,"movement hook is never a parking teleport");
+            moves++;
+        }
+
+        public void collided(RideSystem.Vehicle ride,RideSystem.Vehicle other,World.Solid solid,
+                             float x,float y,float z,float nx,float nz,float speed){
+            check(Float.isFinite(x)&&Float.isFinite(y)&&Float.isFinite(z)&&speed>0&&
+                    Math.abs(nx*nx+nz*nz-1)<.005f,"resolved impact has a position, normal and closing speed");
+            if(other!=null){
+                check(solid==null&&(ride.x-other.x)*nx+(ride.z-other.z)*nz>0,"vehicle normal points towards the mover");
+                if(ride==driver&&other==target){directHits++;directSpeed=Math.max(directSpeed,speed);}
+                if(ride==target&&other==third){chainHits++;chainSpeed=Math.max(chainSpeed,speed);}
+            }else if(ride==(third==null?target:third)&&solid!=null){
+                check(x>=solid.minX-.05f&&x<=solid.maxX+.05f&&z>=solid.minZ-.05f&&z<=solid.maxZ+.05f,
+                        "solid contact reaches its surface");
+                solidHits++;
+            }
+        }
+    }
+
+    private static void mappedParkingImpact(World world){
+        RideSystem rides=new RideSystem(world);
+        Runner runner=new Runner(world);
+        RideSystem.Vehicle car=rides.vehicles[2],target=null;
+        for(RideSystem.Vehicle parked:rides.vehicles){
+            if(parked.model==RideSystem.Model.SEDAN){target=parked;break;}
+        }
+        check(target!=null,"the baked fleet includes a sedan");
+        target.x=-64f;target.z=511.1f;target.y=world.floor(target.x,target.z);
+        target.heading=0;target.settle(world);
+        check(rides.fits(target,target.x,target.z,target.heading),"sedan starts legally behind the baked plaza bollard");
+        float parkedZ=target.z;
+        startCar(rides,car,-63.45f,522f,0);
+        ImpactLog log=new ImpactLog(car,target,null);
+        rides.impactListener=log;
+        check(!rides.fits(car,target.x,target.z,0)&&log.directHits==0&&log.moves==0,
+                "a failed probe emits neither a collision nor motion");
+        for(int i=0;i<850&&log.directHits==0;i++){
+            log.tick++;
+            safeStep(rides,runner,0,1,false);
+            check(rides.fits(target,target.x,target.z,target.heading),"sedan stays clear on the baked site");
+        }
+        check(log.directHits==1&&log.directSpeed>5&&target.groundSpeed()>2,
+                "a single off-centre impact transfers useful speed");
+        for(int i=0;i<90&&car.groundSpeed()>.4f;i++){
+            log.tick++;
+            safeStep(rides,runner,0,0,true);
+        }
+        check(target.groundSpeed()>1&&rides.interact(runner)&&rides.active==null,
+                "Denis can dismount while the struck car still rolls");
+        float exitZ=target.z;
+
+        RideSystem restored=new RideSystem(world);
+        RideSystem.Vehicle restoredSedan=restored.vehicles[java.util.Arrays.asList(rides.vehicles).indexOf(target)];
+        ImpactLog restoreLog=new ImpactLog(null,restoredSedan,null);
+        restored.impactListener=restoreLog;
+        restored.restore(rides.snapshot(),new Runner(world));
+        restored.stepUnoccupied(DT);
+        check(restored.active==null&&restoredSedan.id==target.id&&restoredSedan.x==target.x&&
+                restoredSedan.z==target.z&&restoredSedan.heading==target.heading&&
+                restoredSedan.groundSpeed()==0&&restoreLog.moves==0&&restoreLog.solidHits==0,
+                "a displaced parking pose reloads and settles without callbacks");
+
+        for(int i=0;i<300;i++){
+            log.tick++;
+            rides.stepUnoccupied(DT);
+            check(rides.fits(target,target.x,target.z,target.heading),"moving sedan must always fit the baked site");
+        }
+        check(log.solidHits==1&&parkedZ-target.z>.25f&&exitZ-target.z>.05f&&
+                Math.abs(target.heading)>.02f&&target.groundSpeed()==0,
+                "the off-centre shunt continues on foot, turns, and stops at the baked bollard");
+        int finalMoves=log.moves;
+        for(int i=0;i<120;i++){log.tick++;rides.stepUnoccupied(DT);}
+        check(log.moves==finalMoves,"settled vehicles emit no more motion");
+        System.out.printf(java.util.Locale.ROOT,"Plaza car contact at %.2f m/s: sedan moved %.3f m (%.3f m on foot), yaw %.1f°, then hit the baked bollard.%n",
+                log.directSpeed,parkedZ-target.z,exitZ-target.z,Math.toDegrees(target.heading));
+    }
+
+    private static void fastParkingImpact()throws Exception{
+        World world=fixture(box(0,100,40,.08f),"",
+                "[5,\"sedan\",0,0,111,0],[6,\"suv\",1,0,102.96,0]");
+        RideSystem rides=new RideSystem(world);
+        Runner runner=new Runner(world);
+        RideSystem.Vehicle car=rides.vehicles[2],target=rides.vehicles[3],third=rides.vehicles[4];
+        startCar(rides,car,.75f,360,0);
+        ImpactLog log=new ImpactLog(car,target,third);
+        rides.impactListener=log;
+        for(int i=0;i<2400;i++){
+            log.tick++;
+            safeStep(rides,runner,0,log.directHits==0?1:0,log.directHits!=0);
+            check(rides.fits(target,target.x,target.z,target.heading)&&rides.fits(third,third.x,third.z,third.heading),
+                    "all cars stay separated from each other and the thin wall");
+        }
+        check(log.directSpeed>car.kind.topSpeed*.96f&&log.chainHits>0&&log.chainSpeed>3&&log.solidHits>0&&
+                third.z<102.90f&&Math.abs(target.heading)>.03f,
+                "a top-speed offset hit moves and turns the sedan, then moves the SUV into the wall");
+        System.out.printf(java.util.Locale.ROOT,"Offset chain: %.2f m/s initial impact, %.2f m/s into SUV, then thin wall.%n",
+                log.directSpeed,log.chainSpeed);
+    }
+
     private static void plazaEntry(World w){
         RideSystem rides=new RideSystem(w);
         RideSystem.Vehicle bike=rides.vehicles[0];
@@ -770,6 +887,7 @@ public final class RideCheck {
                 case "curb": mappedCurb(w); return;
                 case "car-obstacles": carObstacles(); mappedCarObstacles(w); return;
                 case "car-rebound": carRebound(w); return;
+                case "car-momentum": mappedParkingImpact(w); fastParkingImpact(); return;
                 case "car-contact": carWallAtSpeed(); carRebound(w); return;
                 case "single-stick": singleStickDirections(); return;
                 case "entry": plazaEntry(w); return;
@@ -823,6 +941,8 @@ public final class RideCheck {
         mappedCarObstacles(w);
         carWallAtSpeed();
         carRebound(w);
+        mappedParkingImpact(w);
+        fastParkingImpact();
         plazaEntry(w);
         districtFleet(w);
         check(Math.abs(RideSystem.Kind.SCOOTER.topSpeed*3.6f-35)<.001f,"35 km/h scooter cap");
