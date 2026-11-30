@@ -14,6 +14,10 @@ final class NpcSystem {
         float floor(float x, float z);
         boolean canOccupy(float x, float z, float radius, float fromY);
         boolean lineClear(float fromX, float fromY, float fromZ, float toX, float toY, float toZ);
+        default float bodyFloor(float x, float z, float maxY, float radius) { return floor(x, z); }
+        default boolean bodyClear(float x, float y, float z, float radius) {
+            return canOccupy(x, z, radius, floor(x, z));
+        }
     }
 
     @FunctionalInterface
@@ -51,6 +55,7 @@ final class NpcSystem {
     private static final float VEHICLE_DROP = 11.4f;
     private static final int VEHICLE_SWEEP_LIMIT = 40;
     private static final int VEHICLE_MOTION_LIMIT = 8;
+    private static final int MAX_ACTIVE_RAGDOLLS = 5;
     private static final float DETECT_RADIUS = 12f;
     private static final float LEASH_RADIUS = 17f;
     private static final int NO_TARGET = -1;
@@ -84,6 +89,7 @@ final class NpcSystem {
         int storySpectator = -1;
         boolean onBicycle, storyDog, storyDogMounted;
         float storyDogScale, storyDogAir;
+        NpcRagdoll ragdoll;
         Cue cue = Cue.NONE;
         int cueRevision;
         float cueAge;
@@ -96,6 +102,7 @@ final class NpcSystem {
         private float fallExtent, detourRetry, progressX, progressZ, closest;
         private float vehicleAge, vehicleDuration, vehicleVX, vehicleVY, vehicleVZ, vehicleFloor;
         private float vehicleTilt, vehicleTwist, vehicleHeading, vehicleAnchorX, vehicleAnchorZ;
+        private float recoveryX, recoveryZ;
         private boolean vehicleReturning;
         private boolean scanning, relocated;
         private int health, targetId, blockedTargetId;
@@ -106,7 +113,7 @@ final class NpcSystem {
         boolean livingHuman() { return id >= 0 && kind == Kind.HUMAN && health > 0; }
 
         boolean readyToTalk() {
-            return livingHuman() && !reactingToVehicle() && dangerId < 0
+            return livingHuman() && !reactingToImpact() && dangerId < 0
                     && state != State.STARTLED && state != State.RETREAT && state != State.HOLD;
         }
 
@@ -114,9 +121,9 @@ final class NpcSystem {
 
         boolean defeated() { return kind == Kind.RIVAL && contactsLeft == 0; }
 
-        boolean canRide() { return kind == Kind.RIVAL && !defeated() && state != State.STAGGER && !reactingToVehicle(); }
+        boolean canRide() { return kind == Kind.RIVAL && !defeated() && state != State.STAGGER && !reactingToImpact(); }
 
-        boolean reactingToVehicle() { return vehicleDuration > 0f; }
+        boolean reactingToImpact() { return vehicleDuration > 0f; }
 
         private float nextFloat() {
             random ^= random << 13;
@@ -255,6 +262,7 @@ final class NpcSystem {
         slot.storyDog = slot.storyDogMounted = false;
         slot.storyDogScale = 1f;
         slot.storyDogAir = 0f;
+        if (slot.ragdoll != null) slot.ragdoll.stop();
         slot.health = kind == Kind.HUMAN ? SURVIVOR_HEALTH : 0;
         slot.targetId = slot.blockedTargetId = NO_TARGET;
         slot.dangerId = -1;
@@ -292,7 +300,7 @@ final class NpcSystem {
     }
 
     boolean storyActorInReach(Actor actor, Runner runner, float range) {
-        return actor != null && actor.kind == Kind.STORY && !actor.reactingToVehicle()
+        return actor != null && actor.kind == Kind.STORY && !actor.reactingToImpact()
                 && Math.abs(actor.y - runner.y) <= .45f &&
                 distance2(actor.x, actor.z, runner.x, runner.z) <= range * range &&
                 environment.lineClear(runner.x, runner.y + 1.2f, runner.z, actor.x, actor.y + 1.2f, actor.z);
@@ -303,7 +311,7 @@ final class NpcSystem {
     }
 
     boolean moveStoryActor(Actor actor, float x, float z, float pace, float dt, Runner runner) {
-        if (actor.reactingToVehicle()) return false;
+        if (actor.reactingToImpact()) return false;
         actor.vehicleReturning = false;
         float dx = x - actor.x, dz = z - actor.z;
         float remaining = (float) Math.hypot(dx, dz);
@@ -330,12 +338,17 @@ final class NpcSystem {
 
     void leaveBicycle(Actor a, float x, float y, float z, float heading, boolean pursue, float heroX, float heroZ) {
         a.onBicycle = false;
+        if (a.ragdoll != null && a.ragdoll.active()) {
+            a.ragdoll.translate(x - a.x, y - a.y, z - a.z);
+            a.recoveryX = x;
+            a.recoveryZ = z;
+        }
         a.x = x;
         a.y = y;
         a.z = z;
         a.heading = heading;
         a.speed = a.swing = a.running = 0f;
-        if (a.reactingToVehicle()) a.vehicleFloor = y;
+        if (a.reactingToImpact()) a.vehicleFloor = y;
         if (pursue && a.canRide()) {
             a.targetId = HERO_TARGET;
             a.goalX = heroX;
@@ -347,7 +360,7 @@ final class NpcSystem {
 
     /** A close encounter with the player is secondary to a survivor's own danger response. */
     boolean reactHuman(Actor a, float sourceX, float sourceZ, float alarm, float speed, float seconds, Cue cue) {
-        if (!a.livingHuman() || a.reactingToVehicle() || a.dangerId >= 0 ||
+        if (!a.livingHuman() || a.reactingToImpact() || a.dangerId >= 0 ||
                 a.state == State.STARTLED || a.state == State.RETREAT || a.state == State.HOLD) return false;
         a.dangerX = sourceX;
         a.dangerY = a.y;
@@ -378,7 +391,7 @@ final class NpcSystem {
         float minX = Math.min(fromX, toX) - margin, maxX = Math.max(fromX, toX) + margin;
         float minZ = Math.min(fromZ, toZ) - margin, maxZ = Math.max(fromZ, toZ) + margin;
         for (Actor a : actors) {
-            if (a.id < 0 || a.storyDogMounted || a.reactingToVehicle() || a.state == State.STAGGER
+            if (a.id < 0 || a.storyDogMounted || a.reactingToImpact() || a.state == State.STAGGER
                     || a.state == State.FALL || a.state == State.DOWN
                     || a.x < minX || a.x > maxX || a.z < minZ || a.z > maxZ
                     || a.y < Math.min(fromY, toY) - VEHICLE_CONTACT_LEVEL
@@ -414,6 +427,42 @@ final class NpcSystem {
         return across * across + along * along <= RADIUS * RADIUS;
     }
 
+    /** A continuous circle sweep of the player's committed movement on foot. */
+    float playerSweep(float fromX, float fromY, float fromZ, float toX, float toY, float toZ, float dt) {
+        float dx = toX - fromX, dz = toZ - fromZ;
+        float travel2 = dx * dx + dz * dz;
+        if (!(dt > 0f && dt <= .25f) || !(travel2 > 1.25f * 1.25f * dt * dt && travel2 <= 2.25f)) return 0f;
+        float vx = dx / dt, vz = dz / dt;
+        float radius = Runner.RADIUS + RADIUS, response = 0f;
+        for (Actor actor : actors) {
+            if (actor.id < 0 || actor.storyDog || actor.reactingToImpact() || actor.state == State.FALL
+                    || actor.state == State.DOWN || actor.state == State.STAGGER
+                    || Math.abs(actor.y - toY) > .44f) continue;
+            float ax = fromX - actor.x, az = fromZ - actor.z;
+            float separation = ax * ax + az * az - radius * radius;
+            float along = ax * dx + az * dz;
+            if (along >= 0f || separation < -.09f) continue;
+            float discriminant = along * along - travel2 * separation;
+            if (discriminant < 0f) continue;
+            float time = Math.max(0f, (-along - (float) Math.sqrt(discriminant)) / travel2);
+            if (time > 1f) continue;
+            float x = fromX + dx * time, z = fromZ + dz * time;
+            float nx = actor.x - x, nz = actor.z - z;
+            float length = (float) Math.hypot(nx, nz);
+            if (length < .08f) continue;
+            nx /= length; nz /= length;
+            float otherX = actor.speed * sine(actor.heading), otherZ = -actor.speed * cosine(actor.heading);
+            float closing = (vx - otherX) * nx + (vz - otherZ) * nz;
+            if (closing <= 1.25f || !environment.lineClear(x, fromY + (toY-fromY)*time + .91f, z,
+                    actor.x, actor.y + .91f, actor.z)) continue;
+            float strength = clampUnit((closing - 1.25f) / 3.85f);
+            float tangent = (vz - otherZ) * nx - (vx - otherX) * nz;
+            beginImpact(actor, nx, nz, tangent, strength, true);
+            response = Math.max(response, .16f + .84f * strength);
+        }
+        return response;
+    }
+
     private void vehicleContact(Actor a, float x, float y, float z, float heading, float halfWidth,
                                 float halfLength, float dx, float dz, float turn, float dt) {
         float c = cosine(heading), s = sine(heading);
@@ -433,14 +482,16 @@ final class NpcSystem {
         if (closing < .75f || !finite(closing)) return;
         if (!environment.lineClear(x + edgeX + .085f * nx, y + .58f, z + edgeZ + .085f * nz,
                 a.x, a.y + .58f, a.z)) return;
-        float strength = clampUnit((closing - .75f) / 9.25f);
-        float tangent = vz * nx - vx * nz;
+        beginImpact(a, nx, nz, vz * nx - vx * nz, clampUnit((closing - .75f) / 9.25f), false);
+    }
+
+    private void beginImpact(Actor a, float nx, float nz, float tangent, float strength, boolean player) {
         float side = Math.max(-8f, Math.min(8f, tangent)) * (.11f + .12f * strength);
-        float push = .62f + 3.55f * strength;
+        float push = player ? .32f + 3.52f * strength : .62f + 3.55f * strength;
         float scale = a.storyDog ? .72f : 1f;
         a.vehicleVX = (nx * push - nz * side) * scale;
         a.vehicleVZ = (nz * push + nx * side) * scale;
-        a.vehicleVY = 3.65f * clampUnit((strength - .39f) / .61f) * scale;
+        a.vehicleVY = (player ? 2.62f : 3.65f) * clampUnit((strength - .37f) / .63f) * scale;
         a.vehicleAge = 0f;
         a.vehicleDuration = .49f + .86f * strength;
         a.vehicleFloor = a.y;
@@ -455,6 +506,13 @@ final class NpcSystem {
         float travel = (float) Math.hypot(a.vehicleVX, a.vehicleVZ);
         a.impactX = travel > .001f ? a.vehicleVX / travel : nx;
         a.impactZ = travel > .001f ? a.vehicleVZ / travel : nz;
+        if (!a.storyDog && strength >= .54f && ragdollBudgetAvailable()) {
+            if (a.ragdoll == null) a.ragdoll = new NpcRagdoll();
+            a.ragdoll.launch(a.x, a.y, a.z, a.heading, a.phase, a.swing, a.vehicleVX, a.vehicleVY, a.vehicleVZ,
+                    a.impactX, a.impactZ, strength, a.vehicleTwist * 2.7f, a.kind == Kind.STORY || a.street != null);
+            a.recoveryX = a.x;
+            a.recoveryZ = a.z;
+        }
         a.speed = a.swing = a.running = a.attackPose = 0f;
         if (a.state == State.WINDUP || a.state == State.RECOVERY) {
             a.state = State.CHASE;
@@ -462,7 +520,20 @@ final class NpcSystem {
         }
     }
 
+    private boolean ragdollBudgetAvailable() {
+        int used = 0;
+        for (Actor actor : actors) {
+            if (actor.id >= 0 && actor.ragdoll != null && actor.ragdoll.active() && ++used >= MAX_ACTIVE_RAGDOLLS)
+                return false;
+        }
+        return true;
+    }
+
     private void tickVehicleContact(Actor a, float dt) {
+        if (a.ragdoll != null && a.ragdoll.active()) {
+            tickRagdoll(a, dt);
+            return;
+        }
         boolean air = a.vehicleVY > 0f || a.y > a.vehicleFloor + .01f;
         float distance = dt * Math.max(Math.abs(a.vehicleVY), (float) Math.hypot(a.vehicleVX, a.vehicleVZ));
         int steps = Math.max(1, Math.min(VEHICLE_MOTION_LIMIT, (int) Math.ceil(distance / VEHICLE_MOTION_SPACING)));
@@ -492,11 +563,7 @@ final class NpcSystem {
         a.vehicleVZ *= drag;
         a.vehicleAge += dt;
         if (a.vehicleAge >= a.vehicleDuration) {
-            a.vehicleDuration = a.fall = a.kneel = a.recoil = 0f;
-            a.y = a.vehicleFloor;
-            a.heading = a.vehicleHeading;
-            a.vehicleReturning = a.street != null ? !a.street.contains(a.x, a.z)
-                    : a.kind == Kind.STORY && distance2(a.x, a.z, a.vehicleAnchorX, a.vehicleAnchorZ) > .16f * .16f;
+            finishImpact(a);
             return;
         }
         float phase = a.vehicleAge / a.vehicleDuration;
@@ -506,6 +573,33 @@ final class NpcSystem {
         a.kneel = tilt - a.fall;
         a.recoil = (.27f + .73f * a.vehicleTilt) * Math.max(0f, sine(PI * clampUnit(phase / .83f)));
         a.heading = wrapAngle(a.vehicleHeading + a.vehicleTwist * balance);
+    }
+
+    private void tickRagdoll(Actor a, float dt) {
+        NpcRagdoll body = a.ragdoll;
+        body.advance(dt, environment);
+        float floor = environment.bodyFloor(body.x(), body.z(), body.y() + .20f, RADIUS);
+        if (finite(floor) && environment.canOccupy(body.x(), body.z(), RADIUS, floor)) {
+            a.recoveryX = body.x();
+            a.recoveryZ = body.z();
+            a.vehicleFloor = floor;
+        }
+        a.x = a.recoveryX;
+        a.z = a.recoveryZ;
+        float weight = body.weight();
+        a.y = a.vehicleFloor + Math.max(0f, body.y() - a.vehicleFloor - .875f) * weight;
+        a.fall = Math.min(body.tilt(), fallExtent(a, 0f, a.vehicleFloor)) * weight;
+        a.kneel = .8f * (1f - weight) * weight;
+        a.recoil = weight * .38f;
+        if (!body.active()) finishImpact(a);
+    }
+
+    private static void finishImpact(Actor actor) {
+        actor.vehicleDuration = actor.fall = actor.kneel = actor.recoil = 0f;
+        actor.y = actor.vehicleFloor;
+        actor.heading = actor.vehicleHeading;
+        actor.vehicleReturning = actor.street != null ? !actor.street.contains(actor.x, actor.z)
+                : actor.kind == Kind.STORY && distance2(actor.x, actor.z, actor.vehicleAnchorX, actor.vehicleAnchorZ) > .16f * .16f;
     }
 
     private boolean moveDuringVehicleContact(Actor a, float dx, float dz) {
@@ -526,11 +620,13 @@ final class NpcSystem {
         float distance = (float) Math.hypot(dx, dz);
         if (distance <= .15f || a.street != null && a.street.contains(a.x, a.z)) {
             a.vehicleReturning = false;
+            a.speed = 0f;
             return false;
         }
         float heading = bearing(dx, dz);
         turn(a, heading, 6f * dt);
-        if (advance(a, dt, 1.34f, distance, heading, heroX, heroY, heroZ)) return true;
+        float pace = 1.34f + Math.min(.86f, Math.max(0f, distance - 1.5f) * .34f);
+        if (advance(a, dt, pace, distance, heading, heroX, heroY, heroZ)) return true;
         for (float angle : DETOUR_ANGLES) {
             if (advance(a, dt, 1.04f, distance, heading + angle, heroX, heroY, heroZ)
                     || advance(a, dt, 1.04f, distance, heading - angle, heroX, heroY, heroZ)) break;
@@ -563,7 +659,7 @@ final class NpcSystem {
             if (a.elapsed >= 10f) a.elapsed -= 10f;
             a.cueAge += dt;
             if (a.onBicycle) continue;
-            if (a.reactingToVehicle()) {
+            if (a.reactingToImpact()) {
                 tickVehicleContact(a, dt);
             } else if (!a.vehicleReturning || !returnAfterVehicle(a, dt, heroX, heroY, heroZ)) {
                 if (a.kind == Kind.RIVAL) tickRival(a, dt, heroX, heroY, heroZ, heroTargetable, heroDamage);
@@ -587,7 +683,7 @@ final class NpcSystem {
         int count = 0;
         for (Actor a : actors) {
             if (a.id < 0 || a.street == null) continue;
-            if (!a.reactingToVehicle() && distance2(heroX, heroZ, a.x, a.z) > STREET_REMOVE * STREET_REMOVE) {
+            if (!a.reactingToImpact() && distance2(heroX, heroZ, a.x, a.z) > STREET_REMOVE * STREET_REMOVE) {
                 a.street.actor = a.id = -1;
                 a.street = null;
             } else count++;
@@ -912,7 +1008,7 @@ final class NpcSystem {
     }
 
     private static boolean uprightRival(Actor a) {
-        return a.id >= 0 && a.kind == Kind.RIVAL && !a.reactingToVehicle()
+        return a.id >= 0 && a.kind == Kind.RIVAL && !a.reactingToImpact()
                 && a.state != State.FALL && a.state != State.DOWN;
     }
 
@@ -1088,7 +1184,7 @@ final class NpcSystem {
         }
         if (survival) {
             for (Actor candidate : actors) {
-                if (!candidate.livingHuman() || candidate.reactingToVehicle() || !sameAttackLevel(a, candidate.y)) continue;
+                if (!candidate.livingHuman() || candidate.reactingToImpact() || !sameAttackLevel(a, candidate.y)) continue;
                 float damagePenalty = .80f * (SURVIVOR_HEALTH - candidate.health) / SURVIVOR_HEALTH;
                 float score = targetScore(a, candidate.id, candidate.x, candidate.z) + damagePenalty;
                 if (score >= best || !sees(a, candidate.x, candidate.y, candidate.z, limit, engaging,
@@ -1167,7 +1263,7 @@ final class NpcSystem {
 
     private Actor livingHuman(int id) {
         if (id < 0) return null;
-        for (Actor a : actors) if (a.id == id && a.livingHuman() && !a.reactingToVehicle()) return a;
+        for (Actor a : actors) if (a.id == id && a.livingHuman() && !a.reactingToImpact()) return a;
         return null;
     }
 
@@ -1476,7 +1572,7 @@ final class NpcSystem {
 
     private static boolean canReact(Actor a) {
         return a.id >= 0 && a.kind == Kind.RIVAL && a.contactsLeft > 0
-                && a.state != State.STAGGER && !a.reactingToVehicle();
+                && a.state != State.STAGGER && !a.reactingToImpact();
     }
 
     private float fallExtent(Actor a) {

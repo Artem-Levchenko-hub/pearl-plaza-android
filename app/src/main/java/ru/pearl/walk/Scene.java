@@ -108,10 +108,20 @@ final class Scene implements GLSurfaceView.Renderer {
         dryBirthdayCheckpoint=water.snapshot();
         climbObstruction=(x,z,radius)->rides.overlapsParked(x,z,radius)||water.blocksFenceClimb(x,z,radius);
         NpcSystem.Environment npcGround=new NpcSystem.Environment(){
+            private final World.Contact bodyContact=new World.Contact();
             @Override public float floor(float x,float z){return world.floorNear(x,z,0f);}
             @Override public boolean canOccupy(float x,float z,float radius,float y){
                 return world.walkable(x,z,y)&&!world.solidAt(x,z,radius,y+.4f)&&
                         !water.blocksFenceClimb(x,z,radius)&&!rides.overlapsParked(x,z,radius);
+            }
+            @Override public float bodyFloor(float x,float z,float maxY,float radius){
+                return world.floorBelow(x,z,maxY,radius);
+            }
+            @Override public boolean bodyClear(float x,float y,float z,float radius){
+                return World.inside(world.boundary,x,z)&&
+                        !world.contactHeight(x,z,radius,y-radius+.026f,y-radius,y+radius,bodyContact)&&
+                        !rides.carSolidAt(x,z,radius,y)&&
+                        (!water.blocksFenceClimb(x,z,radius)||world.floorBelow(x,z,y+radius,radius)>water.level()+.25f);
             }
             @Override public boolean lineClear(float x,float y,float z,float tx,float ty,float tz){
                 return npcLineClear(x,y,z,tx,ty,tz);
@@ -503,11 +513,18 @@ final class Scene implements GLSurfaceView.Renderer {
                     }
                     if(movingInWater)skeleton.afterRide();
                     movingInWater=false;
-                    float startX=runner.x,startZ=runner.z;
+                    float startX=runner.x,startY=runner.y,startZ=runner.z;
+                    boolean onGround=runner.grounded&&!runner.fallen;
                     float scale=combat.movementScale();
                     runner.stepOnFoot(dx*scale,dz*scale,sx,sy,step);
                     if(runner.climb.active())water.dryOnLand(step);
-                    else rides.guardWalker(runner,startX,startZ);
+                    else{
+                        rides.guardWalker(runner,startX,startZ);
+                        if(live==null&&onGround&&runner.grounded&&!runner.fallen&&vitals.alive()){
+                            float contact=npcs.playerSweep(startX,startY,startZ,runner.x,runner.y,runner.z,step);
+                            if(contact>0f)runner.bodyBump(contact);
+                        }
+                    }
                     skeleton.update(world,runner,step);
                 }
             }
@@ -618,7 +635,7 @@ final class Scene implements GLSurfaceView.Renderer {
             combatPose[17]=.27f*pet;
         }
         swimPose.update(water,runner,dt,combatPose);
-        float bodyTop=mounted?MarkEncounter.RIDE_HEIGHT:afloat?swimPose.bodyTop():ChaseCamera.STANDING_BODY_TOP;
+        float bodyTop=mounted?Runner.MOUNT_HEIGHT:afloat?swimPose.bodyTop():ChaseCamera.STANDING_BODY_TOP;
         float coverage=shown.actorCoverage(runner.x,runner.y,runner.z,bodyTop);
         float[] rig=mounted?birthday.mark.pose(runner):vehicle==null?swimPose.uniforms:rides.riderPose();
         if(climbing)rig=fencePose.uniforms;

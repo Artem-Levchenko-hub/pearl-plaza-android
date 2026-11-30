@@ -31,11 +31,12 @@ def run(json_jar=None):
 
         # The Android owners are compile-time stubs. Each test constructs the dialogue with its own mock transport.
         runner = work / "Runner.java"
-        runner.write_text("package ru.pearl.walk; final class Runner { float x,y,z,speed; }", encoding="utf-8")
+        runner.write_text("package ru.pearl.walk; final class Runner { static final float RADIUS=.28f; float x,y,z,speed; }",
+                          encoding="utf-8")
         keystore = work / "NpcKeyStore.java"
         keystore.write_text("package ru.pearl.walk; final class NpcKeyStore { String load() { return null; } }",
                             encoding="utf-8")
-        sources = [NPC / name for name in ("NpcSystem.java", "NpcEncounters.java", "NpcDialogue.java")]
+        sources = [NPC / name for name in ("NpcSystem.java", "NpcRagdoll.java", "NpcEncounters.java", "NpcDialogue.java")]
         suites = ("NpcQualityCheck", "NpcSurvivalCheck", "NpcVehicleCheck")
         sources.extend((runner, keystore))
         sources.extend(ROOT / "tests" / "npc" / (suite + ".java") for suite in suites)

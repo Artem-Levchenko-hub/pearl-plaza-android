@@ -192,16 +192,17 @@ final class NpcVehicleCheck {
         int id = walker.id;
         f.sweep(x, 0f, 3f, 0f, x, 0f, -3f, 0f, .10f);
         require(f.observe(walker, .65f).loft > .15f, "a street NPC should also react visibly");
-        for (int i = 0; i < 90 && walker.reactingToVehicle(); i++) f.frame();
-        require(!walker.reactingToVehicle() && walker.z < -.50f,
+        for (int i = 0; i < 120 && walker.reactingToImpact(); i++) f.frame();
+        require(!walker.reactingToImpact() && walker.z < -.50f,
                 "fixture needs a recovered actor still outside its authored lane");
         float z = walker.z;
         f.sweep(walker.x, 0f, z + 3f, 0f, walker.x, 0f, z - 3f, 0f, .10f);
-        require(walker.reactingToVehicle(), "new pass arrives after the first body separated");
+        require(walker.reactingToImpact(), "new pass arrives after the first body separated");
         f.observe(walker, 6.0f);
         require(f.npcs.find(id) == walker && Math.abs(walker.z) < .45f,
                 "the same street NPC needs to return to its marked path");
-        f.observe(walker, 1.6f);
+        // The pedestrian turns back along the sidewalk after approaching it from the side.
+        f.observe(walker, 2.8f);
         require(Math.abs(walker.x - x) > .60f, "the street NPC resumed its original itinerary");
     }
 

@@ -16,6 +16,8 @@
 
 5. **Ориентир — KangKang Yin, Kevin Loken, Michiel van de Panne, SIMBICON, SIGGRAPH 2007.** [Страница авторов в UBC](https://www.cs.ubc.ca/~van/papers/simbicon.htm), [статья](https://www.cs.ubc.ca/~van/papers/2007-siggraph-simbicon.pdf). Материал для сравнения опоры, положения корпуса и восстановления баланса. Текущая двухзвенная обратная кинематика ног и параметрическая реакция на удар — собственная упрощённая реализация.
 
+При сильных столкновениях в 0.7.10 части тела получают начальные скорости, двигаются с ограничениями суставов и отдельно опираются на поверхность. Для реализации сверили затухание, ограничители и запуск физического скелета по игровым примерам Jolt Physics и Bullet. [Jolt Physics Ragdoll](https://github.com/jrouwe/JoltPhysics/blob/master/Jolt/Physics/Ragdoll/Ragdoll.h) · [Bullet BenchmarkDemo](https://github.com/bulletphysics/bullet3/blob/master/examples/Benchmarks/BenchmarkDemo.cpp)
+
 ## Реальная площадка, фотографии и карта
 
 В водоотводе южной площади 0.4.2 воспроизведена решётка поперёк красного мощения, видимая на фотографии 2014 года. Концы решётки привязаны к контурам клумб 346263472 и 346259640 из OSM. Продольная привязка, шаг планок и крепёж у входа оценены. [Фотография южного подхода](https://commons.wikimedia.org/wiki/File:Pearl_Plaza_Mall_SPB_02.jpg)

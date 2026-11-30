@@ -10,6 +10,7 @@ package ru.pearl.walk;
  */
 final class Runner {
     static final float RADIUS=.28f;
+    static final float MOUNT_RADIUS=.51f,MOUNT_HEIGHT=2.37f;
     private static final float STEP_UP=.17f,SNAP_DOWN=.18f;
     private static final float GRAVITY=9.81f,JUMP_SPEED=4.8f,MAX_DT=1f/120;
     private static final float COYOTE_TIME=.10f,JUMP_BUFFER=.14f,JUMP_DEBOUNCE=.16f;
@@ -86,6 +87,12 @@ final class Runner {
 
     void stepMounted(float dx,float dz,float dt){step(dx,dz,false,dt,true);}
 
+    void bodyBump(float strength){
+        float retain=1f-.17f*strength;
+        vx*=retain;vz*=retain;speed*=retain;
+        compression=Math.max(compression,.11f*strength);
+    }
+
     /** The stick selects facing independently of the velocity used by the terrain solver. */
     void stepOnFoot(float dx,float dz,float stickX,float stickY,float dt){
         float down=-stickY;
@@ -118,8 +125,8 @@ final class Runner {
         dt=Math.min(.1f,dt);
         int count=Math.max(1,(int)Math.ceil(dt/MAX_DT-1e-5f));
         float sub=dt/count;
-        float radius=mounted?MarkEncounter.RIDE_RADIUS:RADIUS;
-        float height=mounted?MarkEncounter.RIDE_HEIGHT:STANDING_HEIGHT;
+        float radius=mounted?MOUNT_RADIUS:RADIUS;
+        float height=mounted?MOUNT_HEIGHT:STANDING_HEIGHT;
         for(int i=0;i<count;i++)integrate(dx,dz,backwards,sub,radius,height);
     }
 

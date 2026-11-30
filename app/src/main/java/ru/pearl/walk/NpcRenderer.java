@@ -80,8 +80,10 @@ final class NpcRenderer {
     private final int[] buffers = new int[2], vao = new int[1];
     private final float[] pose = new float[32];
     private final float[] grips = new float[32];
+    private final float[] ragdollPose = new float[NpcRagdoll.TRANSFORM_FLOATS];
     private final int[] glassSlots = new int[NpcSystem.CAPACITY];
     private int program, matrix, poseUniform, paletteUniform, lightingUniform, sunUniform, eyeUniform;
+    private int ragdollUniform, ragdollWeightUniform;
     private int humanIndices, rivalIndices, grishaIndices, grishaGlassIndices, artemIndices;
     private int portraitTexture, artemTexture, bodyTexture;
     private int[] pedestrianStarts, pedestrianCounts;
@@ -104,6 +106,8 @@ final class NpcRenderer {
             program = scene.link(VERTEX, FRAGMENT);
             matrix = glGetUniformLocation(program, "uVP");
             poseUniform = glGetUniformLocation(program, "uPose[0]");
+            ragdollUniform = glGetUniformLocation(program, "uFallParts[0]");
+            ragdollWeightUniform = glGetUniformLocation(program, "uFallWeight");
             paletteUniform = glGetUniformLocation(program, "uPalette[0]");
             lightingUniform = glGetUniformLocation(program, "uLighting");
             sunUniform = glGetUniformLocation(program, "uSun");
@@ -287,6 +291,13 @@ final class NpcRenderer {
         RideSystem.Vehicle bicycle = scene.couriers.bicycleFor(actor);
         if (bicycle != null) setBicyclePose(bicycle, scene.world, style);
         glUniform4fv(poseUniform, 8, pose, 0);
+        NpcRagdoll ragdoll = actor.ragdoll;
+        float weight = ragdoll == null || bicycle != null ? 0f : ragdoll.weight();
+        glUniform1f(ragdollWeightUniform, weight);
+        if (weight > 0f) {
+            ragdoll.writeTransforms(ragdollPose);
+            glUniform4fv(ragdollUniform, ragdollPose.length / 4, ragdollPose, 0);
+        }
     }
 
     private static boolean glassesNear(NpcSystem.Actor actor, float eyeX, float eyeY, float eyeZ) {
@@ -316,7 +327,8 @@ final class NpcRenderer {
     private static boolean visible(NpcSystem.Actor a, float[] planes, float eyeX, float eyeZ, boolean dog) {
         float dx = a.x - eyeX, dz = a.z - eyeZ;
         if (dx * dx + dz * dz > 64f * 64f) return false;
-        float radius = dog ? 1.14f : a.fall > 0f ? 2.1f : a.attackPose == 0f ? .79f : 1.08f;
+        boolean falling = a.fall > 0f || a.ragdoll != null && a.ragdoll.active();
+        float radius = dog ? 1.14f : falling ? 2.1f : a.attackPose == 0f ? .79f : 1.08f;
         for (int i = 0; i < 24; i += 4) {
             float x = planes[i], y = planes[i + 1], z = planes[i + 2];
             float center = x * a.x + y * (a.y + .90f) + z * a.z + planes[i + 3];
@@ -332,7 +344,7 @@ final class NpcRenderer {
         float run = a.running;
         float drawBack = Math.max(0f, -a.attackPose);
         float extension = Math.max(0f, a.attackPose);
-        float impactRecoil = a.reactingToVehicle() ? a.recoil : 0f;
+        float impactRecoil = a.reactingToImpact() ? a.recoil : 0f;
         boolean story = a.kind == NpcSystem.Kind.STORY;
         float dance = story ? a.storyDance * (1f - a.fall) : 0f;
         float crouch = story ? a.storyCrouch * (1f - a.fall) : 0f;
@@ -888,6 +900,7 @@ final class NpcRenderer {
     private static final String VERTEX =
             "attribute vec3 aPos;attribute vec4 aUv,aColor;\n" +
             "uniform mat4 uVP;uniform vec4 uPose[8];uniform vec3 uPalette[4],uLighting,uSun,uEye;\n" +
+            "uniform vec4 uFallParts[36];uniform float uFallWeight;\n" +
             "varying lowp vec3 vPaint;\n" +
             PORTRAIT_VARYINGS +
             "const float hip=" + HIP + ",knee=" + KNEE + ",ankle=" + ANKLE +
@@ -918,7 +931,15 @@ final class NpcRenderer {
             "  vec2 away=uPose[6].xy,r=uPose[6].zw;float depth=dot(p.xz,away),normalDepth=dot(n.xz,away);\n" +
             "  p.xz+=away*(p.y*r.y+depth*(r.x-1.));p.y=r.x*p.y-r.y*depth+.19*r.y;\n" +
             "  n.xz+=away*(n.y*r.y+normalDepth*(r.x-1.));n.y=r.x*n.y-r.y*normalDepth;\n" +
-            "  vec3 world=p+uPose[0].xyz;n=normalize(n);\n" +
+            "  vec3 world=p+uPose[0].xyz;\n" +
+            "  if(uFallWeight>0.){\n" +
+            "    int i=3*int(clamp(part,0.,11.));vec4 point=vec4(aPos,1.);\n" +
+            "    vec4 a=uFallParts[i],b=uFallParts[i+1],c=uFallParts[i+2];\n" +
+            "    vec3 fallen=vec3(dot(a,point),dot(b,point),dot(c,point));\n" +
+            "    vec3 fallenNormal=vec3(dot(a.xyz,aUv.xyz),dot(b.xyz,aUv.xyz),dot(c.xyz,aUv.xyz));\n" +
+            "    world=mix(world,fallen,uFallWeight);n=mix(n,fallenNormal,uFallWeight);\n" +
+            "  }\n" +
+            "  n=normalize(n);\n" +
             "  float material=floor(aColor.a*255.+.5);vec3 color=aColor.rgb;\n" +
             "  if(material==0.)color*=uPalette[0];else if(material==1.)color*=uPalette[1];\n" +
             "  else if(material==2.)color*=uPalette[2];else if(material==3.)color*=uPalette[3];\n" +

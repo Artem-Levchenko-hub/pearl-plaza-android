@@ -9,7 +9,6 @@ final class MarkEncounter {
              {193.1f, 383.6f}, {183.5f, 382.9f}}
     };
     static final String MOUNT = "Сесть на Марка", DISMOUNT = "Слезть с Марка";
-    static final float RIDE_HEIGHT = 2.37f, RIDE_RADIUS = .51f;
     private static final float CATCH_DISTANCE = 1.6f, MOUNT_DISTANCE = 1.85f;
     private static final float MOUNT_SCALE = 1.52f;
     private static final float[] FOOTPRINT = {-.72f, .68f};
@@ -238,7 +237,7 @@ final class MarkEncounter {
 
     private boolean clearRide(World world, RideSystem rides, WaterSystem water,
                               float x, float y, float z, float heading) {
-        if (!clear(world, rides, water, x, y, z, RIDE_RADIUS, RIDE_HEIGHT)) return false;
+        if (!clear(world, rides, water, x, y, z, Runner.MOUNT_RADIUS, Runner.MOUNT_HEIGHT)) return false;
         float sin = (float) Math.sin(heading), cos = (float) Math.cos(heading);
         for (float length : FOOTPRINT) {
             if (!clear(world, rides, water, x + sin * length, y, z - cos * length, .34f, 1.31f)) return false;
