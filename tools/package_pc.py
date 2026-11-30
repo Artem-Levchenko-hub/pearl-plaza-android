@@ -37,7 +37,9 @@ def package(args):
     if expected.get('world.json') != world_hash or 'BirthdayScenario.java' not in expected or any(
             digest(JAVA / name) != sha for name, sha in expected.items() if name.endswith('.java')):
         raise ValueError('Story export is stale. Run pc/export_story.py against the current Android source.')
-    clip_ids = [clip['id'] for clip in story['clips']]
+    if any(clip.get('media', 'mp4') not in ('mp4', 'live') for clip in story['clips']):
+        raise ValueError('Unknown story media type.')
+    clip_ids = [clip['id'] for clip in story['clips'] if clip.get('media', 'mp4') == 'mp4']
     if set(clip_ids) != {path.stem for path in (ASSETS / 'birthday').glob('*.mp4')}:
         raise ValueError('The story clip list must match the shipped videos.')
     if not (args.cast / 'clinic-bench.bin').is_file():

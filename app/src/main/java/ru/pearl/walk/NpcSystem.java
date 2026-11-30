@@ -76,13 +76,14 @@ final class NpcSystem {
         int id = -1, appearance;
         Kind kind;
         State state;
-        float x, y, z, heading;
+        float x, y, z, heading, speed;
         float phase, swing, aggression, elapsed, recoil, fall, kneel;
         float impactX, impactZ;
         float startle, guard, running, lookYaw, stepClearance, attackPose;
         float storyDance, storyCrouch, storyCheer;
         int storySpectator = -1;
-        boolean onBicycle, storyDog;
+        boolean onBicycle, storyDog, storyDogMounted;
+        float storyDogScale, storyDogAir;
         Cue cue = Cue.NONE;
         int cueRevision;
         float cueAge;
@@ -91,7 +92,7 @@ final class NpcSystem {
         private boolean shortStep, protectedGoal, sheltered;
         private float alarm, faceHeading, responseSpeed;
         private float homeX, homeZ, goalX, goalZ, detourX, detourZ;
-        private float speed, pace, timer, senseIn, unseen, detourTime, stalled, retrySight, scanHeading;
+        private float pace, timer, senseIn, unseen, detourTime, stalled, retrySight, scanHeading;
         private float fallExtent, detourRetry, progressX, progressZ, closest;
         private float vehicleAge, vehicleDuration, vehicleVX, vehicleVY, vehicleVZ, vehicleFloor;
         private float vehicleTilt, vehicleTwist, vehicleHeading, vehicleAnchorX, vehicleAnchorZ;
@@ -251,7 +252,9 @@ final class NpcSystem {
         slot.startle = slot.guard = slot.dangerMissing = slot.attackPose = 0f;
         slot.storyDance = slot.storyCrouch = slot.storyCheer = 0f;
         slot.storySpectator = -1;
-        slot.storyDog = false;
+        slot.storyDog = slot.storyDogMounted = false;
+        slot.storyDogScale = 1f;
+        slot.storyDogAir = 0f;
         slot.health = kind == Kind.HUMAN ? SURVIVOR_HEALTH : 0;
         slot.targetId = slot.blockedTargetId = NO_TARGET;
         slot.dangerId = -1;
@@ -311,7 +314,12 @@ final class NpcSystem {
         if (dt > 0f) {
             float direction = bearing(dx, dz);
             turn(actor, direction, 8f * dt);
-            advance(actor, dt, pace, remaining, direction, runner.x, runner.y, runner.z);
+            if (!advance(actor, dt, pace, remaining, direction, runner.x, runner.y, runner.z) && actor.storyDog) {
+                for (float angle : DETOUR_ANGLES) {
+                    if (advance(actor, dt, pace, remaining, direction + angle, runner.x, runner.y, runner.z)
+                            || advance(actor, dt, pace, remaining, direction - angle, runner.x, runner.y, runner.z)) break;
+                }
+            }
         }
         return false;
     }
@@ -370,7 +378,7 @@ final class NpcSystem {
         float minX = Math.min(fromX, toX) - margin, maxX = Math.max(fromX, toX) + margin;
         float minZ = Math.min(fromZ, toZ) - margin, maxZ = Math.max(fromZ, toZ) + margin;
         for (Actor a : actors) {
-            if (a.id < 0 || a.reactingToVehicle() || a.state == State.STAGGER
+            if (a.id < 0 || a.storyDogMounted || a.reactingToVehicle() || a.state == State.STAGGER
                     || a.state == State.FALL || a.state == State.DOWN
                     || a.x < minX || a.x > maxX || a.z < minZ || a.z > maxZ
                     || a.y < Math.min(fromY, toY) - VEHICLE_CONTACT_LEVEL

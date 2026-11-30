@@ -14,7 +14,13 @@ final class LiveCutscene {
         VLAD_RETURN("vlad_again", 8.8f,
                 new Cue(1.25f, 3.2f, Speaker.DENIS, "Денис: Кто поможет выманить Гришу?"),
                 new Cue(3.4f, 5.55f, Speaker.GIRL, "Подруга Влада: Помогу. Покажи, где балкон."),
-                new Cue(5.75f, 7.85f, Speaker.VLAD, "Влад: Удачи, я держу ритм!"));
+                new Cue(5.75f, 7.85f, Speaker.VLAD, "Влад: Удачи, я держу ритм!")),
+        MARK_MEET("park_mark", 4.3f,
+                new Cue(.60f, 2.12f, Speaker.DENIS, "Денис: Марк? Это я. Иди сюда!"),
+                new Cue(2.16f, 3.98f, Speaker.DENIS, "Денис: Сейчас опять рванёт. За ним!")),
+        MARK_BOND("mark_bond", 5.6f,
+                new Cue(.55f, 2.82f, Speaker.DENIS, "Денис: Спокойно, Марк. Видишь, я свой."),
+                new Cue(2.95f, 5.05f, Speaker.DENIS, "Денис: Молодец. Поедем вместе за Серёгой."));
 
         final String id;
         final float duration;
@@ -30,6 +36,8 @@ final class LiveCutscene {
             if ("arrival".equals(id)) return OPENING;
             if ("vlad_dance".equals(id)) return VLAD_FIRST;
             if ("vlad_again".equals(id)) return VLAD_RETURN;
+            if ("park_mark".equals(id)) return MARK_MEET;
+            if ("mark_bond".equals(id)) return MARK_BOND;
             return null;
         }
     }
@@ -61,7 +69,8 @@ final class LiveCutscene {
         time = Math.max(0f, Math.min(shot.duration - .05f, positionMillis / 1000f));
     }
 
-    boolean atVlad() { return shot != Shot.OPENING; }
+    boolean atVlad() { return shot == Shot.VLAD_FIRST || shot == Shot.VLAD_RETURN; }
+    boolean atMark() { return shot == Shot.MARK_MEET || shot == Shot.MARK_BOND; }
     boolean allowsCrowd() { return atVlad() && !skipRequested && time < 1.35f; }
     int position() { return Math.round(time * 1000f); }
     boolean finished() { return finished; }
@@ -88,7 +97,7 @@ final class LiveCutscene {
     }
 
     float walk() {
-        if (atVlad() || skipAge >= 0f) return 0f;
+        if (shot != Shot.OPENING || skipAge >= 0f) return 0f;
         float t = time;
         return .64f * smooth((t - 1.05f) / .8f) * (1f - smooth((t - 5.35f) / .9f));
     }
@@ -97,6 +106,17 @@ final class LiveCutscene {
         float t = time;
         if (shot == Shot.VLAD_FIRST) return 1f - .96f * smooth((t - 2f) / .72f);
         return 1f - .72f * smooth((t - 1.1f) / .65f) * (1f - smooth((t - 7.55f) / .45f));
+    }
+
+    float markTrust() {
+        float trust = smooth((time - 2.12f) / 1.88f);
+        return skipAge < 0f ? trust : mix(trust, 1f, smooth(skipAge / RETURN_SECONDS));
+    }
+
+    float markPet() {
+        if (shot != Shot.MARK_BOND || skipAge >= 0f) return 0f;
+        float t = time;
+        return smooth((t - .6f) / .75f) * (1f - smooth((t - 2.42f) / .70f));
     }
 
     String title() { return shot == Shot.OPENING && skipAge < 0f && time < 2.6f ? "Жемчужный переполох" : null; }
@@ -117,10 +137,10 @@ final class LiveCutscene {
         return null;
     }
 
-    /** Eye then target in world coordinates, relative to Denis or Vlad. */
+    /** Eye then target in world coordinates, relative to the scene's actor. */
     void composition(float x, float y, float z, float[] view) {
         float drift = smooth(time / shot.duration);
-        if (!atVlad()) {
+        if (shot == Shot.OPENING) {
             view[0] = x - 1.45f - .65f * drift;
             view[1] = y + 1.9f + .33f * drift;
             view[2] = z + 4.48f;
@@ -135,6 +155,21 @@ final class LiveCutscene {
             view[4] = y + 1.03f;
             view[5] = z + .56f;
         }
+    }
+
+    void composeMark(float x, float y, float z, float denisX, float denisZ, float[] view) {
+        float dx = denisX - x, dz = denisZ - z;
+        float separation = Math.max(.20f, (float) Math.hypot(dx, dz));
+        float drift = smooth(time / shot.duration);
+        float distance = 3.36f + .30f * drift;
+        float threeQuarter = (shot == Shot.MARK_BOND ? -.74f : .65f) + .30f * drift;
+        view[3] = x + dx * .48f;
+        view[4] = y + (shot == Shot.MARK_BOND ? 1.05f : .92f);
+        view[5] = z + dz * .48f;
+        // A view from the side keeps the rider and Mark's head separate in the frame.
+        view[0] = view[3] + (dz * distance + dx * threeQuarter) / separation;
+        view[1] = y + 1.49f + .22f * drift;
+        view[2] = view[5] + (-dx * distance + dz * threeQuarter) / separation;
     }
 
     /** Travels around the subjects even if the two viewpoints face opposite ways. */

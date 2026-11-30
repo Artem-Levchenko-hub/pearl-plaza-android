@@ -14,16 +14,70 @@ const collision = PearlCollision.create(read("plaza-collision.json"));
 const create = saved => PearlStoryRuntime.create(data, saved);
 const code = id => data.stages.find(stage => stage.id === id).code;
 
+assert.deepEqual(data.clips.filter(clip => clip.media === "live").map(clip => clip.id),
+  ["park_mark", "mark_bond"], "the park events must work without MP4 files");
+assert(!data.clips.some(clip => clip.id === "park_nastya"), "retired Nastya film must not reach the browser");
+assert.equal(code("mark_chase"), 2, "the old stage-two save opens the first chase");
+const oldParkSave = create({schema: data.schema, stage: 2, arrivalSeen: true, pending: ["park_nastya"]});
+assert.equal(oldParkSave.current().id, "mark_chase");
+assert.equal(oldParkSave.clip(), null);
+const oldParkIntro = create({schema: data.schema, stage: 2, arrivalSeen: true, pending: ["park_mark", "mark_bond"]});
+assert.equal(oldParkIntro.clip(), "park_mark");
+assert(oldParkIntro.finishLive());
+assert.equal(oldParkIntro.clip(), null, "stage two cannot replay a taming event");
+assert.equal(oldParkIntro.current().id, "mark_chase");
+assert(oldParkIntro.takeDialogue().length > 0, "the live park event supplies its captions");
+
 function finishAll(story, seen) {
   while (story.clip()) {
     const id = story.clip();
     assert.equal(story.finish("some_other_clip"), false);
     story = create(story.save());
     assert.equal(story.clip(), id);
-    assert.equal(story.finish(id), true);
+    if (data.clips.find(clip => clip.id === id).media === "live") assert(story.finishLive());
+    else {
+      assert(!story.finishLive());
+      assert(story.finish(id));
+    }
     seen.push(id);
   }
   return story;
+}
+
+function followMark(story, approach) {
+  const stage = story.current();
+  const start = story.target();
+  const dt = 1 / 60;
+  let player = approach ?? stage.approach;
+  const stillAtStart = () => {
+    const {x, y, z, speed} = story.target();
+    return x === start.x && y === start.y && z === start.z && !speed;
+  };
+  assert(!story.canAct() && !story.interact(), "Mark cannot be caught at the starting point");
+  story.updateChase(dt, {...player, x: player.x + 25}, true, collision);
+  assert(stillAtStart(), "Mark waits when the player strays");
+  story.updateChase(dt, player, false, collision);
+  assert(stillAtStart(), "airborne players do not start the chase");
+  for (let tick = 0; tick < 3600; tick++) {
+    const target = story.target();
+    const dx = target.x - player.x, dz = target.z - player.z;
+    const distance = Math.hypot(dx, dz);
+    if (story.canAct() && distance <= stage.trigger.radius) {
+      const penultimate = stage.chase.at(-2);
+      assert(Math.hypot(start.x - target.x, start.z - target.z) > 10, "Mark travelled the park");
+      assert(collision.walkable(target.x, target.z), "Mark stays on the baked map");
+      assert(Math.hypot(penultimate.x - target.x, penultimate.z - target.z) <=
+        Math.hypot(penultimate.x - stage.chase.at(-1).x, penultimate.z - stage.chase.at(-1).z) + .2,
+      "catch happens on the final leg");
+      return player;
+    }
+    if (distance > 1.1) {
+      const fraction = Math.min(4.6 * dt, distance - 1.1) / distance;
+      player = collision.move(player, dx * fraction, dz * fraction);
+    }
+    story.updateChase(dt, player, true, collision);
+  }
+  throw new Error("No catch along the baked route of " + stage.id);
 }
 
 for (const director of [false, true]) {
@@ -36,7 +90,7 @@ for (const director of [false, true]) {
   story.start();
   story = finishAll(story, seen);
   assert.deepEqual(seen, ["arrival"]);
-  let visited = 0;
+  let visited = 0, parkPlayer;
   while (story.current().position) {
     const stage = story.current();
     actions.push(stage.code);
@@ -45,11 +99,14 @@ for (const director of [false, true]) {
       const distance = Math.hypot(point.x - stage.position.x, point.z - stage.position.z);
       assert(distance >= 1 && distance <= 1.7, stage.id);
     }
+    if (stage.chase) parkPlayer = followMark(story, parkPlayer);
+    const actorAtCatch = stage.chase && story.target();
     assert(story.interact(), stage.id);
+    if (stage.id === "mark_chase") assert.deepEqual(story.target(), actorAtCatch, "Mark keeps his position between legs");
     story = finishAll(story, seen);
     visited++;
   }
-  assert.equal(visited, 17);
+  assert.equal(visited, 18);
   assert.deepEqual(actions, route.actions);
   assert.deepEqual(seen, route.clips);
   assert.equal(story.current().id, "complete");
@@ -59,9 +116,10 @@ for (const director of [false, true]) {
   ]);
   assert.equal(seen.length, 23);
   assert.equal(new Set(seen).size, 23);
+  assert.deepEqual(seen.slice(0, 4), ["arrival", "vlad_dance", "park_mark", "mark_bond"]);
   assert(!story.interact());
   assert.equal(create(story.save()).current().id, "complete");
-  console.log(director ? "director: 17 objectives, 23 clips" : "fired: 17 objectives, 23 clips");
+  console.log(`${director ? "director" : "fired"}: ${visited} objectives, 21 videos and 2 playable park events.`);
 }
 
 const checkpoint = create();

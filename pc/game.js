@@ -21,7 +21,7 @@
   const releaseKeys = () => keys.clear();
   const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
   const movement = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ShiftLeft", "ShiftRight", "Space"]);
-  const keyScenes = new Set(["vlad", "seryoga", "clinic_bench", "artem_wake", "grisha_balcony",
+  const keyScenes = new Set(["vlad", "mark", "mark_chase", "mark_chase_last", "seryoga", "clinic_bench", "artem_wake", "grisha_balcony",
     "canal_snake", "canal_bucket", "canal_douse", "denis_home", "ending_director", "ending_fired", "post_credits"]);
 
   let saved;
@@ -62,7 +62,7 @@
     let notice;
     let dragging = false;
     let markerFloor;
-    let targetStage;
+    let targetStage, targetPosition;
     let hudTime = 0;
     let rendered = false;
     const worldHour = () => hourAtStart + time / 240;
@@ -120,6 +120,11 @@
     }
 
     function playCurrent() {
+      if (story.finishLive()) {
+        lines = story.takeDialogue();
+        lineEnds = 0;
+        save();
+      }
       if (story.clip()) {
         openFilm();
       } else {
@@ -160,6 +165,7 @@
       const handoff = filmHandoffs[activeClip];
       activeClip = null;
       video.pause();
+      story.finishLive();
       if (story.clip()) {
         openFilm();
         return;
@@ -182,9 +188,13 @@
 
     function refreshTarget() {
       const stage = story.current();
+      const position = story.target();
+      if (targetPosition !== position) {
+        targetPosition = position;
+        markerFloor = position && collision.floor(position.x, position.z, position.y);
+      }
       if (targetStage === stage) return;
       targetStage = stage;
-      markerFloor = stage.position && collision.floor(stage.position.x, stage.position.z, stage.position.y);
       byId("progress").textContent = (savedRun ? "Тест · " : "") + stage.progress;
       byId("objective").textContent = stage.objective;
       byId("marker-name").textContent = stage.marker;
@@ -192,11 +202,11 @@
 
     function jumpToTarget() {
       const stage = story.current();
-      const target = stage.position;
+      const target = story.target();
       if (!target) return false;
       const clinicGoal = stage.id === "clinic_bench" || stage.id === "artem_wake";
       const frontOfBench = clinicGoal ? collision.approach(target, -Math.PI / 2 + .32) : null;
-      const point = frontOfBench ?? stage.approach ?? collision.approach(target, player.yaw);
+      const point = frontOfBench ?? (stage.chase ? null : stage.approach) ?? collision.approach(target, player.yaw);
       if (!point) {
         notice = {text: "Здесь не нашлось свободного места. Подойди к цели пешком.", until: time + 3};
         return false;
@@ -273,10 +283,10 @@
 
     function available(distance) {
       const stage = story.current();
-      if (mode !== "play" || !stage.trigger || !grounded || distance > stage.trigger.radius
+      if (mode !== "play" || !stage.trigger || !story.canAct() || !grounded || distance > stage.trigger.radius
           || Math.abs(markerFloor - player.y) > stage.trigger.levelTolerance) return false;
-      const dx = stage.position.x - player.x;
-      const dz = stage.position.z - player.z;
+      const dx = targetPosition.x - player.x;
+      const dz = targetPosition.z - player.z;
       const probes = Math.max(1, Math.ceil(distance / .15));
       for (let step = 1; step <= probes; step++) {
         const t = step / probes;
@@ -297,7 +307,7 @@
 
     function advance() {
       refreshTarget();
-      const target = targetStage.position;
+      const target = targetPosition;
       if (!target) return;
       const distance = Math.hypot(target.x - player.x, target.z - player.z);
       if (!available(distance)) {
@@ -315,6 +325,7 @@
       }
       if (!story.interact()) return;
       notice = null;
+      story.finishLive();
       save();
       if (story.clip()) {
         openFilm();
@@ -327,7 +338,7 @@
 
     function updateHud() {
       refreshTarget();
-      const target = targetStage.position;
+      const target = targetPosition;
       const distance = target ? Math.hypot(target.x - player.x, target.z - player.z) : Infinity;
       let indication = "";
       if (target) {
@@ -437,11 +448,11 @@
     }
 
     function putMarker(view) {
-      if (mode !== "play" || !targetStage?.position) {
+      if (mode !== "play" || !targetPosition) {
         marker.hidden = true;
         return;
       }
-      const {x, z} = targetStage.position;
+      const {x, z} = targetPosition;
       const point = [x - view.eye[0], markerFloor + (targetStage.trigger.kind === "actor" ? 2.16 : 1.5) - view.eye[1], z - view.eye[2]];
       const direction = view.target.map((value, i) => value - view.eye[i]);
       const length = Math.hypot(...direction);
@@ -466,13 +477,13 @@
 
     function playingFrame(fixedView) {
       refreshTarget();
-      const target = targetStage.position;
+      const target = targetPosition;
       const view = fixedView ?? camera();
       const actors = [];
       if (targetStage.trigger?.kind === "actor") {
-        actors.push({id: targetStage.id, appearance: targetStage.trigger.appearance,
-          x: target.x, y: markerFloor, z: target.z,
-          yaw: Math.atan2(player.x - target.x, target.z - player.z)});
+        actors.push({id: targetStage.chase ? "mark" : targetStage.id, appearance: targetStage.trigger.appearance,
+          x: target.x, y: markerFloor, z: target.z, speed: target.speed,
+          yaw: target.speed > .05 ? target.yaw : Math.atan2(player.x - target.x, target.z - player.z)});
       }
       const atClinic = clinicStages.has(targetStage.id) &&
         Math.hypot(clinic.x - view.eye[0], clinic.z - view.eye[2]) < 45;
@@ -513,7 +524,10 @@
         time += dt;
         // Keep collision and gravity steps short even when rendering misses a frame.
         const steps = Math.max(1, Math.ceil(dt / .05));
-        for (let step = 0; step < steps; step++) move(dt / steps);
+        for (let step = 0; step < steps; step++) {
+          move(dt / steps);
+          story.updateChase(dt / steps, player, grounded, collision);
+        }
         if (time - hudTime >= .1) {
           updateHud();
           hudTime = time;

@@ -31,7 +31,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private static final long VOICE_CHECK_NANOS=200_000_000L;
     private static final String BIRTHDAY_PROGRESS="birthdayProgress";
     private static final String BIRTHDAY_FILM="birthdayFilm", FILM_POSITION="birthdayFilmPosition";
-    private static final String LIVE_POSE_CLIP="birthdayLivePose";
+    private static final String LIVE_POSE_CLIP="birthdayLivePose", MARK_CHASE="birthdayMarkChase";
     private static final String[] LIVE_POSE_FIELDS={"x","y","z","yaw","heading","pitch","cameraDistance"};
     private GLSurfaceView surface;
     private NpcVoiceInput voiceInput;
@@ -70,9 +70,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         int birthdayProgress=saved.getInt(BIRTHDAY_PROGRESS,0);
         scene.birthday.restoreState(state==null?birthdayProgress:state.getInt(BIRTHDAY_PROGRESS,birthdayProgress));
         savedBirthdayProgress=scene.birthday.saveState();
-        pendingFilm=state!=null&&state.containsKey(BIRTHDAY_FILM)
-                ?state.getString(BIRTHDAY_FILM):saved.getString(BIRTHDAY_FILM,null);
-        restoredFilmPosition=state==null?saved.getInt(FILM_POSITION,0)
+        pendingFilm=scene.birthday.restorableClip(state!=null&&state.containsKey(BIRTHDAY_FILM)
+                ?state.getString(BIRTHDAY_FILM):saved.getString(BIRTHDAY_FILM,null));
+        restoredFilmPosition=pendingFilm==null?0:state==null?saved.getInt(FILM_POSITION,0)
                 :state.getInt(FILM_POSITION,saved.getInt(FILM_POSITION,0));
         if(state==null&&!saved.contains(BIRTHDAY_PROGRESS))scene.birthday.queueArrival();
         scene.inventory.restoreState(state==null?saved.getInt("inventory",0):state.getInt("inventory",saved.getInt("inventory",0)));
@@ -88,6 +88,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         Bundle pose=state==null?readLivePose(saved):state;
         if(pose!=null)restoreRunnerPose(pose);
         if(state!=null){
+            scene.birthday.restoreMarkChase(state.getFloatArray(MARK_CHASE));
             if(scene.water.restore(state.getFloatArray("water"),scene.runner))
                 scene.rides.restoreParked(state.getFloatArray("rides"));
             else scene.rides.restore(state.getFloatArray("rides"),scene.runner);
@@ -200,6 +201,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         Bundle saved=ordinaryRun;
         surface.queueEvent(()->{
             scene.birthday.restoreState(saved.getInt(BIRTHDAY_PROGRESS));
+            scene.birthday.restoreMarkChase(saved.getFloatArray(MARK_CHASE));
             scene.inventory.restoreState(saved.getInt("inventory"));
             scene.vitals.restore(saved.getInt("health",HeroVitals.MAX_HEALTH));
             scene.couriers.progress.restore(saved.getInt("territoryProgress"));
@@ -283,7 +285,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
     private void showMap(){
         View mapView=scene.map.overview(this,scene.world.boundary,scene.hudX,scene.hudZ,scene.hudHeading,
-                scene.territoryMode()?scene.couriers.progress:null,scene.birthday.stage());
+                scene.territoryMode()?scene.couriers.progress:null,scene.birthday.stage(),scene.markGoalX,scene.markGoalZ);
         openPanel(new AlertDialog.Builder(this).setTitle("Балтийская жемчужина · "+scene.day.clockText()).setView(mapView)
                 .setNeutralButton("Источники",(dlg,id)->sources())
                 .setNegativeButton("День",(dlg,id)->{
@@ -475,9 +477,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
 
     private void saveRun(Bundle b){
         synchronized(scene.rides){
-            b.putInt(BIRTHDAY_PROGRESS,scene.birthday.saveState());
             LiveCutscene live=scene.liveCutscene;
             boolean finished=live!=null&&live.finishedForSave();
+            b.putInt(BIRTHDAY_PROGRESS,scene.birthday.saveAfterCutscene(finished?pendingFilm:null));
+            b.putFloatArray(MARK_CHASE,scene.birthday.saveMarkChase());
             b.putString(BIRTHDAY_FILM,finished?null:pendingFilm);
             b.putInt(FILM_POSITION,finished?0:birthdayFilmPosition());
             b.putFloat("dayHour",scene.day.hour());
@@ -853,7 +856,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             float radarR=Math.min(40*d,h*.095f);
             BirthdayScenario.Stage birthday=scene.birthday.stage();
             scene.map.drawRadar(c,radarR+13*d,radarR+12*d,radarR,scene.hudX,scene.hudZ,scene.hudYaw,scene.hudHeading,scene.world.boundary,
-                    scene.territoryMode()?scene.couriers.progress:null,birthday);
+                    scene.territoryMode()?scene.couriers.progress:null,birthday,scene.markGoalX,scene.markGoalZ);
             drawHealth(c,health,radarR*2+22*d,d);
             drawVoiceStatus(c,radarR*2+50*d,d);
             String territory=scene.territoryStatus;
@@ -885,6 +888,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 arrow.reset();arrow.moveTo(jumpX-u,jumpY+.16f*u);arrow.lineTo(jumpX,jumpY-.86f*u);arrow.lineTo(jumpX+u,jumpY+.16f*u);
                 c.drawPath(arrow,paint);c.drawLine(jumpX,jumpY-.72f*u,jumpX,jumpY+u,paint);paint.setStyle(Paint.Style.FILL);
             }
+            if(scene.markRiding)label(c,"Марк  ·  "+scene.rideKph+" км/ч",w/2,29*d,13*d,0xfffaf6e8,true,true);
             if(scene.inWater)
                 label(c,scene.paddling?"SUP":"Силы  "+Math.round(100*scene.swimStamina)+"%",w/2,29*d,13*d,0xfffaf6e8,true,true);
             if(onFoot&&scene.attackAvailable)drawAttack(c);
@@ -904,7 +908,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             }
             String notice=scene.rideNotice;
             long elapsed=SystemClock.uptimeMillis()-firstReady;
-            if(notice!=null||scene.atEdge||(riding==null&&!touched&&elapsed<9000)){
+            if(notice!=null||scene.atEdge||(riding==null&&!scene.markRiding&&!touched&&elapsed<9000)){
                 String hint=notice!=null?notice:scene.atEdge?"Граница тестового участка":elapsed<4500?
                         "Слева — бег     •     Справа — обзор     •     ↑ Прыжок":"Подойдите к велосипеду или самокату рядом со стартом";
                 paint.setTypeface(plain);paint.setTextSize(12*d);float half=paint.measureText(hint)/2+12*d;

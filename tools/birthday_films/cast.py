@@ -26,7 +26,6 @@ CAST = {
     'vlad': Style(('3f728a','364354','b9856f','322c27')),
     'mark': Style(('667c58','494944','815d4e','302e2c'), 1.04, 1.02),
     'mark_costume': Style(('78624f','53473b','815d4e','302e2c'), 1.04, 1.02, 'human', 'dog'),
-    'nastya': Style(('77657d','3c4b55','c39579','3a2d2a'), .98, .92, 'human', 'long'),
     'seryoga': Style(('d3c7d6','343238','ca9d85','422c24'), .98, .95),
     'artem': Style(('5d7d8a','353b47','c29c83','403238'), 1., 1.19, 'human', 'chest'),
     'liza': Style(('76524a','303a42','d5a98f','694638'), .93, .91, 'human', 'bun'),

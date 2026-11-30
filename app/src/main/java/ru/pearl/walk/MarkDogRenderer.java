@@ -14,7 +14,7 @@ import static android.opengl.GLES20.*;
 final class MarkDogRenderer {
     private static final String ASSET = "mark-dog.bin";
     private static final int STRIDE = 36, TEXTURE_UNIT = 2;
-    private static final int IDLE = 0, WALK = 1, RUN = 2, CLIP_COUNT = 4;
+    private static final int IDLE = 0, WALK = 1, RUN = 2, LEAP = 3, CLIP_COUNT = 4;
     private static final String[] ATTRIBUTES = {"aPos", "aNormal", "aUv", "aJoints", "aColor", "aWeights"};
     private static final int[] SIZES = {3, 3, 2, 4, 4, 4};
     private static final int[] TYPES = {GL_FLOAT, GL_BYTE, GL_FLOAT, GL_UNSIGNED_BYTE, GL_UNSIGNED_BYTE, GL_UNSIGNED_BYTE};
@@ -23,7 +23,7 @@ final class MarkDogRenderer {
 
     private final int[] buffers = new int[2], vao = new int[1], attributes = new int[ATTRIBUTES.length];
     private int program, texture, count, rows;
-    private int vp, at, yaw, bones, sun, eye, light;
+    private int vp, at, yaw, scale, bones, sun, eye, light;
     private Clip[] clips;
     private float[] pose, walk, run;
 
@@ -53,6 +53,7 @@ final class MarkDogRenderer {
             vp = glGetUniformLocation(program, "uVP");
             at = glGetUniformLocation(program, "uAt");
             yaw = glGetUniformLocation(program, "uYaw");
+            scale = glGetUniformLocation(program, "uScale");
             bones = glGetUniformLocation(program, "uBones[0]");
             sun = glGetUniformLocation(program, "uSun");
             eye = glGetUniformLocation(program, "uEye");
@@ -102,12 +103,13 @@ final class MarkDogRenderer {
         glUniformMatrix4fv(vp, 1, false, scene.vp, 0);
         glUniform3f(at, actor.x, actor.y, actor.z);
         glUniform2f(yaw, (float) Math.cos(actor.heading), (float) Math.sin(actor.heading));
+        glUniform1f(scale, actor.storyDogScale);
         glUniform3f(sun, lighting[2], .92f, lighting[3]);
         glUniform3f(eye, eyeX, eyeY, eyeZ);
         float night = lighting[0], dusk = lighting[1];
         glUniform3f(light, .98f - .55f * night + .07f * dusk,
                     .99f - .48f * night - .05f * dusk, 1f - .35f * night - .10f * dusk);
-        updatePose(actor.elapsed, actor.phase, actor.swing, actor.running);
+        updatePose(actor);
         glUniform4fv(bones, rows, pose, 0);
         glActiveTexture(GL_TEXTURE0 + TEXTURE_UNIT);
         glBindTexture(GL_TEXTURE_2D, texture);
@@ -126,15 +128,21 @@ final class MarkDogRenderer {
         glBindTexture(GL_TEXTURE_2D, bodyTexture);
     }
 
-    private void updatePose(float elapsed, float phase, float swing, float running) {
+    private void updatePose(NpcSystem.Actor actor) {
         Clip idle = clips[IDLE];
-        idle.sample(elapsed / idle.duration, pose);
-        if (swing <= 0f) return;
-        clips[WALK].sample(phase, walk);
-        clips[RUN].sample(phase, run);
-        for (int i = 0; i < pose.length; i++) {
-            float movement = walk[i] + running * (run[i] - walk[i]);
-            pose[i] += swing * (movement - pose[i]);
+        idle.sample(actor.elapsed / idle.duration, pose);
+        if (actor.swing > 0f) {
+            clips[WALK].sample(actor.phase, walk);
+            clips[RUN].sample(actor.phase, run);
+            for (int i = 0; i < pose.length; i++) {
+                float movement = walk[i] + actor.running * (run[i] - walk[i]);
+                pose[i] += actor.swing * (movement - pose[i]);
+            }
+        }
+        if (actor.storyDogAir > 0f) {
+            // The lift frame of the lunge already has the forelegs tucked.
+            clips[LEAP].sample(.27f, run);
+            for (int i = 0; i < pose.length; i++) pose[i] += actor.storyDogAir * (run[i] - pose[i]);
         }
     }
 

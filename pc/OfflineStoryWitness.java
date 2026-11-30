@@ -82,17 +82,26 @@ public final class OfflineStoryWitness {
         if (stage.hasMarker()) {
             BirthdayScenario inactive = fresh(stage.saveCode);
             Runner runner = new Runner(world);
-            stand(inactive, runner, stage, false);
+            if (stage.chasingMark()) {
+                placeAtMarker(runner, stage);
+                inactive.update(0f, runner, true);
+                float[][] route = MarkEncounter.ROUTES[stage.chaseLeg()];
+                JSONArray path = new JSONArray();
+                for (float[] step : route) path.put(point(step[0], world.floor(step[0], step[1]), step[1]));
+                result.put("chase", path);
+            } else stand(inactive, runner, stage, false);
             NpcSystem.Actor actor = (NpcSystem.Actor) speaker.invoke(inactive);
+            require(!stage.chasingMark() || actor != null, "Mark did not spawn for " + stage);
             JSONObject a = edge(stage, true), b = edge(stage, false);
             JSONArray edges = new JSONArray();
             if (a.similar(b)) edges.put(a.put("when", "always"));
             else edges.put(a.put("when", "director")).put(b.put("when", "fired"));
             result.put("position", point(stage.x, runner.y, stage.z));
-            result.put("approach", approach(inactive, runner, stage));
+            result.put("approach", approach(inactive, runner, stage.x, stage.y, stage.z, !stage.chasingMark()));
             result.put("trigger", object("kind", actor == null ? "marker" : "actor",
                     "appearance", actor == null ? null : actor.appearance, "grounded", true,
-                    "radius", floatField(BirthdayScenario.class, "TALK_RANGE"),
+                    "radius", stage.chasingMark() ? floatField(MarkEncounter.class, "CATCH_DISTANCE")
+                            : floatField(BirthdayScenario.class, "TALK_RANGE"),
                     "levelTolerance", floatField(BirthdayScenario.class, "LEVEL_RANGE")));
             result.put("edges", edges);
         } else {
@@ -128,11 +137,13 @@ public final class OfflineStoryWitness {
         int stageMask = intField(BirthdayScenario.class, "STAGE_MASK");
         int arrival = intField(BirthdayScenario.class, "ARRIVAL_SEEN");
         JSONArray clips = new JSONArray();
-        BirthdayScenario story = fresh(0);
         Object[] entries = clipType.getEnumConstants();
+        List<String> order = new ArrayList<>();
         int used = 0;
         for (Object clip : entries) {
             String id = (String) clipId.get(clip);
+            int stage = browserLiveStage(id);
+            BirthdayScenario story = fresh(Math.max(0, stage));
             queueClip.invoke(story, clip);
             int saved = story.saveState();
             int bit = saved & ~(format | stageMask | arrival);
@@ -140,22 +151,64 @@ public final class OfflineStoryWitness {
             used |= bit;
             story.restoreState(saved);
             require(id.equals(story.pollClip()) && story.pollClip() == null, "Bad film round trip " + id);
-            clips.put(object("id", id, "bit", bit));
+            clips.put(object("id", id, "bit", bit, "media", stage < 0 ? "mp4" : "live",
+                    "stage", stage < 0 ? null : stage, "captions", stage < 0 ? null : liveCaptions(id)));
+            order.add(id);
         }
-        for (Object clip : entries) queueClip.invoke(story, clip);
-        story.restoreState(story.saveState());
-        List<String> order = takeAll(story);
-        require(order.size() == entries.length, "Restored film priority omitted clips");
+        for (int context : new int[]{0, BirthdayScenario.Stage.MARK_CHASE.saveCode,
+                BirthdayScenario.Stage.MARK_TAME.saveCode}) {
+            BirthdayScenario queued = fresh(context);
+            List<String> expected = new ArrayList<>();
+            for (Object clip : entries) {
+                String id = (String) clipId.get(clip);
+                int stage = browserLiveStage(id);
+                if (stage >= 0 && stage != context) continue;
+                queueClip.invoke(queued, clip);
+                expected.add(id);
+            }
+            queued.restoreState(queued.saveState());
+            require(takeAll(queued).equals(expected), "Restored film priority changed at " + context);
+        }
         JSONArray raw = new JSONArray();
         for (int state = 0; state <= 3; state++) {
-            story.restoreState(state);
+            BirthdayScenario story = fresh(state);
             require(story.saveState() == state && story.stage().saveCode == state && story.pollClip() == null,
                     "Lost legacy save " + state);
             raw.put(state);
         }
+        BirthdayScenario legacyPark = fresh(format | (1 << 8) | BirthdayScenario.Stage.MARK_CHASE.saveCode);
+        require(legacyPark.stage() == BirthdayScenario.Stage.MARK_CHASE && legacyPark.pollClip() == null
+                && legacyPark.restorableClip("park_nastya") == null && legacyPark.restorableClip("mark_bond") == null,
+                "Old Nastya media must not hijack the first chase");
         return object("format", format, "stageMask", stageMask, "arrivalBit", arrival,
                 "clipMask", used, "acceptedMask", format | stageMask | arrival | used,
                 "queueOrder", new JSONArray(order), "legacyRawCodes", raw, "clips", clips);
+    }
+
+    private static int browserLiveStage(String id) {
+        // Arrival and Vlad still have MP4s in the portable browser edition.
+        return switch (id) {
+            case "park_mark" -> BirthdayScenario.Stage.MARK_CHASE.saveCode;
+            case "mark_bond" -> BirthdayScenario.Stage.MARK_TAME.saveCode;
+            default -> -1;
+        };
+    }
+
+    private static JSONArray liveCaptions(String id) {
+        LiveCutscene.Shot shot = LiveCutscene.Shot.forClip(id);
+        require(shot != null, "Missing live scene " + id);
+        LiveCutscene scene = new LiveCutscene(shot, 0);
+        JSONArray captions = new JSONArray();
+        String last = null;
+        for (float time = 0; time < shot.duration; time += .05f) {
+            String text = scene.caption();
+            if (text != null && !text.equals(last)) {
+                captions.put(text);
+                last = text;
+            }
+            scene.advance(.05f);
+        }
+        return captions;
     }
 
     private JSONObject arrival() {
@@ -216,11 +269,9 @@ public final class OfflineStoryWitness {
     }
 
     private JSONObject cast(float talkRange, float levelRange) throws Exception {
-        float[][] steps = (float[][]) field(BirthdayScenario.class, "PARK_RUN").get(null);
-        JSONArray run = new JSONArray();
-        for (float[] step : steps) run.put(point(step[0], world.floor(step[0], step[1]), step[1]));
-        return object("parkRun", run, "scope", floatField(BirthdayScenario.class, "ACTOR_RANGE"),
-                "nastyaDelay", floatField(BirthdayScenario.class, "NASTYA_DELAY"),
+        return object("scope", floatField(BirthdayScenario.class, "ACTOR_RANGE"),
+                "markChase", object("pace", 3.65f, "paceIncrement", .20f, "latePace", 2.2f,
+                        "slowFactor", .68f, "slowRange", 7f, "waitRange", 10.8f, "levelTolerance", .65f),
                 "talkRadius", talkRange, "levelTolerance", levelRange);
     }
 
@@ -267,7 +318,9 @@ public final class OfflineStoryWitness {
             require(count < BirthdayScenario.Stage.values().length, "Cyclic birthday action route");
             BirthdayScenario.Stage from = story.stage();
             stand(story, runner, from, true);
-            approach(story, runner, from);
+            NpcSystem.Actor chased = from.chasingMark() ? story.mark.actor() : null;
+            if (chased == null) approach(story, runner, from.x, from.y, from.z, true);
+            else approach(story, runner, chased.x, chased.y, chased.z, true);
             require(!story.interact(runner, false), "Action from vehicle " + from);
             runner.grounded = false;
             require(!story.interact(runner, true), "Action while airborne " + from);
@@ -328,35 +381,58 @@ public final class OfflineStoryWitness {
         return sample;
     }
 
-    private void stand(BirthdayScenario story, Runner runner, BirthdayScenario.Stage stage, boolean followLive) {
+    private void placeAtMarker(Runner runner, BirthdayScenario.Stage stage) {
         runner.x = stage.x;
         runner.z = stage.z;
         runner.y = world.floorNear(stage.x, stage.z, stage.y);
+        runner.vx = runner.vy = runner.vz = runner.speed = 0f;
         runner.grounded = true;
         require(Math.abs(runner.y - stage.y) < .20f && world.walkable(runner.x, runner.z, runner.y),
                 "Marker is not on walkable ground " + stage);
+    }
+
+    private void stand(BirthdayScenario story, Runner runner, BirthdayScenario.Stage stage, boolean followLive) {
+        placeAtMarker(runner, stage);
+        boolean chase = stage.chasingMark();
+        if (chase) approach(story, runner, stage.x, stage.y, stage.z, false);
         story.update(0f, runner, followLive);
-        for (int i = 0; i < 360 && story.action(runner, true) == null; i++) story.update(DT, runner, followLive);
+        int ticks = chase ? 3600 : 360;
+        for (int i = 0; i < ticks && story.action(runner, true) == null; i++) {
+            if (chase) followMark(story, runner);
+            story.update(DT, runner, followLive);
+        }
         require(story.action(runner, true) != null, "No reachable prompt " + stage);
     }
 
-    private JSONObject approach(BirthdayScenario story, Runner runner, BirthdayScenario.Stage stage) {
+    private void followMark(BirthdayScenario story, Runner runner) {
+        NpcSystem.Actor actor = story.mark.actor();
+        if (actor == null) return;
+        float oldX = runner.x, oldZ = runner.z;
+        float dx = actor.x - oldX, dz = actor.z - oldZ;
+        float distance = (float) Math.hypot(dx, dz);
+        float strength = distance > 1.15f ? Math.min(1f, (distance - 1.15f) / .7f) / distance : 0f;
+        runner.stepOnFoot(dx * strength, dz * strength, 0f, 1f, DT);
+        rides.guardWalker(runner, oldX, oldZ);
+    }
+
+    private JSONObject approach(BirthdayScenario story, Runner runner, float targetX, float targetY, float targetZ,
+                                boolean requireAction) {
         for (float distance : new float[]{1.35f, 1.10f, 1.65f}) {
             for (int i = 0; i < 16; i++) {
                 double angle = i * Math.PI / 8;
-                float x = stage.x - (float) Math.sin(angle) * distance;
-                float z = stage.z + (float) Math.cos(angle) * distance;
-                float y = world.floorNear(x, z, stage.y);
-                if (Math.abs(y - stage.y) > .30f || !world.walkable(x, z, y)
+                float x = targetX - (float) Math.sin(angle) * distance;
+                float z = targetZ + (float) Math.cos(angle) * distance;
+                float y = world.floorNear(x, z, targetY);
+                if (Math.abs(y - targetY) > .30f || !world.walkable(x, z, y)
                         || world.solidAt(x, z, NpcSystem.RADIUS, y + .4f)
                         || rides.overlapsParked(x, z, NpcSystem.RADIUS)) continue;
                 runner.x = x;
                 runner.y = y;
                 runner.z = z;
-                if (story.action(runner, true) != null) return point(x, y, z);
+                if (!requireAction || story.action(runner, true) != null) return point(x, y, z);
             }
         }
-        throw new IllegalStateException("No World-checked approach within 1.7 m of " + stage);
+        throw new IllegalStateException("No World-checked approach within 1.7 m of " + targetX + ", " + targetZ);
     }
 
     private BirthdayScenario fresh(int state) {

@@ -1,4 +1,4 @@
-"""Check that every birthday event has an Android-decodable, seekable video in the APK."""
+"""Check the remaining birthday video assets decode and can be opened directly from the APK."""
 import json
 from pathlib import Path
 import shutil
@@ -9,7 +9,7 @@ from zipfile import ZIP_STORED, ZipFile
 
 
 STEMS = """
-arrival vlad_dance park_mark park_nastya seryoga_ashtray pocket_route
+arrival vlad_dance seryoga_ashtray pocket_route
 clinic_bench bakery_liza artem_wakes grisha_call grisha_wait grisha_hall vlad_again
 grisha_balcony canal_lift canal_bucket canal_snake denis_door denis_party
 ending_director ending_fired epilogue credits post_credits
@@ -23,6 +23,10 @@ def check(apk):
         missing = paths - set(archive.namelist())
         if missing:
             raise ValueError(f"Missing birthday videos: {', '.join(sorted(missing))}")
+        unexpected = {name for name in archive.namelist()
+                      if name.startswith('assets/birthday/') and name.endswith('.mp4')} - paths
+        if unexpected:
+            raise ValueError(f"Unexpected birthday videos: {', '.join(sorted(unexpected))}")
         for path in sorted(paths):
             asset = archive.getinfo(path)
             if asset.compress_type != ZIP_STORED:

@@ -81,15 +81,17 @@ final class Runner {
     }
 
     void step(float dx,float dz,float dt){
-        step(dx,dz,false,dt);
+        step(dx,dz,false,dt,false);
     }
+
+    void stepMounted(float dx,float dz,float dt){step(dx,dz,false,dt,true);}
 
     /** The stick selects facing independently of the velocity used by the terrain solver. */
     void stepOnFoot(float dx,float dz,float stickX,float stickY,float dt){
         float down=-stickY;
         // Hysteresis around the lower diagonals keeps a moving thumb from flipping the body.
         backwardInput=down>.045f&&down>=Math.abs(stickX)*(backwardInput?.85f:1.15f);
-        step(dx,dz,backwardInput,dt);
+        step(dx,dz,backwardInput,dt,false);
     }
 
     /** Water owns the runner's heading and motion until it returns to dry land. */
@@ -98,7 +100,7 @@ final class Runner {
         backwardBlend=0;
     }
 
-    private void step(float dx,float dz,boolean backwards,float dt){
+    private void step(float dx,float dz,boolean backwards,float dt,boolean mounted){
         if(Float.isNaN(dt)||Float.isInfinite(dt)||dt<=0)return;
         if(Float.isNaN(dx)||Float.isInfinite(dx)||Float.isNaN(dz)||Float.isInfinite(dz)){dx=0;dz=0;}
         float raw=(float)Math.hypot(dx,dz),amount=Math.min(1,raw);
@@ -108,17 +110,20 @@ final class Runner {
             float runRange=backwards?BACKWARD_RUN_SPEED-BACKWARD_WALK_SPEED:3.35f;
             float desiredSpeed=amount<=.68f?walkSpeed*amount/.68f:
                 walkSpeed+runRange*smooth((amount-.68f)/.32f);
-            dx=dx/raw*desiredSpeed;dz=dz/raw*desiredSpeed;
+            float scale=mounted?1.38f:1f;
+            dx=dx/raw*desiredSpeed*scale;dz=dz/raw*desiredSpeed*scale;
         }else {dx=0;dz=0;}
         // Like the upstream example, substeps prevent crossing a thin wall in a
         // slow frame. A time-based ceiling gives identical 60 and 120 Hz steps.
         dt=Math.min(.1f,dt);
         int count=Math.max(1,(int)Math.ceil(dt/MAX_DT-1e-5f));
         float sub=dt/count;
-        for(int i=0;i<count;i++)integrate(dx,dz,backwards,sub);
+        float radius=mounted?MarkEncounter.RIDE_RADIUS:RADIUS;
+        float height=mounted?MarkEncounter.RIDE_HEIGHT:STANDING_HEIGHT;
+        for(int i=0;i<count;i++)integrate(dx,dz,backwards,sub,radius,height);
     }
 
-    private void integrate(float desiredX,float desiredZ,boolean backwards,float dt){
+    private void integrate(float desiredX,float desiredZ,boolean backwards,float dt,float radius,float height){
         if(climb.active()){
             climb.advance(this,dt);
             speed=(float)Math.hypot(vx,vz);
@@ -173,7 +178,7 @@ final class Runner {
 
         float maxFloor=y+(grounded?STEP_UP:.035f),hit=0,hitNX=0,hitNZ=0;
         if(!grounded&&vy>0&&jumps>0&&!world.interiorAt(x,z))maxFloor=Math.max(maxFloor,takeoffFloor+STEP_UP);
-        for(int i=0;i<8&&world.contactHeight(x,z,RADIUS,maxFloor,y,y+STANDING_HEIGHT,contact);i++){
+        for(int i=0;i<8&&world.contactHeight(x,z,radius,maxFloor,y,y+height,contact);i++){
             x+=contact.nx*(contact.depth+.00012f);
             z+=contact.nz*(contact.depth+.00012f);
             float inward=vx*contact.nx+vz*contact.nz;
@@ -197,12 +202,12 @@ final class Runner {
 
         // Only a surface the sole can reach belongs to this step or landing.
         // The legacy exterior still supplies its single terrain height.
-        float floor=world.floorBelow(x,z,maxFloor+.001f,RADIUS);
+        float floor=world.floorBelow(x,z,maxFloor+.001f,radius);
         if(grounded){
             float difference=floor-y;
-            if(difference>0&&difference<=STEP_UP+.001f&&floor>riseLimit()){
+            if(difference>0&&difference<=STEP_UP+.001f&&floor>riseLimit(radius,height)){
                 x=oldX;z=oldZ;vx=vz=0;
-                floor=world.floorBelow(x,z,maxFloor+.001f,RADIUS);
+                floor=world.floorBelow(x,z,maxFloor+.001f,radius);
                 difference=floor-y;
             }
             if(difference>=-.001f&&difference<=STEP_UP+.001f||difference<0&&difference>=-SNAP_DOWN){
@@ -214,7 +219,7 @@ final class Runner {
         }
         if(!grounded){
             float nextY=y+vy*dt-.5f*GRAVITY*dt*dt;
-            float limit=nextY>y?riseLimit():Float.POSITIVE_INFINITY;
+            float limit=nextY>y?riseLimit(radius,height):Float.POSITIVE_INFINITY;
             if(nextY>limit){y=limit;vy=0;}
             else{y=nextY;vy-=GRAVITY*dt;}
             if(y<=floor&&vy<=0){
@@ -277,10 +282,10 @@ final class Runner {
         if(backwardBlend<.001f)backwardBlend=0;
     }
 
-    private float riseLimit(){
-        float ceiling=world.ceilingAbove(x,z,RADIUS,y+STANDING_HEIGHT);
+    private float riseLimit(float radius,float height){
+        float ceiling=world.ceilingAbove(x,z,radius,y+height);
         // Roundoff at an already touching head cannot pull the sole down.
-        return Math.max(y,ceiling-STANDING_HEIGHT);
+        return Math.max(y,ceiling-height);
     }
 
     private void publishGait(){

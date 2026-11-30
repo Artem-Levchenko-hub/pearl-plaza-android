@@ -53,7 +53,8 @@ final class Scene implements GLSurfaceView.Renderer {
     volatile String rideNotice;
     volatile String actionLabel,territoryStatus;
     volatile float paintProgress;
-    volatile boolean inWater,paddling,attackAvailable;
+    volatile boolean inWater,paddling,attackAvailable,markRiding;
+    volatile float markGoalX=Float.NaN,markGoalZ=Float.NaN;
     volatile float swimStamina=1f;
     private boolean interactRequested,interactHeld,attackRequested,combatCancelRequested;
     private final DesktopInput desktopInput=new DesktopInput();
@@ -404,7 +405,7 @@ final class Scene implements GLSurfaceView.Renderer {
             lookX=lookY=0;sx=stickX;sy=stickY;
             boolean driving=riding!=null;
             if(desktopInput.moving()){
-                sx=desktopInput.lateral(driving);sy=desktopInput.forward(driving);
+                sx=desktopInput.lateral(driving||markRiding);sy=desktopInput.forward(driving||markRiding);
             }
             pressedJump=jumpRequested;climbOnly=climbOnlyJump;
             jumpRequested=climbOnlyJump=false;
@@ -434,13 +435,14 @@ final class Scene implements GLSurfaceView.Renderer {
         if(combat.isEnabled()!=scenario)combat.setEnabled(scenario);
         float sn=(float)Math.sin(yaw),cs=(float)Math.cos(yaw);
         float dx=sx*cs+sy*sn,dz=sx*sn-sy*cs;
-        if(live!=null&&!live.atVlad()){
+        if(live!=null&&live.shot==LiveCutscene.Shot.OPENING){
             dx=sy*(float)Math.sin(world.spawnYaw);
             dz=-sy*(float)Math.cos(world.spawnYaw);
         }
         float priorSpeed=runner.speed;
         int steps=Math.max(1,(int)Math.ceil(dt*120));
         RideSystem.Vehicle vehicle;
+        boolean mounted;
         synchronized(rides){
             if(!vitals.alive()){
                 pressedJump=interact=attack=brake=false;
@@ -452,16 +454,25 @@ final class Scene implements GLSurfaceView.Renderer {
             }
             if(interact&&!runner.climb.active()){
                 RideSystem.Vehicle previousRide=rides.active;
-                boolean wasPaddling=water.riding();
+                boolean wasPaddling=water.riding(),wasMounted=birthday.mark.riding();
                 interactInWorld();
-                if(previousRide!=rides.active||wasPaddling!=water.riding()){
+                if(previousRide!=rides.active||wasPaddling!=water.riding()||wasMounted!=birthday.mark.riding()){
                     changeRide(rides.active);
                     brake=false;
                     sx=sy=dx=dz=0;
                 }
             }
             vehicle=rides.active;
-            if(vehicle!=null){
+            mounted=birthday.mark.riding();
+            if(mounted){
+                if(pressedJump&&!climbOnly)runner.jump(dx,dz);
+                float step=dt/steps;
+                for(int i=0;i<steps;i++){
+                    rides.stepUnoccupied(step);
+                    birthday.mark.stepRiding(runner,rides,water,dx,dz,step);
+                    water.dryOnLand(step);
+                }
+            }else if(vehicle!=null){
                 float step=dt/steps;
                 for(int i=0;i<steps;i++){
                     if(rides.active!=null)rides.step(runner,sx,sy,brake,step,water);
@@ -502,14 +513,15 @@ final class Scene implements GLSurfaceView.Renderer {
             }
             combat.advance(dt,inventory,canAttack(),runner.x,runner.y,runner.z,runner.heading,
                     runner.tip,skeleton.uniforms,bladeOcclusion,fantasyContact);
-            boolean targetsHero=live==null&&vehicle==null&&!water.ownsRunner()&&vitals.alive()&&runner.grounded&&!runner.fallen;
+            boolean targetsHero=live==null&&vehicle==null&&!mounted&&!water.ownsRunner()&&vitals.alive()&&runner.grounded&&!runner.fallen;
             couriers.update(dt,runner,scenario,targetsHero,rivalDamage);
         }
         impacts.advance(world,dt);
         boolean afloat=water.swimming()||water.riding();
-        boolean npcOnFoot=vehicle==null&&!water.ownsRunner()&&vitals.alive();
+        boolean npcOnFoot=vehicle==null&&!mounted&&!water.ownsRunner()&&vitals.alive();
         birthday.update(dt,runner,npcOnFoot&&live==null,live!=null&&live.atVlad()?live.dance():1f);
-        NpcSystem.Actor vlad=birthday.vladActor();
+        NpcSystem.Actor vlad=birthday.vladActor(),mark=birthday.mark.actor();
+        if(live!=null&&live.atMark())birthday.mark.direct(live,runner,dt);
         boolean crowdCanCall=live==null||live.allowsCrowd();
         vladCrowd.update(elapsed,runner,vlad,crowdCanCall);
         LiveCutscene.Speaker speaker=live==null?LiveCutscene.Speaker.NONE:live.speaker();
@@ -551,9 +563,9 @@ final class Scene implements GLSurfaceView.Renderer {
         float turn=Math.max(-1,Math.min(1,runner.turnRate/5f))*Math.min(1,runner.speed/5.8f);
         float drive=Math.max(-1,Math.min(1,(runner.speed-priorSpeed)/Math.max(.0001f,8f*dt)));
         turnWeight+=(turn-turnWeight)*response;driveWeight+=(drive-driveWeight)*response;
-        if(vehicle==null&&!water.ownsRunner()&&vitals.alive())audio.footsteps(runner,map);
+        if(npcOnFoot)audio.footsteps(runner,map);
         boolean inCar=vehicle!=null&&vehicle.kind==RideSystem.Kind.CAR;
-        float chasePitch=pitch+(inCar?.13f:vehicle!=null?.065f:0);
+        float chasePitch=pitch+(mounted?.17f:inCar?.13f:vehicle!=null?.065f:0);
         if(vehicle!=null)chasePitch+=impacts.cameraPitch();
         float horizontal=(float)Math.cos(chasePitch),vertical=(float)Math.sin(chasePitch);
         float leadResponse=(float)-Math.expm1(-5.8f*dt);
@@ -567,6 +579,7 @@ final class Scene implements GLSurfaceView.Renderer {
         if(climbing)target=runner.y+.90f+fencePose.uniforms[9]+.23f+.39f*portrait;
         if(afloat)target=water.level()+(water.riding()?1.0f:.58f)+.33f*portrait;
         if(vehicle!=null)target=runner.y+(inCar?1.57f:1.22f);
+        if(mounted)target=runner.y+1.50f;
         cameraY+=(target-cameraY)*(float)-Math.expm1(-8.4f*dt);
         float pivotX=runner.x+leadX,pivotZ=runner.z+leadZ;
         if(cameraSolid(pivotX,pivotZ,.20f,Math.max(cameraY,cameraFloor(pivotX,pivotZ)+.25f))){
@@ -576,9 +589,10 @@ final class Scene implements GLSurfaceView.Renderer {
         if(cameraSolid(pivotX,pivotZ,ChaseCamera.RADIUS,Math.max(originY,cameraFloor(pivotX,pivotZ)+.25f)))
             originY=runner.y+1.10f;
         float requested=vehicle==null?desiredDistance:Math.max(inCar?4.4f:2.5f,desiredDistance+(inCar?2.15f:.65f));
+        if(mounted)requested=Math.max(4.35f,desiredDistance+.65f);
         float backX=-sn*horizontal,backZ=cs*horizontal;
         camera.place(cameraObstacles,cameraSupport,pivotX,originY,pivotZ,backX,vertical,backZ,requested,dt);
-        boolean directed=live!=null&&placeDirectedCamera(live,vlad,pivotX,pivotZ,dt);
+        boolean directed=live!=null&&placeDirectedCamera(live,live.atMark()?mark:vlad,pivotX,pivotZ,dt);
         ChaseCamera shown=directed?directedCamera:camera;
         float focusX=directed?shotPosition[3]:pivotX,focusZ=directed?shotPosition[5]:pivotZ;
         float eyeX=shown.eyeX,eyeY=shown.eyeY,eyeZ=shown.eyeZ;
@@ -589,24 +603,31 @@ final class Scene implements GLSurfaceView.Renderer {
         if(shown.distance>.001f)Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,focusX,shown.targetY,focusZ,0,1,0);
         else Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,eyeX-backX,eyeY-vertical,eyeZ-backZ,0,1,0);
         Matrix.multiplyMM(vp,0,proj,0,view,0);frustum();
-        boolean holding=paintProgress==0f&&!climbing&&vehicle==null&&!water.ownsRunner()&&scenario&&vitals.alive()&&inventory.isEquipped();
+        boolean holding=paintProgress==0f&&!climbing&&npcOnFoot&&scenario&&inventory.isEquipped();
         combat.applyPose(skeleton.uniforms,combatPose,holding);
         if(paintProgress>0f){
             combatPose[16]=1.09f+.13f*(float)Math.sin(paintProgress*14f);
             combatPose[17]=.72f;
             combatPose[18]=.12f;
         }
+        float pet=live==null?0f:live.markPet();
+        if(pet>0f){
+            combatPose[9]-=.18f*pet;
+            combatPose[12]-=.27f*pet;
+            combatPose[16]=1.01f*pet;
+            combatPose[17]=.27f*pet;
+        }
         swimPose.update(water,runner,dt,combatPose);
-        float bodyTop=afloat?swimPose.bodyTop():ChaseCamera.STANDING_BODY_TOP;
+        float bodyTop=mounted?MarkEncounter.RIDE_HEIGHT:afloat?swimPose.bodyTop():ChaseCamera.STANDING_BODY_TOP;
         float coverage=shown.actorCoverage(runner.x,runner.y,runner.z,bodyTop);
-        float[] rig=vehicle==null?swimPose.uniforms:rides.riderPose();
+        float[] rig=mounted?birthday.mark.pose(runner):vehicle==null?swimPose.uniforms:rides.riderPose();
         if(climbing)rig=fencePose.uniforms;
         float tip=runner.tip, actorY=runner.y;
         glEnable(GL_DEPTH_TEST);glUseProgram(program);
         glUniform4fv(actorDay,1,lighting,0);glUniform2f(actorWetness,water.clothingWet(),water.hairWet());
         glUniform2f(waterPoseLocation,climbing?0f:swimPose.pitch(),climbing?0f:swimPose.lift());
         glUniform1f(actorInteriorLight,interiorLight);
-        glUniform1f(bikeRigUniform,vehicle!=null&&!inCar?1:0);
+        glUniform1f(bikeRigUniform,mounted||vehicle!=null&&!inCar?1:0);
         glUniformMatrix4fv(matrix,1,false,vp,0);
         glUniform3f(eye,eyeX,eyeY,eyeZ);
         glUniform4f(actor,runner.x,runner.z,runner.heading,actorY);
@@ -614,7 +635,7 @@ final class Scene implements GLSurfaceView.Renderer {
         glUniform2f(balance,turnWeight,driveWeight);
         glUniform4fv(skeletonLocation,8,rig,0);
         glUniform4fv(fenceHandsUniform,2,fencePose.hands,0);
-        float crouch=climbing||water.ownsRunner()?0:runner.compression+(runner.grounded?0:.48f)+runner.tip*.13f;
+        float crouch=climbing||mounted||water.ownsRunner()?0:runner.compression+(runner.grounded?0:.48f)+runner.tip*.13f;
         glUniform3f(pose,tip,crouch,floor);
         if(!vertexArrays){glEnableVertexAttribArray(p);glEnableVertexAttribArray(uv);glEnableVertexAttribArray(col);}
         glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,bodyTexture);
@@ -681,9 +702,13 @@ final class Scene implements GLSurfaceView.Renderer {
         if(scenario)territoryRenderer.draw(this,couriers.progress,eyeX,eyeZ,daylight,paintProgress>0f?painting:-1);
         hudX=runner.x;hudZ=runner.z;hudYaw=yaw;hudHeading=runner.heading;
         territoryStatus=scenario?couriers.status(inventory.isEquipped()):null;
-        RideSystem.Vehicle nearby=vehicle==null&&!water.ownsRunner()?rides.nearby(runner):null;
+        RideSystem.Vehicle nearby=vehicle==null&&!mounted&&!water.ownsRunner()?rides.nearby(runner):null;
         nearRide=nearby==null?null:nearby.kind;riding=vehicle==null?null:vehicle.kind;
-        rideKph=vehicle==null?0:Math.round(vehicle.groundSpeed()*3.6f);
+        markRiding=mounted;
+        rideKph=mounted?Math.round(runner.speed*3.6f):vehicle==null?0:Math.round(vehicle.groundSpeed()*3.6f);
+        boolean chasingMark=mark!=null&&birthday.stage().chasingMark();
+        markGoalX=chasingMark?mark.x:Float.NaN;
+        markGoalZ=chasingMark?mark.z:Float.NaN;
         inWater=water.ownsRunner();paddling=water.riding();swimStamina=water.stamina();
         attackAvailable=scenario&&paintProgress==0f&&inventory.isEquipped()&&canAttack();
         actionLabel=interactionLabel(vehicle,nearby);
@@ -707,10 +732,11 @@ final class Scene implements GLSurfaceView.Renderer {
                 rides.carSolidAt(x,z,radius,y);
     }
 
-    private boolean placeDirectedCamera(LiveCutscene live,NpcSystem.Actor vlad,float pivotX,float pivotZ,float dt){
+    private boolean placeDirectedCamera(LiveCutscene live,NpcSystem.Actor subject,float pivotX,float pivotZ,float dt){
         float blend=live.cameraWeight();
-        if(blend<=0f||live.atVlad()&&vlad==null)return false;
-        if(live.atVlad())live.composition(vlad.x,vlad.y,vlad.z,shotPosition);
+        if(blend<=0f||(live.atVlad()||live.atMark())&&subject==null)return false;
+        if(live.atMark())live.composeMark(subject.x,subject.y,subject.z,runner.x,runner.z,shotPosition);
+        else if(live.atVlad())live.composition(subject.x,subject.y,subject.z,shotPosition);
         else live.composition(runner.x,runner.y,runner.z,shotPosition);
         live.blendView(shotPosition,blend,camera.eyeX,camera.eyeY,camera.eyeZ,
                 pivotX,camera.targetY,pivotZ);
@@ -740,12 +766,15 @@ final class Scene implements GLSurfaceView.Renderer {
     }
 
     private void prepareLiveCutscene(LiveCutscene live){
-        if(!live.atVlad())return;
-        BirthdayScenario.Stage place=BirthdayScenario.Stage.VLAD;
-        if(Math.hypot(runner.x-place.x,runner.z-place.z)<=6f&&rides.active==null&&!water.ownsRunner())return;
+        if(!live.atVlad()&&!live.atMark())return;
+        boolean bonding=live.shot==LiveCutscene.Shot.MARK_BOND;
+        BirthdayScenario.Stage place=live.atVlad()?BirthdayScenario.Stage.VLAD:
+                bonding?BirthdayScenario.Stage.MARK_TAME:BirthdayScenario.Stage.MARK;
+        if(Math.hypot(runner.x-place.x,runner.z-place.z)<=(bonding?12f:6f)&&rides.active==null&&!water.ownsRunner())return;
         // After a cold restart an unfinished cutscene can be queued while Denis is at the default spawn.
         synchronized(rides){
-            Runner approach=BirthdayCheckpoint.VLAD.approach(world,rides,water,null);
+            Runner approach=live.atVlad()?BirthdayCheckpoint.VLAD.approach(world,rides,water,null):
+                    BirthdayCheckpoint.cutsceneApproach(world,rides,water,place);
             if(approach==null){live.requestSkip();return;}
             if(water.ownsRunner())water.restore(dryBirthdayCheckpoint,approach);
             if(water.ownsRunner()){live.requestSkip();return;}
@@ -765,6 +794,7 @@ final class Scene implements GLSurfaceView.Renderer {
     }
 
     private void respawnAtStart(){
+        birthday.mark.stopRiding();
         runner=new Runner(world);
         yaw=world.spawnYaw;pitch=.035f;
         cameraY=runner.y+1.10f;
@@ -849,6 +879,7 @@ final class Scene implements GLSurfaceView.Renderer {
         respawnRequested=paintAction=false;
         couriers.progress.cancelPaint();
         changeRide(rides.active);
+        markRiding=birthday.mark.riding();
         yaw=hudYaw=viewYaw;
         pitch=viewPitch;
         desiredDistance=distance;
@@ -868,12 +899,13 @@ final class Scene implements GLSurfaceView.Renderer {
     }
 
     private boolean canAttack(){
-        return vitals.alive()&&rides.active==null&&!water.ownsRunner()&&runner.grounded&&!runner.fallen;
+        return vitals.alive()&&rides.active==null&&!birthday.mark.riding()&&!water.ownsRunner()&&runner.grounded&&!runner.fallen;
     }
 
     private String interactionLabel(RideSystem.Vehicle vehicle,RideSystem.Vehicle nearby){
         if(runner.climb.active())return null;
         if(vehicle!=null)return "Выйти";
+        if(birthday.mark.riding())return MarkEncounter.DISMOUNT;
         if(water.riding())return "Сойти с SUP";
         if(water.action(runner)==WaterSystem.Action.MOUNT)return "Сесть на SUP";
         if(water.ownsRunner())return null;
@@ -883,7 +915,12 @@ final class Scene implements GLSurfaceView.Renderer {
         if(territoryMode&&couriers.paintingAt(runner)>=0)return "Красить";
         if(inventory.canPickUp(runner.x,runner.y,runner.z))return "Подобрать";
         if(nearby!=null)return nearby.kind.label;
+        if(canMountMark())return MarkEncounter.MOUNT;
         return canAskSeryoga()?"Спросить Серёгу":null;
+    }
+
+    private boolean canMountMark(){
+        return vitals.alive()&&birthday.hasTamedMark()&&birthday.mark.canMount(runner);
     }
 
     private boolean canAskSeryoga(){
@@ -892,6 +929,16 @@ final class Scene implements GLSurfaceView.Renderer {
     }
 
     private void interactInWorld(){
+        if(birthday.mark.riding()){
+            if(birthday.mark.dismount(runner,rides,water)){
+                skeleton.afterRide();
+                rideNotice=null;noticeTime=0;
+            }else{
+                rideNotice=runner.grounded&&runner.speed<=.62f?"Для спуска нужно свободное место":"Остановись на земле";
+                noticeTime=1.8f;
+            }
+            return;
+        }
         if(rides.active==null){
             boolean onBoard=water.riding();
             if(water.interact(runner)){
@@ -932,6 +979,14 @@ final class Scene implements GLSurfaceView.Renderer {
         }else if(wasRiding){
             rideNotice=rides.active.groundSpeed()>.4f?"Сначала остановитесь":"Для выхода нужно свободное место";
             noticeTime=1.6f;
+        }else if(canMountMark()){
+            if(birthday.mark.mount(runner,rides,water)){
+                combat.cancelAttack();
+                skeleton.afterRide();
+                rideNotice=null;noticeTime=0;
+            }else{
+                rideNotice="Здесь Марку тесно";noticeTime=1.8f;
+            }
         }else if(canAskSeryoga()){
             rideNotice=birthday.stage().pocketHint(runner.x,runner.z,yaw);
             noticeTime=4f;

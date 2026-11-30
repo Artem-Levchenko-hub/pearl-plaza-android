@@ -1,6 +1,6 @@
 """World-space staging for the second Birthday Scenario film."""
 from dataclasses import replace
-from math import acos, cos, pi, sin, tau
+from math import cos, pi, sin, tau
 
 from cast import artem_jacket_grasp
 from hero_shots import ASHTRAY, ashtray_sergei, ashtray_set, cigarette
@@ -10,8 +10,6 @@ from stagekit import Actor, Camera, Frame, Prop, beam, facing, local, mix, progr
 
 FRONT = (-53., 0., 518.)
 VLAD = (-45.75, 0., 371.75)
-MARK = (166.40, 0., 382.90)
-NASTYA = (169.32, 0., 382.89)
 # Exterior anchors surveyed with World and Runner. Hall and apartment are filmed interior sets.
 CLINIC = (-91.35, 0., -247.50)
 BAKERY = (-89.40, 0., 185.10)
@@ -110,116 +108,6 @@ def vlad_dance(t):
                     (2.78, 'Хор\nМистер бизнес!'), (4.08, 'Денис\nТы не знаешь, где пацаны?'),
                     (6.27, 'Влад\nВ парке много собак. Поищи там.'))
     return Frame(cam, (hero, vlad, *vlad_group(t)), subtitle=subtitle, checklist=int(t >= 5.8))
-
-
-def quadruped(name, at, goal, t, *, amount=1., pace=0., nip=0.):
-    sway = sin(t * 10.7) * pace
-    lean = (1.26 + .12 * nip) * amount
-    drop = .445 * amount
-    thighs = (-1.09 * amount + .19 * sway, -1.17 * amount - .19 * sway)
-
-    def knee(upper, direction):
-        needed = (.875 - drop - .390 * cos(upper) - .112 - direction * .027 * sway) / .373
-        return acos(max(-1., min(1., needed)))
-
-    return looked(name, at, goal, lean=lean, drop=drop, head_pitch=1.15 * amount,
-                  arms=(lean + .04 + .16 * sway, lean + .18 + .10 * sway,
-                        lean + .04 - .16 * sway, lean + .18 - .10 * sway),
-                  legs=(thighs[0], knee(thighs[0], 1), thighs[1], knee(thighs[1], -1)))
-
-
-def small_dog(at):
-    body = '#80664c'
-    dark = '#473d32'
-    return (
-        Prop('sphere', shift(at, 0., .35, 0.), (.30, .29, .52), body),
-        Prop('sphere', shift(at, 0., .407, -.229), (.224, .22, .25), body),
-        Prop('sphere', shift(at, 0., .372, -.336), (.145, .11, .15), '#b69c78'),
-        Prop('sphere', shift(at, .00, .400, -.407), (.059, .041, .051), dark),
-        Prop('capsule', shift(at, -.079, .445, -.240), (.061, .169, .062), dark, roll=-.42),
-        Prop('capsule', shift(at, .079, .445, -.240), (.061, .169, .062), dark, roll=.42),
-        *(Prop('capsule', shift(at, x, .16, z), (.081, .27, .082), dark)
-          for x in (-.090, .090) for z in (-.15, .17)),
-        beam(shift(at, 0., .38, .196), shift(at, .045, .56, .407), .058, body, kind='capsule'),
-    )
-
-def park_mark(t):
-    before = shift(MARK, 1.55, 0., -.57)
-    first, turn, end = (162.67, 0., 382.92), (162.51, 0., 385.47), (162.52, 0., 388.15)
-    launch = facing(MARK, first)
-    path_turn = facing(first, turn)
-    path_end = facing(turn, end) - tau
-    bite = smooth(t, .75, 1.12) * (1. - smooth(t, 1.25, 1.48))
-    if t < 1.3:
-        at = shift(MARK, .205 * bite, 0., -.102 * bite)
-        yaw = mix(facing(MARK, before), launch, smooth(t, 1.16, 1.52))
-    elif t < 3.15:
-        bite_at_launch = 1. - smooth(1.3, 1.25, 1.48)
-        at = mix(shift(MARK, .205*bite_at_launch, 0., -.102*bite_at_launch), first,
-                 progress(t, 1.3, 3.15))
-        yaw = mix(facing(MARK, before), launch, smooth(t, 1.16, 1.52))
-        yaw = mix(yaw, path_turn, smooth(t, 2.93, 3.36))
-    elif t < 4.35:
-        at = mix(first, turn, progress(t, 3.15, 4.35))
-        yaw = mix(launch, path_turn, smooth(t, 2.93, 3.36))
-        yaw = mix(yaw, path_end, smooth(t, 4.17, 4.54))
-    else:
-        at = mix(turn, end, progress(t, 4.35, 6.4))
-        yaw = mix(path_turn, path_end, smooth(t, 4.17, 4.54))
-    if t < 1.37:
-        mark = DogActor(at, yaw, 'Attack', 1.20*progress(t, .60, 1.37),
-                        head_yaw=-.33*(1.-bite), head_pitch=.05 + .13*bite,
-                        blend=smooth(t, .60, .78))
-    else:
-        mark = DogActor(at, yaw, 'Run', .44 + .73*(t - 1.37), head_yaw=.08*sin(t*3.8),
-                        blend=smooth(t, 1.37, 1.58))
-    denis = looked('denis', before, at, motion='point', arms=(-1.23, -.91, -.29, -.75)) if t < 1.4 else \
-        looked('denis', shift(at, 1.13 + .75 * bite, 0., -.44), at, motion='run', phase=t * 8.2)
-    mom = walk('woman3', (167.93, 0., 385.50), (168.85, 0., 389.7), t, 1.5, 4.8)
-    child = walk('child', (167.64, 0., 385.58), (168.56, 0., 389.78), t, 1.5, 4.8, pose={'scale': .69})
-    elder = looked('elder', (164.45, 0., 388.78), at, arms=(-.70, -1.42, -.18, -.69), head_pitch=.18)
-    man = looked('man', (166.60, 0., 386.47), at, motion='idle', gaze=-.22)
-    food = Prop('sphere', shift(MARK, .823, 1.01, -.346), (.135, .073, .092), '#8c5f39')
-    dog = shift(man.at, .42, 0., -.72)
-    leash = beam(shift(man.at, .17, .95, -.12), shift(dog, .02, .41, -.10), .016, COAL)
-    props = (*small_dog(dog), leash, *((food,) if t < 1.20 else ()))
-    if t < 1.31:
-        eye = shift(at, 1.81, 1.09, -2.49 + .32*sin(t*.62))
-        aim = shift(at, .34, .76, .02)
-    else:
-        wide = smooth(t, 2.01, 2.40)
-        eye = shift(at, mix(1.22, 2.12, wide), mix(1.16, .98, wide),
-                    mix(-1.83, -2.80, wide) + .32*sin(t*.62))
-        aim = shift(at, .39, .76, .28)
-    subtitle = line(t, (1.25, ''), (2.08, 'Денис\nАй! Марк укусил!'),
-                    (3.52, 'Мама\nНе смотри, сынок.'), (5.31, 'Прохожий\nЭто что, новый вид?'))
-    return Frame(Camera(eye, aim, fov=56), (denis, mom, child, elder, man), props,
-                 subtitle=subtitle, checklist=1, dogs=(mark,))
-
-
-def park_nastya(t):
-    denis_at, mark_at = (165.22, 0., 383.93), (165.80, 0., 382.58)
-    naz = walk('nastya', shift(NASTYA, 1.3, 0., -.35), shift(NASTYA, -.70, 0., .41), t, 0., 1.5)
-    if t >= 1.5:
-        naz = looked('nastya', naz.at, mark_at, arms=(-.41, -1.09, -.35, -.85), gaze=-.16)
-    denis = looked('denis', denis_at, naz.at, motion='idle')
-    if 1.40 <= t < 2.95:
-        cam = camera(t-1.4, 1.55, (167.17, .99, 384.51), (167.08, 1.02, 384.29),
-                     (165.75, .70, 382.51), (165.79, .74, 382.50), fov=51)
-    else:
-        cam = camera(t, 6.6, (169.32, 1.24, 386.05), (169.0, 1.32, 385.68),
-                     (166.57, .86, 383.19), (166.71, .96, 383.17), fov=57)
-    reacting = smooth(t, 3.3, 3.9) * (1. - smooth(t, 4.43, 5.5))
-    yaw = facing(mark_at, naz.at) - .23
-    to_camera = facing(mark_at, cam.eye) - yaw
-    head_yaw = mix(.12, to_camera, .68 if 1.4 <= t < 2.95 else .32 + .35*reacting)
-    mark = DogActor(mark_at, yaw, clock=t*.74, head_yaw=head_yaw,
-                    head_pitch=.09 - .24*reacting + .045*sin(t*4.6))
-    subtitle = line(t, (1.39, 'Настя\nЧто здесь происходит?'),
-                    (2.95, 'Марк\nТы же говорила, что тебе нравятся квадроберы.'),
-                    (4.15, 'Настя\nЯ говорила, что мне нравятся собаки.'),
-                    (6.40, 'Марк\nСходи закупись. Я пока отмоюсь.'))
-    return Frame(cam, (denis, naz), subtitle=subtitle, checklist=1 if t < 5.1 else 2, dogs=(mark,))
 
 
 def pocket_route(t):
@@ -684,14 +572,14 @@ def party_cast(t, *, full=True, dance=False):
     slots = (
         ('denis', -1.95, -.07), ('grisha', .71, -1.83),
         ('mark', -1.48, -2.01), ('vlad', 2.17, -.69),
-        ('artem', -.35, -1.91), ('nastya', 1.50, 1.04), ('liza', -1.92, 1.00),
+        ('artem', -.35, -1.91), ('liza', -1.92, 1.00),
     )
     cast = []
     for i, (name, x, z) in enumerate(slots):
-        if i > 4 and not full:
+        if name == ('mark' if full else 'liza'):
             continue
         at = shift(DENIS_HOME, x, 0., z)
-        if dance and name in ('vlad', 'nastya', 'liza'):
+        if dance and name in ('vlad', 'liza'):
             cast.append(looked(name, at, center, motion='dance', phase=t * 6.5 + i * .41, power=.73))
         else:
             cast.append(looked(name, at, center, gaze=.15 * sin(t * 1.5 + i),
@@ -699,23 +587,34 @@ def party_cast(t, *, full=True, dance=False):
     return tuple(cast)
 
 
+def party_dog(t):
+    at = shift(DENIS_HOME, 1.34, 0., 1.25)
+    yaw = facing(at, shift(DENIS_HOME, -1.63, 0., .58))
+    return DogActor(at, yaw, clock=t*.76, head_yaw=.19*sin(t*2.3),
+                    head_pitch=.14+.06*sin(t*2.9))
+
+
 def denis_party(t):
     if t < 1.69:
         denis = walk('denis', shift(DENIS_ENTRY, -.78, 0., 3.47), DENIS_ENTRY, t, .05, 1.65)
         vlad = walk('vlad', shift(DENIS_ENTRY, .99, 0., 4.03), shift(DENIS_ENTRY, .92, 0., .21),
                     t, .05, 1.65)
-        mark = walk('mark', shift(DENIS_ENTRY, -.22, 0., 4.56), shift(DENIS_ENTRY, -.04, 0., 1.02),
-                    t, .05, 1.65)
+        start = shift(DENIS_ENTRY, -.22, 0., 4.56)
+        door = shift(DENIS_ENTRY, -.04, 0., 1.02)
+        mark = DogActor(mix(start, door, progress(t, .05, 1.65)), facing(start, door),
+                        'Walk', t*1.21, blend=smooth(t, .05, .24)*(1.-smooth(t, 1.45, 1.65)))
         cam = camera(t, 1.69, shift(DENIS_ENTRY, 2.68, 1.90, 7.22), shift(DENIS_ENTRY, 2., 1.72, 6.82),
                      shift(DENIS_ENTRY, .07, 1.61, -.64), fov=51)
-        return Frame(cam, (denis, vlad, mark), dusk=.68, subtitle='Квартира Дениса', checklist=5)
+        return Frame(cam, (denis, vlad), dusk=.68, subtitle='Квартира Дениса', checklist=5,
+                     dogs=(mark,))
     cast = party_cast(t, dance=True)
     tiny, rim = pocket(cast[0], t)
     cam = camera(t - 1.69, 4.51, shift(DENIS_HOME, -2.67, 1.64, 3.08), shift(DENIS_HOME, -1.25, 1.69, 2.63),
                  shift(DENIS_HOME, .04, 1.18, -.87), shift(DENIS_HOME, -.28, 1.22, -.67), fov=57)
     subtitle = line(t, (3.44, 'Денис\nВсе собрались. Теперь можно праздновать!'),
                     (5.19, 'Гриша\nЯ даже уши не задел в дверях.'), (6.02, 'Все\nС днём рождения!'))
-    return Frame(cam, (*cast, tiny), (*apartment_set(), rim), dusk=.38, subtitle=subtitle, checklist=5)
+    return Frame(cam, (*cast, tiny), (*apartment_set(), rim), dusk=.38, subtitle=subtitle, checklist=5,
+                 dogs=(party_dog(t),))
 
 
 def ending_director(t):
@@ -742,7 +641,7 @@ def ending_director(t):
                     (3.17, 'Денис\nТеперь это «Яндекс Лавка». Я всё ещё директор!'),
                     (5.77, 'Хор\nМистер бизнес!'))
     return Frame(cam, (denis, *cast[1:], tiny), (*apartment_set(), plaque, card, *confetti, rim),
-                 dusk=.34, subtitle=subtitle, checklist=5)
+                 dusk=.34, subtitle=subtitle, checklist=5, dogs=(party_dog(t),))
 
 
 def ending_fired(t):
@@ -767,6 +666,7 @@ def ending_fired(t):
 
 def epilogue(t):
     props = list(apartment_set())
+    dogs = ()
     table = shift(DENIS_HOME, .29, .98, -.24)
     if t < 2.59:
         artem_at = shift(DENIS_HOME, -1.53, 0., -.42)
@@ -791,23 +691,23 @@ def epilogue(t):
         denis_at = shift(DENIS_HOME, -.67, 0., -.09)
         grisha = Actor('grisha', grisha_at, yaw=pi + .28, arms=(-.69, -.42, -.45, -.65))
         denis = looked('denis', denis_at, grisha_at, gaze=.21)
-        mark = quadruped('mark', shift(DENIS_HOME, 1.45, 0., .63), shift(grisha_at, 0., .16),
-                          t, amount=.91)
+        mark_at = shift(DENIS_HOME, 1.49, 0., .87)
+        yaw = facing(mark_at, shift(grisha_at, .07, 0., .11))
+        dogs = (DogActor(mark_at, yaw, clock=t*.71, head_yaw=.12*sin(t*3.4),
+                         head_pitch=-.17+.08*sin(t*4.7)),)
         patch = local(grisha_at, grisha.yaw, -.265, 1.53, -.040)
         props.append(Prop('box', patch, (.147, .109, .036), CREAM, yaw=grisha.yaw, roll=-.18))
         cam = camera(t - 2.59, 2.11, shift(DENIS_HOME, 1.24, 1.52, 2.82), shift(DENIS_HOME, .96, 1.48, 2.61),
                      shift(DENIS_HOME, .47, 1.08, .24), fov=49)
-        cast = (grisha, mark, denis)
+        cast = (grisha, denis)
     else:
         liza_at = shift(DENIS_HOME, 1.07, 0., .51)
         vlad_at = shift(DENIS_HOME, -.05, 0., -.98)
-        nastya_at = shift(DENIS_HOME, -1.78, 0., .26)
         denis_at = shift(DENIS_HOME, -.34, 0., .91)
         liza = looked('liza', liza_at, denis_at, arms=(-1.04, -.46, -.98, -.57))
         vlad = Actor('vlad', vlad_at, yaw=pi, motion='dance', phase=t * 6.4, power=.85)
-        nastya = looked('nastya', nastya_at, vlad_at, arms=(-.36, -.79, -.27, -.74))
         denis = looked('denis', denis_at, liza_at, arms=(-.86, -.67, -.40, -.60))
-        cast = (liza, vlad, nastya, denis,
+        cast = (liza, vlad, denis,
                 Actor('woman2', shift(vlad_at, -1.1, 0., -.55), yaw=pi, motion='dance', phase=t * 6.4 + .43),
                 Actor('woman4', shift(vlad_at, 1.16, 0., -.31), yaw=pi, motion='dance', phase=t * 6.4 + 1.23))
         props.extend(loaf(local(liza.at, liza.yaw, 0., 1.09, -.48), yaw=liza.yaw))
@@ -816,8 +716,8 @@ def epilogue(t):
     subtitle = line(t, (1.04, 'Артём\nКак и обещал, зелье для Серёги.'),
                     (2.50, 'Серёга\nНаконец-то карман не нужен!'),
                     (4.58, 'Гриша\nУхо заклеили. Марк, отойди от ботинка.'),
-                    (5.54, 'Настя\nА Влад всё танцует.'), (6.84, 'Лиза\nКто просил хлеб?'))
-    return Frame(cam, cast, tuple(props), dusk=.38, subtitle=subtitle, checklist=5)
+                    (5.54, ''), (6.84, 'Лиза\nКто просил хлеб?'))
+    return Frame(cam, cast, tuple(props), dusk=.38, subtitle=subtitle, checklist=5, dogs=dogs)
 
 
 def credits(t):
@@ -827,7 +727,7 @@ def credits(t):
     subtitle = line(t, (1.47, 'Жемчужная Плаза\nСобрать пацанов'),
                     (2.76, 'Хор\nКороль свитипса!'), (4.02, 'Хор\nМясная дубина!'),
                     (5.35, 'Хор\nМистер бизнес!'),
-                    (6.62, 'Денис, Влад, Марк, Серёга, Артём, Гриша\nНастя и Лиза'))
+                    (6.62, 'Денис, Влад, Марк, Серёга\nАртём, Гриша и Лиза'))
     return Frame(view, cast, dusk=.75, subtitle=subtitle)
 
 
@@ -843,8 +743,6 @@ def post_credits(t):
 SHOTS = {
     'arrival': (5.0, arrival),
     'vlad_dance': (6.8, vlad_dance),
-    'park_mark': (6.4, park_mark),
-    'park_nastya': (6.6, park_nastya),
     'pocket_route': (6.2, pocket_route),
     'clinic_bench': (5.8, clinic_bench),
     'bakery_liza': (6.7, bakery_liza),

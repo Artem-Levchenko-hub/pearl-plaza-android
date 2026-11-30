@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 JSON_SHA = '3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed'
 JAVA = ('GroundRelief', 'World', 'IndoorSupport', 'Runner', 'FenceClimb', 'StrideDynamics',
         'FootPlacement', 'GaitPose', 'RideSystem', 'BikeRig', 'WaterSystem', 'SwimPose', 'NpcSystem',
-        'TerritorySystem', 'CourierCyclist', 'CourierTerritories', 'BirthdayScenario')
+        'TerritorySystem', 'CourierCyclist', 'CourierTerritories', 'MarkEncounter', 'LiveCutscene', 'BirthdayScenario')
 COLLISION = ('play', 'obstacles', 'raised', 'supports', 'water', 'interior')
 
 
@@ -116,7 +116,9 @@ def extract(repo, output, json_jar):
     json_file(output / 'plaza-collision.json', collision)
     (output / 'ground-relief.js').write_text(relief, encoding='utf-8')
     (output / 'collision.js').write_bytes((HERE / 'collision.js').read_bytes())
-    print(f'{revision or "Source archive"} — {len(story["stages"])} stages, {len(story["clips"])} clips, '
+    videos = sum(clip['media'] == 'mp4' for clip in story['clips'])
+    print(f'{revision or "Source archive"} — {len(story["stages"])} stages, {videos} videos, '
+          f'{len(story["clips"]) - videos} live events, '
           f'{len(story["territories"]["requiredSites"])} required territory sites')
     print(f'{output}/plaza-story.json')
 

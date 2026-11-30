@@ -3,15 +3,52 @@
 
   function create(data, saved) {
     const stages = new Map(data.stages.map(stage => [stage.code, stage]));
-    const clipIds = new Set(data.clips.map(clip => clip.id));
+    const clips = new Map(data.clips.map(clip => [clip.id, clip]));
     const initial = data.arrival.stage;
     const validSave = saved?.schema === data.schema && stages.has(saved.stage);
     let stage = validSave ? saved.stage : initial;
     let arrivalSeen = validSave && saved.arrivalSeen === true;
     let director = validSave && saved.director === true;
     let pending = validSave && Array.isArray(saved.pending)
-      ? saved.pending.filter(clip => clipIds.has(clip)) : [];
+      ? saved.pending.filter(id => clips.has(id) && (clips.get(id).stage == null || clips.get(id).stage === stage))
+      : [];
     let dialogue = [];
+    let chase;
+
+    function enter(code, actorPosition) {
+      stage = code;
+      const route = stages.get(code).chase;
+      chase = route ? {route, goal: 1, position: actorPosition ?? route[0]} : null;
+    }
+
+    enter(stage);
+
+    function updateChase(dt, player, grounded, collision) {
+      if (!chase || pending.length || dt <= 0) return;
+      const {route, goal, position} = chase;
+      const playerDistance = Math.hypot(player.x - position.x, player.z - position.z);
+      const {waitRange, slowRange, pace, paceIncrement, latePace, slowFactor, levelTolerance} = data.cast.markChase;
+      if (!grounded || goal >= route.length || playerDistance > waitRange ||
+          Math.abs(player.y - position.y) > levelTolerance) {
+        if (position.speed) chase.position = {...position, speed: 0};
+        return;
+      }
+      const next = route[goal];
+      const dx = next.x - position.x, dz = next.z - position.z;
+      const distance = Math.hypot(dx, dz);
+      const chasePace = goal === route.length - 1 ? latePace :
+        pace + (stages.get(stage).id === "mark_chase_last" ? paceIncrement : 0);
+      const speed = chasePace * (playerDistance > slowRange ? slowFactor : 1);
+      const fraction = distance > 0 ? Math.min(1, speed * dt / distance) : 0;
+      const moved = collision.move(position, dx * fraction, dz * fraction);
+      const travelled = Math.hypot(moved.x - position.x, moved.z - position.z);
+      chase.position = {...moved, speed: travelled / dt, yaw: Math.atan2(dx, -dz)};
+      if (Math.hypot(next.x - moved.x, next.z - moved.z) <= .14) chase.goal++;
+    }
+
+    function canAct() {
+      return !chase || chase.goal >= chase.route.length - 1;
+    }
 
     function start() {
       if (stage === initial && !arrivalSeen) {
@@ -21,11 +58,11 @@
     }
 
     function interact() {
-      if (pending.length) return false;
+      if (pending.length || !canAct()) return false;
       const ending = director ? "director" : "fired";
       const edge = stages.get(stage).edges.find(choice => choice.when === "always" || choice.when === ending);
       if (!edge) return false;
-      stage = edge.to;
+      enter(edge.to, chase?.position);
       pending.push(...edge.clips);
       dialogue = edge.dialogue;
       return true;
@@ -35,14 +72,24 @@
       if (!pending.length || pending[0] !== clip) return false;
       pending.shift();
       const transition = stages.get(stage).completion;
-      if (transition?.clip === clip) stage = transition.to;
+      if (transition?.clip === clip) enter(transition.to);
       return true;
+    }
+
+    function finishLive() {
+      let finished = false;
+      while (clips.get(pending[0])?.media === "live") {
+        dialogue = dialogue.concat(clips.get(pending[0]).captions ?? []);
+        finish(pending[0]);
+        finished = true;
+      }
+      return finished;
     }
 
     function select(code, selectedDirector = director) {
       const destination = stages.get(code);
       if (!destination) return false;
-      stage = code;
+      enter(code);
       arrivalSeen = true;
       director = selectedDirector;
       dialogue = [];
@@ -57,7 +104,7 @@
     }
 
     function reset() {
-      stage = initial;
+      enter(initial);
       arrivalSeen = false;
       director = false;
       pending = [];
@@ -75,8 +122,9 @@
     }
 
     return {
-      start, interact, finish, select, reset, save, takeDialogue,
+      start, interact, finish, finishLive, select, reset, save, takeDialogue, updateChase, canAct,
       current: () => stages.get(stage), clip: () => pending[0] ?? null,
+      target: () => chase?.position ?? stages.get(stage).position,
       setDirector: selected => { director = selected; },
     };
   }

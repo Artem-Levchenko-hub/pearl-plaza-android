@@ -78,19 +78,13 @@ public final class BirthdayScenarioCheck {
         stand(world, runner, park.x, park.z);
         story.update(DT, runner, true);
         NpcSystem.Actor mark = findStoryActor(cast, BirthdayScenario.MARK_APPEARANCE);
-        float oldX = mark.x, oldZ = mark.z;
         standBy(world, runner, mark);
-        require(story.interact(runner, true), "Couldn't try to feed Mark");
-        require(story.stage().collected == 1, "Mark was counted before talking to Nastya");
-        require(!story.interact(runner, true), "Repeated feeding skipped the park scene");
-        for (int i = 0; i < 240; i++) {
-            story.update(DT, runner, true);
-            cast.step(DT, runner.x, runner.y, runner.z, true);
-        }
-        require(Math.hypot(mark.x - oldX, mark.z - oldZ) > 1f, "Mark never ran away on the mapped ground");
-        NpcSystem.Actor nastya = findStoryActor(cast, BirthdayScenario.NASTYA_APPEARANCE);
-        standBy(world, runner, nastya);
-        require(story.interact(runner, true), "Nastya did not resolve the park encounter");
+        require(story.interact(runner, true) && story.stage() == BirthdayScenario.Stage.MARK_CHASE,
+                "Calling Mark did not start the playable chase");
+        take(story, "vlad_dance");
+        take(story, "park_mark");
+        require(story.pollClip() == null, "Calling Mark queued obsolete footage");
+        checkMarkChase(world, cast, story, runner, mark);
         require(story.stage() == BirthdayScenario.Stage.SERYOGA && story.stage().collected == 2,
                 "The park should open the ashtray objective at 2/5");
         require(!story.interact(runner, true), "The ashtray objective completed without finding it");
@@ -100,10 +94,7 @@ public final class BirthdayScenarioCheck {
         story.restoreState(saved);
         require(story.stage() == BirthdayScenario.Stage.SERYOGA && story.stage().collected == 2,
                 "Restoring the story lost a friend or repeated a scene");
-        take(story, "vlad_dance");
-        take(story, "park_mark");
-        take(story, "park_nastya");
-        require(story.pollClip() == null, "Opening clips were duplicated");
+        require(story.hasTamedMark() && story.pollClip() == null, "The park episode repeated or lost Mark on load");
         checkArrivalAndLegacy(story);
         checkPublishedFinales(story);
         checkGrishaAddress(world, cast, story);
@@ -113,7 +104,88 @@ public final class BirthdayScenarioCheck {
         story.restoreState(BirthdayScenario.Stage.DENIS_HOME.saveCode);
         checkEnding(world, runner, story, false);
         checkQueuedCanal(world, runner, story);
-        System.out.println("Birthday scenario passed: legacy and 0.7.0 saves, canal and door films, and both endings at 5/5.");
+        System.out.println("Birthday scenario passed: both player-driven park chases, Mark's ride, legacy saves, and both endings.");
+    }
+
+    private static void checkMarkChase(World world, NpcSystem cast, BirthdayScenario story, Runner runner,
+                                       NpcSystem.Actor mark) throws Exception {
+        require(!story.interact(runner, true), "Pressing E again caught Mark without a chase");
+        float startX = mark.x, startZ = mark.z;
+        for (int i = 0; i < 720; i++) tick(cast, story, runner);
+        require(story.stage().collected == 1 && story.action(runner, true) == null
+                        && Math.hypot(mark.x - startX, mark.z - startZ) > 4f,
+                "Waiting did not leave an active pursuit to play");
+        float[] parkSave = story.saveMarkChase();
+        story.restoreState(story.saveState());
+        story.restoreMarkChase(parkSave);
+        mark = story.mark.actor();
+        require(mark != null && mark.x == parkSave[0] && mark.z == parkSave[1],
+                "Recreating the activity reset a chase already underway");
+        float first = followUntilCatch(world, cast, story, runner, mark, "Поймать Марка");
+        require(story.interact(runner, true) && story.stage() == BirthdayScenario.Stage.MARK_CHASE_LAST
+                        && !story.hasTamedMark() && story.saveState() == BirthdayScenario.Stage.MARK_CHASE_LAST.saveCode,
+                "The first catch did not leave a second playable leg");
+        require(!story.interact(runner, true) && story.pollClip() == null, "The second run could be skipped");
+        float second = followUntilCatch(world, cast, story, runner, mark, "Приручить Марка");
+        require(first >= 15f && second >= 17f, "The retriable pursuit did not travel across the park: " + first + ", " + second);
+        require(!story.interact(runner, false) && story.interact(runner, true)
+                        && story.stage() == BirthdayScenario.Stage.MARK_TAME && !story.hasTamedMark(),
+                "The final catch did not initiate the in-game tame scene");
+        int queued = story.saveState();
+        story.completeClip("mark_bond");
+        require(story.stage() == BirthdayScenario.Stage.MARK_TAME, "Unplayed tame scene was completed");
+        take(story, "mark_bond");
+        require((story.saveAfterCutscene("mark_bond") & 31) == BirthdayScenario.Stage.SERYOGA.saveCode,
+                "Pausing immediately after skip must keep the tame reward and the next objective");
+        story.completeClip("mark_bond");
+        require(story.hasTamedMark(), "Finishing the tame scene did not unlock Mark");
+        require(story.mark.actor() == mark, "Bonding replaced the chased actor");
+
+        RideSystem rides = new RideSystem(world);
+        WaterSystem water = new WaterSystem(world, world.waterData, rides::overlapsVehicles);
+        standBy(world, runner, mark);
+        runner.vx = runner.vz = runner.speed = 0f;
+        require(story.mark.canMount(runner) && story.mark.mount(runner, rides, water),
+                "No reachable mount action after bonding");
+        float x = runner.x, z = runner.z;
+        float dx = (float) Math.sin(runner.heading), dz = -(float) Math.cos(runner.heading);
+        runner.jump(dx, dz);
+        for (int i = 0; i < 20; i++) story.mark.stepRiding(runner, rides, water, dx, dz, DT);
+        require(!runner.grounded && runner.y > .25f && mark.y == runner.y
+                        && !story.mark.dismount(runner, rides, water),
+                "Mark and Denis did not jump together or dismounted in the air");
+        for (int i = 0; i < 84; i++) story.mark.stepRiding(runner, rides, water, dx, dz, DT);
+        require(Math.hypot(runner.x - x, runner.z - z) > 3f && mark.x == runner.x && mark.z == runner.z,
+                "Player steering did not move the mounted pair");
+        for (int i = 0; i < 65; i++) story.mark.stepRiding(runner, rides, water, 0, 0, DT);
+        require(story.mark.dismount(runner, rides, water) && !story.mark.riding()
+                        && Math.hypot(mark.x - runner.x, mark.z - runner.z) > .9f,
+                "Dismount did not place Denis safely beside Mark");
+        story.restoreState(queued);
+        take(story, "mark_bond");
+        story.completeClip("mark_bond");
+        require(story.hasTamedMark(), "Saving during the final catch lost the reward");
+        System.out.printf("Park pursuit on shipped ground: %.1f m then %.1f m, with a mounted jump and dismount.%n", first, second);
+    }
+
+    private static void tick(NpcSystem cast, BirthdayScenario story, Runner runner) {
+        story.update(DT, runner, true);
+        cast.step(DT, runner.x, runner.y, runner.z, true);
+    }
+
+    private static float followUntilCatch(World world, NpcSystem cast, BirthdayScenario story, Runner runner,
+                                          NpcSystem.Actor mark, String action) {
+        float before = runner.travel;
+        for (int i = 0; i < 4800; i++) {
+            if (action.equals(story.action(runner, true))) return runner.travel - before;
+            float dx = mark.x - runner.x, dz = mark.z - runner.z;
+            float distance = (float) Math.hypot(dx, dz);
+            float pace = Math.min(1f, Math.max(0f, distance - .58f) * 1.25f);
+            if (distance > .01f) runner.step(dx / distance * pace, dz / distance * pace, DT);
+            tick(cast, story, runner);
+            require(world.walkable(mark.x, mark.z, mark.y), "The chase ran through an obstacle");
+        }
+        throw new AssertionError("Cannot catch Mark at " + mark.x + ", " + mark.z + " from " + runner.x + ", " + runner.z);
     }
 
     private static void checkArrivalAndLegacy(BirthdayScenario story) {
@@ -122,6 +194,10 @@ public final class BirthdayScenarioCheck {
             require(story.stage().saveCode == old && story.saveState() == old && story.pollClip() == null,
                     "Legacy save " + old + " was not restored exactly");
         }
+        story.restoreState(0x44000102);
+        require(story.stage() == BirthdayScenario.Stage.MARK_CHASE && story.pollClip() == null
+                        && story.restorableClip("park_nastya") == null,
+                "The retired park clip was restored from a legacy queue");
         story.restoreState(0);
         story.queueArrival();
         story.queueArrival();

@@ -4,6 +4,7 @@ package ru.pearl.walk;
 enum BirthdayCheckpoint {
     OPENING("Предисловие", BirthdayScenario.Stage.VLAD),
     VLAD("Влад у Плазы", BirthdayScenario.Stage.VLAD),
+    MARK("Марк в парке", BirthdayScenario.Stage.MARK),
     VLAD_RETURN("Снова к Владу", BirthdayScenario.Stage.VLAD_AGAIN),
     SERYOGA("Серёга у КБ", BirthdayScenario.Stage.SERYOGA),
     BENCH("Лавочка у поликлиники", BirthdayScenario.Stage.CLINIC_BENCH),
@@ -16,8 +17,7 @@ enum BirthdayCheckpoint {
     DOUSE("Полить змея", BirthdayScenario.Stage.CANAL_DOUSE),
     HOME("Дом Дениса", BirthdayScenario.Stage.DENIS_HOME),
     DIRECTOR("Концовка · Денис остаётся директором", BirthdayScenario.Stage.DENIS_HOME, true),
-    FIRED("Концовка · Дениса увольняют", BirthdayScenario.Stage.DENIS_HOME, false),
-    MARK("Марк в парке", BirthdayScenario.Stage.MARK);
+    FIRED("Концовка · Дениса увольняют", BirthdayScenario.Stage.DENIS_HOME, false);
 
     private static final float[] APPROACH_DISTANCES = {1.35f, 1.10f, 1.65f};
     final String label;
@@ -35,12 +35,21 @@ enum BirthdayCheckpoint {
     }
 
     Runner approach(World world, RideSystem rides, WaterSystem water, BirthdayScenario story) {
+        return approach(world, rides, water, stage, story, this == VLAD || this == VLAD_RETURN ? 8 : 0);
+    }
+
+    static Runner cutsceneApproach(World world, RideSystem rides, WaterSystem water, BirthdayScenario.Stage stage) {
+        return approach(world, rides, water, stage, null, 0);
+    }
+
+    private static Runner approach(World world, RideSystem rides, WaterSystem water, BirthdayScenario.Stage stage,
+                                   BirthdayScenario story, int openSide) {
         Runner candidate = new Runner(world);
         // The offline JVM witness checks these same short, raised-level approaches.
         for (float distance : APPROACH_DISTANCES) {
             for (int i = 0; i < 16; i++) {
                 // Approach the performer from the open side of his audience.
-                double angle = (i + (this == VLAD || this == VLAD_RETURN ? 8 : 0)) * Math.PI / 8;
+                double angle = (i + openSide) * Math.PI / 8;
                 float x = stage.x - (float) Math.sin(angle) * distance;
                 float z = stage.z + (float) Math.cos(angle) * distance;
                 float y = world.floorNear(x, z, stage.y);

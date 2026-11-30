@@ -4,17 +4,12 @@ package ru.pearl.walk;
 final class BirthdayScenario {
     static final int VLAD_APPEARANCE = 0;
     static final int MARK_APPEARANCE = 2;
-    static final int NASTYA_APPEARANCE = 3;
     private static final float ACTOR_RANGE = 64f;
     private static final float TALK_RANGE = 2.45f;
-    private static final float NASTYA_DELAY = 2.8f;
     private static final float LEVEL_RANGE = .45f;
 
     // Game positions checked against World. The east park and its path use OSM 138470246 and 530097407.
     private static final float VLAD_X = -45.75f, VLAD_Z = 371.75f;
-    private static final float PARK_X = 166.40f, PARK_Z = 382.90f;
-    private static final float NASTYA_X = 169.32f, NASTYA_Z = 382.89f;
-    private static final float[][] PARK_RUN = {{162.67f, 382.92f}, {162.51f, 385.47f}, {162.52f, 388.15f}};
     private static final float CLINIC_X = -91.35f, CLINIC_Z = -247.50f;
     private static final float CLINIC_SEAT_X = CLINIC_X + .035f, CLINIC_SEAT_Z = CLINIC_Z + .28f;
     // OSM way 258783197. The story places entrance 5 on the surveyed courtyard facade.
@@ -34,21 +29,12 @@ final class BirthdayScenario {
             "Влад · задний вход Плазы", "Марк · парк", "Серёга · пепельница у КБ",
             "Артём · поликлиника", "Гриша · Черокова, 22"
     };
-    private static final String[] MARK_BITE = {"Денис: Ай! Марк укусил меня и снова убежал."};
-    private static final String[] PARK_TALK = {
-            "Настя: Что здесь происходит?",
-            "Марк: Ну ты же говорила, что тебе нравятся квадроберы.",
-            "Настя: Я говорила, что мне нравятся собаки, дебил.",
-            "Марк: Ты закупился на свой день рождения?",
-            "Марк: Сходи в магазин. Я пока отмоюсь."
-    };
-
-    // Declaration order is playback order. Save bits 5–25 are fixed by 0.7.0.
+    // Declaration order is playback order. Bit 8 is only a tame shot at the new stage 25.
     private enum Clip {
         ARRIVAL("arrival", 5),
         VLAD_DANCE("vlad_dance", 6),
         PARK_MARK("park_mark", 7),
-        PARK_NASTYA("park_nastya", 8),
+        MARK_BOND("mark_bond", 8),
         SERYOGA_ASH_TRAY("seryoga_ashtray", 9),
         POCKET_ROUTE("pocket_route", 10),
         CLINIC_BENCH("clinic_bench", 11),
@@ -88,8 +74,11 @@ final class BirthdayScenario {
 
     enum Stage {
         VLAD(0, 0, "Найди Влада у заднего входа", "Влад", "Поговорить с Владом", VLAD_X, VLAD_Z),
-        MARK(1, 1, "Найди Марка в парке", "Марк", "Прикормить", PARK_X, PARK_Z),
-        NASTYA(2, 1, "Дождись Настю в парке", "Настя", "Поговорить с Настей", NASTYA_X, NASTYA_Z),
+        MARK(1, "Найди Марка в парке", "Позвать Марка", MarkEncounter.ROUTES[0][0]),
+        MARK_CHASE(2, "Догони Марка в парке", "Поймать Марка", MarkEncounter.ROUTES[0][0]),
+        MARK_CHASE_LAST(26, "Догони Марка ещё раз", "Приручить Марка", MarkEncounter.ROUTES[1][0]),
+        MARK_TAME(25, 1, "Марк начинает доверять Денису", "", null,
+                MarkEncounter.bondPlace()[0], MarkEncounter.bondPlace()[1], 0f, Clip.MARK_BOND),
         SERYOGA(3, 2, "Найди Серёгу у КБ", "Пепельница у КБ", "Заглянуть в пепельницу", -10.78f, 179.65f),
         POCKET_ROUTE(4, 3, "Сверь путь к поликлинике", "Путь к поликлинике", "Спросить дорогу", -10.17f, 191.00f),
         CLINIC_BENCH(5, 3, "Найди Артёма у поликлиники", "Лавочка", "Попробовать разбудить", CLINIC_X, CLINIC_Z),
@@ -124,6 +113,10 @@ final class BirthdayScenario {
             this(saveCode, collected, objective, marker, action, x, z, 0f, null);
         }
 
+        Stage(int saveCode, String objective, String action, float[] point) {
+            this(saveCode, 1, objective, "Марк", action, point[0], point[1]);
+        }
+
         Stage(int saveCode, String objective, Clip finishesWith) {
             this(saveCode, 5, objective, "", null, 0f, 0f, 0f, finishesWith);
         }
@@ -143,6 +136,8 @@ final class BirthdayScenario {
         }
 
         boolean hasMarker() { return action != null; }
+        boolean chasingMark() { return this == MARK_CHASE || this == MARK_CHASE_LAST; }
+        int chaseLeg() { return this == MARK_CHASE_LAST ? 1 : 0; }
 
         boolean hasPocketSeryoga() {
             return saveCode >= POCKET_ROUTE.saveCode && saveCode <= EPILOGUE.saveCode;
@@ -163,39 +158,59 @@ final class BirthdayScenario {
     }
 
     private final NpcSystem cast;
+    final MarkEncounter mark;
     private volatile Stage stage = Stage.VLAD;
     private volatile String subtitle;
     private String[] dialogue;
     private int line;
     private float lineTime;
-    private int vlad = -1, mark = -1, nastya = -1, grisha = -1, artem = -1, parkLeg;
-    private float delay;
-    private boolean running;
+    private int vlad = -1, grisha = -1, artem = -1;
     private int pendingClips;
     private boolean arrivalSeen, directorEnding;
 
     BirthdayScenario(NpcSystem cast) {
         this.cast = cast;
+        mark = new MarkEncounter(cast);
     }
 
     Stage stage() { return stage; }
     String subtitle() { return subtitle; }
     NpcSystem.Actor vladActor() { return cast.find(vlad); }
+    boolean hasTamedMark() { return stage.collected >= 2; }
+
+    String restorableClip(String id) {
+        if ((Clip.PARK_MARK.id.equals(id) && stage != Stage.MARK_CHASE)
+                || (Clip.MARK_BOND.id.equals(id) && stage != Stage.MARK_TAME)) return null;
+        for (Clip clip : CLIPS) if (clip.id.equals(id)) return id;
+        return null;
+    }
 
     synchronized int saveState() {
         int state = pendingClips | (arrivalSeen ? ARRIVAL_SEEN : 0);
         return state == 0 ? stage.saveCode : SAVE_FORMAT | state | stage.saveCode;
     }
 
+    synchronized int saveAfterCutscene(String clip) {
+        int state = saveState();
+        if (stage == Stage.MARK_TAME && Clip.MARK_BOND.id.equals(clip))
+            return (state & ~(STAGE_MASK | Clip.MARK_BOND.bit)) | Stage.SERYOGA.saveCode;
+        return state;
+    }
+
+    synchronized float[] saveMarkChase() {
+        return stage.chasingMark() ? mark.snapshotChase() : null;
+    }
+
+    synchronized void restoreMarkChase(float[] saved) {
+        if (stage.chasingMark()) mark.restoreChase(saved, stage.chaseLeg());
+    }
+
     synchronized void restoreState(int saved) {
         cast.removeStoryActor(vlad);
-        clearParkCast();
+        mark.reset();
         cast.removeStoryActor(grisha);
         cast.removeStoryActor(artem);
         vlad = grisha = artem = -1;
-        parkLeg = 0;
-        delay = 0f;
-        running = false;
         dialogue = null;
         subtitle = null;
         pendingClips = 0;
@@ -209,6 +224,8 @@ final class BirthdayScenario {
             stage = candidate;
             if (hasFilmState) {
                 pendingClips = saved & CLIP_MASK;
+                if (candidate != Stage.MARK_TAME) pendingClips &= ~Clip.MARK_BOND.bit;
+                if (candidate != Stage.MARK_CHASE) pendingClips &= ~Clip.PARK_MARK.bit;
                 arrivalSeen = (saved & ARRIVAL_SEEN) != 0;
             }
             return;
@@ -235,6 +252,7 @@ final class BirthdayScenario {
         Clip expected = stage.finishesWith;
         if (expected == null || !expected.id.equals(id) || (pendingClips & expected.bit) != 0) return;
         switch (stage) {
+            case MARK_TAME: stage = Stage.SERYOGA; break;
             case PARTY_DIRECTOR: stage = Stage.ENDING_DIRECTOR; break;
             case PARTY_FIRED: stage = Stage.ENDING_FIRED; break;
             case ENDING_DIRECTOR:
@@ -281,30 +299,13 @@ final class BirthdayScenario {
         if (vladActor != null) {
             vladActor.storyDance += (vladDance - vladActor.storyDance) * Math.min(1f, 6f * dt);
         }
-        if (stage != Stage.MARK && stage != Stage.NASTYA) {
-            if (mark < 0 && stage.saveCode >= Stage.GRISHA_HALL.saveCode && stage.saveCode <= Stage.DENIS_HOME.saveCode
-                    && near(runner, GRISHA_YARD_X, GRISHA_YARD_Z, ACTOR_RANGE)) {
-                mark = cast.spawn(NpcSystem.Kind.STORY, GRISHA_YARD_X, GRISHA_YARD_Z, .2f, MARK_APPEARANCE);
-            }
-            if (grisha < 0 && stage.collected == 5
-                    && near(runner, GRISHA_LANDING_X, GRISHA_LANDING_Z, ACTOR_RANGE)) {
-                grisha = cast.spawn(NpcSystem.Kind.STORY, GRISHA_LANDING_X, GRISHA_LANDING_Z,
-                                   GRISHA_LANDING_HEADING, NpcSystem.GRISHA_APPEARANCE);
-            }
-            return;
-        }
-
-        if (mark < 0 && near(runner, PARK_X, PARK_Z, ACTOR_RANGE)) {
-            mark = cast.spawn(NpcSystem.Kind.STORY, PARK_X, PARK_Z, .2f, MARK_APPEARANCE);
-        }
-        NpcSystem.Actor markActor = cast.find(mark);
-        if (stage == Stage.NASTYA) delay = Math.max(0f, delay - dt);
-        if (markActor != null) {
-            markActor.storyDog = true;
-            updateMark(dt, runner, onFoot, markActor);
-        }
-        if (stage == Stage.NASTYA && delay == 0f && nastya < 0 && near(runner, NASTYA_X, NASTYA_Z, ACTOR_RANGE)) {
-            nastya = cast.spawn(NpcSystem.Kind.STORY, NASTYA_X, NASTYA_Z, -.6f, NASTYA_APPEARANCE);
+        if (stage == Stage.MARK) mark.waitAtPark(runner, MarkEncounter.ROUTES[0][0]);
+        else if (stage.chasingMark()) mark.pursue(dt, runner, stage.chaseLeg(), onFoot);
+        else if (stage == Stage.MARK_TAME) mark.bond(runner);
+        else if (hasTamedMark()) mark.follow(dt, runner, onFoot);
+        if (grisha < 0 && stage.collected == 5 && near(runner, GRISHA_LANDING_X, GRISHA_LANDING_Z, ACTOR_RANGE)) {
+            grisha = cast.spawn(NpcSystem.Kind.STORY, GRISHA_LANDING_X, GRISHA_LANDING_Z,
+                                GRISHA_LANDING_HEADING, NpcSystem.GRISHA_APPEARANCE);
         }
     }
 
@@ -325,19 +326,6 @@ final class BirthdayScenario {
         if (actor != null && !resting) actor.storyCrouch *= Math.max(0f, 1f - dt * 5f);
     }
 
-    private void updateMark(float dt, Runner runner, boolean onFoot, NpcSystem.Actor actor) {
-        float crouch = stage == Stage.MARK || delay > 0f ? 1f : 0f;
-        actor.storyCrouch += (crouch - actor.storyCrouch) * Math.min(1f, 6f * dt);
-        if (stage == Stage.MARK && onFoot && cast.storyActorInReach(actor, runner, 6f)) running = true;
-        if (!running || parkLeg >= PARK_RUN.length) {
-            cast.stopStoryActor(actor);
-            return;
-        }
-        float[] goal = PARK_RUN[parkLeg];
-        if (cast.moveStoryActor(actor, goal[0], goal[1], 2.25f, dt, runner)) parkLeg++;
-        if (stage == Stage.NASTYA && delay == 0f) running = false;
-    }
-
     synchronized String action(Runner runner, boolean available) {
         return canInteract(runner, available) ? stage.action : null;
     }
@@ -351,17 +339,17 @@ final class BirthdayScenario {
                 advance(Stage.MARK, Clip.VLAD_DANCE);
                 break;
             case MARK:
-                // Run another leg after the feeding attempt, then Nastya interrupts.
-                if (parkLeg >= PARK_RUN.length) parkLeg = 0;
-                running = true;
-                delay = NASTYA_DELAY;
-                advance(Stage.NASTYA, Clip.PARK_MARK, MARK_BITE);
+                advance(Stage.MARK_CHASE, Clip.PARK_MARK);
                 break;
-            case NASTYA:
-                advance(Stage.SERYOGA, Clip.PARK_NASTYA, PARK_TALK);
+            case MARK_CHASE:
+                mark.startNextRun();
+                advance(Stage.MARK_CHASE_LAST, null, "Денис: Вывернулся! Догоню тебя на повороте.");
+                break;
+            case MARK_CHASE_LAST:
+                mark.bond(runner);
+                advance(Stage.MARK_TAME, Clip.MARK_BOND);
                 break;
             case SERYOGA:
-                clearParkCast();
                 advance(Stage.POCKET_ROUTE, Clip.SERYOGA_ASH_TRAY,
                         "Серёга: Это всё просроченный энергетик.",
                         "Серёга: Клади меня в карман. Артём у поликлиники.");
@@ -396,7 +384,7 @@ final class BirthdayScenario {
             case GRISHA_WAIT:
                 advance(Stage.GRISHA_HALL, Clip.GRISHA_WAIT,
                         "Прошло ещё пятнадцать минут.",
-                        "Марк: Я уже отмылся, а он так и не вышел?",
+                        "Марк: Мы уже весь двор обошли. Он так и не вышел?",
                         "Денис: Пойду постучу.");
                 break;
             case GRISHA_HALL:
@@ -446,9 +434,11 @@ final class BirthdayScenario {
         switch (stage) {
             case VLAD:
             case MARK:
-            case NASTYA:
             case VLAD_AGAIN:
                 return cast.storyActorInReach(speaker(), runner, TALK_RANGE);
+            case MARK_CHASE:
+            case MARK_CHASE_LAST:
+                return mark.canCatch(runner, stage.chaseLeg());
             default:
                 return markerInReach(runner, stage);
         }
@@ -458,8 +448,9 @@ final class BirthdayScenario {
         switch (stage) {
             case VLAD:
             case VLAD_AGAIN: return cast.find(vlad);
-            case MARK: return cast.find(mark);
-            case NASTYA: return cast.find(nastya);
+            case MARK:
+            case MARK_CHASE:
+            case MARK_CHASE_LAST: return mark.actor();
             default: return null;
         }
     }
@@ -503,16 +494,9 @@ final class BirthdayScenario {
         if (lineTime > 0f) return;
         if (++line < dialogue.length) showLine();
         else {
-            if (dialogue == PARK_TALK) clearParkCast();
             dialogue = null;
             subtitle = null;
         }
-    }
-
-    private void clearParkCast() {
-        cast.removeStoryActor(mark);
-        cast.removeStoryActor(nastya);
-        mark = nastya = -1;
     }
 
     private static boolean near(Runner runner, float x, float z, float range) {

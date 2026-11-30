@@ -12,7 +12,17 @@ public final class LiveCutsceneCheck {
         require(LiveCutscene.Shot.forClip("arrival") == LiveCutscene.Shot.OPENING, "opening uses the district renderer");
         require(LiveCutscene.Shot.forClip("vlad_dance") == LiveCutscene.Shot.VLAD_FIRST, "first Vlad encounter is live");
         require(LiveCutscene.Shot.forClip("vlad_again") == LiveCutscene.Shot.VLAD_RETURN, "return to Vlad is live");
-        require(LiveCutscene.Shot.forClip("park_mark") == null, "unconverted clips still play through the film player");
+        require(LiveCutscene.Shot.forClip("park_mark") == LiveCutscene.Shot.MARK_MEET
+                        && LiveCutscene.Shot.forClip("mark_bond") == LiveCutscene.Shot.MARK_BOND,
+                "both Mark scenes use the district renderer");
+        require(LiveCutscene.Shot.forClip("denis_party") == null, "unconverted clips still play through the film player");
+        LiveCutscene tame = new LiveCutscene(LiveCutscene.Shot.MARK_BOND, 3000);
+        require(tame.atMark() && !tame.atVlad() && tame.walk() == 0f && tame.markTrust() > 0f && tame.markTrust() < 1f,
+                "the current Mark cutscene directs the existing dog without walking for the player");
+        float[] tameView = new float[6];
+        tame.composeMark(0f, 0f, 0f, 1.3f, 0f, tameView);
+        require(tameView[3] > .45f && tameView[3] < .85f && Math.abs(tameView[2]) > 3.2f,
+                "the tame scene frames both actors across their line of sight");
         LiveCutscene opening = new LiveCutscene(LiveCutscene.Shot.OPENING, 0);
         require(opening.cameraWeight() == 0f && opening.walk() == 0f, "opening takes over without a snap");
         for (int i = 0; i < 170; i++) opening.advance(DT);
