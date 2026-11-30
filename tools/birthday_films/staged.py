@@ -2,7 +2,8 @@
 from dataclasses import replace
 from math import cos, pi, sin, tau
 
-from cast import actor_point, artem_jacket_grasp, npc_hand
+from cast import actor_point, artem_jacket_grasp, artem_jacket_point, npc_hand
+from finales import DIRECTOR_DURATION, FIRED_DURATION, director_scene, fired_scene
 from hero_shots import ASHTRAY, ashtray_sergei, ashtray_set, cigarette
 from mark_dog import DogActor
 from stagekit import Actor, Camera, Frame, Prop, beam, facing, local, mix, progress, smooth
@@ -147,7 +148,7 @@ def loaf(at, *, yaw=0, scale=1):
 def sleeping_artem():
     return Actor('artem', shift(CLINIC, .006, .702, -.57), yaw=0., motion='sleep',
                  pitch=-1.458, head_pitch=.14, arms=(-.20, -.55, -.24, -.61), legs=(.2, .27, .15, .42),
-                 shadow=False, jacket=(0., 0.))
+                 shadow=False)
 
 
 def artem_closeup():
@@ -180,20 +181,23 @@ def clinic_bench(t):
 def bakery_liza(t):
     front = shift(BAKERY, 1.38, 0., .25)
     liza_at = shift(BAKERY, .09, 0., -.09)
-    handoff = smooth(t, 4.35, 4.90)
-    approach = walk('denis', shift(front, 1.31, 0., -1.9), front, t, 0., .90)
-    if .90 <= t < 2.30:
-        denis = looked('denis', front, liza_at, arms=(-.52, -.70, -.25, -.5))
-    elif 2.30 <= t < 4.25:
-        at = shift(front, .13 * sin(t * 8.), 0., .21 * sin(t * 7.1))
-        denis = looked('denis', at, liza_at, motion='dance', phase=(t - 2.30) * 8.2, power=.92)
-    elif t >= 4.25:
-        denis = looked('denis', front, liza_at, arms=(-1.08, -.58, -.69, -.45))
-    else:
-        denis = approach
-    liza = looked('liza', liza_at, front, motion='point' if 4.25 < t < 4.95 else 'idle',
-                  arms=(-1.31, -.26, -.48, -.7) if 4.25 < t < 4.95 else None)
-    bread = mix(shift(BAKERY, .18, 1.15, .18), shift(front, -.48, 1.13, .02), handoff)
+    denis = walk('denis', shift(front, 1.03, 0., -1.17), front, t, 0., .74) if t < .74 else looked('denis', front, liza_at)
+    offer = smooth(t, 4.00, 4.47) * (1. - smooth(t, 5.40, 5.98))
+    take = smooth(t, 5.30, 5.76)
+    liza = looked('liza', liza_at, front, arms=mix((.05, .19, .13, .29), (.69, 1.25, .58, 1.51), offer),
+                  head_pitch=.08 * sin(t * 3.) * (1. - offer))
+    reach = shift(BAKERY, .66, 1.14, .32)
+    cash = mix(local(denis.at, denis.yaw, -.16, 1.17, -.16), reach, smooth(t, 3.44, 4.00))
+    liza_hand = npc_hand(liza, t, right=True)
+    cash = mix(cash, liza_hand, smooth(t, 4.13, 4.53))
+    loaf_tray = shift(BAKERY, .31, 1.057, .36)
+    loaf_held = shift(npc_hand(liza, t, right=False), .03, .045, .015)
+    bread = mix(mix(loaf_tray, loaf_held, smooth(t, 4.51, 4.89)),
+                local(front, denis.yaw, .13, 1.127, -.23), take)
+    cash_weight = smooth(t, 3.18, 3.53) * (1. - smooth(t, 4.14, 4.44))
+    bread_weight = smooth(t, 5.04, 5.37)
+    denis = replace(denis, hands=(wake_hand(denis, cash, cash_weight),
+                                  wake_hand(denis, shift(bread, .02, -.055, .02), bread_weight)))
     props = (
         Prop('box', shift(BAKERY, -.20, 1.28, -.07), (.098, 2.52, 2.72), '#86674f'),
         Prop('box', shift(BAKERY, -.10, 1.59, -.07), (.14, 1.40, 2.42), '#4c4640'),
@@ -207,13 +211,12 @@ def bakery_liza(t):
         *loaf(shift(BAKERY, .37, 1.043, -.30), yaw=-.22, scale=.90),
         *loaf(bread, yaw=pi / 2),
     )
+    if 3.32 < t < 4.61:
+        props += (Prop('box', cash, (.089, .004, .045), '#c2c3a4', yaw=liza.yaw, shine=.08),)
     cam = camera(t, 6.7, shift(BAKERY, 3.97, 1.64, -2.65), shift(BAKERY, 3.52, 1.63, -1.98),
                  shift(BAKERY, .32, 1.30, .03), fov=49)
-    subtitle = line(t, (1.25, 'Денис\nЛиза, дай хлеб для Артёма.'),
-                    (2.37, 'Лиза\nКомплимент и танец.'),
-                    (3.55, 'Денис\nУ тебя улыбка теплее свежего хлеба!'),
-                    (4.41, ''),
-                    (6.56, 'Лиза\nДержи. Мы с Артёмом вообще-то встречаемся.'))
+    subtitle = line(t, (.75, ''), (2.54, 'Лиза\nАртём снова ебало топит?'),
+                    (2.70, ''), (5.47, 'Денис\nДа он уже в сиськи сопли напускал.'))
     return Frame(cam, (denis, liza), props, subtitle=subtitle, checklist=3)
 
 
@@ -226,14 +229,13 @@ def wake_hand(actor, point, weight):
 
 def artem_wakes(t):
     slide = smooth(t, 4.14, 4.99)
-    lift = smooth(t, 3.90, 4.34) * (1. - smooth(t, 4.44, 5.02))
     awake = smooth(t, 2.76, 3.28)
     sit = smooth(t, 6.41, 7.71)
     resting = sleeping_artem()
     seated = shift(CLINIC, .085, .045, .29)
     nod = smooth(t,4.56,5.12)
     artem = replace(resting, at=mix(resting.at, seated, sit), yaw=pi/2*sit,
-                    pitch=(resting.pitch+.071*nod)*(1.-sit), jacket=(slide,lift),
+                    pitch=(resting.pitch+.071*nod)*(1.-sit),
                     motion='sit' if sit > 0. else 'sleep', drop=.326*sit,
                     head_pitch=(.14+.036*awake-.418*nod)*(1.-sit)-.09*sit,
                     head_lift=.126*nod*(1.-sit),
@@ -290,20 +292,22 @@ def grisha_call(t):
     denis = replace(denis, pocket_seryoga=True)
     phone = Prop('box', local(denis.at, denis.yaw, .251, 1.615, -.117),
                  (.070, .142, .020), COAL, yaw=denis.yaw, roll=.23, shine=.38)
-    cam = camera(t, 4.9, shift(at, .83, 1.58, -2.02), shift(at, .51, 1.55, -1.64),
+    cam = camera(t, 7.65, shift(at, .83, 1.58, -2.02), shift(at, .51, 1.55, -1.64),
                  shift(at, -.09, 1.39, 0.), fov=44)
-    subtitle = line(t, (1.12, 'Денис\nГриша, ты где?'),
-                    (3.22, 'Гриша\nЧерокова, 22. Подъезд 5, этаж 6.'),
-                    (4.79, 'Серёга\nВыходи быстрее. Ветер уши раздует!'))
-    return Frame(cam, (denis,), (phone,), subtitle=subtitle, checklist=4)
+    subtitle = line(t, (1.16, 'Денис\nГриша, ты где?'),
+                    (5.27, 'Гриша\nЧерокова, 22. Подъезд 5, этаж 6.'),
+                    (7.52, 'Серёга\nВыходи быстрее. Ветер уши раздует!'))
+    mark_at = local(denis.at, denis.yaw, -.78, 0., .44)
+    mark = DogActor(mark_at, facing(mark_at, denis.at), clock=.68*t, head_pitch=-.04)
+    return Frame(cam, (denis,), (phone,), subtitle=subtitle, checklist=4, dogs=(mark,))
 
 
 def grisha_wait(t):
     denis = looked('denis', GRISHA_HOME, GRISHA_ENTRY, arms=(-.16, -.79, -.45, -.91),
                   head_pitch=.15 if t < 1.4 else -.11)
     denis = replace(denis, pocket_seryoga=True)
-    start, finish = shift(GRISHA_HOME, -3.1, 0., 1.84), shift(GRISHA_HOME, 3.2, 0., -.3)
-    mark = walk('mark', start, finish, t, 1.0, 5.2)
+    mark_at = shift(GRISHA_HOME, -.81, 0., .28)
+    mark = DogActor(mark_at, facing(mark_at, GRISHA_ENTRY), clock=.76*t, head_yaw=.16*sin(t*1.15))
     senior = walk('elder', shift(GRISHA_HOME, -3.30, 0., -1.71), shift(GRISHA_HOME, 2.32, 0., -.75),
                   t, .10, 5.6)
     if 2.0 < t < 4.25:
@@ -311,10 +315,10 @@ def grisha_wait(t):
                         arms=(-.61, -1.02, -.41, -.33), phase=t * 4.8)
     cam = camera(t, 6.5, shift(GRISHA_HOME, 2.13, 1.54, 4.24), shift(GRISHA_HOME, 1.35, 1.62, 3.04),
                  shift(GRISHA_HOME, -.37, 1.07, .05), fov=50)
-    subtitle = line(t, (1.49, '15 минут спустя'), (3.13, 'Марк\nЯ отмылся. А вы всё стоите?'),
-                    (5.21, 'Соседка\nОн так всю жизнь выходит.'),
-                    (6.36, 'Серёга\nИдём в пятый подъезд, на шестой этаж.'))
-    return Frame(cam, (denis, mark, senior), dusk=.28, subtitle=subtitle, checklist=4)
+    subtitle = line(t, (1.49, '15 минут спустя'), (2.81, ''),
+                    (4.67, 'Соседка\nОн так всю жизнь выходит.'),
+                    (6.46, 'Серёга\nПятый подъезд. Шестой этаж.'))
+    return Frame(cam, (denis, senior), dusk=.28, subtitle=subtitle, checklist=4, dogs=(mark,))
 
 
 def hallway_set():
@@ -380,8 +384,11 @@ def grisha_hall(t):
                     (2.59, 'Денис\nДевушки, можно пройти?'), (4.15, ''),
                     (4.85, 'Денис\nГриш?'), (5.49, '[За дверью грохот]'),
                     (6.73, 'Серёга\nКажется, нам снова к Владу.'))
+    mark_at = shift(denis.at, -.54, 0., .78)
+    mark = DogActor(mark_at, denis.yaw, 'Walk' if denis.motion == 'walk' else 'Idle',
+                    clock=t * 1.17, head_yaw=.09*sin(t*2.2))
     return Frame(cam, (denis, *sentries), hallway_set(), world=False, dusk=.35,
-                 subtitle=subtitle, checklist=4)
+                 subtitle=subtitle, checklist=4, dogs=(mark,))
 
 
 def vlad_again(t):
@@ -459,9 +466,7 @@ def canal_snake(t):
     mark_at = shift(CANAL, 2.57, 0., .97)
     denis_at = shift(CANAL, -.73, 0., 1.25)
     if t < 2.17:
-        flex = smooth(t, .42, .91) * (1. - smooth(t, 1.58, 2.17))
-        denis = looked('denis', denis_at, CANAL, motion='crouch', drop=.30 * flex, lean=.32 * flex,
-                       arms=(-.78 - .27 * flex, -.44, -.72 - .30 * flex, -.52))
+        denis = looked('denis', denis_at, CANAL_BUCKET, head_pitch=-.09, arms=(.13, .45, .08, .28))
     else:
         denis = looked('denis', denis_at, CANAL, arms=(-.45, -.77, -.21, -.49))
     mark = looked('mark', mark_at, shift(CANAL, 2.44, .65, 0.), motion='crouch',
@@ -503,10 +508,9 @@ def canal_snake(t):
             props.append(Prop('sphere', center, (size, size * 1.38, size), '#9bd1dd', shine=.45, alpha=.86))
     tiny, rim = pocket(denis, t, pointing=t < .36)
     props.append(rim)
-    subtitle = line(t, (1.17, 'Серёга\nЭто Ёрмунганд. Ты сильный, подними его.'),
-                    (2.18, 'Денис\nОн вообще не двигается!'), (3.34, 'Марк\nПахнет каналом.'),
-                    (4.47, 'Денис\nХолодной воды ему!'), (5.45, ''),
-                    (6.87, 'Рыбак\nВот теперь его на удочку можно.'))
+    subtitle = line(t, (.15, ''), (1.68, 'Серёга\nВедро наготове?'),
+                    (2.11, ''), (3.49, 'Денис\nСейчас полью.'), (5.16, ''),
+                    (6.88, 'Рыбак\nТеперь на удочку можно.'))
     return Frame(cam, (denis, tiny, mark, fisherman, other, vlad), tuple(props), dusk=.41,
                  subtitle=subtitle, checklist=5)
 
@@ -619,50 +623,11 @@ def denis_party(t):
 
 
 def ending_director(t):
-    cast = party_cast(t, dance=True)
-    at = shift(DENIS_HOME, -1.75, 0., .08)
-    denis = looked('denis', at, shift(DENIS_HOME, 0., 0., -.57), motion='point',
-                   arms=(-1.28, -.44, -.34, -.74), head_pitch=-.12)
-    plaque = Prop('box', shift(DENIS_HOME, 0., 2.410, -3.416), (2.75, .255, .052), '#68533d')
-    card = Prop('sign', shift(DENIS_HOME, 0., 2.407, -3.385), (2.64, .218, .012), '#dfba62',
-                yaw=pi, text='ЯНДЕКС ЛАВКА', glow=.34)
-    cheer = smooth(t, 2.05, 2.67)
-    confetti = []
-    for i in range(34 if cheer > 0 else 0):
-        x = 3.4 * sin(i * 7.37 + t * .29)
-        y = 2.55 - (t * (.31 + i % 5 * .11) + i * .19) % 2.32
-        z = .50 + 2.24 * cos(i * 2.54)
-        confetti.append(Prop('box', shift(DENIS_HOME, x, y, z), (.027, .016, .051),
-                             ('#cfad59', '#b67b6f', '#77918a')[i % 3],
-                             yaw=t * 1.2 + i, roll=t * 1.46 + i, alpha=cheer))
-    tiny, rim = pocket(denis, t, pointing=3.4 < t < 5.04)
-    cam = camera(t, 5.9, shift(DENIS_HOME, -1.69, 1.71, 2.87), shift(DENIS_HOME, -.76, 1.56, 2.63),
-                 shift(DENIS_HOME, .03, 1.36, -.76), fov=57)
-    subtitle = line(t, (1.61, 'Все территории собраны'),
-                    (3.17, 'Денис\nТеперь это «Яндекс Лавка». Я всё ещё директор!'),
-                    (5.77, 'Хор\nМистер бизнес!'))
-    return Frame(cam, (denis, *cast[1:], tiny), (*apartment_set(), plaque, card, *confetti, rim),
-                 dusk=.34, subtitle=subtitle, checklist=5, dogs=(party_dog(t),))
+    return director_scene(t, DENIS_HOME, apartment_set, party_cast(t, dance=True), party_dog(t), pocket)
 
 
 def ending_fired(t):
-    cast = party_cast(t, full=False)
-    denis = looked('denis', shift(DENIS_HOME, -.72, .02, .46), shift(DENIS_HOME, 0., 0., -.58), motion='sit',
-                   drop=.23, head_pitch=.26, arms=(-.50, -.98, -.39, -1.07))
-    stool = Prop('box', shift(DENIS_HOME, -.72, .30, .46), (.44, .60, .42), WALNUT)
-    tiny, rim = pocket(denis, t, pointing=1.83 <= t < 4.40)
-    vlad_at = shift(DENIS_HOME, 1.91, 0., .13)
-    vlad = looked('vlad', vlad_at, denis.at, motion='dance' if t > 3.08 else 'idle',
-                 phase=t * 5.7, power=.46)
-    mark = looked('mark', shift(DENIS_HOME, -1.52, 0., -.23), shift(DENIS_HOME, .31, .96, -.73),
-                  head_pitch=.22, lean=.39)
-    cam = camera(t, 5.9, shift(DENIS_HOME, -2.14, 1.45, 2.75), shift(DENIS_HOME, -1.22, 1.38, 2.37),
-                 shift(DENIS_HOME, -.21, 1.03, -.28), fov=52)
-    subtitle = line(t, (1.74, 'Территории собраны не все'),
-                    (3.19, 'Денис\nМеня уволили. Праздничный бюджет — один батон.'),
-                    (5.78, 'Влад\nЗато танцы бесплатные.'))
-    return Frame(cam, (denis, tiny, cast[1], mark, vlad, cast[4]),
-                 (*apartment_set(full=False), stool, rim), dusk=.57, subtitle=subtitle, checklist=5)
+    return fired_scene(t, DENIS_HOME, apartment_set, pocket, wake_hand, loaf)
 
 
 def potion_vial(center, up, fill):
@@ -690,19 +655,9 @@ def epilogue_artem(t):
     artem = Actor('artem', shift(DENIS_HOME, -1.66 + .06 * turn, 0., -.49 - .05 * turn),
                   yaw=mix(2.88, 1.34, turn), spread=mix(-.38 * grip, -.20, turn) * (1. - release),
                   lean=mix(.01, .28, turn) * (1. - release), arms=arms,
-                  head_pitch=.18 * grip * (1. - release) - .05 * sin(t * 2.) * release,
-                  jacket=(1., 0.))
-    # Shape the cloth that the raised hand squeezes. The forward fold stays attached to the torso.
-    fabric = []
-    for side in (-1, 1):
-        indent = .017 * squeeze if side < 0 else .006 * squeeze
-        center = actor_point(artem, (.090 * side, 1.289, -.075 + indent), t)
-        fabric.append(Prop('sphere', center, (.190, .233 - indent, .277 - .8 * indent),
-                           '#5d7d8a', yaw=artem.yaw, shine=.027))
-    source = actor_point(artem, (.047, 1.248 + .006 * squeeze, -.206), t)
-    edge = actor_point(artem, (-.076 + .012 * squeeze, 1.262, -.210 + .013 * squeeze), t)
-    fabric.append(beam(edge, source, .009, '#465f69', 'capsule', shine=.042))
-    return artem, fabric, source, active
+                  head_pitch=.18 * grip * (1. - release) - .05 * sin(t * 2.) * release)
+    source = artem_jacket_point(artem, t, .047, 1.248 + .006 * squeeze, gap=.012)
+    return artem, source, active
 
 
 def epilogue_seryoga(t, bottle, artem):
@@ -742,7 +697,7 @@ def epilogue_view(t, group):
 
 
 def epilogue(t):
-    artem, fabric, stream, flowing = epilogue_artem(t)
+    artem, stream, flowing = epilogue_artem(t)
     offered = shift(npc_hand(artem, t, right=True), 0., .034, 0.)
     seryoga, sip = epilogue_seryoga(t, offered, artem)
     hand = npc_hand(seryoga, t, right=True)
@@ -759,7 +714,7 @@ def epilogue(t):
     put_down = smooth(t, 9.08, 9.53)
     bottle = mix(mix(offered, held, passed), shift(DENIS_HOME, -.99, 1.038, -.58), put_down)
     fill = smooth(t, 2.59, 5.26) * (1. - smooth(t, 8.12, 8.68))
-    props = [*apartment_set(dessert=False), *fabric, *potion_vial(bottle, axis, fill)]
+    props = [*apartment_set(dessert=False), *potion_vial(bottle, axis, fill)]
     if flowing > .015:
         opening = shift(bottle, 0., .062, 0.)
         bend = shift(mix(stream, opening, .46), .003 * sin(t * 13.), .009, .008)
@@ -794,12 +749,12 @@ def epilogue(t):
 
 def credits(t):
     cast = (Actor('vlad', VLAD, yaw=.12, motion='dance', phase=t * 6.35), *vlad_group(t))
-    view = camera(t, 6.7, shift(VLAD, 1.21, 1.84, -5.44), shift(VLAD, -1.68, 2.34, -6.41),
+    view = camera(t, 9.45, shift(VLAD, 1.21, 1.84, -5.44), shift(VLAD, -1.68, 2.34, -6.41),
                   shift(VLAD, .05, 1.23, .64), shift(VLAD, .03, 1.31, .88), fov=53)
-    subtitle = line(t, (1.47, 'Жемчужная Плаза\nСобрать пацанов'),
-                    (2.76, 'Хор\nКороль свитипса!'), (4.02, 'Хор\nМясная дубина!'),
-                    (5.35, 'Хор\nМистер бизнес!'),
-                    (6.62, 'Денис, Влад, Марк, Серёга\nАртём, Гриша и Лиза'))
+    subtitle = line(t, (2.42, 'Жемчужная Плаза\nСобрать пацанов'),
+                    (3.70, 'Хор\nКороль свитипса!'), (5.00, 'Хор\nМясная дубина!'),
+                    (6.30, 'Хор\nМистер бизнес!'),
+                    (9.41, 'Денис, Влад, Марк, Серёга\nАртём, Гриша и Лиза'))
     return Frame(view, cast, dusk=.75, subtitle=subtitle)
 
 
@@ -815,19 +770,19 @@ def post_credits(t):
 SHOTS = {
     'arrival': (5.0, arrival),
     'vlad_dance': (6.8, vlad_dance),
-    'pocket_route': (6.2, pocket_route),
+    'pocket_route': (7.1, pocket_route),
     'clinic_bench': (5.8, clinic_bench),
     'bakery_liza': (6.7, bakery_liza),
     'artem_wakes': (10.9, artem_wakes),
-    'grisha_call': (4.9, grisha_call),
+    'grisha_call': (7.65, grisha_call),
     'grisha_wait': (6.5, grisha_wait),
     'grisha_hall': (6.8, grisha_hall),
     'vlad_again': (5.9, vlad_again),
     'canal_snake': (6.95, canal_snake),
     'denis_party': (6.2, denis_party),
-    'ending_director': (5.9, ending_director),
-    'ending_fired': (5.9, ending_fired),
+    'ending_director': (DIRECTOR_DURATION, ending_director),
+    'ending_fired': (FIRED_DURATION, ending_fired),
     'epilogue': (15.6, epilogue),
-    'credits': (6.7, credits),
+    'credits': (9.45, credits),
     'post_credits': (4.8, post_credits),
 }

@@ -420,15 +420,15 @@ class PortraitMesh:
         self.indices = []
         self.count = 0
 
-    def add(self, points, faces, rgb, material=4):
+    def add(self, points, faces, rgb, material=4, *, part=11):
         points, faces = np.asarray(points), np.asarray(faces, np.int32)
-        self.append(points, faces, normals(points, faces), rgb, material)
+        self.append(points, faces, normals(points, faces), rgb, material, part=part)
 
-    def append(self, points, faces, normal, rgb, material):
+    def append(self, points, faces, normal, rgb, material, *, part=11):
         data = np.empty(len(points), dtype=VERTEX)
         data['xyz'] = points
         data['normal'] = np.rint(normal * 127.).clip(-127, 127)
-        data['part'] = 11
+        data['part'] = part
         data['rgb'] = np.rint(rgb).clip(0, 255)
         data['material'] = material
         self.vertices.append(data)
@@ -699,7 +699,7 @@ def bake(output, natural_ears=False):
     append_hair_locks(mesh, scalp, scalp_faces)
     mesh.fit_references()
     from grisha_accessories import append_accessories, append_lenses
-    append_accessories(mesh.add, ear_scale=.38 if natural_ears else 1.)
+    append_accessories(mesh.add, partial(mesh.add, part=12), ear_scale=.38 if natural_ears else 1.55)
     append_lenses(partial(mesh.add, material=6))
     mesh.write(output / 'grisha-head.bin')
     atlas(points, faces, neck, neck_faces, output / 'grisha-portrait.webp')

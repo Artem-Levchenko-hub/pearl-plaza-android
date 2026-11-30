@@ -190,7 +190,7 @@ def mesh_object(name, rows, triangles, materials, rig, head, glass=False, portra
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.collection.objects.link(obj)
     for part, (bone, _, _, _) in enumerate(BONES):
-        vertices = [index for index, row in enumerate(rows) if row[6] == part]
+        vertices = [index for index, row in enumerate(rows) if min(row[6], len(BONES) - 1) == part]
         if vertices:
             obj.vertex_groups.new(name=bone).add(vertices, 1., "REPLACE")
     obj.parent = rig

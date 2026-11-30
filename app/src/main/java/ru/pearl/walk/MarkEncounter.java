@@ -121,6 +121,14 @@ final class MarkEncounter {
         }
     }
 
+    void stageForHandoff(float x, float z, float heading) {
+        if (riding) return;
+        NpcSystem.Actor dog = actor();
+        if (dog == null) dog = spawn(x, z, heading);
+        else if (!cast.placeStoryActor(dog, x, z, heading)) return;
+        if (dog != null) dog.storyDogScale = MOUNT_SCALE;
+    }
+
     void follow(float dt, Runner runner, boolean onFoot) {
         if (riding || !onFoot) return;
         NpcSystem.Actor dog = actor();

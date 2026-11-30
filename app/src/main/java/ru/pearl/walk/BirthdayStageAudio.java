@@ -21,7 +21,7 @@ final class BirthdayStageAudio {
     }
 
     void update(LiveCutscene live) {
-        if (live == null || live.finishedForSave() || !live.shot.authored && !live.atSeryoga()) {
+        if (live == null || live.finishedForSave()) {
             stop();
             return;
         }

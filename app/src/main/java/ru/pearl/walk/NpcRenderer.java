@@ -90,7 +90,7 @@ final class NpcRenderer {
     private int program, matrix, poseUniform, paletteUniform, lightingUniform, sunUniform, eyeUniform;
     private int ragdollUniform, ragdollWeightUniform;
     private int seryogaIndices, thimbleIndices, seryogaFaceUniform, seryogaGripUniform;
-    private int storyPoseUniform, storyHeadLiftUniform;
+    private int storyPoseUniform, storyHeadLiftUniform, grishaEarUniform;
     private int humanIndices, rivalIndices, grishaIndices, grishaGlassIndices, artemIndices;
     private int portraitTexture, artemTexture, bodyTexture;
     private int[] pedestrianStarts, pedestrianCounts;
@@ -120,6 +120,7 @@ final class NpcRenderer {
             seryogaGripUniform = glGetUniformLocation(program, "uSeryogaGrip");
             storyPoseUniform = glGetUniformLocation(program, "uStoryPose");
             storyHeadLiftUniform = glGetUniformLocation(program, "uStoryHeadLift");
+            grishaEarUniform = glGetUniformLocation(program, "uGrishaEarAngle");
             paletteUniform = glGetUniformLocation(program, "uPalette[0]");
             lightingUniform = glGetUniformLocation(program, "uLighting");
             sunUniform = glGetUniformLocation(program, "uSun");
@@ -457,7 +458,8 @@ final class NpcRenderer {
         glUniform3fv(paletteUniform, 4, palette, 0);
         glUniform1f(ragdollWeightUniform, 0f);
         glUniform4f(storyPoseUniform, extra[0], extra[1], extra[2], extra[3] - 1f);
-        glUniform1f(storyHeadLiftUniform, extra[4]);
+        glUniform1f(storyHeadLiftUniform, model == 1 ? 0f : extra[4]);
+        glUniform1f(grishaEarUniform, model == 1 ? extra[4] : 0f);
         if (texture != 0) {
             glActiveTexture(GL_TEXTURE0 + PORTRAIT_UNIT);
             glBindTexture(GL_TEXTURE_2D, texture);
@@ -469,6 +471,7 @@ final class NpcRenderer {
         } finally {
             glUniform4f(storyPoseUniform, 0f, 0f, 0f, 0f);
             glUniform1f(storyHeadLiftUniform, 0f);
+            glUniform1f(grishaEarUniform, 0f);
             if (texture != 0) glBindTexture(GL_TEXTURE_2D, bodyTexture);
             unbindMesh(array);
         }
@@ -724,6 +727,7 @@ final class NpcRenderer {
         }
 
         private static PortraitMesh readPayload(DataInputStream in, boolean body, boolean wholeActor, String name) throws IOException {
+            boolean grishaHead = PORTRAIT_HEAD.equals(name);
             int vertices = Integer.reverseBytes(in.readInt());
             int indices = Integer.reverseBytes(in.readInt());
             if (vertices <= 0 || vertices > MAX_VERTICES
@@ -736,7 +740,8 @@ final class NpcRenderer {
             for (int i = 0; i < vertexBytes; i += STRIDE) {
                 int part = data.get(i + 15) & 255;
                 int material = data.get(i + 19) & 255;
-                boolean invalidPart = wholeActor ? part > HEAD : body ? part >= HEAD : part != HEAD;
+                boolean invalidPart = wholeActor ? part > HEAD : body ? part >= HEAD
+                        : part != HEAD && !(grishaHead && part == HEAD + 1);
                 if (!finite(data.getFloat(i)) || !finite(data.getFloat(i + 4)) || !finite(data.getFloat(i + 8))
                         || (data.get(i + 12) | data.get(i + 13) | data.get(i + 14)) == 0
                         || invalidPart || material > (wholeActor || body ? PAINT : GLASS))
@@ -771,6 +776,10 @@ final class NpcRenderer {
     }
 
     private static final class MeshData {
+        private static final float[] ARTEM_CHEST_Y = {1.031f,1.094f,1.158f,1.216f,1.271f,
+                1.315f,1.349f,1.380f,1.405f,1.435f};
+        private static final float[] ARTEM_CHEST_LIFT = {0f,-.009f,-.011f,.002f,.014f,.021f,.021f,.017f,.008f,0f};
+        private static final float[] ARTEM_CHEST_DEPTH = {0f,.044f,.114f,.182f,.222f,.205f,.169f,.117f,.054f,0f};
         final ByteBuffer vertices, indices;
         final int humanIndices, rivalIndices, grishaIndices, artemIndices;
         final int[] pedestrianStarts, pedestrianCounts;
@@ -793,8 +802,9 @@ final class NpcRenderer {
                 extraIndices += pedestrian.indexCount;
             }
             // Artëm shares the original legs and hands, with a fitted jacket.
+            int generatedVertexBytes = artem == null ? 90_000 : 96_000;
             int generatedIndexBytes = artem == null ? 39_000 : 78_000;
-            vertices = ByteBuffer.allocateDirect(90_000 + (head.vertexCount + bodyVertices + extraVertices) * STRIDE)
+            vertices = ByteBuffer.allocateDirect(generatedVertexBytes + (head.vertexCount + bodyVertices + extraVertices) * STRIDE)
                     .order(ByteOrder.nativeOrder());
             indices = ByteBuffer.allocateDirect(generatedIndexBytes + (head.indexCount + bodyIndices + extraIndices) * Short.BYTES)
                     .order(ByteOrder.nativeOrder());
@@ -837,6 +847,7 @@ final class NpcRenderer {
         }
 
         private void jacket() {
+            int start = vertexCount();
             float[] torso = {
                 .904f,.004f,.151f,.091f, .923f,.003f,.157f,.093f, .951f,.005f,.159f,.093f,
                 1.003f,.007f,.151f,.086f, 1.063f,.006f,.151f,.093f, 1.128f,.002f,.160f,.102f,
@@ -844,7 +855,8 @@ final class NpcRenderer {
                 1.365f,.006f,.193f,.094f, 1.404f,.004f,.175f,.087f, 1.432f,.004f,.132f,.073f,
                 1.450f,.004f,.077f,.061f
             };
-            profile(TORSO, COAT, WHITE, 32, 0f, torso);
+            float[] fitted = refineJacketProfile(torso);
+            profile(TORSO, COAT, WHITE, 32, 0f, fitted);
             profile(TORSO, COAT, 0xa5b3bb, 32, 0f,
                     .898f,.004f,.148f,.089f, .907f,.004f,.153f,.093f,
                     .925f,.003f,.158f,.095f, .941f,.004f,.159f,.094f);
@@ -852,8 +864,12 @@ final class NpcRenderer {
                     1.443f,.005f,.081f,.063f, 1.451f,.005f,.075f,.063f,
                     1.461f,.006f,.066f,.060f, 1.469f,.007f,.061f,.056f);
 
-            float[] centre = {0f,.941f, 0f,1.003f, 0f,1.063f, 0f,1.128f, 0f,1.180f, 0f,1.248f,
-                              0f,1.311f, 0f,1.365f, 0f,1.404f, 0f,1.432f, 0f,1.449f};
+            // Align the zipper with the torso rings so it follows the bend over the chest.
+            float[] centre = new float[fitted.length / 2 - 2];
+            centre[1] = .941f;
+            for (int offset = 8; offset < fitted.length - 4; offset += 4)
+                centre[offset / 2 - 1] = fitted[offset];
+            centre[centre.length - 1] = 1.449f;
             jacketSeam(torso, COAT, 0xb3c0c7, .013f, .0018f, centre);
             jacketSeam(torso, PAINT, 0x354148, .0048f, .0028f, centre);
             jacketSeam(torso, PAINT, 0x7e8c91, .0064f, .0036f, .002f,1.415f, .0035f,1.435f);
@@ -879,6 +895,99 @@ final class NpcRenderer {
                         .907f,-.001f,.033f,.034f, .915f,-.001f,.035f,.036f, .941f,.001f,.038f,.041f,
                         .948f,.001f,.037f,.040f);
             }
+            shapeArtemTorso(start);
+        }
+
+        private static float[] refineJacketProfile(float[] original) {
+            // Refine where the front curves most, within the shared unsigned-short mesh bank.
+            float[] heights = {1.031f,1.094f,1.156f,1.217f,1.274f,1.341f,1.385f};
+            float[] rings = new float[original.length + 4 * heights.length];
+            int extra = 0, at = 0;
+            for (int from = 0; from < original.length; from += 4) {
+                System.arraycopy(original, from, rings, at, 4);
+                at += 4;
+                while (from + 4 < original.length && extra < heights.length && heights[extra] < original[from + 4]) {
+                    float height = heights[extra++], t = (height - original[from]) / (original[from + 4] - original[from]);
+                    rings[at++] = height;
+                    for (int axis = 1; axis < 4; axis++)
+                        rings[at++] = original[from + axis] + t * (original[from + axis + 4] - original[from + axis]);
+                }
+            }
+            return rings;
+        }
+
+        private void shapeArtemTorso(int start) {
+            float[] surface = new float[15];
+            // Shape the sewn torso and its seams together. The sleeves keep their original rig.
+            for (int at = start * STRIDE; at < vertices.position(); at += STRIDE) {
+                float x = vertices.getFloat(at), y = vertices.getFloat(at + 4), z = vertices.getFloat(at + 8);
+                if (vertices.get(at + 15) != TORSO || y <= 1.023f || y >= 1.443f || z >= -.007f) continue;
+                float nx = vertices.get(at + 12), ny = vertices.get(at + 13), nz = vertices.get(at + 14);
+                float normal = 1f / (float)Math.sqrt(nx * nx + ny * ny + nz * nz);
+                nx *= normal; ny *= normal; nz *= normal;
+                boolean fromSide = Math.abs(ny) > .82f;
+                float tx = fromSide ? 0f : nz, ty = fromSide ? -nz : 0f, tz = fromSide ? ny : -nx;
+                float tangent = .0008f / (float)Math.sqrt(tx * tx + ty * ty + tz * tz);
+                tx *= tangent; ty *= tangent; tz *= tangent;
+                float bx = ny * tz - nz * ty, by = nz * tx - nx * tz, bz = nx * ty - ny * tx;
+                artemSurface(surface, 0, x, y, z);
+                artemSurface(surface, 3, x + tx, y + ty, z + tz);
+                artemSurface(surface, 6, x - tx, y - ty, z - tz);
+                artemSurface(surface, 9, x + bx, y + by, z + bz);
+                artemSurface(surface, 12, x - bx, y - by, z - bz);
+                vertices.putFloat(at + 4, surface[1]);
+                vertices.putFloat(at + 8, surface[2]);
+                float ax = surface[3] - surface[6], ay = surface[4] - surface[7], az = surface[5] - surface[8];
+                bx = surface[9] - surface[12]; by = surface[10] - surface[13]; bz = surface[11] - surface[14];
+                nx = ay * bz - az * by; ny = az * bx - ax * bz; nz = ax * by - ay * bx;
+                float magnitude = (float)Math.sqrt(nx * nx + ny * ny + nz * nz);
+                if (magnitude > 1e-10f) {
+                    float pack = 127f / magnitude;
+                    vertices.put(at + 12, (byte)Math.round(nx * pack));
+                    vertices.put(at + 13, (byte)Math.round(ny * pack));
+                    vertices.put(at + 14, (byte)Math.round(nz * pack));
+                }
+            }
+        }
+
+        private static void artemSurface(float[] out, int at, float x, float y, float z) {
+            // The contact anchors in artem_cloth.py use this same closed jacket surface.
+            float front = smoothRange(-z, .007f, .070f);
+            float right = (x - .073f) / .136f, left = (x + .073f * .947f) / .128f;
+            right = (float)Math.exp(-right * right);
+            left = .93f * (float)Math.exp(-left * left);
+            float split = right - left;
+            float bust = .92f * front * (.79f * (left + right) + .21f * (float)Math.sqrt(split * split + .0144f));
+            float height = y + .008f * (2f * smoothRange(x, -.083f, .083f) - 1f);
+            float rib = 1f - .83f * smoothRange(Math.abs(x), .150f, .187f);
+            float cloth = front * smoothRange(y, 1.031f, 1.150f) * (1f - smoothRange(y, 1.379f, 1.435f));
+            float fold = .0041f * cloth * (float)Math.sin(118f * (y + .28f * Math.abs(x)))
+                    * smoothRange(Math.abs(x), .050f, .16f);
+            out[at] = x;
+            out[at + 1] = y + bust * chestContour(height, ARTEM_CHEST_LIFT) * rib;
+            out[at + 2] = z - bust * chestContour(height, ARTEM_CHEST_DEPTH) * rib + fold;
+        }
+
+        private static float smoothRange(float x, float lo, float hi) {
+            float t = unit((x - lo) / (hi - lo));
+            return t * t * (3f - 2f * t);
+        }
+
+        private static float chestContour(float height, float[] values) {
+            int i = 0;
+            while (i < ARTEM_CHEST_Y.length - 2 && height > ARTEM_CHEST_Y[i + 1]) i++;
+            float distance = ARTEM_CHEST_Y[i + 1] - ARTEM_CHEST_Y[i];
+            float t = unit((height - ARTEM_CHEST_Y[i]) / distance);
+            float h = t * t * (3f - 2f * t);
+            return (1f - h) * values[i] + h * values[i + 1] + distance * t * (1f - t)
+                    * ((1f - t) * chestTangent(i, values) - t * chestTangent(i + 1, values));
+        }
+
+        private static float chestTangent(int i, float[] values) {
+            if (i == 0 || i == values.length - 1) return 0f;
+            float before = (values[i] - values[i - 1]) / (ARTEM_CHEST_Y[i] - ARTEM_CHEST_Y[i - 1]);
+            float after = (values[i + 1] - values[i]) / (ARTEM_CHEST_Y[i + 1] - ARTEM_CHEST_Y[i]);
+            return before * after <= 0f ? 0f : 2f * before * after / (before + after);
         }
 
         private void fitSleeve(int start, int side) {
@@ -902,8 +1011,15 @@ final class NpcRenderer {
         private void jacketSeam(float[] fit, int material, int color, float width, float inset, float... line) {
             for (int n = 2; n < line.length; n += 2) {
                 float ax = line[n - 2], ay = line[n - 1], bx = line[n], by = line[n + 1];
-                strip(TORSO, material, color, ax, ay, jacketFront(fit, ax, ay) - inset,
-                      bx, by, jacketFront(fit, bx, by) - inset, width);
+                int steps = Math.max(1, (int)Math.ceil(Math.hypot(bx - ax, by - ay) / .045f));
+                float x = ax, y = ay;
+                for (int step = 1; step <= steps; step++) {
+                    float t = step / (float)steps;
+                    float nextX = ax + t * (bx - ax), nextY = ay + t * (by - ay);
+                    strip(TORSO, material, color, x, y, jacketFront(fit, x, y) - inset,
+                          nextX, nextY, jacketFront(fit, nextX, nextY) - inset, width);
+                    x = nextX; y = nextY;
+                }
             }
         }
 
@@ -1115,6 +1231,7 @@ final class NpcRenderer {
             "uniform mat4 uVP;uniform vec4 uPose[8];uniform vec3 uPalette[4],uLighting,uSun,uEye;\n" +
             "uniform vec2 uSeryogaFace;uniform float uSeryogaGrip;\n" +
             "uniform vec4 uStoryPose;uniform float uStoryHeadLift;\n" +
+            "uniform float uGrishaEarAngle;\n" +
             "uniform vec4 uFallParts[36];uniform float uFallWeight;\n" +
             "varying lowp vec3 vPaint;\n" +
             PORTRAIT_VARYINGS +
@@ -1132,7 +1249,16 @@ final class NpcRenderer {
             "    else if(section==2.){p.yz=kneecap+rot(p.yz-vec2(knee,0.),legs.zw);n.yz=rot(n.yz,legs.zw);}\n" +
             "    else p.yz+=kneecap+rot(vec2(ankle-knee,0.),legs.zw)-vec2(ankle,0.);\n" +
             "  }else{\n" +
-            "    if(part==11.){\n" +
+            "    if(part==11.||part==12.){\n" +
+            "      if(part==12.&&uGrishaEarAngle!=0.){\n" +
+            "        float side=sign(p.x);vec3 root=vec3(side*.071,1.597+.0011*side,.019);\n" +
+            "        vec3 offset=p-root;float flex=smoothstep(.012,.082,length(offset));\n" +
+            "        float sweep=uGrishaEarAngle*flex;\n" +
+            "        vec2 hinge=vec2(cos(sweep),side*sin(sweep));\n" +
+            "        p.xz=root.xz+rot(offset.xz,hinge);n.xz=rot(n.xz,hinge);\n" +
+            "        float lift=.30*sweep;vec2 tilt=vec2(cos(lift),side*sin(lift));\n" +
+            "        p.xy=root.xy+rot(p.xy-root.xy,tilt);n.xy=rot(n.xy,tilt);\n" +
+            "      }\n" +
             "      if(uSeryogaFace.y>0.){\n" +
             "        float jaw=smoothstep(1.486,1.523,p.y)*(1.-smoothstep(1.529,1.539,p.y));\n" +
             "        float lip=(1.-smoothstep(.015,.041,abs(p.x)))*smoothstep(.059,.088,-p.z);\n" +

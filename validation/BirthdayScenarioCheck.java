@@ -408,7 +408,16 @@ public final class BirthdayScenarioCheck {
         runner.y += 3f;
         require(!story.interact(runner, true), "Interaction through another floor: " + expected);
         runner.y -= 3f;
-        require(story.action(runner, true) != null && story.interact(runner, true), "Blocked action: " + expected);
+        require(story.action(runner, true) != null, "Blocked action: " + expected);
+        if (expected == BirthdayScenario.Stage.CANAL_SNAKE) {
+            runner.x += 8f;
+            require(!story.approach(runner, true), "The snake started speaking from too far away");
+            runner.x -= 8f;
+            require(!story.approach(runner, false) && story.approach(runner, true) && !story.approach(runner, true),
+                    "The snake should start exactly once on a grounded approach");
+        } else {
+            require(story.interact(runner, true), "Blocked action: " + expected);
+        }
     }
 
     private static void take(BirthdayScenario story, String expected) {

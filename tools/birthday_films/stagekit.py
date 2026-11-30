@@ -46,6 +46,7 @@ class Actor:
     hands: Optional[Tuple[Angles, Angles]] = None
     jacket: Optional[Tuple[float, float]] = None
     head_lift: float = 0.
+    ear_flap: float = 0.
     pocket_seryoga: bool = False
 
 

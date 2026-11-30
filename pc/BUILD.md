@@ -2,7 +2,7 @@
 
 Тестер для ПК использует запечённый район, шейдеры и модели Android-проекта. Отдельная папка запускается локально в Chrome или Edge. Сюжетные события, длительности сцен и субтитры извлекаются из Java во время сборки. Для проверки обеих концовок в меню этапов есть выбор исхода.
 
-Нужны Python 3.11 или новее, JDK 17, Android SDK 36 и локальный JAR org.json 20240303. Это та же зависимость, что и у `validation/check.py`. Переменные в командах указывают на Android SDK и этот JAR.
+Нужны Python 3.11 или новее, JDK 17, Android SDK 36 и локальный JAR org.json 20240303. Это та же зависимость, что и у `validation/check.py`. Переменные в командах указывают на Android SDK и этот JAR. Упаковщик включает готовые звуковые дорожки из `app/src/main/assets/story-audio`.
 
 ```sh
 ./gradlew :app:packGameMeshes :app:compileDebugJavaWithJavac
@@ -17,5 +17,6 @@ python tools/package_pc.py --data build/pc/story --cast build/pc/cast \
 
 ```sh
 node pc/check-story.mjs build/pc/story
+node pc/check-audio.mjs
 node pc/check-browser.mjs build/pc/Pearl-Plaza-PC
 ```

@@ -19,24 +19,34 @@ public final class LiveCutsceneCheck {
                         && LiveCutscene.Shot.forClip("mark_bond") == LiveCutscene.Shot.MARK_BOND,
                 "both Mark scenes use the district renderer");
         LiveCutscene.Shot found = LiveCutscene.Shot.forClip("seryoga_ashtray");
-        require(found != null && found.duration >= 26f, "Seryoga needs time for a live conversation");
+        require(found != null && found.duration >= 26f && found.duration < 37f,
+                "Seryoga keeps the story and uses a shorter introduction");
         String text = "";
         int lines = 0;
         for (int ms = 0; ms < found.duration * 1000; ms += 100) {
             String line = new LiveCutscene(found, ms).caption();
             if (line != null && !text.contains(line)) { text += line + "\n"; lines++; }
         }
-        require(lines >= 11 && text.contains("джинн") && text.contains("нахуй") && text.contains("напёрсток")
+        require(lines >= 11 && text.contains("Да я джинна нахуй послал.") && text.contains("за удачу")
                 && text.contains("навайбкодит") && text.contains("медкомисси") && text.contains("карман"),
                 "Seryoga tells the genie joke, toasts, and explains where to go next");
-        require(new LiveCutscene(found, 29_650).seryogaToast() > .9f
-                        && new LiveCutscene(found, 41_000).seryogaToast() == 0f,
+        require(new LiveCutscene(found, 15_110).seryogaToast() > .9f
+                        && new LiveCutscene(found, 27_000).seryogaToast() == 0f,
                 "The toast follows the joke and finishes before the pocket transfer");
-        require(LiveCutscene.resumePosition(found, 12_400, false) == 0
-                        && LiveCutscene.resumePosition(LiveCutscene.Shot.EPILOGUE, 6_200, false) == 0
-                        && LiveCutscene.resumePosition(LiveCutscene.Shot.OPENING, 4_350, false) == 4_350
-                        && LiveCutscene.resumePosition(LiveCutscene.Shot.EPILOGUE, 6_200, true) == 6_200,
+        require(LiveCutscene.resumePosition(found, 12_400, 1) == 0
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.GRISHA_BALCONY, 6_200, 1) == 0
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.EPILOGUE, 6_200, 0) == 0
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.OPENING, 4_350, 0) == 4_350
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.EPILOGUE, 6_200, 1) == 6_200,
                 "Only changed scene timelines restart when coming from a previous release");
+        LiveCutscene bakery = new LiveCutscene(LiveCutscene.Shot.BAKERY_LIZA, 1_500);
+        require(bakery.caption().equals("Лиза: Артём снова ебало топит?"), "Liza recognises the errand");
+        bakery.advance(2f);
+        require(bakery.caption().equals("Денис: Да он уже в сиськи сопли напускал."), "Denis answers at the counter");
+        for (LiveCutscene.Shot scene : new LiveCutscene.Shot[]{LiveCutscene.Shot.GRISHA_CALL, LiveCutscene.Shot.GRISHA_WAIT,
+                LiveCutscene.Shot.GRISHA_HALL, LiveCutscene.Shot.GRISHA_BALCONY}) {
+            for (LiveCutscene.Cue cue : scene.cues) require(cue.speaker != LiveCutscene.Speaker.MARK, "Mark waits silently");
+        }
         require(BirthdayScenario.Stage.SERYOGA.x > 3f && BirthdayScenario.Stage.SERYOGA.z > 197f,
                 "The marker belongs outside the south entrance on Tribut͡sa 7");
         String[] authored = {"pocket_route", "clinic_bench", "bakery_liza", "artem_wakes", "grisha_call",
@@ -109,8 +119,30 @@ public final class LiveCutsceneCheck {
             if (shot == LiveCutscene.Shot.GRISHA_BALCONY) {
                 require((data.sample(4.8f).flags & BirthdayStageData.CUTOUT) != 0,
                         "The sixth-floor set needs its open balcony");
-                require(Math.abs(data.sample(10.9f).camera[3] - BirthdayScenario.Stage.GRISHA_BALCONY.x) < .02f,
+                BirthdayStageData.Frame windup = data.sample(1.74f);
+                require(windup.dogCount == 1 && windup.hero.present && windup.hero.hands[3] > .95f
+                        && windup.hero.hands[7] > .95f, "Both hands and Mark appear before release");
+                require(Math.abs(actor(data.sample(9.36f), 1).extra[4] - actor(data.sample(9.55f), 1).extra[4]) > .4f,
+                        "The same ears flap through the flight");
+                require(Math.abs(data.sample(13.82f).camera[3] - BirthdayScenario.Stage.GRISHA_BALCONY.x) < .02f,
                         "The last frame returns to Denis's courtyard camera");
+                require(data.sample(13.82f).dogCount == 1 && Math.abs(actor(data.sample(13.82f), 1).extra[4]) < .01f,
+                        "Mark is beside the landing and Grisha's ears settle");
+            }
+            if (shot == LiveCutscene.Shot.CANAL_LIFT) {
+                require(new LiveCutscene(shot, 1_000).caption().contains("Ёрмунганд из God of War"), "Seryoga starts the encounter");
+                BirthdayStageData.Frame flight = data.sample(5.72f);
+                require(scale(flight, 3) < .23f && actorDepth(flight, 3) > .45f
+                        && actor(flight, 3).pose[1] - flight.hero.base[1] > 1.4f,
+                        "Seryoga flies behind Denis during the push");
+                require(data.sample(9.22f).dogCount == 1
+                        && new LiveCutscene(shot, 9_220).speaker() == LiveCutscene.Speaker.MARK,
+                        "Mark speaks after sniffing the serpent");
+                BirthdayStageData.Frame hint = data.sample(12.50f);
+                require(Math.abs(actorDepth(hint, 3) + .17f) < .05f
+                        && actor(hint, 3).pose[1] - hint.hero.base[1] > .85f
+                        && new LiveCutscene(shot, 12_500).caption().contains("Стопроцентная тактика"),
+                        "Seryoga gives the water hint from the pocket");
             }
             if (shot == LiveCutscene.Shot.EPILOGUE) {
                 BirthdayStageData.Frame before = data.sample(1.2f);
@@ -125,9 +157,17 @@ public final class LiveCutsceneCheck {
         System.out.println("All " + shots + " authored 3D scenes and " + frameCount + " keyframes read by the game.");
     }
 
-    private static float scale(BirthdayStageData.Frame view, int model) {
-        for (int i = 0; i < view.npcCount; i++) if (view.npcs[i].model == model) return view.npcs[i].extra[3];
+    private static BirthdayStageData.Npc actor(BirthdayStageData.Frame view, int model) {
+        for (int i = 0; i < view.npcCount; i++) if (view.npcs[i].model == model) return view.npcs[i];
         throw new AssertionError("Missing cast model " + model);
+    }
+
+    private static float scale(BirthdayStageData.Frame view, int model) { return actor(view, model).extra[3]; }
+
+    private static float actorDepth(BirthdayStageData.Frame view, int model) {
+        float[] pose = actor(view, model).pose;
+        float[] hero = view.hero.base;
+        return (float)(Math.cos(hero[3]) * (pose[2] - hero[2]) - Math.sin(hero[3]) * (pose[0] - hero[0]));
     }
 
     private static void checkCrowd(World world) throws Exception {

@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'app/src/main/assets'
 JAVA = ROOT / 'app/src/main/java/ru/pearl/walk'
 PC = ROOT / 'pc'
-FILES = ('index.html', 'style.css', 'story.js', 'cutscenes.js', 'game.js', 'collision.js', 'renderer.js', 'README.txt')
+FILES = ('index.html', 'style.css', 'story.js', 'cutscenes.js', 'story-audio.js', 'game.js',
+         'collision.js', 'renderer.js', 'README.txt')
 
 
 def digest(path):
@@ -52,23 +53,39 @@ def package(args):
         shutil.copyfile(PC / name, out / name)
     shutil.copyfile(ASSETS / 'CREDITS.txt', out / 'CREDITS.txt')
     shutil.copyfile(args.data / 'ground-relief.js', out / 'ground-relief.js')
+    audio = {path.stem: path for path in (ASSETS / 'story-audio').glob('*.m4a') if path.is_file()}
+    audio_names = []
+    for scene in scenes:
+        scene.pop('audio', None)
+        source = audio.get(scene['id'])
+        if source is None:
+            continue
+        name = f'story-audio/{source.name}'
+        destination = out / name
+        destination.parent.mkdir(exist_ok=True)
+        shutil.copyfile(source, destination)
+        scene['audio'] = name
+        audio_names.append(name)
     write_script(story, out / 'story-data.js', 'PearlStory')
     write_script(collision, out / 'collision-data.js', 'PearlCollisionData')
     pack(ASSETS, args.packed, args.cast, out / 'assets.js')
     receipt = {'revision': story['revision'], 'worldSha256': world_hash,
-               'edition': 'pc-story', 'clips': len(scenes)}
+               'edition': 'pc-story', 'clips': len(scenes), 'audioTracks': len(audio_names)}
     (out / 'build.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
-    names = [*FILES, 'CREDITS.txt', 'ground-relief.js', 'story-data.js', 'collision-data.js', 'assets.js', 'build.json']
+    names = [*FILES, 'CREDITS.txt', 'ground-relief.js', 'story-data.js', 'collision-data.js', 'assets.js',
+             'build.json', *audio_names]
     args.zip.parent.mkdir(parents=True, exist_ok=True)
     temporary = args.zip.with_suffix('.zip.partial')
     try:
         with zipfile.ZipFile(temporary, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             for name in names:
-                archive.write(out / name, 'Pearl-Plaza-PC/' + name)
+                compression = zipfile.ZIP_STORED if name.endswith('.m4a') else zipfile.ZIP_DEFLATED
+                archive.write(out / name, 'Pearl-Plaza-PC/' + name, compress_type=compression)
         temporary.replace(args.zip)
     finally:
         temporary.unlink(missing_ok=True)
-    print(f'{args.zip}: {len(scenes)} in-game scenes, {args.zip.stat().st_size:,} bytes, {story["revision"]}')
+    print(f'{args.zip}: {len(scenes)} in-game scenes, {len(audio_names)} audio tracks, '
+          f'{args.zip.stat().st_size:,} bytes, {story["revision"]}')
 
 
 def main():

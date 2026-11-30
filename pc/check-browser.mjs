@@ -11,7 +11,7 @@ const bundle = resolve(process.argv[2]);
 const evidence = process.argv[3] && resolve(process.argv[3]);
 const delay = ms => new Promise(done => setTimeout(done, ms));
 const mime = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8"};
+  ".css": "text/css; charset=utf-8", ".m4a": "audio/mp4"};
 
 const host = createServer(async (request, response) => {
   const uri = new URL(request.url, "http://localhost");
@@ -20,8 +20,21 @@ const host = createServer(async (request, response) => {
     if (!file.startsWith(bundle + sep)) throw new Error("outside bundle");
     const info = await stat(file);
     if (!info.isFile()) throw new Error("not a file");
-    response.writeHead(200, {"Content-Type": mime[extname(file)] || "application/octet-stream",
-      "Content-Length": info.size});
+    const contentType = mime[extname(file)] || "application/octet-stream";
+    const range = contentType === "audio/mp4" && /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? "");
+    if (range) {
+      const start = Number(range[1]);
+      const end = range[2] ? Math.min(Number(range[2]), info.size - 1) : info.size - 1;
+      if (start > end) {
+        response.writeHead(416, {"Content-Range": `bytes */${info.size}`}).end();
+        return;
+      }
+      response.writeHead(206, {"Content-Type": contentType, "Accept-Ranges": "bytes",
+        "Content-Range": `bytes ${start}-${end}/${info.size}`, "Content-Length": end - start + 1});
+      createReadStream(file, {start, end}).pipe(response);
+      return;
+    }
+    response.writeHead(200, {"Content-Type": contentType, "Content-Length": info.size});
     createReadStream(file).pipe(response);
   } catch {
     response.writeHead(404).end();
@@ -165,7 +178,8 @@ try {
               if (!actor) return;
               const {x, y, z, yaw} = frame.player;
               const rendered = {view, actor, player: {x, y, z, yaw}, hour: frame.hour,
-                sceneOpen: !document.querySelector("#cutscene").hidden};
+                sceneOpen: !document.querySelector("#cutscene").hidden,
+                markPresent: frame.actors.some(person => person.id === "mark" && !person.hidden)};
               if (frame.sceneId) {
                 if (frame.sceneId === "grisha_balcony") trace.during = rendered;
                 return;
@@ -247,6 +261,15 @@ try {
   await objectiveReady();
   await key("KeyE", "у");
   await waitForScene(reveal.id);
+  assert.equal(reveal.audio, "story-audio/seryoga_ashtray.m4a");
+  await poll(() => page(`(() => {
+    const audio = document.querySelector("#story-audio");
+    return !audio.paused && audio.currentTime > .25 &&
+      Math.abs(audio.currentTime - document.querySelector("#scene-progress").value) < .30;
+  })()`), "Seryoga's packaged audio plays with the scene clock");
+  await key("Space", " ");
+  assert(await page('document.querySelector("#story-audio").paused'));
+  await key("Space", " ");
   await poll(() => page(`${JSON.stringify(reveal.cues.map(cue => cue.caption))}.includes(document.querySelector("#scene-caption").textContent)`),
     "Seryoga reveal shows the live captions");
   if (evidence) {
@@ -255,6 +278,7 @@ try {
   }
   await click("#skip");
   await hudOpen();
+  assert(await page('!document.querySelector("#story-audio").hasAttribute("src")'), "skip stops the outgoing track");
   assert.equal(await page('document.querySelector("#objective").textContent'), pocketRoute.objective);
   await poll(() => page(`!document.querySelector("#interact").hidden &&
     document.querySelector("#interact span").textContent === "Спросить Серёгу"`), "pocket navigator action");
@@ -276,7 +300,10 @@ try {
   const ordinarySave = await page('localStorage.getItem("pearl-plaza-pc-story")');
   await key("KeyE", "у");
   await waitForScene("grisha_balcony");
-  await poll(() => page('window.grishaDrawTrace.during?.actor.y > 2'), "Grisha appears above the landing in the scene");
+  await poll(() => page(`(() => {
+    const shot = window.grishaDrawTrace.during;
+    return shot && shot.markPresent && !shot.actor.hidden && shot.actor.y > 2 && Math.abs(shot.actor.earAngle) > .15;
+  })()`), "Grisha flaps his ears on the later descent while Mark waits beside Denis");
   assert.equal(await page('window.grishaDrawTrace.first === undefined'), true, "the playable landing has yet to occur");
   await click("#skip");
   await hudOpen();
@@ -315,13 +342,18 @@ try {
     await poll(() => page('document.querySelector("#stages").open'), "checkpoint dialog");
     if (ending) await click(`input[value="${ending}"]`);
     const stage = stages.find(stage => stage.id === id);
-    await click(`[data-stage="${stage.code}"]`);
-    await objectiveReady();
-    if (id === "canal_snake") await screenshot("pc-canal");
-    if (id === "artem_wake") await screenshot("pc-artem");
     const firstScene = await page("window.renderedSceneIds.length");
-    await key("KeyE", "у");
+    await click(`[data-stage="${stage.code}"]`);
     const edge = stage.edges.find(choice => choice.when === "always" || choice.when === ending);
+    if (id === "canal_snake") {
+      assert(stage.trigger.autoApproach);
+      await waitForScene(edge.clips[0]);
+      await screenshot("pc-canal");
+    } else {
+      await objectiveReady();
+      if (id === "artem_wake") await screenshot("pc-artem");
+      await key("KeyE", "у");
+    }
     if (ending) assert(edge.clips.includes(`ending_${ending}`) && edge.clips.includes("epilogue"));
     for (const clip of edge.clips) {
       await poll(() => page(`window.renderedSceneIds.slice(${firstScene}).includes(${JSON.stringify(clip)})`),

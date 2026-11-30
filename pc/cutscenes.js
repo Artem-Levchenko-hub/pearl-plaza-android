@@ -6,6 +6,9 @@
     const t = clamp(value, 0, 1);
     return t * t * (3 - 2 * t);
   };
+  const grishaArc = new Set(["grisha_call", "grisha_wait", "grisha_hall", "grisha_balcony"]);
+  // Follow the takeoff, touchdown and handoff in balcony_shot.py.
+  const takeoff = 8.48, touchdown = 12.20, handoff = 13.10;
 
   function create(data, collision) {
     const sources = new Map();
@@ -29,6 +32,12 @@
       return null;
     }
 
+    function markForStage(id, denis, actors) {
+      if (!grishaArc.has(id)) return null;
+      const location = castPoint(denis, denis.yaw + .22, [denis, ...actors]);
+      return location && {...location, id: "mark", yaw: denis.yaw, speed: denis.speed};
+    }
+
     function begin(shot, player) {
       const beforeParty = shot.id === "post_credits";
       const source = beforeParty ? revealStage : sources.get(shot.id);
@@ -49,12 +58,17 @@
       if (shot.id === "grisha_balcony") ids.add("grisha");
 
       const actors = [];
+      const mark = markForStage(shot.id, denis, actors);
+      if (mark) {
+        actors.push(mark);
+        ids.delete("mark");
+      }
       for (const id of ids) {
         const location = id === "seryoga" && (shot.id === "seryoga_ashtray" || beforeParty) ? anchor :
           id === "grisha" && shot.id === "grisha_balcony" ? data.sceneHandoffs.grisha_balcony.actors[0] :
           castPoint(anchor, denis.yaw + actors.length * 1.25, [denis, ...actors]);
         if (!location) continue;
-        actors.push({...location, id, yaw: Math.atan2(denis.x - location.x, location.z - denis.z),
+        actors.push({...location, id, yaw: location.yaw ?? Math.atan2(denis.x - location.x, location.z - denis.z),
           resting: id === "artem" && ["clinic_bench", "artem_wakes"].includes(shot.id)});
       }
       return {shot, anchor, denis, actors, pocket, clinic: ["clinic_bench", "artem_wakes"].includes(shot.id)};
@@ -84,23 +98,33 @@
       const reveal = shot.id === "seryoga_ashtray";
       const tiny = reveal || shot.id === "post_credits";
       const epilogue = shot.id === "epilogue";
+      const balcony = shot.id === "grisha_balcony";
       const emergence = reveal ? smooth((seconds - (shot.cues.find(entry => entry.speaker === "seryoga")?.start ?? 2) + .35) / 1.8) : 1;
       const actors = scene.actors.map(actor => {
-        const talking = actor.id === cue?.speaker;
-        let y = actor.y, scale = 1, spread = talking ? .16 + .10 * Math.sin(seconds * 5) : 0;
+        const talking = actor.id === cue?.speaker && !(actor.id === "mark" && grishaArc.has(shot.id));
+        let x = actor.x, y = actor.y, z = actor.z, earAngle = 0;
+        let scale = 1, spread = talking ? .16 + .10 * Math.sin(seconds * 5) : 0;
+        let hidden = false;
         if (actor.id === "seryoga" && tiny) {
           y += .06 + .13 * emergence;
           scale = .05 + .17 * emergence;
           spread += .43 * emergence;
         }
         if (actor.id === "seryoga" && epilogue) scale = .18 + .82 * smooth((progress - .59) / .19);
-        if (actor.id === "grisha" && shot.id === "grisha_balcony") {
-          y += 9 * (1 - smooth((progress - .42) / .50));
-          spread += .8 * (1 - smooth((progress - .74) / .22));
+        if (actor.id === "grisha" && balcony) {
+          const flight = clamp((seconds - takeoff) / (touchdown - takeoff), 0, 1);
+          const sweep = Math.sin(Math.PI * flight);
+          hidden = seconds < takeoff;
+          x += -3.5 * (1 - flight) + 4.3 * sweep;
+          z -= .7 * (1 - flight) + .8 * sweep;
+          y += 16.4 * (1 - smooth(flight));
+          spread += .8 * (1 - smooth((flight - .75) / .25));
+          const flap = smooth((seconds - takeoff) / .28) * (1 - smooth((seconds - touchdown + .42) / .42));
+          earAngle = .84 * flap * Math.sin((seconds - takeoff + .3) * 2 * Math.PI * 1.83);
         }
         if (actor.id === "vlad" && shot.id.startsWith("vlad_")) spread += .32 + .19 * Math.sin(seconds * 6);
-        return {...actor, y, scale, spread,
-          hidden: actor.id === "seryoga" && ((reveal && emergence === 0) || (epilogue && progress < .35)),
+        return {...actor, x, y, z, scale, spread, earAngle,
+          hidden: hidden || actor.id === "seryoga" && ((reveal && emergence === 0) || (epilogue && progress < .35)),
           lookPitch: talking ? .07 * Math.sin(seconds * 4) : 0};
       });
       const speaker = actors.find(actor => actor.id === cue?.speaker && !actor.hidden);
@@ -116,7 +140,7 @@
         target[1] += (anchor.y + .28 - target[1]) * close;
         target[2] += (anchor.z - target[2]) * close;
       }
-      const falling = shot.id === "grisha_balcony" && actors.find(actor => actor.id === "grisha");
+      const falling = balcony && actors.find(actor => actor.id === "grisha" && !actor.hidden);
       if (falling) {
         const altitude = falling.y - anchor.y;
         const tracking = .62 * smooth(altitude / 2);
@@ -124,15 +148,15 @@
         target[1] += altitude * .8;
         target[2] += (falling.z - target[2]) * tracking;
       }
-      const camera = view(target, denis.yaw + .57 + .37 * smooth(progress), 4.35 - close * 2.9,
-        .85 - close * .47, 54 - close * 12);
+      const camera = balcony && seconds >= handoff ? data.sceneHandoffs.grisha_balcony.view :
+        view(target, denis.yaw + .57 + .37 * smooth(progress), 4.35 - close * 2.9, .85 - close * .47, 54 - close * 12);
       return {camera, caption: cue?.caption ?? "", player: denis, actors, time: seconds, hour,
         clinic: scene.clinic ? [clinic.x, clinic.y, clinic.z] : null,
         thimble: tiny ? [anchor.x, anchor.y, anchor.z] : null,
         pocketSeryoga: Boolean(scene.pocket || (epilogue && progress < .35))};
     }
 
-    return {begin, frame};
+    return {begin, frame, markForStage};
   }
 
   globalThis.PearlCutscenes = {create};

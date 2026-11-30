@@ -336,6 +336,19 @@ final class NpcSystem {
         if (!actor.vehicleReturning) actor.speed = 0f;
     }
 
+    boolean placeStoryActor(Actor actor, float x, float z, float heading) {
+        if (actor == null || actor.kind != Kind.STORY || actor.reactingToImpact()) return false;
+        float y = environment.floor(x, z);
+        if (!finite(y) || !environment.canOccupy(x, z, RADIUS, y) || occupied(actor, x, y, z, RADIUS)) return false;
+        actor.x = actor.homeX = actor.goalX = x;
+        actor.z = actor.homeZ = actor.goalZ = z;
+        actor.y = y;
+        actor.heading = wrapAngle(heading);
+        actor.speed = actor.swing = actor.running = 0f;
+        actor.vehicleReturning = false;
+        return true;
+    }
+
     void leaveBicycle(Actor a, float x, float y, float z, float heading, boolean pursue, float heroX, float heroZ) {
         a.onBicycle = false;
         if (a.ragdoll != null && a.ragdoll.active()) {

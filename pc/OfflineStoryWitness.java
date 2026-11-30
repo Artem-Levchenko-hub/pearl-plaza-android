@@ -100,6 +100,7 @@ public final class OfflineStoryWitness {
             result.put("approach", approach(inactive, runner, stage.x, stage.y, stage.z, !stage.chasingMark()));
             result.put("trigger", object("kind", actor == null ? "marker" : "actor",
                     "appearance", actor == null ? null : actor.appearance, "grounded", true,
+                    "autoApproach", inactive.approach(runner, true),
                     "radius", stage.chasingMark() ? floatField(MarkEncounter.class, "CATCH_DISTANCE")
                             : floatField(BirthdayScenario.class, "TALK_RANGE"),
                     "levelTolerance", floatField(BirthdayScenario.class, "LEVEL_RANGE")));

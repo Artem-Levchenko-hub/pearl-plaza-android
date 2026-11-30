@@ -31,7 +31,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private static final long VOICE_CHECK_NANOS=200_000_000L;
     private static final String BIRTHDAY_PROGRESS="birthdayProgress";
     private static final String BIRTHDAY_CUTSCENE="birthdayFilm", CUTSCENE_POSITION="birthdayFilmPosition";
-    private static final String LIVE_TIMELINE="birthdayLiveTimeline";
+    private static final String LIVE_TIMELINE="birthdayTimelineRevision", LEGACY_TIMELINE="birthdayLiveTimeline";
     private static final String LIVE_POSE_CLIP="birthdayLivePose", MARK_CHASE="birthdayMarkChase";
     private static final String[] LIVE_POSE_FIELDS={"x","y","z","yaw","heading","pitch","cameraDistance"};
     private GLSurfaceView surface;
@@ -77,9 +77,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         restoredCutscenePosition=pendingCutscene==null?0:state==null?saved.getInt(CUTSCENE_POSITION,0)
                 :state.getInt(CUTSCENE_POSITION,saved.getInt(CUTSCENE_POSITION,0));
         LiveCutscene.Shot restoredShot=LiveCutscene.Shot.forClip(pendingCutscene);
-        // Old video positions and the earlier Seryoga script need the new scene's opening.
-        boolean currentTimeline=state==null?saved.getBoolean(LIVE_TIMELINE,false):state.getBoolean(LIVE_TIMELINE,false);
-        restoredCutscenePosition=LiveCutscene.resumePosition(restoredShot,restoredCutscenePosition,currentTimeline);
+        int timelineRevision=state==null
+                ?saved.getInt(LIVE_TIMELINE,saved.getBoolean(LEGACY_TIMELINE,false)?1:0)
+                :state.getInt(LIVE_TIMELINE,state.getBoolean(LEGACY_TIMELINE,false)?1:0);
+        restoredCutscenePosition=LiveCutscene.resumePosition(restoredShot,restoredCutscenePosition,timelineRevision);
         if(state==null&&!saved.contains(BIRTHDAY_PROGRESS))scene.birthday.queueArrival();
         scene.inventory.restoreState(state==null?saved.getInt("inventory",0):state.getInt("inventory",saved.getInt("inventory",0)));
         scene.setTerritoryMode(saved.getBoolean("territoryMode",saved.getBoolean("apocalypse",true)));
@@ -488,7 +489,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             b.putFloatArray(MARK_CHASE,scene.birthday.saveMarkChase());
             b.putString(BIRTHDAY_CUTSCENE,finished?null:pendingCutscene);
             b.putInt(CUTSCENE_POSITION,finished?0:birthdayCutscenePosition());
-            b.putBoolean(LIVE_TIMELINE,true);
+            b.putInt(LIVE_TIMELINE,LiveCutscene.TIMELINE_REVISION);
             b.putFloat("dayHour",scene.day.hour());
             b.putInt("inventory",scene.inventory.saveState());
             b.putInt("health",scene.vitals.health());
@@ -517,7 +518,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 .putInt("territoryProgress",b.getInt("territoryProgress"))
                 .putInt(BIRTHDAY_PROGRESS,b.getInt(BIRTHDAY_PROGRESS))
                 .putString(BIRTHDAY_CUTSCENE,id).putInt(CUTSCENE_POSITION,b.getInt(CUTSCENE_POSITION))
-                .putBoolean(LIVE_TIMELINE,true);
+                .putInt(LIVE_TIMELINE,LiveCutscene.TIMELINE_REVISION);
         if(LiveCutscene.Shot.forClip(id)!=null&&b.containsKey("x")){
             edit.putString(LIVE_POSE_CLIP,id);
             for(String field:LIVE_POSE_FIELDS)edit.putFloat(LIVE_POSE_CLIP+"."+field,b.getFloat(field));
@@ -703,7 +704,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         savedBirthdayProgress=scene.birthday.saveState();
         SharedPreferences.Editor edit=getPreferences(MODE_PRIVATE).edit().putInt(BIRTHDAY_PROGRESS,savedBirthdayProgress)
                 .putString(BIRTHDAY_CUTSCENE,pendingCutscene).putInt(CUTSCENE_POSITION,birthdayCutscenePosition())
-                .putBoolean(LIVE_TIMELINE,true);
+                .putInt(LIVE_TIMELINE,LiveCutscene.TIMELINE_REVISION);
         if(LiveCutscene.Shot.forClip(pendingCutscene)==null)edit.remove(LIVE_POSE_CLIP);
         edit.apply();
     }

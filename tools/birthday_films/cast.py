@@ -1,15 +1,14 @@
 """The shipped hero and NPC renderers driven by continuous storyboard poses."""
 from dataclasses import dataclass
-from ctypes import c_ssize_t
 import math
 import struct
 
 import numpy as np
 from PIL import Image
 
-from artem_cloth import Jacket, deform
+from artem_cloth import ensure_fitted_jacket, front_point
 from seryoga_model import build_seryoga
-from glscene import ARRAY_BUFFER, BYTE, ELEMENT_ARRAY_BUFFER, FLOAT, P, UNSIGNED_BYTE, U, GameMesh, Program
+from glscene import ARRAY_BUFFER, BYTE, ELEMENT_ARRAY_BUFFER, FLOAT, UNSIGNED_BYTE, U, GameMesh, Program
 from stagekit import Prop, clamp, local, mix, rgb, smooth
 
 
@@ -27,7 +26,7 @@ CAST = {
     'mark': Style(('667c58','494944','815d4e','302e2c'), 1.04, 1.02),
     'mark_costume': Style(('78624f','53473b','815d4e','302e2c'), 1.04, 1.02, 'human', 'dog'),
     'seryoga': Style(('d3c7d6','343238','ca9d85','422c24'), .98, .95),
-    'artem': Style(('5d7d8a','353b47','c29c83','403238'), 1., 1.19, 'human', 'chest'),
+    'artem': Style(('5d7d8a','353b47','c29c83','403238'), 1., 1.19),
     'liza': Style(('76524a','303a42','d5a98f','694638'), .93, .91, 'human', 'bun'),
     'grisha': Style(('202124','353b46','d3a991','231e1d'), mesh='grisha'),
     'woman': Style(('8e414a','252932','d5a48e','382729'), .96, .85, 'human', 'long'),
@@ -161,10 +160,13 @@ def npc_hand(actor, time, *, right):
     return actor_point(actor,(x+.196*side,y+1.395,dz0+dz1),time)
 
 
+def artem_jacket_point(actor, time, x, y, *, gap=.012):
+    """Locate a point near the front of the jacket on the posed game rig."""
+    return actor_point(actor, front_point(x,y,gap), time)
+
+
 def artem_jacket_grasp(actor, time):
-    """Follow the deformed forward fabric at the visible side of the chest."""
-    point, = deform(((.137,1.272,-.068),),*actor.jacket,abs(math.sin(actor.pitch)))
-    return actor_point(actor, (point[0]+.014,point[1],point[2]-.013), time)
+    return artem_jacket_point(actor,time,.137,1.272,gap=.013)
 
 
 def accessories(actor, time):
@@ -201,11 +203,6 @@ def accessories(actor, time):
                 fitted('sphere', (0.,1.580,-.168), (.060,.043,.041), '#3a2c26'),
                 fitted('capsule', (-.107,1.690,.024), (.074,.224,.106), '#604638', roll=-.33),
                 fitted('capsule', (.107,1.690,.024), (.074,.224,.106), '#604638', roll=.33))
-    if hair == 'chest':
-        if actor.jacket is not None:
-            return ()
-        return tuple(fitted('sphere', (x,1.304,-.082), (.180,.252,.264), style.palette[0], head=False,
-                            yaw=actor.yaw, pitch=-actor.pitch, shine=.025) for x in (-.093,.093))
     return ()
 
 
@@ -278,10 +275,12 @@ class NPCs:
         if self.artem_range is not None:
             with Image.open(artem_portrait) as image:
                 self.artem_texture = gl.texture(image, 2)
+        if self.artem_range is None:
+            self.artem_range = self.ranges[0]
         vertices,indices,self.seryoga_range = build_seryoga(vertices,indices)
-        self.jacket = Jacket(vertices,indices,self.artem_range or self.ranges[0])
-        self.vertex = gl.buffer(ARRAY_BUFFER, self.jacket.vertices)
-        self.index = gl.buffer(ELEMENT_ARRAY_BUFFER, self.jacket.indices)
+        vertices,indices,self.artem_range = ensure_fitted_jacket(vertices,indices,self.artem_range)
+        self.vertex = gl.buffer(ARRAY_BUFFER, vertices)
+        self.index = gl.buffer(ELEMENT_ARRAY_BUFFER, indices)
         portrait = directory / 'grisha-portrait.webp'
         if not portrait.is_file():
             portrait = assets / portrait.name
@@ -322,25 +321,21 @@ class NPCs:
             if actor.name == 'seryoga':
                 count, offset = self.seryoga_range
                 texture = self.portrait
-            elif actor.name == 'artem' and self.artem_range is not None:
+            elif actor.name == 'artem':
                 count, offset = self.artem_range
-                texture = self.artem_texture
+                texture = self.artem_texture or self.portrait
             else:
                 count, offset = self.ranges[3 if glasses else i]
                 texture = self.portrait
             if texture != active_texture:
                 gl.bind_texture(2, texture)
                 active_texture = texture
-            if actor.name == 'artem' and actor.jacket is not None:
-                cloth = self.jacket.pose(*actor.jacket,abs(math.sin(actor.pitch)))
-                gl.fn('glBufferSubData', None, U, c_ssize_t, c_ssize_t, P)(
-                    ARRAY_BUFFER,self.jacket.byte_offset,len(cloth),cloth)
-                count,offset = self.jacket.draw_range
             program.vectors('uPose[0]', 4, _npc_pose(actor, style, time))
             program.vectors('uPalette[0]', 3, [rgb(x) for x in style.palette])
             spread = actor.spread + (.38*actor.power + .20*math.sin(actor.phase) if actor.motion == 'dance' else 0.)
             program.floats('uFilmPose', spread, actor.head_pitch, actor.roll, actor.scale)
             program.floats('uFilmHeadLift', actor.head_lift)
+            program.floats('uGrishaEarAngle', actor.ear_flap if actor.name == 'grisha' else 0.)
             gl.elements(count, offset)
 
 

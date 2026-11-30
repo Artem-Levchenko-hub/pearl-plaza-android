@@ -457,7 +457,7 @@ final class Scene implements GLSurfaceView.Renderer {
             cutsceneElapsed=0f;
         }
         if(live!=null){
-            live.advance(live.shot.authored||live.atSeryoga()?cutsceneElapsed:elapsed);
+            live.advance(cutsceneElapsed);
             if(stageData!=null){
                 drawAuthoredCutscene(live,stageData.sample(live.seconds()),now);
                 frames++;
@@ -575,7 +575,9 @@ final class Scene implements GLSurfaceView.Renderer {
         impacts.advance(world,dt);
         boolean afloat=water.swimming()||water.riding();
         boolean npcOnFoot=vehicle==null&&!mounted&&!water.ownsRunner()&&vitals.alive();
-        birthday.update(dt,runner,npcOnFoot&&live==null,live!=null&&live.atVlad()?live.dance():1f);
+        boolean storyOnFoot=npcOnFoot&&live==null;
+        birthday.update(dt,runner,storyOnFoot,live!=null&&live.atVlad()?live.dance():1f);
+        birthday.approach(runner,storyOnFoot);
         NpcSystem.Actor vlad=birthday.vladActor(),mark=birthday.mark.actor();
         if(live!=null&&live.atMark())birthday.mark.direct(live,runner,dt);
         updateSeryogaPasser(live,dt);
@@ -767,7 +769,7 @@ final class Scene implements GLSurfaceView.Renderer {
                 stagePropsLoaded=true;
             }
             stageData=BirthdayStageData.read(data);
-            if(live.shot==LiveCutscene.Shot.GRISHA_BALCONY)prepareGrishaLanding();
+            if(live.shot==LiveCutscene.Shot.GRISHA_BALCONY)prepareGrishaLanding(stageData.sample(live.shot.duration));
             // The actors in the 3D set cast their own contact shadows.
             glBindFramebuffer(GL_FRAMEBUFFER,shadowTarget);
             glClearColor(0,0,0,0);
@@ -923,10 +925,6 @@ final class Scene implements GLSurfaceView.Renderer {
         int cue=vladCrowd.takeCall();
         if(live!=null&&!live.allowsCrowd())cue=-1;
         NpcSystem.Actor source=cue>=0?vladCrowd.girl(cue):null;
-        if(live!=null&&live.takeGirlLine()){
-            source=vladCrowd.girl(1);
-            cue=VladCrowd.COUNT;
-        }
         if(source==null)return;
         float dx=source.x-eyeX,dy=source.y+1.48f-eyeY,dz=source.z-eyeZ;
         float gain=.90f/(1f+(dx*dx+dy*dy+dz*dz)/64f);
@@ -1049,7 +1047,7 @@ final class Scene implements GLSurfaceView.Renderer {
         }
     }
 
-    private void prepareGrishaLanding(){
+    private void prepareGrishaLanding(BirthdayStageData.Frame last){
         synchronized(rides){
             BirthdayScenario.Stage place=BirthdayScenario.Stage.GRISHA_BALCONY;
             float support=world.floorNear(place.x,place.z,place.y);
@@ -1060,6 +1058,10 @@ final class Scene implements GLSurfaceView.Renderer {
                 landed.x=place.x;landed.y=support;landed.z=place.z;
                 landed.heading=BirthdayScenario.DENIS_LANDING_HEADING;
                 runner=landed;
+                if(last.dogCount>0){
+                    float[] dogPose=last.dogs[0].pose;
+                    birthday.mark.stageForHandoff(dogPose[0],dogPose[2],dogPose[3]);
+                }
                 day.setHour(BirthdayScenario.GRISHA_VIEW_HOUR);
                 resetBirthdayView(BirthdayScenario.GRISHA_VIEW_YAW,BirthdayScenario.GRISHA_VIEW_PITCH,
                         BirthdayScenario.GRISHA_VIEW_DISTANCE);

@@ -482,6 +482,7 @@
     actor(p, pose, colors, tint, actor, range, stat) {
       p.vec4('uPose[0]', pose); p.vec3('uPalette[0]', colors); p.vec3('uLighting', tint);
       p.vec4('uFilmPose', [actor.spread ?? 0, actor.lookPitch ?? 0, actor.roll ?? 0, actor.scale ?? 1]);
+    p.number('uGrishaEarAngle', actor.earAngle ?? 0);
       const gl = this.gl;
       gl.drawElements(gl.TRIANGLES, range[0], gl.UNSIGNED_SHORT, range[1]);
       stat.drawCalls++; stat.triangles += range[0] / 3;

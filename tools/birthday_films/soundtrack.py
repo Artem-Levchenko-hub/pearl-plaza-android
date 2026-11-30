@@ -226,10 +226,10 @@ def soundtrack(shot, seconds):
         m.add(2.50,metal(m),.25,.13)
         m.add(2.53,swish(m,.13),.063,.15)
         steps(m,3.22,5.20,5,.071)
-        if seconds > 40:
-            m.add(29.78,metal(m,.21),.058,.17)
-            m.add(43.89,swish(m,.43),.073,-.15)
-            m.add(45.76,swish(m,.71),.092,-.11)
+        if seconds > 30:
+            m.add(15.23,metal(m,.21),.058,.17)
+            m.add(28.16,swish(m,.43),.073,-.15)
+            m.add(29.88,swish(m,.71),.092,-.11)
         else:
             m.add(11.80,metal(m,.22),.045,.17)
             m.add(12.34,swish(m,.43),.073,-.15)
@@ -244,18 +244,21 @@ def soundtrack(shot, seconds):
         m.add(4.93,contact(m,.28),.080,-.09)
         m.add(6.47,swish(m,1.08),.102,.02)
         m.add(7.34,contact(m,.33),.110,-.03)
+    if shot == 'bakery_liza':
+        m.add(4.04,swish(m,.18),.065,-.11)
+        m.add(4.83,contact(m,.15),.045,.09)
     if shot == 'grisha_balcony':
-        from balcony_shot import GRISHA_TOUCH, WOMAN_TOUCH
-        cry = balcony_cry(m,3.31)
+        from balcony_shot import GRISHA_TAKEOFF, GRISHA_TOUCH, RELEASE, WOMAN_TOUCH
+        cry = balcony_cry(m, WOMAN_TOUCH - RELEASE - .20)
         approach = np.linspace(0.,1.,len(cry))
-        m.add(.57,cry*(.34+.66*approach**.78),.72, -.62+.70*approach)
-        m.add(.41,swish(m,3.46),.093,-.19)
+        m.add(RELEASE+.10,cry*(.34+.66*approach**.78),.72, -.62+.70*approach)
+        m.add(RELEASE-.08,swish(m,WOMAN_TOUCH-RELEASE),.093,-.19)
         m.add(WOMAN_TOUCH,contact(m,.24),.16,.12)
         m.add(WOMAN_TOUCH+.14,contact(m,.17),.068,.15)
-        m.add(3.99,balcony_cry(m,.33,pitch=.70),.20,-.18)
-        steps(m,4.45,5.41,4,.095)
-        for i, at in enumerate((5.49,6.18,6.91,7.66,8.42,8.96)):
-            m.add(at,swish(m,.56),.15-.013*i,-.19+.052*i)
+        m.add(WOMAN_TOUCH+.03,balcony_cry(m,.33,pitch=.70),.20,-.18)
+        steps(m,GRISHA_TAKEOFF-1.21,GRISHA_TAKEOFF-.25,4,.095)
+        for i, at in enumerate(np.arange(GRISHA_TAKEOFF, GRISHA_TOUCH-.10, .39)):
+            m.add(at,swish(m,.27),.083-.004*i,-.19+.036*i)
         m.add(GRISHA_TOUCH,contact(m,.28),.20,-.09)
         m.add(GRISHA_TOUCH+.18,swish(m,.63),.064,-.06)
     if shot == 'canal_snake':
@@ -265,11 +268,9 @@ def soundtrack(shot, seconds):
         m.add(4.92,pour(m)[:round(.43*RATE)],.072,-.08)
     if shot == 'canal_lift':
         steps(m,.30,1.65,4,.074)
-        for at,side in ((2.21,-.18),(3.94,.12)):
-            m.add(at,swish(m,.74),.136,side)
-            m.add(at+.29,contact(m,.24),.179,side)
-            m.add(at+.59,contact(m,.32),.105,-side)
-        m.add(5.42,swish(m,.40),.103,-.11)
+        m.add(4.92,contact(m,.34),.20,-.16)
+        m.add(4.98,swish(m,.49),.13,.13)
+        steps(m,6.25,7.92,4,.044)
     if shot == 'canal_bucket':
         steps(m,.20,.86,3,.075)
         m.add(1.34,metal(m,.40),.181,-.21)

@@ -207,7 +207,8 @@ def write_frame(stream, frame, previous, time, hero_motion):
         identity = CAST_SLOT[actor.name] * 16 + repeats[actor.name]
         repeats[actor.name] += 1
         stream.write(NPC.pack(ACTOR_MODEL.get(actor.name, 0), identity, *palette, *pose,
-                              spread, actor.head_pitch, actor.roll, actor.scale, actor.head_lift))
+                              spread, actor.head_pitch, actor.roll, actor.scale,
+                              actor.ear_flap if actor.name == 'grisha' else actor.head_lift))
     heroes = [actor for actor in frame.actors if actor.name == 'denis' and actor.scale > 0.]
     if len(heroes) > 1:
         raise ValueError('Multiple simultaneous Denis actors')

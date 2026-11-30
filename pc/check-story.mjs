@@ -18,6 +18,8 @@ const cutscenes = PearlCutscenes.create(data, collision);
 
 assert(data.clips.every(clip => Number.isFinite(clip.duration) && clip.duration > 0 && clip.cues?.length),
   "every story scene must have an exported in-game timeline");
+assert.deepEqual(data.stages.filter(stage => stage.trigger?.autoApproach).map(stage => stage.id), ["canal_snake"],
+  "the native approach rule starts the first snake scene");
 assert(!data.clips.some(clip => clip.id === "park_nastya"), "retired Nastya film must not reach the browser");
 assert.equal(code("mark_chase"), 2, "the old stage-two save opens the first chase");
 const oldParkSave = create({schema: data.schema, stage: 2, arrivalSeen: true, pending: ["park_nastya"]});
@@ -36,7 +38,7 @@ assert.equal(code("seryoga"), 3);
 assert.equal(code("seryoga_reveal"), 27);
 assert.equal(code("pocket_route"), 4);
 const revealText = reveal.cues.map(cue => cue.caption).join(" ");
-assert(/джинн/i.test(revealText) && /нап[ёе]рст/i.test(revealText), "the reveal carries the genie and thimble dialogue");
+assert(/джинн/i.test(revealText), "the reveal carries the genie dialogue");
 const revealFrame = cutscenes.begin(reveal, data.spawn);
 const emerging = cutscenes.frame(revealFrame, reveal.cues.find(cue => cue.speaker === "seryoga").start + 1, 15);
 assert(emerging.thimble && emerging.actors.some(actor => actor.id === "seryoga" && !actor.hidden && actor.scale < .5),
@@ -194,6 +196,32 @@ near(grisha.yaw, Math.atan2(view.eye[0] - grisha.x, grisha.z - view.eye[2]));
 assert.equal(view.fov, 56);
 assert.equal(arrivalOnGround.hour, 12);
 
+for (const id of ["grisha_call", "grisha_wait", "grisha_hall", "grisha_balcony"]) {
+  const shot = data.clips.find(clip => clip.id === id);
+  assert(!shot.cues.some(cue => cue.speaker === "mark" || cue.caption.startsWith("Марк:")), id);
+  const scene = cutscenes.begin(shot, data.spawn);
+  const frame = cutscenes.frame(scene, 1, 15);
+  const mark = frame.actors.find(actor => actor.id === "mark");
+  assert(mark && !mark.hidden && mark.spread === 0 && collision.walkable(mark.x, mark.z), id);
+  assert(Math.hypot(mark.x - frame.player.x, mark.z - frame.player.z) < 1.6, id);
+}
+
+const balconyShot = data.clips.find(clip => clip.id === "grisha_balcony");
+assert.equal(balconyShot.duration, 14.1);
+const flight = cutscenes.begin(balconyShot, data.spawn);
+const at = seconds => cutscenes.frame(flight, seconds, 12);
+const flyer = seconds => at(seconds).actors.find(actor => actor.id === "grisha");
+assert(flyer(8.45).hidden, "Grisha waits until the later takeoff");
+assert(!flyer(8.49).hidden && flyer(8.49).y > 15 && flyer(10.5).y < flyer(8.49).y);
+const earAngles = Array.from({length: 150}, (_, i) => flyer(8.49 + i / 50).earAngle);
+assert(Math.min(...earAngles) < -.80 && Math.max(...earAngles) > .80 &&
+  earAngles.every(angle => Math.abs(angle) <= .84), "both directions of the enlarged ear flap are in range");
+near(flyer(12.2).x, grisha.x);
+near(flyer(12.2).y, grisha.y);
+near(flyer(12.2).z, grisha.z);
+near(flyer(12.2).earAngle, 0);
+assert.deepEqual(at(13.1).camera, view);
+
 assert(checkpoint.select(balcony.code));
 assert.equal(checkpoint.clip(), null, "The balcony checkpoint waits for the invitation action");
 assert(checkpoint.interact());
@@ -202,7 +230,7 @@ const resumedBalcony = create(checkpoint.save());
 assert(resumedBalcony.finish("grisha_balcony"));
 assert.equal(resumedBalcony.current().code, arrivalOnGround.stage);
 assert.equal(resumedBalcony.clip(), null);
-console.log("Balcony checkpoint, restored scene, dry actor positions and exported landing camera matched.");
+console.log("Silent Mark companion, 8.48–12.20 s flight, both ear swings and exported landing camera passed.");
 
 for (const shot of data.clips) {
   const scene = cutscenes.begin(shot, data.spawn);

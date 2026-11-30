@@ -11,7 +11,8 @@ def check(apk):
     stages = {p.stem for p in (ROOT / 'story').glob('*.bin')} - {'props'}
     if len(stages) != 18:
         raise ValueError(f'Expected 18 authored 3D scenes, got {len(stages)}')
-    audio = {f'story-audio/{name}.m4a' for name in stages | {'seryoga_ashtray'}}
+    native = {'arrival', 'vlad_dance', 'park_mark', 'mark_bond', 'vlad_again', 'seryoga_ashtray'}
+    audio = {f'story-audio/{name}.m4a' for name in stages | native}
     scenes = {f'story/{name}.bin' for name in stages | {'props'}} | {'story/ink.png', 'seryoga-thimble.bin'}
 
     with ZipFile(apk) as archive:

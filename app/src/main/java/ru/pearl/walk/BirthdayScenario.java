@@ -85,7 +85,7 @@ final class BirthdayScenario {
         SERYOGA_REVEAL(27, 2, "Поговори с Серёгой", "", null, ASHTRAY_X, ASHTRAY_Z, 0f, Clip.SERYOGA_ASH_TRAY),
         POCKET_ROUTE(4, 3, "Сверь путь к поликлинике", "Путь к поликлинике", "Спросить дорогу", -10.17f, 191.00f),
         CLINIC_BENCH(5, 3, "Найди Артёма у поликлиники", "Лавочка", "Попробовать разбудить", CLINIC_X, CLINIC_Z),
-        BAKERY_LIZA(6, 3, "Зайди к Лизе за хлебом", "Хлебник", "Сделать комплимент Лизе", -88.35f, 185.10f),
+        BAKERY_LIZA(6, 3, "Зайди к Лизе за хлебом", "Хлебник", "Купить хлеб у Лизы", -88.35f, 185.10f),
         ARTEM_WAKE(7, 3, "Разбуди Артёма хлебом", "Лавочка", "Поднести хлеб", CLINIC_X, CLINIC_Z),
         GRISHA_CALL(8, 4, "Позвони Грише по дороге", "Звонок Грише", "Позвонить", -91.84f, -258.30f),
         GRISHA_WAIT(9, 4, "Дождись Гришу во дворе на Черокова, 22", "Двор Гриши", "Подождать", GRISHA_YARD_X, GRISHA_YARD_Z),
@@ -332,6 +332,10 @@ final class BirthdayScenario {
         if (actor != null && !resting) actor.storyCrouch *= Math.max(0f, 1f - dt * 5f);
     }
 
+    synchronized boolean approach(Runner runner, boolean available) {
+        return stage == Stage.CANAL_SNAKE && interact(runner, available);
+    }
+
     synchronized String action(Runner runner, boolean available) {
         return canInteract(runner, available) ? stage.action : null;
     }
@@ -369,9 +373,7 @@ final class BirthdayScenario {
                         "Серёга: Так не встанет. Возьми хлеб у Лизы.");
                 break;
             case BAKERY_LIZA:
-                advance(Stage.ARTEM_WAKE, Clip.BAKERY_LIZA,
-                        "Лиза: За хороший комплимент хлеб твой.",
-                        "Лиза: Передай Артёму, что он мне должен.");
+                advance(Stage.ARTEM_WAKE, Clip.BAKERY_LIZA);
                 break;
             case ARTEM_WAKE:
                 advance(Stage.GRISHA_CALL, Clip.ARTEM_WAKES,
@@ -388,7 +390,6 @@ final class BirthdayScenario {
             case GRISHA_WAIT:
                 advance(Stage.GRISHA_HALL, Clip.GRISHA_WAIT,
                         "Прошло ещё пятнадцать минут.",
-                        "Марк: Мы уже весь двор обошли. Он так и не вышел?",
                         "Денис: Пойду постучу.");
                 break;
             case GRISHA_HALL:
@@ -402,14 +403,11 @@ final class BirthdayScenario {
                 break;
             case GRISHA_BALCONY:
                 advance(Stage.CANAL_SNAKE, Clip.GRISHA_BALCONY,
-                        "Гриша: Уши раскрылись как парашют!",
+                        "Гриша: Вот что значит летать на ушах!",
                         "Денис: Все в сборе. Пойдём вдоль канала.");
                 break;
             case CANAL_SNAKE:
-                advance(Stage.CANAL_BUCKET, Clip.CANAL_LIFT,
-                        "Серёга: Матисовский змей. Ну-ка, подними!",
-                        "Серёга: Что, тяжело? Триста миллионов тонн.",
-                        "Марк: Он весь горячий. Давай ведро холодной воды.");
+                advance(Stage.CANAL_BUCKET, Clip.CANAL_LIFT);
                 break;
             case CANAL_BUCKET:
                 advance(Stage.CANAL_DOUSE, Clip.CANAL_BUCKET, "Денис набрал холодную воду.");

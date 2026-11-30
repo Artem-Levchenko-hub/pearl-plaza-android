@@ -1,7 +1,11 @@
 """Three additional films on the surveyed exterior story route."""
 from dataclasses import replace
-from math import cos, pi, sin, tau
+from functools import lru_cache
+from math import atan2, cos, hypot, pi, sin, tau
+from pathlib import Path
 
+from cast import _poses
+from mark_dog import DogActor, DogAsset
 from staged import CANAL, CANAL_BUCKET, DENIS_ENTRY, camera, line, looked, pocket, serpent, shift
 from stagekit import Actor, Camera, Frame, Prop, beam, facing, local, mix, progress, smooth
 
@@ -12,6 +16,8 @@ RAMP_LANDING = (-49.079, -3.65, 347.26)
 RAMP_TOE = (-49.079, -3.65, 346.09)
 # The facade at this world position is z=216.7988 metres. The vestibule is film set dressing.
 DOOR_HINGE = (54.45, .992, 216.956)
+CANAL_LIFT_DURATION = 15.4
+SERPENT_RELEASE = 4.96
 
 
 def advance(name, a, b, t, start, stop, **pose):
@@ -34,56 +40,160 @@ def hold(denis, left=None, right=None, *, weight=1.):
     return replace(denis,hands=(point(left),point(right)))
 
 
-def canal_lift(t):
-    start = shift(CANAL,-.83,0.,2.92)
-    braced = shift(CANAL,-.80,0.,1.15)
-    first = smooth(t,2.22,2.78)*(1.-smooth(t,3.27,3.72))
-    second = smooth(t,3.83,4.58)*(1.-smooth(t,5.11,5.53))
-    load = .83*first + second
-    grip = smooth(t,1.76,2.49)*(1.-smooth(t,5.38,5.92))
-    recoil = smooth(t,5.25,5.57)*(1.-smooth(t,5.66,6.22))
-    shake = .012*sin(t*31.)*load
-    palms = (shift(CANAL,-.57+shake,.535, .26),shift(CANAL,-1.01+shake,.462,.47))
+def _lift_hero(t, start, brace, load, grip, recoil):
     if t < 1.78:
-        denis = advance('denis',start,braced,t,.26,1.78)
-    else:
-        pose = looked('denis', shift(braced,shake,0.,.16*recoil), shift(CANAL,-.72,0.,0.),
-                      motion='crouch' if grip>.22 else 'idle', power=grip,
-                      lean=.40*grip+.23*load-.29*recoil,drop=.32*grip-.087*load,
-                      arms=(.58+.42*grip,.84+.65*grip,.48+.50*grip,.96+.58*grip),
-                      gaze=.33*smooth(t,5.67,6.41),head_pitch=.24*grip-.22*recoil,
-                      roll=.035*sin(t*11.)*load,spread=.11)
-        denis = hold(pose,*palms,weight=grip*.99)
-    tiny,rim = pocket(denis,t,pointing=t<1.6 or t>6.14)
-    grisha_at = shift(CANAL,-2.20,0.,1.64)
-    grisha = looked('grisha',grisha_at,denis.at,head_pitch=.05+.13*grip,
-                    gaze=-.16+.24*recoil,arms=(.12,.63,.28+.62*recoil,.74+.63*recoil))
-    mark_at = shift(CANAL,-1.58,0.,2.28)
-    mark = looked('mark',mark_at,denis.at,lean=.17+.2*load,head_pitch=.17,
-                  arms=(.16,.49,.38,.79),drop=.063*load)
-    props = list(serpent(t,1.27))
-    props.append(rim)
-    skid = max(first,second) * (.50+.50*sin(t*28.)**2)
+        return advance('denis', start, brace, t, .26, 1.78)
+    shake = .012 * sin(t * 31.) * load
+    pose = looked('denis', shift(brace, shake, 0., .18 * recoil), shift(CANAL, -.72),
+                  motion='crouch' if grip > .22 else 'idle', power=grip,
+                  lean=.42 * grip + .20 * load - .43 * recoil, drop=.29 * grip - .07 * load,
+                  arms=(.48 + .52 * grip, .76 + .70 * grip, .44 + .50 * grip, .86 + .68 * grip),
+                  gaze=.56 * smooth(t, 7.0, 9.15), head_pitch=.26 * grip - .20 * recoil,
+                  roll=.035 * sin(t * 11.) * load, spread=.10)
+    left = shift(CANAL, -.57 + shake, .535, .26)
+    right = shift(CANAL, -1.01 + shake, .462, .47)
+    return hold(pose, left, right, weight=grip * .99)
+
+
+def _lift_passenger(denis, t):
+    tiny, rim = pocket(denis, t, pointing=t < 3.25 or t > 11.2)
+    # Move the pocket with the bent jacket using the authored chest pose.
+    drop, lean, _, _ = _poses(denis, t)
+
+    def chest(x, y, z):
+        angle = lean * smooth(y, .92, 1.36)
+        a, b = y - .90, z
+        return local(denis.at, denis.yaw, x, .90 - drop + cos(angle)*a - sin(angle)*b,
+                     sin(angle)*a + cos(angle)*b)
+
+    socket = chest(-.136, 1.073, -.170)
+    rim = replace(rim, at=chest(-.136, 1.141, -.191), pitch=lean * smooth(1.141, .92, 1.36))
+    if not SERPENT_RELEASE < t < 7.48:
+        return replace(tiny, at=socket), rim
+
+    u = progress(t, SERPENT_RELEASE, 7.48)
+    orbit = smooth(u, 0., .41) * (1. - smooth(u, .70, 1.))
+    height = 1.14 * sin(pi * u) ** 1.26
+    at = local(socket, denis.yaw, -.72 * orbit, height, 1.50 * orbit)
+    spin = tau * smooth(u, 0., 1.)
+    return replace(tiny, at=at, yaw=tiny.yaw + spin, motion='air', shadow=False,
+                   arms=(.27 + 1.1 * orbit, 1.27, .92 - .39 * orbit, 1.62),
+                   roll=.61 * orbit * sin(tau * u), pitch=-.34 * orbit), rim
+
+
+@lru_cache(maxsize=1)
+def _mark_asset():
+    return DogAsset(Path(__file__).resolve().parents[2] / 'app/src/main/assets')
+
+
+def _mark_nose(t):
+    start = shift(CANAL, .35, 0., 2.55)
+    stop = shift(CANAL, 2.35, 0., 1.38)
+    take = smooth(t, 6.27, 8.00)
+    sniff = smooth(t, 7.70, 8.16) * (1. - smooth(t, 8.32, 8.59))
+    recoil = smooth(t, 8.33, 8.65)
+    at = shift(mix(start, stop, take), .064 * recoil, 0., .28 * recoil)
+    held_yaw = facing(start, stop)
+    at_snake = facing(stop, shift(CANAL, 2.80, 0., .02))
+    yaw = mix(held_yaw, at_snake, smooth(t, 7.11, 8.02)) - 1.24 * recoil
+    walk = smooth(t, 6.16, 6.68) * (1. - smooth(t, 7.71, 8.08))
+    pant = .10 * sin((t - 7.75) * 28.) * sniff
+    return DogActor(at, yaw, 'Walk' if walk > 0. else 'Idle', t + .77 * take,
+                    head_yaw=-.18 * recoil, head_pitch=-.42 * sniff + pant + .15 * recoil, blend=walk)
+
+
+def _mark_head(dog):
+    asset = _mark_asset()
+    matrix = asset.actor_pose(dog)[asset.head_bone]
+
+    def point(x, y, z):
+        return local(dog.at, dog.yaw, *(matrix @ (x, y, z, 1.)))
+
+    return point
+
+
+def _mark_round_eyes(head, wide):
+    if wide <= 0.:
+        return ()
+    # These sockets are the actual Mark portrait iris centers before skinning.
+    origin = head(0., 1.112, -.736)
+    ahead = head(0., 1.112, -.836)
+    dx, dy, dz = (b - a for a, b in zip(origin, ahead))
+    yaw = atan2(dx, -dz)
+    pitch = atan2(dy, hypot(dx, dz))
+    diameter = .050 * (wide ** .60)
+    props = []
+    for x, y in ((-.0444, 1.1120), (.0469, 1.1130)):
+        props.extend((
+            Prop('sphere', head(x, y, -.741 - .005 * wide), (diameter, diameter, .019 * wide),
+                 '#efeee5', yaw=yaw, pitch=pitch, shine=.56),
+            Prop('sphere', head(x - .002, y + .001, -.742 - .015 * wide),
+                 (.39 * diameter, .40 * diameter, .008 * wide), '#372a27', yaw=yaw, pitch=pitch, shine=.40),
+            Prop('sphere', head(x - .004, y + .005, -.743 - .019 * wide),
+                 (.12 * diameter, .12 * diameter, .004 * wide), '#fbfbef', yaw=yaw, pitch=pitch, glow=.12),
+        ))
+    return tuple(props)
+
+
+def _lift_camera(t, denis, tiny, head):
+    if t < 3.32:
+        return camera(t, 3.32, shift(CANAL, 2.35, 1.64, 2.21), shift(CANAL, .88, 1.33, -.11),
+                      shift(CANAL, -.60, 1.17, 1.73), shift(tiny.at, .18, .085, -.38), fov=50)
+    if t < 4.70:
+        return camera(t - 3.32, 1.38, shift(CANAL, 1.51, 1.54, 1.31), shift(CANAL, 1.18, 1.29, 1.71),
+                      shift(CANAL, -.66, .69, .63), shift(CANAL, -.58, .74, .68), fov=53)
+    if t < 7.30:
+        follow = .63 * smooth(t, SERPENT_RELEASE, 5.69) * (1. - smooth(t, 6.67, 7.29))
+        base = shift(CANAL, -.87, 1.07, 1.15)
+        aim = mix(base, shift(tiny.at, y=.18), follow)
+        eye = mix(shift(CANAL, -3.71, 1.64, 2.65), shift(CANAL, -3.75, 1.96, 2.26),
+                  smooth(t, 4.70, 6.47))
+        return Camera(eye, aim, fov=55, near=.039)
+    if t < 8.52:
+        return camera(t - 7.30, 1.22, shift(CANAL, 4.1, 1.64, 3.16), shift(CANAL, 4.02, 1.31, 2.38),
+                      shift(CANAL, 1.48, .76, 1.04), shift(CANAL, 2.46, .88, .43), fov=49)
+    if t < 10.56:
+        dolly = smooth(t, 8.52, 10.56)
+        aim = head(0., 1.099, -.739)
+        eye = head(.053 - .041 * dolly, 1.166, -1.469 + .117 * dolly)
+        return Camera(eye, aim, fov=44, near=.032)
+    dolly = smooth(t, 10.56, CANAL_LIFT_DURATION)
+    eye = local(denis.at, denis.yaw, mix(-.82, -.56, dolly), mix(1.53, 1.42, dolly),
+                mix(-1.22, -.99, dolly))
+    return Camera(eye, shift(tiny.at, .13, .12), fov=44, near=.035)
+
+
+def canal_lift(t):
+    start = shift(CANAL, -.80, 0., 2.88)
+    brace = shift(CANAL, -.80, 0., 1.15)
+    first = smooth(t, 3.52, 3.75) * (1. - smooth(t, 3.88, 4.09))
+    second = smooth(t, 4.11, 4.66) * (1. - smooth(t, SERPENT_RELEASE, 5.15))
+    load = .65 * first + second
+    grip = smooth(t, 2.64, 3.49) * (1. - smooth(t, SERPENT_RELEASE, 5.37))
+    recoil = smooth(t, SERPENT_RELEASE, 5.28) * (1. - smooth(t, 5.40, 6.26))
+    denis = _lift_hero(t, start, brace, load, grip, recoil)
+    tiny, rim = _lift_passenger(denis, t)
+    grisha = looked('grisha', shift(CANAL, -2.36, 0., 1.12), denis.at,
+                    head_pitch=.05 + .13 * grip, gaze=-.16 + .24 * recoil,
+                    arms=(.12, .63, .28 + .62 * recoil, .74 + .63 * recoil))
+    mark = _mark_nose(t)
+    head = _mark_head(mark)
+    wide = smooth(t, 8.39, 8.65) * (1. - smooth(t, 10.31, 10.63))
+    # Briefly displace the heavy coil in the direction of the shove before it settles.
+    give = .085 * load + .18 * recoil
+    coil = [replace(part, at=shift(part.at, y=.19 * give, z=-give)) for part in serpent(t, 1.27)]
+    props = [*coil, rim, *_mark_round_eyes(head, wide)]
+    skid = load * (.50 + .50 * sin(t * 28.) ** 2)
     for i in range(7):
-        theta = i*2.399 + t*3.1
-        offset = .25+.22*(i/7)
-        dust = shift(braced,offset*cos(theta),.07+.10*(i % 4),offset*sin(theta))
-        props.append(Prop('smoke',dust,(.09,.11,.014),'#c69578',yaw=.32*sin(theta),alpha=.19*skid))
-    if t < 1.76:
-        cam = camera(t,1.76,shift(CANAL,-6.42,2.18,-3.33),shift(CANAL,-4.58,1.87,-2.67),
-                     shift(CANAL,.02,.90,.64),shift(CANAL,-.61,.99,.51),fov=52)
-    elif t < 5.48:
-        f = smooth(t,1.76,5.48)
-        eye = (mix(-42.38,-42.86,f)+shake, mix(1.54,1.13,f), mix(368.47,369.08,f))
-        cam = Camera(eye,(-44.67,.79+.08*recoil,368.62),fov=55,roll=.012*load)
-    else:
-        u = smooth(t,5.48,7.55)
-        cam = Camera(mix((-43.13,1.60,367.79),(-43.67,1.48,367.94),u),
-                     mix((-44.85,1.21,368.83),(-44.86,1.29,368.90),u),fov=53,near=.035)
-    text = line(t,(1.55,'Серёга\nДавай, ты же сильный.'),(2.42,''),(3.67,'Денис\nРаз… два…'),
-                (5.48,''),(6.32,'Денис\nДа он даже не качнулся!'),
-                (7.52,'Серёга\nТриста миллионов тонн. Возьми ведро.'))
-    return Frame(cam,(denis,tiny,grisha,mark),props,dusk=.41,subtitle=text,checklist=5)
+        theta = i * 2.399 + t * 3.1
+        offset = .25 + .22 * (i / 7)
+        dust = shift(brace, offset * cos(theta), .07 + .10 * (i % 4), offset * sin(theta))
+        props.append(Prop('smoke', dust, (.09, .11, .014), '#c69578', yaw=.32 * sin(theta), alpha=.19 * skid))
+    text = line(t, (.18, ''), (3.25, 'Серёга\nЭто Ёрмунганд из God of War. Денис, попробуй его поднять.'),
+                (3.50, ''), (4.65, 'Денис\nРаз… два…'), (8.65, ''), (10.30, 'Марк\nЭто хуй!'),
+                (11.20, ''), (15.04, 'Серёга\nЧтобы его уменьшить, полей холодной водой. Стопроцентная тактика.'))
+    return Frame(_lift_camera(t, denis, tiny, head), (denis, tiny, grisha), props, dusk=.41, subtitle=text,
+                 checklist=5, dogs=(mark,))
 
 
 def bucket_mesh(center, yaw, tilt, *, filled=0.):
@@ -274,4 +384,5 @@ def denis_door(t):
     return Frame(cam,(denis,tiny,*friends),props,dusk=.66,subtitle=text,checklist=5)
 
 
-SHOTS = {'canal_lift': (7.55,canal_lift), 'canal_bucket': (7.73,canal_bucket), 'denis_door': (7.95,denis_door)}
+SHOTS = {'canal_lift': (CANAL_LIFT_DURATION, canal_lift), 'canal_bucket': (7.73,canal_bucket),
+         'denis_door': (7.95,denis_door)}

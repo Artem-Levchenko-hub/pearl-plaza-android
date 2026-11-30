@@ -296,11 +296,11 @@ def _right_earbud(add, scale):
         add(points, _outward(points, faces), color)
 
 
-def append_accessories(add, ear_scale=1.):
-    """Append outward-wound triangle meshes as (points, faces, RGB)."""
-    _ears(add, ear_scale)
+def append_accessories(add, add_ear, ear_scale=1.):
+    """Keep the ears and the attached earbud on the same articulated part."""
+    _ears(add_ear, ear_scale)
     _glasses(add)
-    _right_earbud(add, ear_scale)
+    _right_earbud(add_ear, ear_scale)
 
 
 def append_lenses(add):

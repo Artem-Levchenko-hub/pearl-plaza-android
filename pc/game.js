@@ -38,6 +38,7 @@
     const data = window.PearlStory;
     const collision = window.PearlCollision.create(window.PearlCollisionData);
     const cutsceneWorld = window.PearlCutscenes.create(data, collision);
+    const sceneAudio = window.PearlStoryAudio.create(byId("story-audio"));
     let story = window.PearlStoryRuntime.create(data, saved?.story);
     let savedRun = null;
     const renderer = await window.PearlRenderer.create(canvas, window.PearlAssets);
@@ -141,6 +142,7 @@
       activeScene = cutsceneWorld.begin(shot, player);
       mode = "scene";
       lastFrame = undefined;
+      sceneAudio.open(shot.audio, story.sceneTime(), sceneRate, !story.scenePaused() && !document.hidden);
       stopPointer();
       if (pause.open) pause.close();
       if (checkpoints.open) checkpoints.close();
@@ -163,6 +165,7 @@
       if (mode !== "scene") return;
       story.toggleScenePause();
       lastFrame = undefined;
+      syncSceneAudio(true);
       updateScenePause();
       save();
     }
@@ -176,8 +179,14 @@
       rendered = true;
     }
 
+    function syncSceneAudio(input = false) {
+      if (mode === "scene")
+        sceneAudio.update(story.sceneTime(), sceneRate, !story.scenePaused() && !document.hidden, input);
+    }
+
     function finishScene() {
       if (mode !== "scene" || !activeScene || !story.finish(activeScene.shot.id)) return;
+      sceneAudio.stop();
       const handoff = sceneHandoffs[activeScene.shot.id];
       if (story.clip()) {
         openScene();
@@ -313,13 +322,14 @@
       return Math.atan2(Math.sin(angle), Math.cos(angle));
     }
 
-    function advance() {
+    function advance(automatic = false) {
+      if (automatic && !story.current().trigger?.autoApproach) return;
       refreshTarget();
       const target = targetPosition;
       if (!target) return;
       const distance = Math.hypot(target.x - player.x, target.z - player.z);
       if (!available(distance)) {
-        if (!canAskSeryoga()) return;
+        if (automatic || !canAskSeryoga()) return;
         followAfterLanding();
         const angle = targetDirection(target);
         const offset = Math.abs(angle);
@@ -499,6 +509,8 @@
         actors.push({id: "artem", appearance: 7, resting,
           x: clinic.x + (resting ? .22 : .40), y: clinicFloor, z: clinic.z + .28, yaw: Math.PI / 2});
       }
+      const mark = cutsceneWorld.markForStage(targetStage.id, player, actors);
+      if (mark) actors.push(mark);
       if (grishaLandedStage && targetStage.collected >= grishaLandedStage.collected && story.clip() !== "grisha_balcony") {
         actors.push(...grishaLanding.actors);
       }
@@ -527,6 +539,7 @@
         const sceneElapsed = document.hidden ? 0 : elapsed;
         if (!paused) time += sceneElapsed;
         const finished = story.advanceScene(sceneElapsed * sceneRate);
+        if (!finished) syncSceneAudio();
         if (!paused || !rendered) drawScene();
         if (finished) finishScene();
         else if (time - lastSave > 2) {
@@ -541,14 +554,17 @@
           move(dt / steps);
           story.updateChase(dt / steps, player, grounded, collision);
         }
-        if (time - hudTime >= .1) {
-          updateHud();
-          hudTime = time;
-        }
-        playingFrame();
-        if (time - lastSave > 2) {
-          lastSave = time;
-          save();
+        advance(true);
+        if (mode === "play") {
+          if (time - hudTime >= .1) {
+            updateHud();
+            hudTime = time;
+          }
+          playingFrame();
+          if (time - lastSave > 2) {
+            lastSave = time;
+            save();
+          }
         }
       } else if (!rendered) {
         playingFrame();
@@ -609,12 +625,13 @@
       event.preventDefault();
       playCurrent();
     });
-    interact.addEventListener("click", advance);
+    interact.addEventListener("click", () => advance());
     byId("skip").addEventListener("click", finishScene);
     scenePlay.addEventListener("click", toggleScenePause);
     sceneSpeed.addEventListener("click", () => {
       sceneRate = sceneRate === 1 ? 2 : 1;
       sceneSpeed.setAttribute("aria-pressed", String(sceneRate === 2));
+      syncSceneAudio(true);
     });
 
     document.addEventListener("keydown", event => {
@@ -626,7 +643,7 @@
             if (event.code === "Space") toggleScenePause();
             else finishScene();
           }
-        }
+        } else if (!event.repeat) sceneAudio.onInput();
         return;
       }
       if (event.code === "F2") {
@@ -648,6 +665,9 @@
       if (event.code === "Escape") showPause();
     });
     document.addEventListener("keyup", event => keys.delete(event.code));
+    document.addEventListener("pointerdown", () => {
+      if (mode === "scene") sceneAudio.onInput();
+    });
     document.addEventListener("pointerlockchange", () => {
       const locked = document.pointerLockElement === canvas;
       if (wasLocked && !locked && mode === "play") showPause();
@@ -674,9 +694,13 @@
     }, {passive: false});
     window.addEventListener("blur", releaseKeys);
     window.addEventListener("resize", resizeCanvas);
-    window.addEventListener("pagehide", save);
+    window.addEventListener("pagehide", () => {
+      if (mode === "scene") sceneAudio.update(story.sceneTime(), sceneRate, false);
+      save();
+    });
     document.addEventListener("visibilitychange", () => {
       lastFrame = undefined;
+      syncSceneAudio();
       if (!document.hidden) return;
       releaseKeys();
       save();
