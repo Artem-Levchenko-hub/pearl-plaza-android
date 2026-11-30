@@ -16,7 +16,7 @@ final class BirthdaySiteRenderer {
             "precision mediump float; varying mediump vec3 vColor;" +
             "void main(){gl_FragColor=vec4(vColor,1.);}";
 
-    private Prop ashtray, bench, bucket, snake;
+    private Prop ashtray, ember, bench, bucket, snake;
     private int program, position, color, vp, daylight, buffer, vertexArray;
 
     void load(Scene scene, boolean useVao) {
@@ -30,6 +30,9 @@ final class BirthdaySiteRenderer {
         geometry.begin(scene.world, BirthdayScenario.Stage.SERYOGA);
         buildAshtray(geometry);
         ashtray = geometry.finish(28f);
+        geometry.begin(scene.world, BirthdayScenario.Stage.SERYOGA);
+        geometry.ellipsoid(.147f, .922f, -.003f, .012f, .012f, .012f, 0xFFA64E, 255);
+        ember = geometry.finish(20f);
         geometry.begin(scene.world, BirthdayScenario.Stage.CLINIC_BENCH);
         buildBench(geometry);
         bench = geometry.finish(45f);
@@ -59,12 +62,9 @@ final class BirthdaySiteRenderer {
 
     void draw(Scene scene, BirthdayScenario.Stage stage, float eyeX, float eyeZ, float[] lighting) {
         if (program == 0 || stage == null) return;
-        Prop primary;
+        Prop primary = null;
         Prop nearby = null;
         switch (stage) {
-            case SERYOGA:
-                primary = ashtray;
-                break;
             case CLINIC_BENCH:
             case BAKERY_LIZA:
             case ARTEM_WAKE:
@@ -79,18 +79,24 @@ final class BirthdaySiteRenderer {
             case CANAL_DOUSE:
                 primary = snake;
                 break;
-            default:
-                return;
+            default: break;
         }
-        boolean mainVisible = primary.visible(scene.planes, eyeX, eyeZ);
+        boolean ashtrayVisible = ashtray.visible(scene.planes, eyeX, eyeZ);
+        LiveCutscene live = scene.liveCutscene;
+        boolean emberVisible = ashtrayVisible && (stage == BirthdayScenario.Stage.SERYOGA
+                || live != null && live.atSeryoga() && live.seryogaTransfer() < 1f)
+                && ember.visible(scene.planes, eyeX, eyeZ);
+        boolean mainVisible = primary != null && primary.visible(scene.planes, eyeX, eyeZ);
         boolean nearbyVisible = nearby != null && nearby.visible(scene.planes, eyeX, eyeZ);
-        if (!mainVisible && !nearbyVisible) return;
+        if (!ashtrayVisible && !mainVisible && !nearbyVisible) return;
 
         glUseProgram(program);
         glUniformMatrix4fv(vp, 1, false, scene.vp, 0);
         glUniform1f(daylight, Math.max(.36f, 1f - .68f * lighting[0]));
         if (vertexArray != 0) GLES30.glBindVertexArray(vertexArray);
         else attributes();
+        if (ashtrayVisible) ashtray.draw();
+        if (emberVisible) ember.draw();
         if (mainVisible) primary.draw();
         if (nearbyVisible) nearby.draw();
         if (vertexArray != 0) {
@@ -129,7 +135,8 @@ final class BirthdaySiteRenderer {
         g.disk(.893f, .213f, 0x262E2D);
         g.box(-.083f, .905f, -.020f, .113f, .935f, .015f, 0xE5D4AC);
         g.box(.113f, .907f, -.019f, .136f, .933f, .014f, 0x55443A);
-        g.ellipsoid(.142f, .922f, -.003f, .022f, .019f, .021f, 0xFFA64E, 255);
+        g.box(-.16f, .899f, .053f, -.078f, .912f, .067f, 0xA38769);
+        g.box(.091f, .901f, -.125f, .109f, .917f, -.080f, 0xC5B49B);
     }
 
     private static void buildBench(Geometry g) {
@@ -235,7 +242,7 @@ final class BirthdaySiteRenderer {
     }
 
     private static final class Geometry {
-        private static final int RING_SIDES = 12;
+        private static final int RING_SIDES = 20;
         final ByteBuffer vertices = ByteBuffer.allocateDirect(4096 * STRIDE).order(ByteOrder.nativeOrder());
         private float x, y, z;
         private float[] bounds;

@@ -10,7 +10,10 @@
     let arrivalSeen = validSave && saved.arrivalSeen === true;
     let director = validSave && saved.director === true;
     let pending = validSave && Array.isArray(saved.pending)
-      ? saved.pending.filter(id => clips.has(id) && (clips.get(id).stage == null || clips.get(id).stage === stage))
+      ? saved.pending.filter(id => {
+        const clip = clips.get(id);
+        return clip && (clip.stage == null || clip.stage === stage || clip.legacyStage === stage);
+      })
       : [];
     let dialogue = [];
     let chase;
@@ -94,7 +97,7 @@
       director = selectedDirector;
       dialogue = [];
       pending = [];
-      // A film checkpoint starts with the selected film and follows the native completion chain.
+      // A scene checkpoint starts with the selected scene and follows the native completion chain.
       let next = destination;
       while (next.completion) {
         pending.push(next.completion.clip);

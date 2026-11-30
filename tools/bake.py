@@ -43,6 +43,7 @@ import street_materials
 import parked_cars
 from vehicle_spawns import VehicleSpawns
 import canal_housing
+import kb_storefront
 import road_markings
 import outer_district
 import katernikov
@@ -291,7 +292,7 @@ for t,p,key in areas:
     elif district_houses_west.build_facade(m,p,key,t,0,h,passage=passage,doors=residential_doors):
         continue
     elif canal_housing.build_walls(m,p,key,h):
-        pass
+        if key=='r2954300':kb_storefront.build(m,p,block)
     elif key in house_facades.ADDRESSES:
         if house_facades.building(m,p,h,key,passage=passage):
             continue
@@ -342,6 +343,7 @@ regular_font=font_directory/'arial.ttf'
 elevation_atlas=katernikov_materials.pack(canal_housing.add_to_signs(sign),
                           regular_font if regular_font.exists() else 'DejaVuSans.ttf',
                           font_path if font_path.exists() else 'DejaVuSans-Bold.ttf')
+kb_storefront.paint_signs(elevation_atlas)
 elevation_atlas.save(assets/'sign.png')
 house_facades.pack(assets/'cladding.jpg')
 with Image.open(Path(__file__).with_name('surfaces-base.jpg')) as surface_source:

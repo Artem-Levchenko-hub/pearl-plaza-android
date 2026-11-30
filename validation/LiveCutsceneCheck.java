@@ -15,6 +15,18 @@ public final class LiveCutsceneCheck {
         require(LiveCutscene.Shot.forClip("park_mark") == LiveCutscene.Shot.MARK_MEET
                         && LiveCutscene.Shot.forClip("mark_bond") == LiveCutscene.Shot.MARK_BOND,
                 "both Mark scenes use the district renderer");
+        LiveCutscene.Shot found = LiveCutscene.Shot.forClip("seryoga_ashtray");
+        require(found != null && found.duration >= 26f, "Seryoga needs time for a live conversation");
+        String text = "";
+        int lines = 0;
+        for (int ms = 0; ms < found.duration * 1000; ms += 100) {
+            String line = new LiveCutscene(found, ms).caption();
+            if (line != null && !text.contains(line)) { text += line + "\n"; lines++; }
+        }
+        require(lines >= 9 && text.contains("энергетик") && text.contains("медкомисси")
+                && text.contains("зелье") && text.contains("карман"), "Seryoga explains the event and what to do next");
+        require(BirthdayScenario.Stage.SERYOGA.x > 3f && BirthdayScenario.Stage.SERYOGA.z > 197f,
+                "The marker belongs outside the south entrance on Tribut͡sa 7");
         require(LiveCutscene.Shot.forClip("denis_party") == null, "unconverted clips still play through the film player");
         LiveCutscene tame = new LiveCutscene(LiveCutscene.Shot.MARK_BOND, 3000);
         require(tame.atMark() && !tame.atVlad() && tame.walk() == 0f && tame.markTrust() > 0f && tame.markTrust() < 1f,

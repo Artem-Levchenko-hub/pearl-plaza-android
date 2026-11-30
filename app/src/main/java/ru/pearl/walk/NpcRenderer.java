@@ -25,6 +25,8 @@ final class NpcRenderer {
     private static final String PORTRAIT_BODY = "grisha-body.bin";
     private static final String ARTEM_HEAD = "artem-head.bin";
     private static final String ARTEM_ATLAS = "artem-portrait.webp";
+    private static final String SERYOGA_ACTOR = "seryoga-actor.bin";
+    private static final float SERYOGA_SCALE = .159f, SERYOGA_SOLE = .009f;
     private static final String PEDESTRIANS = "pedestrians.bin";
     private static final float PEDESTRIAN_DETAIL_DISTANCE_SQUARED = 30f * 30f;
     private static final float GLASS_DISTANCE_SQUARED = 100f;
@@ -37,6 +39,7 @@ final class NpcRenderer {
     };
     private static final Style GRISHA = new Style(0x202124, 0x353b46, 0xd3a991, 0x231e1d, 1f, 1f);
     private static final Style ARTEM = new Style(0x5d7d8a, 0x353b47, 0xc29c83, 0x403238, 1f, 1.19f);
+    private static final Style SERYOGA = new Style(0xd3c7d6, 0x343238, 0xca9d85, 0x422c24, .98f, .95f);
 
     private enum Model { HUMAN, RIVAL, GRISHA }
 
@@ -78,12 +81,14 @@ final class NpcRenderer {
 
     private final MarkDogRenderer markDog = new MarkDogRenderer();
     private final int[] buffers = new int[2], vao = new int[1];
+    private final int[] seryogaBuffers = new int[2], seryogaVao = new int[1];
     private final float[] pose = new float[32];
     private final float[] grips = new float[32];
     private final float[] ragdollPose = new float[NpcRagdoll.TRANSFORM_FLOATS];
     private final int[] glassSlots = new int[NpcSystem.CAPACITY];
     private int program, matrix, poseUniform, paletteUniform, lightingUniform, sunUniform, eyeUniform;
     private int ragdollUniform, ragdollWeightUniform;
+    private int seryogaIndices, seryogaFaceUniform;
     private int humanIndices, rivalIndices, grishaIndices, grishaGlassIndices, artemIndices;
     private int portraitTexture, artemTexture, bodyTexture;
     private int[] pedestrianStarts, pedestrianCounts;
@@ -91,6 +96,7 @@ final class NpcRenderer {
     /** Recreates handles in the current context, including after GLSurfaceView context loss. */
     void load(Scene scene, boolean useVao, int bodyTexture) throws Exception {
         program = buffers[0] = buffers[1] = vao[0] = portraitTexture = artemTexture = 0;
+        seryogaIndices = seryogaBuffers[0] = seryogaBuffers[1] = seryogaVao[0] = 0;
         this.bodyTexture = bodyTexture;
         try {
             PortraitMesh head = PortraitMesh.read(scene.context.getAssets().open(PORTRAIT_HEAD), false);
@@ -108,6 +114,7 @@ final class NpcRenderer {
             poseUniform = glGetUniformLocation(program, "uPose[0]");
             ragdollUniform = glGetUniformLocation(program, "uFallParts[0]");
             ragdollWeightUniform = glGetUniformLocation(program, "uFallWeight");
+            seryogaFaceUniform = glGetUniformLocation(program, "uSeryogaFace");
             paletteUniform = glGetUniformLocation(program, "uPalette[0]");
             lightingUniform = glGetUniformLocation(program, "uLighting");
             sunUniform = glGetUniformLocation(program, "uSun");
@@ -117,7 +124,7 @@ final class NpcRenderer {
                 GLES30.glGenVertexArrays(1, vao, 0);
                 GLES30.glBindVertexArray(vao[0]);
             }
-            bindBuffers();
+            bindBuffers(buffers);
             glBufferData(GL_ARRAY_BUFFER, mesh.vertices.remaining(), mesh.vertices, GL_STATIC_DRAW);
             glBufferData(GL_ELEMENT_ARRAY_BUFFER, mesh.indices.remaining(), mesh.indices, GL_STATIC_DRAW);
             if (useVao) {
@@ -135,6 +142,11 @@ final class NpcRenderer {
             glUseProgram(program);
             glUniform1i(glGetUniformLocation(program, "uPortrait"), PORTRAIT_UNIT);
             try {
+                loadSeryoga(scene, useVao);
+            } catch (IOException skinFailure) {
+                Log.w("PearlWalk", "Seryoga’s miniature could not be loaded", skinFailure);
+            }
+            try {
                 markDog.load(scene, useVao, bodyTexture);
             } catch (Exception dogSkinFailure) {
                 Log.w("PearlWalk", "Mark’s park skin could not be loaded", dogSkinFailure);
@@ -143,6 +155,31 @@ final class NpcRenderer {
             release();
             throw failure;
         }
+    }
+
+    private void loadSeryoga(Scene scene, boolean useVao) throws IOException {
+        PortraitMesh mesh = readOptional(scene, SERYOGA_ACTOR, false);
+        if (mesh == null) return;
+        int vertexBytes = mesh.vertexCount * STRIDE;
+        ByteBuffer vertices = ByteBuffer.allocateDirect(vertexBytes);
+        ByteBuffer indices = ByteBuffer.allocateDirect(mesh.indexCount * Short.BYTES);
+        vertices.put(mesh.data.array(), 0, vertexBytes).flip();
+        indices.put(mesh.data.array(), vertexBytes, indices.capacity()).flip();
+        // This standalone model has its own unsigned-short index range.
+        glGenBuffers(2, seryogaBuffers, 0);
+        if (useVao) {
+            GLES30.glGenVertexArrays(1, seryogaVao, 0);
+            GLES30.glBindVertexArray(seryogaVao[0]);
+        }
+        bindBuffers(seryogaBuffers);
+        glBufferData(GL_ARRAY_BUFFER, vertices.remaining(), vertices, GL_STATIC_DRAW);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.remaining(), indices, GL_STATIC_DRAW);
+        if (useVao) {
+            attributes();
+            GLES30.glBindVertexArray(0);
+        } else glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        seryogaIndices = mesh.indexCount;
     }
 
     private static PortraitMesh readOptional(Scene scene, String name, boolean body) throws IOException {
@@ -170,15 +207,18 @@ final class NpcRenderer {
         markDog.release();
         if (vao[0] != 0) GLES30.glDeleteVertexArrays(1, vao, 0);
         if (buffers[0] != 0 || buffers[1] != 0) glDeleteBuffers(2, buffers, 0);
+        if (seryogaVao[0] != 0) GLES30.glDeleteVertexArrays(1, seryogaVao, 0);
+        if (seryogaBuffers[0] != 0 || seryogaBuffers[1] != 0) glDeleteBuffers(2, seryogaBuffers, 0);
         if (program != 0) glDeleteProgram(program);
         if (portraitTexture != 0) glDeleteTextures(1, new int[]{portraitTexture}, 0);
         if (artemTexture != 0) glDeleteTextures(1, new int[]{artemTexture}, 0);
         program = buffers[0] = buffers[1] = vao[0] = portraitTexture = artemTexture = bodyTexture = 0;
+        seryogaIndices = seryogaBuffers[0] = seryogaBuffers[1] = seryogaVao[0] = 0;
     }
 
-    private void bindBuffers() {
-        glBindBuffer(GL_ARRAY_BUFFER, buffers[0]);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffers[1]);
+    private static void bindBuffers(int[] handles) {
+        glBindBuffer(GL_ARRAY_BUFFER, handles[0]);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, handles[1]);
     }
 
     private static void attributes() {
@@ -188,6 +228,25 @@ final class NpcRenderer {
         glVertexAttribPointer(0, 3, GL_FLOAT, false, STRIDE, 0);
         glVertexAttribPointer(1, 4, GL_BYTE, true, STRIDE, 12);
         glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, true, STRIDE, 16);
+    }
+
+    private static void bindMesh(int array, int[] handles) {
+        if (array != 0) GLES30.glBindVertexArray(array);
+        else {
+            bindBuffers(handles);
+            attributes();
+        }
+    }
+
+    private static void unbindMesh(int array) {
+        if (array != 0) GLES30.glBindVertexArray(0);
+        else {
+            glDisableVertexAttribArray(0);
+            glDisableVertexAttribArray(1);
+            glDisableVertexAttribArray(2);
+            glBindBuffer(GL_ARRAY_BUFFER, 0);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+        }
     }
 
     /** lighting is DayCycle's [night, twilight, sunX, sunZ]. */
@@ -210,11 +269,7 @@ final class NpcRenderer {
                 glUniformMatrix4fv(matrix, 1, false, scene.vp, 0);
                 glUniform3f(sunUniform, lighting[2], .92f, lighting[3]);
                 glUniform3f(eyeUniform, eyeX, eyeY, eyeZ);
-                if (vao[0] != 0) GLES30.glBindVertexArray(vao[0]);
-                else {
-                    bindBuffers();
-                    attributes();
-                }
+                bindMesh(vao[0], buffers);
             }
             boolean indoors = scene.world.interiorAt(a.x, a.z);
             int zone = indoors ? 1 : 0;
@@ -263,16 +318,76 @@ final class NpcRenderer {
         }
         if (lightingZone >= 0) {
             if (glassCount != 0) drawGlasses(scene, npcs, lighting, glassCount);
-            if (vao[0] != 0) GLES30.glBindVertexArray(0);
-            else {
-                glDisableVertexAttribArray(0);
-                glDisableVertexAttribArray(1);
-                glDisableVertexAttribArray(2);
-                glBindBuffer(GL_ARRAY_BUFFER, 0);
-                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-            }
+            unbindMesh(vao[0]);
         }
         if (dog != null) markDog.draw(scene, dog, eyeX, eyeY, eyeZ, lighting, bodyTexture);
+    }
+
+    /** Draw at the miniature's planted soles. Heading zero faces north (-Z). */
+    void drawSeryoga(Scene scene, float eyeX, float eyeY, float eyeZ, float[] lighting,
+                     float x, float y, float z, float heading, float sitting, float talking,
+                     float startled, float time) {
+        if (program == 0 || seryogaIndices == 0) return;
+        float seated = unit(sitting), speech = unit(talking), flinch = unit(startled);
+        setSeryogaPose(x, y, z, heading, seated, speech, flinch, time);
+        float syllable = (float) Math.sin(time * 10.7f);
+        float mouth = speech * (.12f + .88f * syllable * syllable);
+        float nod = -.079f * seated + .17f * flinch - .021f * mouth
+                + .015f * (float) Math.sin(time * 2.22f);
+
+        glUseProgram(program);
+        glUniformMatrix4fv(matrix, 1, false, scene.vp, 0);
+        glUniform3f(sunUniform, lighting[2], .92f, lighting[3]);
+        glUniform3f(eyeUniform, eyeX, eyeY, eyeZ);
+        uploadLighting(lighting, scene.world.interiorAt(x, z));
+        glUniform4fv(poseUniform, 8, pose, 0);
+        glUniform3fv(paletteUniform, 4, SERYOGA.palette, 0);
+        glUniform1f(ragdollWeightUniform, 0f);
+        glUniform2f(seryogaFaceUniform, nod, mouth);
+        bindMesh(seryogaVao[0], seryogaBuffers);
+        try {
+            glDrawElements(GL_TRIANGLES, seryogaIndices, GL_UNSIGNED_SHORT, 0);
+        } finally {
+            glUniform2f(seryogaFaceUniform, 0f, 0f);
+            unbindMesh(seryogaVao[0]);
+        }
+    }
+
+    private void setSeryogaPose(float x, float y, float z, float heading, float seated,
+                                float speech, float flinch, float time) {
+        float breath = (float) Math.sin(time * 2.22f);
+        float gesture = speech * (.56f + .44f * (float) Math.sin(time * 4.6f));
+        pose[0] = x;
+        pose[2] = z;
+        rotation(3, heading);
+        float drop = seated * (.248f + .007f * breath) + .021f * flinch;
+        pose[5] = drop;
+        rotation(6, -.025f - .32f * seated + .17f * flinch + .014f * breath + .027f * gesture);
+
+        rotation(8, 1.48f * seated);
+        rotation(10, .42f * seated);
+        rotation(12, 1.54f * seated);
+        rotation(14, .26f * seated);
+        rotation(16, .04f + .44f * seated + .16f * flinch + .08f * gesture);
+        rotation(18, .16f + .65f * seated + .24f * flinch + .13f * gesture);
+        rotation(20, .06f + .52f * seated + .22f * flinch + .29f * gesture);
+        rotation(22, .21f + .81f * seated + .29f * flinch + .42f * gesture);
+        pose[24] = pose[25] = 0f;
+        rotation(26, 0f);
+        pose[28] = SERYOGA_SCALE * SERYOGA.width;
+        pose[29] = SERYOGA_SCALE * SERYOGA.height;
+        rotation(30, -.050f * seated + .040f * (float) Math.sin(time * .94f)
+                + .045f * speech * (float) Math.sin(time * 3.1f));
+
+        // Pin the lower shoe to the supplied floor as the articulated knees bend.
+        float left = (HIP - KNEE) * pose[8] + (KNEE - ANKLE) * pose[10];
+        float right = (HIP - KNEE) * pose[12] + (KNEE - ANKLE) * pose[14];
+        float sole = HIP - ANKLE + SERYOGA_SOLE - drop - Math.max(left, right);
+        pose[1] = y - pose[29] * sole;
+    }
+
+    private static float unit(float value) {
+        return Math.max(0f, Math.min(1f, value));
     }
 
     private void uploadLighting(float[] lighting, boolean indoors) {
@@ -490,10 +605,11 @@ final class NpcRenderer {
         }
 
         static PortraitMesh read(InputStream source, boolean body, String name) throws IOException {
-            int magic = body ? 0x47524231 : 0x47525031;
+            boolean wholeActor = SERYOGA_ACTOR.equals(name);
+            int magic = wholeActor ? 0x53455231 : body ? 0x47524231 : 0x47525031;
             try (DataInputStream in = new DataInputStream(source)) {
                 if (in.readInt() != magic) throw new IOException("Invalid magic in " + name);
-                PortraitMesh mesh = readPayload(in, body, false, name);
+                PortraitMesh mesh = readPayload(in, body, wholeActor, name);
                 if (in.read() != -1) throw new IOException("Trailing data in " + name);
                 return mesh;
             }
@@ -510,7 +626,7 @@ final class NpcRenderer {
             }
         }
 
-        private static PortraitMesh readPayload(DataInputStream in, boolean body, boolean street, String name) throws IOException {
+        private static PortraitMesh readPayload(DataInputStream in, boolean body, boolean wholeActor, String name) throws IOException {
             int vertices = Integer.reverseBytes(in.readInt());
             int indices = Integer.reverseBytes(in.readInt());
             if (vertices <= 0 || vertices > MAX_VERTICES
@@ -523,10 +639,10 @@ final class NpcRenderer {
             for (int i = 0; i < vertexBytes; i += STRIDE) {
                 int part = data.get(i + 15) & 255;
                 int material = data.get(i + 19) & 255;
-                boolean invalidPart = street ? part > HEAD : body ? part >= HEAD : part != HEAD;
+                boolean invalidPart = wholeActor ? part > HEAD : body ? part >= HEAD : part != HEAD;
                 if (!finite(data.getFloat(i)) || !finite(data.getFloat(i + 4)) || !finite(data.getFloat(i + 8))
                         || (data.get(i + 12) | data.get(i + 13) | data.get(i + 14)) == 0
-                        || invalidPart || material > (street || body ? PAINT : GLASS))
+                        || invalidPart || material > (wholeActor || body ? PAINT : GLASS))
                     throw new IOException("Invalid vertex " + i / STRIDE + " in " + name);
             }
             int glassIndices = 0;
@@ -900,6 +1016,7 @@ final class NpcRenderer {
     private static final String VERTEX =
             "attribute vec3 aPos;attribute vec4 aUv,aColor;\n" +
             "uniform mat4 uVP;uniform vec4 uPose[8];uniform vec3 uPalette[4],uLighting,uSun,uEye;\n" +
+            "uniform vec2 uSeryogaFace;\n" +
             "uniform vec4 uFallParts[36];uniform float uFallWeight;\n" +
             "varying lowp vec3 vPaint;\n" +
             PORTRAIT_VARYINGS +
@@ -918,6 +1035,15 @@ final class NpcRenderer {
             "    else p.yz+=kneecap+rot(vec2(ankle-knee,0.),legs.zw)-vec2(ankle,0.);\n" +
             "  }else{\n" +
             "    if(part==11.){\n" +
+            "      if(uSeryogaFace.y>0.){\n" +
+            "        float jaw=smoothstep(1.486,1.523,p.y)*(1.-smoothstep(1.529,1.539,p.y));\n" +
+            "        float lip=(1.-smoothstep(.015,.041,abs(p.x)))*smoothstep(.059,.088,-p.z);\n" +
+            "        p.y-=.014*jaw*lip*uSeryogaFace.y;\n" +
+            "      }\n" +
+            "      if(uSeryogaFace.x!=0.){\n" +
+            "        vec2 pivot=vec2(1.52,-.014),tilt=vec2(cos(uSeryogaFace.x),sin(uSeryogaFace.x));\n" +
+            "        p.yz=pivot+rot(p.yz-pivot,tilt);n.yz=rot(n.yz,tilt);\n" +
+            "      }\n" +
             "      vec2 neck=vec2(0.,-.014);p.xz=neck+rot(p.xz-neck,uPose[7].zw);n.xz=rot(n.xz,uPose[7].zw);\n" +
             "    }else if(part>=7.){\n" +
             "      vec4 arms=part<=8.?uPose[4]:uPose[5];\n" +

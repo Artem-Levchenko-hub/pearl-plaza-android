@@ -48,6 +48,7 @@ const chrome = spawn(process.env.CHROMIUM ?? "chromium", [
 let socket;
 const errors = [];
 const external = new Set();
+let requestedRetiredSeryogaVideo = false;
 let id = 0;
 const pending = new Map();
 const closed = new Promise(done => chrome.on("close", done));
@@ -130,6 +131,7 @@ try {
       errors.push(message.params.exceptionDetails.exception?.description);
     } else if (message.method === "Network.requestWillBeSent") {
       const url = new URL(message.params.request.url);
+      if (url.pathname.endsWith("/clips/seryoga_ashtray.mp4")) requestedRetiredSeryogaVideo = true;
       if (url.origin !== origin && url.protocol !== "blob:" && url.protocol !== "data:") external.add(url.origin);
     }
   });
@@ -211,21 +213,28 @@ try {
     stages.find(stage => stage.code === normalStage).objective);
 
   const seryoga = stages.find(stage => stage.id === "seryoga");
+  const pocketRoute = stages.find(stage => stage.id === "pocket_route");
+  const reveal = await page('window.PearlStory.clips.find(clip => clip.id === "seryoga_ashtray")');
+  assert.equal(reveal.media, "live");
   await key("F2");
   await poll(() => page('document.querySelector("#stages").open'), "Seryoga checkpoint");
   await click(`[data-stage="${seryoga.code}"]`);
   await objectiveReady();
   await key("KeyE", "у");
-  await sleepForFilm("seryoga_ashtray");
-  await click("#skip");
   await hudOpen();
+  await poll(() => page(`${JSON.stringify(reveal.captions)}.includes(document.querySelector("#subtitle").textContent)`),
+    "Seryoga reveal shows the live captions");
+  assert(await page('!document.querySelector("#film").open && !document.querySelector("#video").hasAttribute("src")'),
+    "Seryoga reveal keeps the player in the game");
+  assert(!requestedRetiredSeryogaVideo, "Seryoga reveal never requests the retired MP4");
+  assert.equal(await page('document.querySelector("#objective").textContent'), pocketRoute.objective);
   await poll(() => page(`!document.querySelector("#interact").hidden &&
     document.querySelector("#interact span").textContent === "Спросить Серёгу"`), "pocket navigator action");
   await key("KeyE", "у");
-  await poll(() => page('document.querySelector("#subtitle").textContent.startsWith("Серёга: «Путь к поликлинике»")'),
+  await poll(() => page(`document.querySelector("#subtitle").textContent.startsWith(${JSON.stringify("Серёга: «" + pocketRoute.marker + "»")})`),
     "Seryoga gives a hint without advancing the goal");
   assert.equal(await page('document.querySelector("#objective").textContent'),
-    stages.find(stage => stage.id === "pocket_route").objective);
+    pocketRoute.objective);
   await key("F2");
   await click("#end-trial");
   await hudOpen();

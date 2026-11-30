@@ -12,6 +12,8 @@ final class BirthdayScenario {
     private static final float VLAD_X = -45.75f, VLAD_Z = 371.75f;
     private static final float CLINIC_X = -91.35f, CLINIC_Z = -247.50f;
     private static final float CLINIC_SEAT_X = CLINIC_X + .035f, CLINIC_SEAT_Z = CLINIC_Z + .28f;
+    // A story prop on the south approach to the surveyed storefront, OSM r2954300.
+    static final float ASHTRAY_X = 8.05f, ASHTRAY_Z = 198.62f, ASHTRAY_BOWL = .896f;
     // OSM way 258783197. The story places entrance 5 on the surveyed courtyard facade.
     private static final float GRISHA_YARD_X = -548.80f, GRISHA_YARD_Z = 271.80f;
     private static final float GRISHA_ENTRY_X = -558.25f, GRISHA_ENTRY_Z = 267.87f;
@@ -79,7 +81,8 @@ final class BirthdayScenario {
         MARK_CHASE_LAST(26, "Догони Марка ещё раз", "Приручить Марка", MarkEncounter.ROUTES[1][0]),
         MARK_TAME(25, 1, "Марк начинает доверять Денису", "", null,
                 MarkEncounter.bondPlace()[0], MarkEncounter.bondPlace()[1], 0f, Clip.MARK_BOND),
-        SERYOGA(3, 2, "Найди Серёгу у КБ", "Пепельница у КБ", "Заглянуть в пепельницу", -10.78f, 179.65f),
+        SERYOGA(3, 2, "Найди Серёгу у КБ на Трибуца, 7", "КБ · Трибуца, 7", "Заглянуть в пепельницу", ASHTRAY_X, ASHTRAY_Z),
+        SERYOGA_REVEAL(27, 2, "Поговори с Серёгой", "", null, ASHTRAY_X, ASHTRAY_Z, 0f, Clip.SERYOGA_ASH_TRAY),
         POCKET_ROUTE(4, 3, "Сверь путь к поликлинике", "Путь к поликлинике", "Спросить дорогу", -10.17f, 191.00f),
         CLINIC_BENCH(5, 3, "Найди Артёма у поликлиники", "Лавочка", "Попробовать разбудить", CLINIC_X, CLINIC_Z),
         BAKERY_LIZA(6, 3, "Зайди к Лизе за хлебом", "Хлебник", "Сделать комплимент Лизе", -88.35f, 185.10f),
@@ -180,7 +183,9 @@ final class BirthdayScenario {
 
     String restorableClip(String id) {
         if ((Clip.PARK_MARK.id.equals(id) && stage != Stage.MARK_CHASE)
-                || (Clip.MARK_BOND.id.equals(id) && stage != Stage.MARK_TAME)) return null;
+                || (Clip.MARK_BOND.id.equals(id) && stage != Stage.MARK_TAME)
+                || (Clip.SERYOGA_ASH_TRAY.id.equals(id) && stage != Stage.SERYOGA_REVEAL && stage != Stage.POCKET_ROUTE))
+            return null;
         for (Clip clip : CLIPS) if (clip.id.equals(id)) return id;
         return null;
     }
@@ -194,6 +199,8 @@ final class BirthdayScenario {
         int state = saveState();
         if (stage == Stage.MARK_TAME && Clip.MARK_BOND.id.equals(clip))
             return (state & ~(STAGE_MASK | Clip.MARK_BOND.bit)) | Stage.SERYOGA.saveCode;
+        if (stage == Stage.SERYOGA_REVEAL && Clip.SERYOGA_ASH_TRAY.id.equals(clip))
+            return (state & ~(STAGE_MASK | Clip.SERYOGA_ASH_TRAY.bit)) | Stage.POCKET_ROUTE.saveCode;
         return state;
     }
 
@@ -226,6 +233,8 @@ final class BirthdayScenario {
                 pendingClips = saved & CLIP_MASK;
                 if (candidate != Stage.MARK_TAME) pendingClips &= ~Clip.MARK_BOND.bit;
                 if (candidate != Stage.MARK_CHASE) pendingClips &= ~Clip.PARK_MARK.bit;
+                if (candidate != Stage.SERYOGA_REVEAL && candidate != Stage.POCKET_ROUTE)
+                    pendingClips &= ~Clip.SERYOGA_ASH_TRAY.bit;
                 arrivalSeen = (saved & ARRIVAL_SEEN) != 0;
             }
             return;
@@ -253,6 +262,7 @@ final class BirthdayScenario {
         if (expected == null || !expected.id.equals(id) || (pendingClips & expected.bit) != 0) return;
         switch (stage) {
             case MARK_TAME: stage = Stage.SERYOGA; break;
+            case SERYOGA_REVEAL: stage = Stage.POCKET_ROUTE; break;
             case PARTY_DIRECTOR: stage = Stage.ENDING_DIRECTOR; break;
             case PARTY_FIRED: stage = Stage.ENDING_FIRED; break;
             case ENDING_DIRECTOR:
@@ -350,9 +360,7 @@ final class BirthdayScenario {
                 advance(Stage.MARK_TAME, Clip.MARK_BOND);
                 break;
             case SERYOGA:
-                advance(Stage.POCKET_ROUTE, Clip.SERYOGA_ASH_TRAY,
-                        "Серёга: Это всё просроченный энергетик.",
-                        "Серёга: Клади меня в карман. Артём у поликлиники.");
+                advance(Stage.SERYOGA_REVEAL, Clip.SERYOGA_ASH_TRAY);
                 break;
             case POCKET_ROUTE:
                 advance(Stage.CLINIC_BENCH, Clip.POCKET_ROUTE,

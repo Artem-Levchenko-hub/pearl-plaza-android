@@ -143,6 +143,7 @@ public final class OfflineStoryWitness {
         for (Object clip : entries) {
             String id = (String) clipId.get(clip);
             int stage = browserLiveStage(id);
+            int legacyStage = browserLegacyLiveStage(id);
             BirthdayScenario story = fresh(Math.max(0, stage));
             queueClip.invoke(story, clip);
             int saved = story.saveState();
@@ -152,17 +153,19 @@ public final class OfflineStoryWitness {
             story.restoreState(saved);
             require(id.equals(story.pollClip()) && story.pollClip() == null, "Bad film round trip " + id);
             clips.put(object("id", id, "bit", bit, "media", stage < 0 ? "mp4" : "live",
-                    "stage", stage < 0 ? null : stage, "captions", stage < 0 ? null : liveCaptions(id)));
+                    "stage", stage < 0 ? null : stage, "legacyStage", legacyStage < 0 ? null : legacyStage,
+                    "captions", stage < 0 ? null : liveCaptions(id)));
             order.add(id);
         }
         for (int context : new int[]{0, BirthdayScenario.Stage.MARK_CHASE.saveCode,
-                BirthdayScenario.Stage.MARK_TAME.saveCode}) {
+                BirthdayScenario.Stage.MARK_TAME.saveCode, BirthdayScenario.Stage.SERYOGA_REVEAL.saveCode,
+                BirthdayScenario.Stage.POCKET_ROUTE.saveCode}) {
             BirthdayScenario queued = fresh(context);
             List<String> expected = new ArrayList<>();
             for (Object clip : entries) {
                 String id = (String) clipId.get(clip);
                 int stage = browserLiveStage(id);
-                if (stage >= 0 && stage != context) continue;
+                if (stage >= 0 && stage != context && browserLegacyLiveStage(id) != context) continue;
                 queueClip.invoke(queued, clip);
                 expected.add(id);
             }
@@ -180,6 +183,13 @@ public final class OfflineStoryWitness {
         require(legacyPark.stage() == BirthdayScenario.Stage.MARK_CHASE && legacyPark.pollClip() == null
                 && legacyPark.restorableClip("park_nastya") == null && legacyPark.restorableClip("mark_bond") == null,
                 "Old Nastya media must not hijack the first chase");
+        BirthdayScenario legacySeryoga = fresh(format | (1 << 9) | BirthdayScenario.Stage.POCKET_ROUTE.saveCode);
+        require(legacySeryoga.stage() == BirthdayScenario.Stage.POCKET_ROUTE
+                && "seryoga_ashtray".equals(legacySeryoga.restorableClip("seryoga_ashtray"))
+                && "seryoga_ashtray".equals(legacySeryoga.pollClip()), "Lost old pending Seryoga reveal");
+        legacySeryoga.completeClip("seryoga_ashtray");
+        require(legacySeryoga.stage() == BirthdayScenario.Stage.POCKET_ROUTE && legacySeryoga.pollClip() == null,
+                "Completing the old Seryoga reveal must preserve the next objective");
         return object("format", format, "stageMask", stageMask, "arrivalBit", arrival,
                 "clipMask", used, "acceptedMask", format | stageMask | arrival | used,
                 "queueOrder", new JSONArray(order), "legacyRawCodes", raw, "clips", clips);
@@ -190,8 +200,13 @@ public final class OfflineStoryWitness {
         return switch (id) {
             case "park_mark" -> BirthdayScenario.Stage.MARK_CHASE.saveCode;
             case "mark_bond" -> BirthdayScenario.Stage.MARK_TAME.saveCode;
+            case "seryoga_ashtray" -> BirthdayScenario.Stage.SERYOGA_REVEAL.saveCode;
             default -> -1;
         };
+    }
+
+    private static int browserLegacyLiveStage(String id) {
+        return "seryoga_ashtray".equals(id) ? BirthdayScenario.Stage.POCKET_ROUTE.saveCode : -1;
     }
 
     private static JSONArray liveCaptions(String id) {

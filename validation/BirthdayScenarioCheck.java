@@ -286,6 +286,14 @@ public final class BirthdayScenarioCheck {
         require(!story.stage().hasPocketSeryoga() && story.stage().pocketHint(runner.x, runner.z, 0) == null,
                 "Seryoga was in the pocket before being found");
         reach(world, runner, story, BirthdayScenario.Stage.SERYOGA);
+        require(story.stage().collected == 2 && !story.stage().hasPocketSeryoga(),
+                "Seryoga must still be in the ashtray as the live conversation starts");
+        story.restoreState(story.saveState());
+        take(story, "seryoga_ashtray");
+        int afterSkip = story.saveAfterCutscene("seryoga_ashtray");
+        require((afterSkip & 31) == BirthdayScenario.Stage.POCKET_ROUTE.saveCode,
+                "Saving during a skip must record Seryoga in Denis's pocket");
+        story.completeClip("seryoga_ashtray");
         require(story.stage().collected == 3, "Pocket navigator did not count as 3/5");
         story.restoreState(story.saveState());
         BirthdayScenario.Stage route = story.stage();
@@ -295,7 +303,7 @@ public final class BirthdayScenarioCheck {
                         && route.pocketHint(route.x + 6, route.z, 0).endsWith("6 м слева.")
                         && route.pocketHint(route.x, route.z + 11, (float) Math.PI).endsWith("11 м позади."),
                 "The navigator did not take the camera direction into account");
-        take(story, "seryoga_ashtray");
+        require(story.pollClip() == null, "Seryoga's scene replayed after saving in the pocket stage");
         reach(world, runner, story, BirthdayScenario.Stage.POCKET_ROUTE);
         take(story, "pocket_route");
         reach(world, runner, story, BirthdayScenario.Stage.CLINIC_BENCH);

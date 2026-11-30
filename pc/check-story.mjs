@@ -15,7 +15,7 @@ const create = saved => PearlStoryRuntime.create(data, saved);
 const code = id => data.stages.find(stage => stage.id === id).code;
 
 assert.deepEqual(data.clips.filter(clip => clip.media === "live").map(clip => clip.id),
-  ["park_mark", "mark_bond"], "the park events must work without MP4 files");
+  ["park_mark", "mark_bond", "seryoga_ashtray"], "live story events must work without MP4 files");
 assert(!data.clips.some(clip => clip.id === "park_nastya"), "retired Nastya film must not reach the browser");
 assert.equal(code("mark_chase"), 2, "the old stage-two save opens the first chase");
 const oldParkSave = create({schema: data.schema, stage: 2, arrivalSeen: true, pending: ["park_nastya"]});
@@ -27,6 +27,27 @@ assert(oldParkIntro.finishLive());
 assert.equal(oldParkIntro.clip(), null, "stage two cannot replay a taming event");
 assert.equal(oldParkIntro.current().id, "mark_chase");
 assert(oldParkIntro.takeDialogue().length > 0, "the live park event supplies its captions");
+
+const revealId = "seryoga_ashtray";
+const reveal = data.clips.find(clip => clip.id === revealId);
+assert.equal(code("seryoga"), 3);
+assert.equal(code("seryoga_reveal"), 27);
+assert.equal(code("pocket_route"), 4);
+assert(reveal.captions.length > 0, "the live scene supplies its native captions");
+for (const stage of [code("seryoga_reveal"), code("pocket_route")]) {
+  const restored = create({schema: data.schema, stage, arrivalSeen: true, pending: [revealId]});
+  assert.equal(restored.clip(), revealId);
+  assert(!restored.interact(), "the pending reveal completes before the next interaction");
+  assert(restored.finishLive());
+  assert.equal(restored.current().id, "pocket_route");
+  assert.deepEqual(restored.takeDialogue(), reveal.captions);
+  assert(!restored.finishLive(), "the reveal plays only once in this session");
+  assert.equal(create(restored.save()).clip(), null, "the reveal does not replay after completion");
+}
+const alreadyCollected = create({schema: data.schema, stage: code("pocket_route"), arrivalSeen: true, pending: []});
+assert(!alreadyCollected.finishLive(), "an old save past the reveal resumes directly");
+const prematureReveal = create({schema: data.schema, stage: code("seryoga"), arrivalSeen: true, pending: [revealId]});
+assert.equal(prematureReveal.clip(), null, "the reveal waits for the door interaction");
 
 function finishAll(story, seen) {
   while (story.clip()) {
@@ -116,13 +137,17 @@ for (const director of [false, true]) {
   ]);
   assert.equal(seen.length, 23);
   assert.equal(new Set(seen).size, 23);
-  assert.deepEqual(seen.slice(0, 4), ["arrival", "vlad_dance", "park_mark", "mark_bond"]);
+  assert.deepEqual(seen.slice(0, 5), ["arrival", "vlad_dance", "park_mark", "mark_bond", revealId]);
   assert(!story.interact());
   assert.equal(create(story.save()).current().id, "complete");
-  console.log(`${director ? "director" : "fired"}: ${visited} objectives, 21 videos and 2 playable park events.`);
+  console.log(`${director ? "director" : "fired"}: ${visited} objectives, 20 videos and 3 live events.`);
 }
 
 const checkpoint = create();
+assert(checkpoint.select(code("seryoga_reveal")));
+assert.equal(checkpoint.clip(), revealId);
+assert(checkpoint.finishLive());
+assert.equal(checkpoint.current().code, code("pocket_route"));
 assert(checkpoint.select(code("ending_director"), true));
 const replay = [];
 assert.equal(finishAll(checkpoint, replay).current().id, "complete");
