@@ -30,6 +30,11 @@ final class NpcRenderer {
     private static final float GLASS_DISTANCE_SQUARED = 100f;
     private static final int WHITE = 0xffffff;
     private static final Style PEDESTRIAN_STYLE = new Style(WHITE, WHITE, WHITE, WHITE, 1f, 1f);
+    private static final Style[] SPECTATORS = {
+            PEDESTRIAN_STYLE, new Style(WHITE, WHITE, WHITE, WHITE, .99f, 1.02f),
+            PEDESTRIAN_STYLE, new Style(WHITE, WHITE, WHITE, WHITE, 1.07f, .98f),
+            new Style(WHITE, WHITE, WHITE, WHITE, .94f, .96f)
+    };
     private static final Style GRISHA = new Style(0x202124, 0x353b46, 0xd3a991, 0x231e1d, 1f, 1f);
     private static final Style ARTEM = new Style(0x5d7d8a, 0x353b47, 0xc29c83, 0x403238, 1f, 1.19f);
 
@@ -216,13 +221,16 @@ final class NpcRenderer {
             boolean rival = a.kind == NpcSystem.Kind.RIVAL;
             boolean grisha = a.kind == NpcSystem.Kind.STORY && a.appearance == NpcSystem.GRISHA_APPEARANCE;
             boolean artem = a.kind == NpcSystem.Kind.STORY && a.appearance == NpcSystem.ARTEM_APPEARANCE;
-            int pedestrian = a.kind == NpcSystem.Kind.HUMAN ? a.appearance - NpcSystem.STREET_APPEARANCE : -1;
+            boolean spectator = a.storySpectator >= 0;
+            int pedestrian = spectator ? VladCrowd.model(a.storySpectator)
+                    : a.kind == NpcSystem.Kind.HUMAN ? a.appearance - NpcSystem.STREET_APPEARANCE : -1;
             float dx = a.x - eyeX, dz = a.z - eyeZ;
             boolean detailedPedestrian = pedestrian >= 0 && pedestrian < pedestrianCounts.length
-                    && dx * dx + dz * dz <= PEDESTRIAN_DETAIL_DISTANCE_SQUARED;
+                    && (spectator || dx * dx + dz * dz <= PEDESTRIAN_DETAIL_DISTANCE_SQUARED);
             Style[] styles = rival ? COURIERS : HUMANS;
             int index = a.appearance % styles.length;
-            Style style = grisha ? GRISHA : artem ? ARTEM : detailedPedestrian ? PEDESTRIAN_STYLE
+            Style style = grisha ? GRISHA : artem ? ARTEM : detailedPedestrian
+                    ? (spectator ? SPECTATORS[a.storySpectator] : PEDESTRIAN_STYLE)
                     : styles[index < 0 ? index + styles.length : index];
             uploadPose(scene, a, rival, style);
             glUniform3fv(paletteUniform, 4, style.palette, 0);
@@ -373,6 +381,10 @@ final class NpcRenderer {
             right += raise + .62f * rock;
             elbow += .42f * dance + .32f * crouch;
         }
+        float cheer = a.storyCheer * (1f - a.fall);
+        left += .68f * cheer;
+        right += 1.02f * cheer;
+        elbow += .62f * cheer;
         left += -.74f * drawBack + .10f * extension;
         right += -1.56f * drawBack + .31f * extension;
         left -= .47f * impactRecoil;

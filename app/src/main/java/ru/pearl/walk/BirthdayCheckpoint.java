@@ -2,6 +2,9 @@ package ru.pearl.walk;
 
 /** Shortcuts used by the debuggable activity. */
 enum BirthdayCheckpoint {
+    OPENING("Предисловие", BirthdayScenario.Stage.VLAD),
+    VLAD("Влад у Плазы", BirthdayScenario.Stage.VLAD),
+    VLAD_RETURN("Снова к Владу", BirthdayScenario.Stage.VLAD_AGAIN),
     SERYOGA("Серёга у КБ", BirthdayScenario.Stage.SERYOGA),
     BENCH("Лавочка у поликлиники", BirthdayScenario.Stage.CLINIC_BENCH),
     BAKERY("Хлебник", BirthdayScenario.Stage.BAKERY_LIZA),
@@ -36,7 +39,8 @@ enum BirthdayCheckpoint {
         // The offline JVM witness checks these same short, raised-level approaches.
         for (float distance : APPROACH_DISTANCES) {
             for (int i = 0; i < 16; i++) {
-                double angle = i * Math.PI / 8;
+                // Approach the performer from the open side of his audience.
+                double angle = (i + (this == VLAD || this == VLAD_RETURN ? 8 : 0)) * Math.PI / 8;
                 float x = stage.x - (float) Math.sin(angle) * distance;
                 float z = stage.z + (float) Math.cos(angle) * distance;
                 float y = world.floorNear(x, z, stage.y);
@@ -48,6 +52,7 @@ enum BirthdayCheckpoint {
                 candidate.y = y;
                 candidate.z = z;
                 candidate.heading = (float) Math.atan2(stage.x - x, z - stage.z);
+                if (story == null) return candidate;
                 story.update(0f, candidate, false);
                 if (story.action(candidate, true) != null) return candidate;
             }

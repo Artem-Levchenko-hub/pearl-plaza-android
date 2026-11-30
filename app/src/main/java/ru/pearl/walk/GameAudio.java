@@ -7,18 +7,22 @@ import android.media.SoundPool;
 /** Local footsteps and collision sounds share a bounded playback pool. */
 final class GameAudio {
     private static final int FIRST_IMPACT = 8;
+    private static final int FIRST_VLAD_VOICE = 11;
     private final SoundPool pool;
     private final int[] sounds;
     private volatile int loaded;
+    private volatile int vladStream;
     private int nextSample, previousHalf;
     private boolean previousGround=true;
     GameAudio(Context context){
         AudioAttributes attributes=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
-        pool=new SoundPool.Builder().setMaxStreams(4).setAudioAttributes(attributes).build();
+        pool=new SoundPool.Builder().setMaxStreams(5).setAudioAttributes(attributes).build();
         int[] ids={R.raw.boots_0,R.raw.boots_1,R.raw.boots_2,R.raw.boots_3,
                 R.raw.grass_0,R.raw.grass_1,R.raw.grass_2,R.raw.grass_3,
-                R.raw.impact_car,R.raw.impact_post,R.raw.impact_facade};
+                R.raw.impact_car,R.raw.impact_post,R.raw.impact_facade,
+                R.raw.vlad_crowd_0,R.raw.vlad_crowd_1,R.raw.vlad_crowd_2,R.raw.vlad_crowd_3,R.raw.vlad_crowd_4,
+                R.raw.vlad_girl_help};
         sounds=new int[ids.length];
         pool.setOnLoadCompleteListener((p,id,status)->{
             if(status!=0)return;
@@ -43,10 +47,19 @@ final class GameAudio {
     int impact(ImpactEffects.Surface surface,float left,float right,float rate){
         return play(FIRST_IMPACT+surface.ordinal(),left,right,2,rate);
     }
+    void vladVoice(int cue,float left,float right){
+        stopVladVoice();
+        vladStream=play(FIRST_VLAD_VOICE+cue,left,right,3,1f);
+    }
+    void stopVladVoice(){
+        if(vladStream==0)return;
+        pool.stop(vladStream);
+        vladStream=0;
+    }
     private int play(int sample,float left,float right,int priority,float rate){
         if((loaded&(1<<sample))==0)return 0;
         return pool.play(sounds[sample],left,right,priority,0,rate);
     }
-    void pause(){pool.autoPause();}
+    void pause(){stopVladVoice();pool.autoPause();}
     void release(){pool.release();}
 }

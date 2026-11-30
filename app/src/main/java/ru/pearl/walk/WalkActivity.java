@@ -31,12 +31,15 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private static final long VOICE_CHECK_NANOS=200_000_000L;
     private static final String BIRTHDAY_PROGRESS="birthdayProgress";
     private static final String BIRTHDAY_FILM="birthdayFilm", FILM_POSITION="birthdayFilmPosition";
+    private static final String LIVE_POSE_CLIP="birthdayLivePose";
+    private static final String[] LIVE_POSE_FIELDS={"x","y","z","yaw","heading","pitch","cameraDistance"};
     private GLSurfaceView surface;
     private NpcVoiceInput voiceInput;
     private boolean voiceEnabled,voicePermissionPrompted,lastVoiceNearby;
     private long nextVoiceCheck;
     private Scene scene;
     private Controls controls;
+    private Button checkpointButton;
     private final DesktopInput.MouseDrag mouseDrag=new DesktopInput.MouseDrag();
     private AlertDialog panel;
     private BirthdayFilmPlayer film;
@@ -67,8 +70,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         int birthdayProgress=saved.getInt(BIRTHDAY_PROGRESS,0);
         scene.birthday.restoreState(state==null?birthdayProgress:state.getInt(BIRTHDAY_PROGRESS,birthdayProgress));
         savedBirthdayProgress=scene.birthday.saveState();
-        pendingFilm=state==null?saved.getString(BIRTHDAY_FILM,null)
-                :state.getString(BIRTHDAY_FILM,saved.getString(BIRTHDAY_FILM,null));
+        pendingFilm=state!=null&&state.containsKey(BIRTHDAY_FILM)
+                ?state.getString(BIRTHDAY_FILM):saved.getString(BIRTHDAY_FILM,null);
         restoredFilmPosition=state==null?saved.getInt(FILM_POSITION,0)
                 :state.getInt(FILM_POSITION,saved.getInt(FILM_POSITION,0));
         if(state==null&&!saved.contains(BIRTHDAY_PROGRESS))scene.birthday.queueArrival();
@@ -82,15 +85,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         scene.day.setHour(state==null?savedHour:state.getFloat("dayHour",savedHour));
         int savedHealth=saved.getInt("health",HeroVitals.MAX_HEALTH);
         scene.vitals.restore(state==null?savedHealth:state.getInt("health",savedHealth));
+        Bundle pose=state==null?readLivePose(saved):state;
+        if(pose!=null)restoreRunnerPose(pose);
         if(state!=null){
-            float x=state.getFloat("x",scene.world.spawnX),z=state.getFloat("z",scene.world.spawnZ);
-            float y=state.getFloat("y",scene.world.floor(x,z));
-            float supported=scene.world.floorNear(x,z,y);
-            if(!Float.isInfinite(supported)&&!Float.isNaN(supported)&&scene.world.walkable(x,z,supported)){
-                scene.runner.x=x;scene.runner.z=z;scene.runner.y=supported;
-            }
-            scene.yaw=state.getFloat("yaw",scene.world.spawnYaw);
-            scene.runner.heading=state.getFloat("heading",scene.yaw);
             if(scene.water.restore(state.getFloatArray("water"),scene.runner))
                 scene.rides.restoreParked(state.getFloatArray("rides"));
             else scene.rides.restore(state.getFloatArray("rides"),scene.runner);
@@ -141,6 +138,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
 
     private void addCheckpointButton(FrameLayout root){
         Button button=new Button(this);
+        checkpointButton=button;
         button.setText("Этапы");
         button.setAllCaps(false);
         button.setTextSize(12);
@@ -160,7 +158,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
 
     private void showBirthdayCheckpoints(){
         if((getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)==0
-                ||!scene.ready||checkpointBusy||film.active())return;
+                ||!scene.ready||checkpointBusy||inCutscene())return;
         BirthdayCheckpoint[] entries=BirthdayCheckpoint.values();
         String[] labels=new String[entries.length];
         for(int i=0;i<entries.length;i++)labels[i]=entries[i].label;
@@ -172,7 +170,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     private void beginBirthdayCheckpoint(BirthdayCheckpoint checkpoint){
-        if(checkpointBusy||film.active())return;
+        if(checkpointBusy||inCutscene())return;
         checkpointBusy=true;
         resetInteraction();nextFrame();
         boolean first=ordinaryRun==null;
@@ -196,7 +194,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     private void returnToBirthdayRun(){
-        if(ordinaryRun==null||checkpointBusy||film.active())return;
+        if(ordinaryRun==null||checkpointBusy||inCutscene())return;
         checkpointBusy=true;
         resetInteraction();nextFrame();
         Bundle saved=ordinaryRun;
@@ -357,7 +355,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     private boolean canOpenVoice(){
-        return voiceEnabled&&active&&hasSurface&&panel==null&&!film.active()&&hasWindowFocus()
+        return voiceEnabled&&active&&hasSurface&&panel==null&&!inCutscene()&&hasWindowFocus()
                 &&scene.ready&&scene.voiceNearby&&scene.vitals.alive();
     }
 
@@ -449,11 +447,39 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         else saveRun(b);
     }
 
+    private Bundle readLivePose(SharedPreferences saved){
+        if(LiveCutscene.Shot.forClip(pendingFilm)==null||!pendingFilm.equals(saved.getString(LIVE_POSE_CLIP,null)))return null;
+        Bundle pose=new Bundle();
+        for(String field:LIVE_POSE_FIELDS){
+            float value=saved.getFloat(LIVE_POSE_CLIP+"."+field,Float.NaN);
+            if(!Float.isFinite(value))return null;
+            pose.putFloat(field,value);
+        }
+        return pose;
+    }
+
+    private void restoreRunnerPose(Bundle pose){
+        float x=pose.getFloat("x",scene.world.spawnX),z=pose.getFloat("z",scene.world.spawnZ);
+        float y=pose.getFloat("y",scene.world.floor(x,z));
+        float supported=scene.world.floorNear(x,z,y);
+        if(Float.isFinite(supported)&&scene.world.walkable(x,z,supported)){
+            scene.runner.x=x;scene.runner.z=z;scene.runner.y=supported;
+        }
+        scene.yaw=pose.getFloat("yaw",scene.world.spawnYaw);
+        scene.runner.heading=pose.getFloat("heading",scene.yaw);
+        if(LiveCutscene.Shot.forClip(pendingFilm)!=null){
+            scene.pitch=pose.getFloat("pitch",.035f);
+            scene.desiredDistance=pose.getFloat("cameraDistance",3.85f);
+        }
+    }
+
     private void saveRun(Bundle b){
         synchronized(scene.rides){
             b.putInt(BIRTHDAY_PROGRESS,scene.birthday.saveState());
-            b.putString(BIRTHDAY_FILM,pendingFilm);
-            b.putInt(FILM_POSITION,birthdayFilmPosition());
+            LiveCutscene live=scene.liveCutscene;
+            boolean finished=live!=null&&live.finishedForSave();
+            b.putString(BIRTHDAY_FILM,finished?null:pendingFilm);
+            b.putInt(FILM_POSITION,finished?0:birthdayFilmPosition());
             b.putFloat("dayHour",scene.day.hour());
             b.putInt("inventory",scene.inventory.saveState());
             b.putInt("health",scene.vitals.health());
@@ -476,14 +502,20 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     private void persistRun(Bundle b){
-        getPreferences(MODE_PRIVATE).edit().putFloat("dayHour",b.getFloat("dayHour"))
+        String id=b.getString(BIRTHDAY_FILM);
+        SharedPreferences.Editor edit=getPreferences(MODE_PRIVATE).edit().putFloat("dayHour",b.getFloat("dayHour"))
                 .putInt("inventory",b.getInt("inventory")).putInt("health",b.getInt("health"))
                 .putInt("territoryProgress",b.getInt("territoryProgress"))
                 .putInt(BIRTHDAY_PROGRESS,b.getInt(BIRTHDAY_PROGRESS))
-                .putString(BIRTHDAY_FILM,b.getString(BIRTHDAY_FILM)).putInt(FILM_POSITION,b.getInt(FILM_POSITION)).apply();
+                .putString(BIRTHDAY_FILM,id).putInt(FILM_POSITION,b.getInt(FILM_POSITION));
+        if(LiveCutscene.Shot.forClip(id)!=null&&b.containsKey("x")){
+            edit.putString(LIVE_POSE_CLIP,id);
+            for(String field:LIVE_POSE_FIELDS)edit.putFloat(LIVE_POSE_CLIP+"."+field,b.getFloat(field));
+        }else edit.remove(LIVE_POSE_CLIP);
+        edit.apply();
     }
     private boolean acceptsDesktopInput(){
-        return active&&hasSurface&&panel==null&&film!=null&&!film.active()&&!checkpointBusy&&hasWindowFocus();
+        return active&&hasSurface&&panel==null&&film!=null&&!inCutscene()&&!checkpointBusy&&hasWindowFocus();
     }
 
     private void showDesktopPause(){
@@ -496,12 +528,11 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     @Override public boolean onKeyDown(int keyCode,KeyEvent event){
         if(keyCode==KeyEvent.KEYCODE_ESCAPE&&active&&hasSurface&&film!=null){
             if(event.getRepeatCount()==0){
-                if(film.active())film.skip();
-                else if(!mouseDrag.cancel()&&acceptsDesktopInput())showDesktopPause();
+                if(!skipCutscene()&&!mouseDrag.cancel()&&acceptsDesktopInput())showDesktopPause();
             }
             return true;
         }
-        if(keyCode==KeyEvent.KEYCODE_SPACE&&active&&hasSurface&&panel==null&&!checkpointBusy&&!film.active()){
+        if(keyCode==KeyEvent.KEYCODE_SPACE&&active&&hasSurface&&panel==null&&!checkpointBusy&&!inCutscene()){
             handledSpaceTime=Math.max(handledSpaceTime,event.getDownTime());
             if(event.getRepeatCount()==0)scene.jump();
             return true;
@@ -531,7 +562,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     @Override public boolean onKeyUp(int keyCode,KeyEvent event){
         if(scene!=null&&scene.desktopKeyUp(keyCode))return true;
         if(keyCode==KeyEvent.KEYCODE_ESCAPE&&active&&hasSurface)return true;
-        if(keyCode==KeyEvent.KEYCODE_SPACE&&active&&hasSurface&&panel==null&&!checkpointBusy&&!film.active()){
+        if(keyCode==KeyEvent.KEYCODE_SPACE&&active&&hasSurface&&panel==null&&!checkpointBusy&&!inCutscene()){
             // Some Android input paths deliver only the release. Keep that recovery specific to climbing.
             long downTime=event.getDownTime();
             if(downTime>handledSpaceTime&&downTime>=spaceReadySince&&hasWindowFocus()&&!event.isCanceled()){
@@ -571,8 +602,23 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     @Override public void onBackPressed(){
-        if(film.active())film.skip();
-        else super.onBackPressed();
+        if(!skipCutscene())super.onBackPressed();
+    }
+
+    private boolean inCutscene(){
+        return film.active()||scene.liveCutscene!=null;
+    }
+
+    private boolean skipCutscene(){
+        if(film.active()){
+            film.skip();
+            return true;
+        }
+        LiveCutscene live=scene.liveCutscene;
+        if(live==null)return false;
+        live.requestSkip();
+        scene.audio.stopVladVoice();
+        return true;
     }
 
     @Override public void onWindowFocusChanged(boolean focused){
@@ -642,24 +688,42 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         super.onDestroy();
     }
     private int birthdayFilmPosition(){
-        return film.active()?film.position():restoredFilmPosition;
+        LiveCutscene live=scene.liveCutscene;
+        return live!=null?live.position():film.active()?film.position():restoredFilmPosition;
     }
 
     private void storeBirthdayProgress(){
         if(ordinaryRun!=null)return;
         savedBirthdayProgress=scene.birthday.saveState();
-        getPreferences(MODE_PRIVATE).edit().putInt(BIRTHDAY_PROGRESS,savedBirthdayProgress)
-                .putString(BIRTHDAY_FILM,pendingFilm).putInt(FILM_POSITION,birthdayFilmPosition()).apply();
+        SharedPreferences.Editor edit=getPreferences(MODE_PRIVATE).edit().putInt(BIRTHDAY_PROGRESS,savedBirthdayProgress)
+                .putString(BIRTHDAY_FILM,pendingFilm).putInt(FILM_POSITION,birthdayFilmPosition());
+        if(LiveCutscene.Shot.forClip(pendingFilm)==null)edit.remove(LIVE_POSE_CLIP);
+        edit.apply();
     }
 
     private boolean showBirthdayFilm(){
         if(film.active())return true;
+        LiveCutscene playing=scene.liveCutscene;
+        if(playing!=null){
+            if(!playing.finished())return false;
+            scene.liveCutscene=null;
+            if(checkpointButton!=null)checkpointButton.setVisibility(View.VISIBLE);
+            finishBirthdayFilm();
+            return true;
+        }
         if(pendingFilm==null)pendingFilm=scene.birthday.pollClip();
         if(pendingFilm==null)return false;
+        LiveCutscene.Shot shot=LiveCutscene.Shot.forClip(pendingFilm);
+        if(shot!=null&&!scene.ready)return false;
         storeBirthdayProgress();
         stopVoice();
         resetInteraction();
         scene.audio.pause();
+        if(shot!=null){
+            scene.liveCutscene=new LiveCutscene(shot,restoredFilmPosition);
+            if(checkpointButton!=null)checkpointButton.setVisibility(View.GONE);
+            return false;
+        }
         film.play(pendingFilm,restoredFilmPosition,BirthdayScenario.endsAtGrishaLanding(pendingFilm));
         applyProfile();
         return true;
@@ -775,6 +839,11 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 c.drawColor(0xff253b40);label(c,"Жемчужная Плаза",w/2,h/2,24*d,0xfff3eee2,true,true);
                 label(c,"Загружаем квартал…",w/2,h/2+27*d,13*d,0xffd1d9d2,false,true);return;
             }
+            LiveCutscene live=scene.liveCutscene;
+            if(live!=null){
+                drawCutscene(c,live,w,h,d);
+                return;
+            }
             int health=scene.vitals.health();
             if(health==0){
                 drawDown(c,w,h,d);
@@ -843,8 +912,51 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 label(c,hint,w/2,h-20*d,12*d,0xfffcf6e7,false,true);
             }
         }
+        private void drawCutscene(Canvas c,LiveCutscene live,float w,float h,float d){
+            float bar=h*.065f*live.cameraWeight();
+            fill(0xff14201f);
+            c.drawRect(0,0,w,bar,paint);
+            c.drawRect(0,h-bar,w,h,paint);
+
+            String title=live.title();
+            if(title!=null){
+                paint.setTypeface(bold);paint.setTextSize(25*d);
+                float half=Math.min(w*.48f,paint.measureText(title)/2+18*d);
+                fill(0xe520302e);
+                c.drawRoundRect(w/2-half,h*.18f,w/2+half,h*.18f+43*d,8*d,8*d,paint);
+                label(c,title,w/2,h*.18f+28*d,25*d,0xfff9eedb,true,true);
+            }
+            String line=live.caption();
+            if(line==null)line=scene.vladCrowd.caption();
+            if(line!=null)drawCutsceneCaption(c,line,w,h-bar-15*d,d);
+            if(!live.finished()){
+                fill(0xe52d4140);
+                c.drawRoundRect(w-112*d,12*d,w-12*d,43*d,8*d,8*d,paint);
+                label(c,"Пропустить",w-62*d,32*d,12*d,0xfffbf4df,true,true);
+            }
+        }
+
+        private void drawCutsceneCaption(Canvas c,String line,float w,float baseline,float d){
+            paint.setTypeface(bold);paint.setTextSize(14*d);
+            int fit=paint.breakText(line,true,Math.min(w-42*d,540*d),null);
+            String first=line,second=null;
+            if(fit>0&&fit<line.length()){
+                int split=line.lastIndexOf(' ',fit);
+                if(split<=0)split=fit;
+                first=line.substring(0,split);
+                second=line.substring(split).trim();
+            }
+            float half=Math.max(paint.measureText(first),second==null?0f:paint.measureText(second))/2+13*d;
+            float top=baseline-(second==null?19:37)*d;
+            fill(0xe31e2d2c);
+            c.drawRoundRect(w/2-half,top,w/2+half,baseline+8*d,8*d,8*d,paint);
+            label(c,first,w/2,baseline-(second==null?0:18)*d,14*d,0xfffff3df,true,true);
+            if(second!=null)label(c,second,w/2,baseline,14*d,0xfffff3df,true,true);
+        }
+
         private void drawBirthday(Canvas c,BirthdayScenario.Stage stage,float centre,float d){
             String line=scene.birthday.subtitle();
+            if(line==null)line=scene.vladCrowd.caption();
             float width=Math.min(centre-6*d,144*d);
             fill(0xca293b39);c.drawRoundRect(centre-width,66*d,centre+width,105*d,7*d,7*d,paint);
             label(c,stage.progress,centre,81*d,13*d,0xffffdd96,true,true);
@@ -919,6 +1031,11 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         @Override public boolean onTouchEvent(MotionEvent e){
             int action=e.getActionMasked();
             if(action==MotionEvent.ACTION_CANCEL){reset();return true;}
+            if(scene.liveCutscene!=null){
+                if(action==MotionEvent.ACTION_DOWN&&e.getX()>=getWidth()-115*density&&e.getY()<=52*density)
+                    ((WalkActivity)getContext()).skipCutscene();
+                return true;
+            }
             if(!scene.vitals.alive()){
                 if(action==MotionEvent.ACTION_DOWN&&Math.abs(e.getX()-getWidth()/2f)<=91*density
                         &&Math.abs(e.getY()-getHeight()/2f-30*density)<=20*density){

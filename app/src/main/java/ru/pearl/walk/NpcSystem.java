@@ -27,7 +27,7 @@ final class NpcSystem {
     private static final float STREET_NEAR = 12f, STREET_FAR = 60f, STREET_REMOVE = 80f;
     private static final float STREET_DRIFT = .44f;
     static final int MAX_COURIERS = 3;
-    static final int MAX_STORY = 3;
+    static final int MAX_STORY = 8;
     static final int GRISHA_APPEARANCE = 6;
     static final int ARTEM_APPEARANCE = 7;
     static final int CAPACITY = MAX_HUMANS + MAX_COURIERS + MAX_STORY;
@@ -80,7 +80,8 @@ final class NpcSystem {
         float phase, swing, aggression, elapsed, recoil, fall, kneel;
         float impactX, impactZ;
         float startle, guard, running, lookYaw, stepClearance, attackPose;
-        float storyDance, storyCrouch;
+        float storyDance, storyCrouch, storyCheer;
+        int storySpectator = -1;
         boolean onBicycle, storyDog;
         Cue cue = Cue.NONE;
         int cueRevision;
@@ -248,7 +249,8 @@ final class NpcSystem {
         slot.vehicleDuration = 0f;
         slot.vehicleReturning = false;
         slot.startle = slot.guard = slot.dangerMissing = slot.attackPose = 0f;
-        slot.storyDance = slot.storyCrouch = 0f;
+        slot.storyDance = slot.storyCrouch = slot.storyCheer = 0f;
+        slot.storySpectator = -1;
         slot.storyDog = false;
         slot.health = kind == Kind.HUMAN ? SURVIVOR_HEALTH : 0;
         slot.targetId = slot.blockedTargetId = NO_TARGET;

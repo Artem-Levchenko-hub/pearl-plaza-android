@@ -34,11 +34,6 @@ final class BirthdayScenario {
             "Влад · задний вход Плазы", "Марк · парк", "Серёга · пепельница у КБ",
             "Артём · поликлиника", "Гриша · Черокова, 22"
     };
-    private static final String[] VLAD_TALK = {
-            "Денис: Ты не знаешь, где пацаны?",
-            "Влад: В парке много собак.",
-            "Влад: Посмотри, не затерялся ли там кто-нибудь."
-    };
     private static final String[] MARK_BITE = {"Денис: Ай! Марк укусил меня и снова убежал."};
     private static final String[] PARK_TALK = {
             "Настя: Что здесь происходит?",
@@ -185,6 +180,7 @@ final class BirthdayScenario {
 
     Stage stage() { return stage; }
     String subtitle() { return subtitle; }
+    NpcSystem.Actor vladActor() { return cast.find(vlad); }
 
     synchronized int saveState() {
         int state = pendingClips | (arrivalSeen ? ARRIVAL_SEEN : 0);
@@ -272,15 +268,18 @@ final class BirthdayScenario {
     }
 
     synchronized void update(float dt, Runner runner, boolean onFoot) {
+        update(dt, runner, onFoot, 1f);
+    }
+
+    synchronized void update(float dt, Runner runner, boolean onFoot, float vladDance) {
         updateDialogue(dt);
         updateArtem(dt, runner);
         if (vlad < 0 && near(runner, VLAD_X, VLAD_Z, ACTOR_RANGE)) {
             vlad = cast.spawn(NpcSystem.Kind.STORY, VLAD_X, VLAD_Z, .9f, VLAD_APPEARANCE);
         }
-        NpcSystem.Actor vladActor = cast.find(vlad);
+        NpcSystem.Actor vladActor = vladActor();
         if (vladActor != null) {
-            float dance = dialogue == VLAD_TALK ? 0f : 1f;
-            vladActor.storyDance += (dance - vladActor.storyDance) * Math.min(1f, 6f * dt);
+            vladActor.storyDance += (vladDance - vladActor.storyDance) * Math.min(1f, 6f * dt);
         }
         if (stage != Stage.MARK && stage != Stage.NASTYA) {
             if (mark < 0 && stage.saveCode >= Stage.GRISHA_HALL.saveCode && stage.saveCode <= Stage.DENIS_HOME.saveCode
@@ -349,7 +348,7 @@ final class BirthdayScenario {
         if (actor != null) cast.faceStoryActor(actor, runner);
         switch (stage) {
             case VLAD:
-                advance(Stage.MARK, Clip.VLAD_DANCE, VLAD_TALK);
+                advance(Stage.MARK, Clip.VLAD_DANCE);
                 break;
             case MARK:
                 // Run another leg after the feeding attempt, then Nastya interrupts.
@@ -407,8 +406,7 @@ final class BirthdayScenario {
                         "Серёга: Попроси Влада передать приглашение на балкон.");
                 break;
             case VLAD_AGAIN:
-                advance(Stage.GRISHA_BALCONY, Clip.VLAD_AGAIN,
-                        "Влад: Попросим одну из компании помочь с приглашением.");
+                advance(Stage.GRISHA_BALCONY, Clip.VLAD_AGAIN);
                 break;
             case GRISHA_BALCONY:
                 advance(Stage.CANAL_SNAKE, Clip.GRISHA_BALCONY,
