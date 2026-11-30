@@ -15,6 +15,10 @@
         return clip && (clip.stage == null || clip.stage === stage || clip.legacyStage === stage);
       })
       : [];
+    const activeScene = () => clips.get(pending[0]) ?? null;
+    const resumed = validSave && activeScene() && saved.scene?.id === pending[0] ? saved.scene : null;
+    let seconds = Number.isFinite(resumed?.seconds) ? Math.min(activeScene().duration, Math.max(0, resumed.seconds)) : 0;
+    let paused = resumed?.paused === true;
     let dialogue = [];
     let chase;
 
@@ -74,19 +78,23 @@
     function finish(clip) {
       if (!pending.length || pending[0] !== clip) return false;
       pending.shift();
+      seconds = 0;
+      paused = false;
       const transition = stages.get(stage).completion;
       if (transition?.clip === clip) enter(transition.to);
       return true;
     }
 
-    function finishLive() {
-      let finished = false;
-      while (clips.get(pending[0])?.media === "live") {
-        dialogue = dialogue.concat(clips.get(pending[0]).captions ?? []);
-        finish(pending[0]);
-        finished = true;
-      }
-      return finished;
+    function advanceScene(dt) {
+      const scene = activeScene();
+      if (!scene) return false;
+      if (!paused && Number.isFinite(dt) && dt > 0) seconds = Math.min(scene.duration, seconds + dt);
+      return seconds >= scene.duration;
+    }
+
+    function toggleScenePause() {
+      if (activeScene()) paused = !paused;
+      return paused;
     }
 
     function select(code, selectedDirector = director) {
@@ -97,6 +105,8 @@
       director = selectedDirector;
       dialogue = [];
       pending = [];
+      seconds = 0;
+      paused = false;
       // A scene checkpoint starts with the selected scene and follows the native completion chain.
       let next = destination;
       while (next.completion) {
@@ -112,10 +122,13 @@
       director = false;
       pending = [];
       dialogue = [];
+      seconds = 0;
+      paused = false;
     }
 
     function save() {
-      return {schema: data.schema, stage, arrivalSeen, director, pending: [...pending]};
+      const scene = activeScene() ? {id: pending[0], seconds, paused} : null;
+      return {schema: data.schema, stage, arrivalSeen, director, pending: [...pending], scene};
     }
 
     function takeDialogue() {
@@ -125,7 +138,8 @@
     }
 
     return {
-      start, interact, finish, finishLive, select, reset, save, takeDialogue, updateChase, canAct,
+      start, interact, finish, select, reset, save, takeDialogue, updateChase, canAct,
+      activeScene, advanceScene, toggleScenePause, sceneTime: () => seconds, scenePaused: () => paused,
       current: () => stages.get(stage), clip: () => pending[0] ?? null,
       target: () => chase?.position ?? stages.get(stage).position,
       setDirector: selected => { director = selected; },

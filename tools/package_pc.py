@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import shutil
 import zipfile
@@ -14,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'app/src/main/assets'
 JAVA = ROOT / 'app/src/main/java/ru/pearl/walk'
 PC = ROOT / 'pc'
-FILES = ('index.html', 'style.css', 'story.js', 'game.js', 'collision.js', 'renderer.js', 'README.txt')
+FILES = ('index.html', 'style.css', 'story.js', 'cutscenes.js', 'game.js', 'collision.js', 'renderer.js', 'README.txt')
 
 
 def digest(path):
@@ -37,11 +38,11 @@ def package(args):
     if expected.get('world.json') != world_hash or 'BirthdayScenario.java' not in expected or any(
             digest(JAVA / name) != sha for name, sha in expected.items() if name.endswith('.java')):
         raise ValueError('Story export is stale. Run pc/export_story.py against the current Android source.')
-    if any(clip.get('media', 'mp4') not in ('mp4', 'live') for clip in story['clips']):
-        raise ValueError('Unknown story media type.')
-    clip_ids = [clip['id'] for clip in story['clips'] if clip.get('media', 'mp4') == 'mp4']
-    if set(clip_ids) != {path.stem for path in (ASSETS / 'birthday').glob('*.mp4')}:
-        raise ValueError('The story clip list must match the shipped videos.')
+    scenes = story['clips']
+    if not scenes or any(not isinstance(clip.get('duration'), (int, float)) or
+                         not math.isfinite(clip['duration']) or clip['duration'] <= 0 or
+                         not isinstance(clip.get('cues'), list) for clip in scenes):
+        raise ValueError('The story export must include the in-game scene timelines.')
     if not (args.cast / 'clinic-bench.bin').is_file():
         raise ValueError('Run the current Android ExportCast.java before packaging the PC version.')
 
@@ -54,27 +55,20 @@ def package(args):
     write_script(story, out / 'story-data.js', 'PearlStory')
     write_script(collision, out / 'collision-data.js', 'PearlCollisionData')
     pack(ASSETS, args.packed, args.cast, out / 'assets.js')
-    clips = out / 'clips'
-    clips.mkdir(exist_ok=True)
-    for id_ in clip_ids:
-        shutil.copyfile(ASSETS / 'birthday' / f'{id_}.mp4', clips / f'{id_}.mp4')
-
     receipt = {'revision': story['revision'], 'worldSha256': world_hash,
-               'edition': 'pc-story', 'clips': len(clip_ids)}
+               'edition': 'pc-story', 'clips': len(scenes)}
     (out / 'build.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
-    names = [*FILES, 'CREDITS.txt', 'ground-relief.js', 'story-data.js', 'collision-data.js', 'assets.js', 'build.json',
-             *(f'clips/{id_}.mp4' for id_ in clip_ids)]
+    names = [*FILES, 'CREDITS.txt', 'ground-relief.js', 'story-data.js', 'collision-data.js', 'assets.js', 'build.json']
     args.zip.parent.mkdir(parents=True, exist_ok=True)
     temporary = args.zip.with_suffix('.zip.partial')
     try:
         with zipfile.ZipFile(temporary, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             for name in names:
-                compression = zipfile.ZIP_STORED if name.endswith('.mp4') else zipfile.ZIP_DEFLATED
-                archive.write(out / name, 'Pearl-Plaza-PC/' + name, compress_type=compression)
+                archive.write(out / name, 'Pearl-Plaza-PC/' + name)
         temporary.replace(args.zip)
     finally:
         temporary.unlink(missing_ok=True)
-    print(f'{args.zip}: {len(clip_ids)} films, {args.zip.stat().st_size:,} bytes, {story["revision"]}')
+    print(f'{args.zip}: {len(scenes)} in-game scenes, {args.zip.stat().st_size:,} bytes, {story["revision"]}')
 
 
 def main():

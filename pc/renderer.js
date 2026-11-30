@@ -240,6 +240,35 @@
     return handle;
   }
 
+  function thimbleMesh() {
+    const points = [];
+    const sides = 24;
+    const layers = [[0, .079], [.014, .082], [.043, .073], [.070, .063], [.091, .047], [.097, 0]];
+    const vertex = (layer, side, shade) => {
+      const [y, radius] = layers[layer];
+      const angle = side * TAU / sides;
+      points.push([Math.cos(angle) * radius, y, Math.sin(angle) * radius, shade]);
+    };
+    for (let band = 1; band < layers.length; band++) {
+      for (let side = 0; side < sides; side++) {
+        // A darker checker on the tapered walls reads as recessed dimples.
+        const shade = .72 + .20 * Math.cos(side * TAU / sides) -
+          (band >= 2 && band <= 3 && (side + band) % 2 === 0 ? .22 : 0);
+        vertex(band - 1, side, shade); vertex(band, side, shade); vertex(band - 1, side + 1, shade);
+        vertex(band, side, shade); vertex(band, side + 1, shade); vertex(band - 1, side + 1, shade);
+      }
+    }
+    const data = new ArrayBuffer(points.length * 16);
+    const view = new DataView(data);
+    points.forEach(([x, y, z, shade], i) => {
+      const offset = i * 16;
+      view.setFloat32(offset, x, true); view.setFloat32(offset + 4, y, true); view.setFloat32(offset + 8, z, true);
+      view.setUint8(offset + 12, 241 * shade); view.setUint8(offset + 13, 216 * shade);
+      view.setUint8(offset + 14, 164 * shade); view.setUint8(offset + 15, 255);
+    });
+    return new Uint8Array(data);
+  }
+
   const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
   const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
 
@@ -314,6 +343,7 @@
       this.program.int('uFace', 2);
       this.program.int('uDaylight', 4);
       this.program.number('uActorCoverage', 1);
+      this.program.vec2('uStoryScale', 1, 1);
     }
     skeleton(actor, time) {
       const speed = Math.abs(actor.speed ?? 0), run = smooth(2.1, 3.5, speed), move = smooth(.06, .95, speed);
@@ -468,8 +498,10 @@
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.depthFunc(gl.LEQUAL);
-    const skyFragment = assets.shaders['sky.frag'].replace('uniform vec3 aim;', 'uniform vec3 aim;\nuniform vec2 uLens;')
-      .replace('vec3 ray=normalize(vec3(pos.x*aim.z*.53171,pos.y*.53171,1.));',
+    const packedSky = assets.shaders['sky.frag'];
+    const skyFragment = packedSky.includes('uniform vec2 uLens;') ? packedSky :
+      packedSky.replace('uniform vec3 aim;', 'uniform vec3 aim;\nuniform vec2 uLens;')
+        .replace('vec3 ray=normalize(vec3(pos.x*aim.z*.53171,pos.y*.53171,1.));',
         'vec2 p=mat2(uLens.x,uLens.y,-uLens.y,uLens.x)*vec2(pos.x*aim.z,pos.y);\n    vec3 ray=normalize(vec3(p,1.));');
     const sky = new Program(gl, SKY_VERTEX, skyFragment, 'game sky', ['aPos']);
     const skyBuffer = makeBuffer(gl, gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]));
@@ -490,13 +522,31 @@
     }
     const benchData = assets.files['clinic-bench.bin'] && bytes(assets, 'clinic-bench.bin');
     const benchBuffer = benchData && makeBuffer(gl, gl.ARRAY_BUFFER, benchData);
-    const benchProgram = benchBuffer && new Program(gl,
+    const thimbleData = thimbleMesh();
+    const thimbleBuffer = makeBuffer(gl, gl.ARRAY_BUFFER, thimbleData);
+    const propProgram = new Program(gl,
       'attribute vec3 aPos;attribute vec4 aColor;uniform mat4 uVP;uniform vec3 uOrigin;uniform float uLight;' +
       'varying mediump vec3 color;void main(){color=aColor.rgb*uLight;gl_Position=uVP*vec4(aPos+uOrigin,1.);}',
       'precision mediump float;varying mediump vec3 color;void main(){gl_FragColor=vec4(color,1.);}',
-      'clinic bench', ['aPos', 'aColor']);
+      'story props', ['aPos', 'aColor']);
     const region = assets.world?.interior?.region;
     validateGl(gl, 'Asset initialization');
+
+    function drawProp(buffer, vertices, origin, matrix, sun, stat) {
+      propProgram.use();
+      propProgram.matrix('uVP', matrix);
+      propProgram.vec3('uOrigin', origin);
+      propProgram.number('uLight', Math.max(.36, 1 - .68 * sun[0]));
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+      gl.enableVertexAttribArray(0);
+      gl.enableVertexAttribArray(1);
+      gl.disableVertexAttribArray(2);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 16, 0);
+      gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 16, 12);
+      gl.drawArrays(gl.TRIANGLES, 0, vertices);
+      stat.drawCalls++;
+      stat.triangles += vertices / 3;
+    }
 
     function draw(view, frame = {}) {
       const width = canvas.width, height = canvas.height;
@@ -525,21 +575,8 @@
       city.draw(stat, shot.planes);
       grass.draw(stat, shot.planes, view.eye, 32**2);
       stat.worldTriangles = stat.triangles - 1;
-      if (benchProgram && frame.clinic) {
-        benchProgram.use();
-        benchProgram.matrix('uVP', shot.m);
-        benchProgram.vec3('uOrigin', frame.clinic);
-        benchProgram.number('uLight', Math.max(.36, 1 - .68 * sun[0]));
-        gl.bindBuffer(gl.ARRAY_BUFFER, benchBuffer);
-        gl.enableVertexAttribArray(0);
-        gl.enableVertexAttribArray(1);
-        gl.disableVertexAttribArray(2);
-        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 16, 0);
-        gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 16, 12);
-        gl.drawArrays(gl.TRIANGLES, 0, benchData.byteLength / 16);
-        stat.drawCalls++;
-        stat.triangles += benchData.byteLength / 48;
-      }
+      if (benchBuffer && frame.clinic) drawProp(benchBuffer, benchData.byteLength / 16, frame.clinic, shot.m, sun, stat);
+      if (frame.thimble) drawProp(thimbleBuffer, thimbleData.byteLength / 16, frame.thimble, shot.m, sun, stat);
       if (hero && player && !player.hidden) {
         bindTexture(gl, 2, atlases[2]);
         hero.draw(player, shot.m, view.eye, sun, time, region, stat, frame.pocketSeryoga === true);

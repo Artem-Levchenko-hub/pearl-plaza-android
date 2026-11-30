@@ -116,9 +116,7 @@ def extract(repo, output, json_jar):
     json_file(output / 'plaza-collision.json', collision)
     (output / 'ground-relief.js').write_text(relief, encoding='utf-8')
     (output / 'collision.js').write_bytes((HERE / 'collision.js').read_bytes())
-    videos = sum(clip['media'] == 'mp4' for clip in story['clips'])
-    print(f'{revision or "Source archive"} — {len(story["stages"])} stages, {videos} videos, '
-          f'{len(story["clips"]) - videos} live events, '
+    print(f'{revision or "Source archive"} — {len(story["stages"])} stages, {len(story["clips"])} in-game scenes, '
           f'{len(story["territories"]["requiredSites"])} required territory sites')
     print(f'{output}/plaza-story.json')
 

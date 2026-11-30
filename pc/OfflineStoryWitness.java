@@ -59,7 +59,7 @@ public final class OfflineStoryWitness {
                 "friends", new JSONArray((String[]) field(BirthdayScenario.class, "FRIENDS").get(null)),
                 "arrival", arrival(),
                 "clips", save.remove("clips"),
-                "filmHandoffs", grishaHandoff(),
+                "sceneHandoffs", grishaHandoff(),
                 "save", save,
                 "cast", cast(talkRange, levelRange),
                 "territories", territories(),
@@ -152,9 +152,9 @@ public final class OfflineStoryWitness {
             used |= bit;
             story.restoreState(saved);
             require(id.equals(story.pollClip()) && story.pollClip() == null, "Bad film round trip " + id);
-            clips.put(object("id", id, "bit", bit, "media", stage < 0 ? "mp4" : "live",
-                    "stage", stage < 0 ? null : stage, "legacyStage", legacyStage < 0 ? null : legacyStage,
-                    "captions", stage < 0 ? null : liveCaptions(id)));
+            clips.put(timeline(id).put("id", id).put("bit", bit)
+                    .put("stage", stage < 0 ? JSONObject.NULL : stage)
+                    .put("legacyStage", legacyStage < 0 ? JSONObject.NULL : legacyStage));
             order.add(id);
         }
         for (int context : new int[]{0, BirthdayScenario.Stage.MARK_CHASE.saveCode,
@@ -196,7 +196,7 @@ public final class OfflineStoryWitness {
     }
 
     private static int browserLiveStage(String id) {
-        // Arrival and Vlad still have MP4s in the portable browser edition.
+        // These scenes carry an explicit save stage. Other IDs retain their previous queue contract.
         return switch (id) {
             case "park_mark" -> BirthdayScenario.Stage.MARK_CHASE.saveCode;
             case "mark_bond" -> BirthdayScenario.Stage.MARK_TAME.saveCode;
@@ -209,21 +209,16 @@ public final class OfflineStoryWitness {
         return "seryoga_ashtray".equals(id) ? BirthdayScenario.Stage.POCKET_ROUTE.saveCode : -1;
     }
 
-    private static JSONArray liveCaptions(String id) {
+    private static JSONObject timeline(String id) {
         LiveCutscene.Shot shot = LiveCutscene.Shot.forClip(id);
-        require(shot != null, "Missing live scene " + id);
-        LiveCutscene scene = new LiveCutscene(shot, 0);
-        JSONArray captions = new JSONArray();
-        String last = null;
-        for (float time = 0; time < shot.duration; time += .05f) {
-            String text = scene.caption();
-            if (text != null && !text.equals(last)) {
-                captions.put(text);
-                last = text;
-            }
-            scene.advance(.05f);
+        require(shot != null && Float.isFinite(shot.duration) && shot.duration > 0f, "Missing live scene " + id);
+        JSONArray cues = new JSONArray();
+        for (LiveCutscene.Cue cue : shot.cues) {
+            require(cue.start >= 0f && cue.end > cue.start && cue.end <= shot.duration, "Invalid cue in " + id);
+            cues.put(object("start", cue.start, "end", cue.end,
+                    "speaker", cue.speaker.name().toLowerCase(Locale.ROOT), "caption", cue.caption));
         }
-        return captions;
+        return object("duration", shot.duration, "cues", cues);
     }
 
     private JSONObject arrival() {
@@ -251,7 +246,7 @@ public final class OfflineStoryWitness {
         stand(story, denis, balcony, true);
         require(story.interact(denis, true), "No handoff from the balcony approach");
         String clip = story.pollClip();
-        require(BirthdayScenario.endsAtGrishaLanding(clip), "The balcony clip does not hand off to gameplay");
+        require("grisha_balcony".equals(clip), "The balcony action did not queue its scene");
         story.completeClip(clip);
         story.update(0f, denis, true);
 

@@ -6,8 +6,11 @@
   const hud = byId("hud");
   const pause = byId("pause");
   const checkpoints = byId("stages");
-  const film = byId("film");
-  const video = byId("video");
+  const cutscene = byId("cutscene");
+  const sceneCaption = byId("scene-caption");
+  const sceneProgress = byId("scene-progress");
+  const scenePlay = byId("scene-play");
+  const sceneSpeed = byId("scene-speed");
   const status = byId("status");
   const resume = byId("resume");
   const choose = byId("choose");
@@ -34,14 +37,15 @@
   try {
     const data = window.PearlStory;
     const collision = window.PearlCollision.create(window.PearlCollisionData);
+    const cutsceneWorld = window.PearlCutscenes.create(data, collision);
     let story = window.PearlStoryRuntime.create(data, saved?.story);
     let savedRun = null;
     const renderer = await window.PearlRenderer.create(canvas, window.PearlAssets);
     const clinic = data.stages.find(stage => stage.id === "clinic_bench").position;
     const clinicFloor = collision.floor(clinic.x, clinic.z, clinic.y);
     const clinicStages = new Set(["clinic_bench", "bakery_liza", "artem_wake", "grisha_call"]);
-    const filmHandoffs = data.filmHandoffs ?? {};
-    const grishaLanding = filmHandoffs.grisha_balcony;
+    const sceneHandoffs = data.sceneHandoffs ?? {};
+    const grishaLanding = sceneHandoffs.grisha_balcony;
     const grishaLandedStage = data.stages.find(stage => stage.code === grishaLanding?.stage);
     const player = {...data.spawn, speed: 0};
     let mode = "pause";
@@ -54,8 +58,8 @@
     let hourAtStart = Number.isFinite(saved?.hour) ? saved.hour : 15;
     let lastFrame;
     let lastSave = 0;
-    let activeClip;
-    let pendingHandoff;
+    let activeScene;
+    let sceneRate = 1;
     let landingCamera;
     let lines = [];
     let lineEnds = 0;
@@ -120,68 +124,72 @@
     }
 
     function playCurrent() {
-      if (story.finishLive()) {
-        lines = story.takeDialogue();
-        lineEnds = 0;
-        save();
-      }
       if (story.clip()) {
-        openFilm();
+        openScene();
       } else {
         runCamera();
         lockPointer();
       }
     }
 
-    function playVideo() {
-      video.play().then(() => {
-        byId("film-message").textContent = "";
-        byId("film-play").hidden = true;
-      }).catch(error => {
-        if (error.name === "AbortError") return;
-        byId("film-play").hidden = false;
-      });
-    }
-
-    function openFilm() {
-      activeClip = story.clip();
-      if (!activeClip) return;
-      mode = "film";
+    function openScene() {
+      const shot = story.activeScene();
+      if (!shot) return;
+      story.takeDialogue();
+      lines = [];
+      lineEnds = 0;
+      activeScene = cutsceneWorld.begin(shot, player);
+      mode = "scene";
+      lastFrame = undefined;
       stopPointer();
       if (pause.open) pause.close();
       if (checkpoints.open) checkpoints.close();
       hud.hidden = true;
-      byId("film-message").textContent = "Загружается ролик…";
-      byId("film-play").hidden = true;
-      video.src = `clips/${activeClip}.mp4`;
-      video.playbackRate = byId("film-speed").getAttribute("aria-pressed") === "true" ? 2 : 1;
-      if (!film.open) film.showModal();
+      cutscene.dataset.scene = shot.id;
+      cutscene.hidden = false;
+      sceneProgress.max = shot.duration;
+      updateScenePause();
+      drawScene();
       save();
-      playVideo();
     }
 
-    function finishFilm() {
-      if (mode !== "film" || !activeClip || !story.finish(activeClip)) return;
-      const handoff = filmHandoffs[activeClip];
-      activeClip = null;
-      video.pause();
-      story.finishLive();
+    function updateScenePause() {
+      const paused = story.scenePaused();
+      scenePlay.textContent = paused ? "Продолжить" : "Пауза";
+      scenePlay.setAttribute("aria-pressed", String(paused));
+    }
+
+    function toggleScenePause() {
+      if (mode !== "scene") return;
+      story.toggleScenePause();
+      lastFrame = undefined;
+      updateScenePause();
+      save();
+    }
+
+    function drawScene() {
+      const frame = cutsceneWorld.frame(activeScene, story.sceneTime(), worldHour());
+      renderer.draw(frame.camera, {...frame, sceneId: activeScene.shot.id});
+      sceneProgress.value = story.sceneTime();
+      if (sceneCaption.textContent !== frame.caption) sceneCaption.textContent = frame.caption;
+      sceneCaption.hidden = !frame.caption;
+      rendered = true;
+    }
+
+    function finishScene() {
+      if (mode !== "scene" || !activeScene || !story.finish(activeScene.shot.id)) return;
+      const handoff = sceneHandoffs[activeScene.shot.id];
       if (story.clip()) {
-        openFilm();
+        openScene();
         return;
       }
-      lines = story.takeDialogue();
-      lineEnds = 0;
+      activeScene = null;
       if (handoff?.stage === story.current().code && restorePosition(handoff.player)) {
         hourAtStart = handoff.hour - time / 240;
-        pendingHandoff = handoff;
-      } else closeFilm();
-    }
-
-    function closeFilm() {
-      film.close();
-      video.removeAttribute("src");
-      video.load();
+        playingFrame(handoff.view);
+        landingCamera = {handoff, start: null};
+      }
+      cutscene.hidden = true;
       save();
       runCamera();
     }
@@ -224,7 +232,7 @@
     }
 
     function showCheckpoints() {
-      if (mode === "film") return;
+      if (mode === "scene") return;
       if (pause.open) pause.close();
       mode = "checkpoints";
       hud.hidden = true;
@@ -325,11 +333,10 @@
       }
       if (!story.interact()) return;
       notice = null;
-      story.finishLive();
-      save();
       if (story.clip()) {
-        openFilm();
+        openScene();
       } else {
+        save();
         lines = story.takeDialogue();
         lineEnds = 0;
         updateHud();
@@ -512,14 +519,20 @@
     }
 
     function frame(now) {
-      const dt = lastFrame === undefined ? 0 : Math.min(.25, (now - lastFrame) / 1000);
+      const elapsed = lastFrame === undefined ? 0 : Math.max(0, (now - lastFrame) / 1000);
+      const dt = Math.min(.25, elapsed);
       lastFrame = now;
-      if (pendingHandoff) {
-        // Draw the verified view behind the film before revealing the canvas.
-        playingFrame(pendingHandoff.view);
-        landingCamera = {handoff: pendingHandoff, start: null};
-        pendingHandoff = null;
-        closeFilm();
+      if (mode === "scene") {
+        const paused = story.scenePaused();
+        const sceneElapsed = document.hidden ? 0 : elapsed;
+        if (!paused) time += sceneElapsed;
+        const finished = story.advanceScene(sceneElapsed * sceneRate);
+        if (!paused || !rendered) drawScene();
+        if (finished) finishScene();
+        else if (time - lastSave > 2) {
+          lastSave = time;
+          save();
+        }
       } else if (mode === "play") {
         time += dt;
         // Keep collision and gravity steps short even when rendering misses a frame.
@@ -597,27 +610,26 @@
       playCurrent();
     });
     interact.addEventListener("click", advance);
-    video.addEventListener("ended", finishFilm);
-    video.addEventListener("error", () => {
-      if (mode !== "film" || !activeClip) return;
-      byId("film-message").textContent = `Не удалось открыть ${activeClip}.mp4. Этап можно продолжить.`;
-      byId("film-play").hidden = true;
-    });
-    film.addEventListener("cancel", event => {
-      event.preventDefault();
-      finishFilm();
-    });
-    byId("skip").addEventListener("click", finishFilm);
-    byId("film-play").addEventListener("click", playVideo);
-    byId("film-speed").addEventListener("click", event => {
-      const fast = event.currentTarget.getAttribute("aria-pressed") !== "true";
-      event.currentTarget.setAttribute("aria-pressed", String(fast));
-      video.playbackRate = fast ? 2 : 1;
+    byId("skip").addEventListener("click", finishScene);
+    scenePlay.addEventListener("click", toggleScenePause);
+    sceneSpeed.addEventListener("click", () => {
+      sceneRate = sceneRate === 1 ? 2 : 1;
+      sceneSpeed.setAttribute("aria-pressed", String(sceneRate === 2));
     });
 
     document.addEventListener("keydown", event => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
-      if (event.code === "F2" && mode !== "film") {
+      if (mode === "scene") {
+        if (event.code === "Space" || event.code === "Escape") {
+          event.preventDefault();
+          if (!event.repeat) {
+            if (event.code === "Space") toggleScenePause();
+            else finishScene();
+          }
+        }
+        return;
+      }
+      if (event.code === "F2") {
         event.preventDefault();
         if (!event.repeat) showCheckpoints();
         return;
@@ -664,6 +676,7 @@
     window.addEventListener("resize", resizeCanvas);
     window.addEventListener("pagehide", save);
     document.addEventListener("visibilitychange", () => {
+      lastFrame = undefined;
       if (!document.hidden) return;
       releaseKeys();
       save();
