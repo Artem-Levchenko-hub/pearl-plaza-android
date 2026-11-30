@@ -128,12 +128,12 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         });
         surface.getHolder().addCallback(new SurfaceHolder.Callback(){
             @Override public void surfaceCreated(SurfaceHolder holder){
-                hasSurface=true;hintedFps=-1;
+                hasSurface=true;hintedFps=-1;scene.resetPresentationTime();
                 refreshDisplay();resetInteraction();applyProfile();nextFrame();
             }
             @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height){}
             @Override public void surfaceDestroyed(SurfaceHolder holder){
-                hasSurface=false;hintedFps=-1;stopVoice();resetInteraction();nextFrame();
+                hasSurface=false;hintedFps=-1;birthdayAudio.stop();stopVoice();resetInteraction();nextFrame();
             }
         });
         // Only the GL buffer is scaled. Input and the map use the entire window.
