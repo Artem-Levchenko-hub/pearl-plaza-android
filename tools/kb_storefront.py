@@ -61,6 +61,21 @@ def build(mesh, footprint, block):
         v0, v1 = (y0 + .5) / 1024, (y1 - .5) / 1024
         face(left, low, right, high, depth, (255, 255, 255), 29, ((u0, v1), (u1, v1), (u1, v0), (u0, v0)))
 
+    # Extend the photographed dark plinth and brown belt across this facade.
+    # The window bays above follow the visible window and cladding proportions.
+    left, right = sorted((a[0] - DOOR_X, b[0] - DOOR_X))
+    face(left, .02, right, 3.13, .012, (54, 53, 52))
+    face(left, 2.97, right, 4.00, .082, (105, 90, 83))
+    face(left, 3.97, right, 4.035, .108, (160, 156, 147))
+    face(left, 4.03, right, 7.04, .018, (196, 190, 176))
+    pane_uv = ((3.012, 0.), (3.986, 0.), (3.986, 1.), (3.012, 1.))
+    for offset in (-6.76, -5.53, -3.38, -2.12, -.86, .40, 1.66, 3.68, 4.91, 6.14):
+        face(offset, 4.08, offset + 1.19, 6.91, .029, (57, 64, 68))
+        face(offset + .047, 4.132, offset + 1.142, 6.857, .036, (255, 255, 255), 39, pane_uv)
+        face(offset + .038, 5.03, offset + 1.151, 5.08, .044, (69, 77, 81))
+    for seam in (-4.36, -1.08, 2.89, 7.12):
+        face(seam, 4.037, seam + .010, 7.036, .023, (153, 147, 136))
+
     face(-4.35, .02, 2.70, 3.13, .025, (49, 54, 54))
     face(-4.37, 2.96, 2.72, 4.00, .094, (105, 90, 83))
     face(-4.37, 3.97, 2.72, 4.03, .106, (160, 156, 147))
@@ -73,8 +88,7 @@ def build(mesh, footprint, block):
     face(-4.13, .16, -1.39, .48, .054, (88, 81, 72))
     face(-4.16, .46, -1.35, 2.63, .060, (53, 55, 55))
     for left, right in ((-4.11, -3.30), (-3.26, -2.47), (-2.43, -1.44)):
-        face(left, .51, right, 2.54, .072, (255, 255, 255), 39,
-             ((3.012, 0.), (3.986, 0.), (3.986, 1.), (3.012, 1.)))
+        face(left, .51, right, 2.54, .072, (255, 255, 255), 39, pane_uv)
         face(left, 1.88, right, 1.92, .082, (46, 51, 51))
     face(-1.36, .09, -1.18, 2.96, .079, (100, 87, 77))
     face(1.34, .09, 1.50, 2.96, .079, (100, 87, 77))
