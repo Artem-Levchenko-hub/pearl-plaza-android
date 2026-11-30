@@ -2,7 +2,7 @@
 from dataclasses import replace
 from math import cos, pi, sin, tau
 
-from cast import artem_jacket_grasp
+from cast import actor_point, artem_jacket_grasp, npc_hand
 from hero_shots import ASHTRAY, ashtray_sergei, ashtray_set, cigarette
 from mark_dog import DogActor
 from stagekit import Actor, Camera, Frame, Prop, beam, facing, local, mix, progress, smooth
@@ -511,7 +511,7 @@ def canal_snake(t):
                  subtitle=subtitle, checklist=5)
 
 
-def apartment_set(*, full=True):
+def apartment_set(*, full=True, dessert=True):
     def place(x, y, z):
         return shift(DENIS_HOME, x, y, z)
 
@@ -549,18 +549,19 @@ def apartment_set(*, full=True):
     for z in (-1.30, .20, 1.72):
         props.append(Prop('box', place(3.05, .025, z), (1.61, .036, .018), '#a78061'))
     if full:
+        props.append(Prop('sign', place(2.85, 1.91, -3.47), (1.64, .45, .038), '#605d55',
+                          yaw=pi, text='С ДНЁМ РОЖДЕНИЯ'))
+    if full and dessert:
         props.extend((
             Prop('cylinder', place(0., 1.052, -.72), (.55, .18, .55), '#c48d5b'),
             Prop('cylinder', place(0., 1.148, -.72), (.56, .047, .56), '#edc89c'),
             Prop('cylinder', place(0., 1.173, -.72), (.302, .022, .302), '#ab6d4d'),
-            Prop('sign', place(2.85, 1.91, -3.47), (1.64, .45, .038), '#605d55',
-                 yaw=pi, text='С ДНЁМ РОЖДЕНИЯ'),
         ))
         for i in range(5):
             x, z = .138 * sin(i * tau / 5.), -.72 + .138 * cos(i * tau / 5.)
             props.append(Prop('cylinder', place(x, 1.233, z), (.023, .104, .023), '#e6d4aa'))
             props.append(Prop('sphere', place(x, 1.301, z), (.029, .055, .029), '#ffcb66', glow=.88))
-    else:
+    elif dessert:
         props.extend(loaf(place(.31, 1.054, -.73), yaw=.33, scale=.80))
         props.append(Prop('cylinder', place(.31, 1.179, -.73), (.030, .18, .030), CREAM))
         props.append(Prop('sphere', place(.31, 1.296, -.73), (.035, .060, .033), GOLD, glow=.67))
@@ -664,60 +665,131 @@ def ending_fired(t):
                  (*apartment_set(full=False), stool, rim), dusk=.57, subtitle=subtitle, checklist=5)
 
 
+def potion_vial(center, up, fill):
+    def along(distance):
+        return tuple(value + axis * distance for value, axis in zip(center, up))
+
+    vial = [Prop('cup', center, (.074, .132, .074), '#7bb0a6', axis=up, alpha=.47, shine=.81),
+            Prop('torus', along(.061), (.073, .012, .073), '#65938d', axis=up, shine=.71),
+            Prop('torus', along(-.057), (.060, .014, .060), '#426a66', axis=up, shine=.28)]
+    if fill > .005:
+        height = .100 * fill
+        vial.append(Prop('cylinder', along(-.045 + height / 2), (.057, height, .057),
+                         '#f1deb0', axis=up, glow=.13, shine=.28))
+    return tuple(vial)
+
+
+def epilogue_artem(t):
+    grip = smooth(t, .58, 2.28)
+    turn = smooth(t, 5.27, 6.76)
+    release = smooth(t, 7.55, 8.43)
+    active = smooth(t, 2.51, 2.72) * (1. - smooth(t, 5.02, 5.28))
+    squeeze = active * (.53 + .47 * sin(12.6 * (t - 2.64)))
+    arms = mix((-.03, .13, .31, .86), (.37 + .065 * squeeze, 2.49 + .13 * squeeze, .18, 1.21), grip)
+    arms = mix(mix(arms, (.02, .62, .49, 1.57), turn), (-.03, .13, -.03, .13), release)
+    artem = Actor('artem', shift(DENIS_HOME, -1.66 + .06 * turn, 0., -.49 - .05 * turn),
+                  yaw=mix(2.88, 1.34, turn), spread=mix(-.38 * grip, -.20, turn) * (1. - release),
+                  lean=mix(.01, .28, turn) * (1. - release), arms=arms,
+                  head_pitch=.18 * grip * (1. - release) - .05 * sin(t * 2.) * release,
+                  jacket=(1., 0.))
+    # Shape the cloth that the raised hand squeezes. The forward fold stays attached to the torso.
+    fabric = []
+    for side in (-1, 1):
+        indent = .017 * squeeze if side < 0 else .006 * squeeze
+        center = actor_point(artem, (.090 * side, 1.289, -.075 + indent), t)
+        fabric.append(Prop('sphere', center, (.190, .233 - indent, .277 - .8 * indent),
+                           '#5d7d8a', yaw=artem.yaw, shine=.027))
+    source = actor_point(artem, (.047, 1.248 + .006 * squeeze, -.206), t)
+    edge = actor_point(artem, (-.076 + .012 * squeeze, 1.262, -.210 + .013 * squeeze), t)
+    fabric.append(beam(edge, source, .009, '#465f69', 'capsule', shine=.042))
+    return artem, fabric, source, active
+
+
+def epilogue_seryoga(t, bottle, artem):
+    hop = smooth(t, 9.60, 10.42)
+    grow = smooth(t, 10.26, 11.66)
+    crouch = smooth(t, 10.17, 10.40) * (1. - smooth(t, 10.43, 10.96))
+    height = mix(.974, 0., smooth(t, 9.97, 10.42)) + .126 * sin(pi * hop)
+    at = shift(DENIS_HOME, mix(-.83, -.64, hop), height, mix(-.50, .63, hop))
+    reach = smooth(t, 6.36, 7.25) * (1. - smooth(t, 9.0, 9.56))
+    sip = smooth(t, 7.62, 8.12) * (1. - smooth(t, 8.61, 9.14))
+    cheer = smooth(t, 11.40, 12.31) * (1. - smooth(t, 13.13, 14.41))
+    yaw = mix(facing(at, mix(artem.at, bottle, reach)), 2.69, smooth(t, 9.74, 11.03))
+    grip = mix((1.06, 1.42, .98, 1.46), (.53, 2.39, .60, 2.52), sip)
+    arms = mix(mix((-.03, .13, -.03, .13), grip, reach), (1.05, 1.67, .91, 1.74), cheer)
+    if 0. < hop < 1.:
+        arms = mix(arms, (.68, 1.32, .73, 1.48), sin(pi * hop))
+    seryoga = Actor('seryoga', at, yaw=yaw, scale=mix(.23, .98, grow), arms=arms,
+                    motion='air' if 0. < hop < 1. else 'crouch' if crouch > .02 else 'idle',
+                    power=crouch if crouch > .02 else 1., spread=-.24 * reach + .19 * cheer,
+                    head_pitch=.19 * reach - .41 * sip - .08 * cheer, shadow=hop >= 1.)
+    return seryoga, sip
+
+
+def epilogue_view(t, group):
+    close = smooth(t, 1.78, 2.73)
+    transfer = smooth(t, 5.22, 6.58)
+    wide = smooth(t, 8.93, 10.57)
+    end = smooth(t, 10.58, 15.6)
+    eye = mix((-1.36, 1.54, 1.56), (-1.54, 1.49, .88), close)
+    eye = mix(eye, (-.58, 1.48, .93), transfer)
+    target = mix((-1.52, 1.30, -.33), (-1.59, 1.24, -.28), close)
+    target = mix(target, (-1.08, 1.23, -.49), transfer)
+    eye = mix(eye, mix((.58, 1.68, 2.99), (.85, 1.74, 3.09), end), wide)
+    target = mix(target, group, wide)
+    return Camera(shift(DENIS_HOME, *eye), shift(DENIS_HOME, *target),
+                  fov=mix(mix(52., 48., close), 54., wide), near=.055)
+
+
 def epilogue(t):
-    props = list(apartment_set())
-    dogs = ()
-    table = shift(DENIS_HOME, .29, .98, -.24)
-    if t < 2.59:
-        artem_at = shift(DENIS_HOME, -1.53, 0., -.42)
-        denis_at = shift(DENIS_HOME, 1.25, 0., .16)
-        increase = smooth(t, 1.20, 2.27)
-        hop = smooth(t, .57, 1.14)
-        at = mix(table, shift(DENIS_HOME, .74, 0., .83), hop)
-        height = mix(.98, 0., smooth(t, .86, 1.30)) + .20 * sin(pi * hop)
-        at = (at[0], DENIS_HOME[1] + height, at[2])
-        artem = looked('artem', artem_at, at, arms=(-1.11, -.47, -.45, -.66), jacket=(1., 0.))
-        seryoga = looked('seryoga', at, artem_at, scale=mix(.23, 1.0, increase), motion='point',
-                         arms=(-.7, -.55, -.42, -.51), shadow=t > 1.1)
-        denis = looked('denis', denis_at, at)
-        bottle = shift(DENIS_HOME, -.73 + .46 * smooth(t, .30, .76), 1.238, -.42)
-        props.extend((Prop('cylinder', bottle, (.134, .25, .134), '#5b9b79', shine=.44, glow=.19),
-                      Prop('box', shift(bottle, 0., .136), (.068, .043, .073), '#b29863')))
-        cam = camera(t, 2.59, shift(DENIS_HOME, .59, 1.48, 2.37), shift(DENIS_HOME, .14, 1.63, 2.61),
-                     shift(DENIS_HOME, -.18, 1.13, -.24), fov=48)
-        cast = (artem, seryoga, denis)
-    elif t < 4.7:
-        grisha_at = shift(DENIS_HOME, .46, 0., .24)
-        denis_at = shift(DENIS_HOME, -.67, 0., -.09)
-        grisha = Actor('grisha', grisha_at, yaw=pi + .28, arms=(-.69, -.42, -.45, -.65))
-        denis = looked('denis', denis_at, grisha_at, gaze=.21)
-        mark_at = shift(DENIS_HOME, 1.49, 0., .87)
-        yaw = facing(mark_at, shift(grisha_at, .07, 0., .11))
-        dogs = (DogActor(mark_at, yaw, clock=t*.71, head_yaw=.12*sin(t*3.4),
-                         head_pitch=-.17+.08*sin(t*4.7)),)
-        patch = local(grisha_at, grisha.yaw, -.265, 1.53, -.040)
-        props.append(Prop('box', patch, (.147, .109, .036), CREAM, yaw=grisha.yaw, roll=-.18))
-        cam = camera(t - 2.59, 2.11, shift(DENIS_HOME, 1.24, 1.52, 2.82), shift(DENIS_HOME, .96, 1.48, 2.61),
-                     shift(DENIS_HOME, .47, 1.08, .24), fov=49)
-        cast = (grisha, denis)
-    else:
-        liza_at = shift(DENIS_HOME, 1.07, 0., .51)
-        vlad_at = shift(DENIS_HOME, -.05, 0., -.98)
-        denis_at = shift(DENIS_HOME, -.34, 0., .91)
-        liza = looked('liza', liza_at, denis_at, arms=(-1.04, -.46, -.98, -.57))
-        vlad = Actor('vlad', vlad_at, yaw=pi, motion='dance', phase=t * 6.4, power=.85)
-        denis = looked('denis', denis_at, liza_at, arms=(-.86, -.67, -.40, -.60))
-        cast = (liza, vlad, denis,
-                Actor('woman2', shift(vlad_at, -1.1, 0., -.55), yaw=pi, motion='dance', phase=t * 6.4 + .43),
-                Actor('woman4', shift(vlad_at, 1.16, 0., -.31), yaw=pi, motion='dance', phase=t * 6.4 + 1.23))
-        props.extend(loaf(local(liza.at, liza.yaw, 0., 1.09, -.48), yaw=liza.yaw))
-        cam = camera(t - 4.7, 2.25, shift(DENIS_HOME, .70, 1.61, 3.11), shift(DENIS_HOME, .31, 1.67, 2.83),
-                     shift(DENIS_HOME, -.19, 1.17, .05), fov=55)
-    subtitle = line(t, (1.04, 'Артём\nКак и обещал, зелье для Серёги.'),
-                    (2.50, 'Серёга\nНаконец-то карман не нужен!'),
-                    (4.58, 'Гриша\nУхо заклеили. Марк, отойди от ботинка.'),
-                    (5.54, ''), (6.84, 'Лиза\nКто просил хлеб?'))
-    return Frame(cam, cast, tuple(props), dusk=.38, subtitle=subtitle, checklist=5, dogs=dogs)
+    artem, fabric, stream, flowing = epilogue_artem(t)
+    offered = shift(npc_hand(artem, t, right=True), 0., .034, 0.)
+    seryoga, sip = epilogue_seryoga(t, offered, artem)
+    hand = npc_hand(seryoga, t, right=True)
+    mouth = actor_point(seryoga, (0., 1.542, -.110), t, head=True)
+    upright = (0., 1., 0.)
+    to_mouth = tuple(end - start for start, end in zip(hand, mouth))
+    length = sum(value * value for value in to_mouth) ** .5
+    lift = mix(upright, tuple(value / max(.001, length) for value in to_mouth), sip)
+    norm = sum(value * value for value in lift) ** .5
+    axis = tuple(value / max(.001, norm) for value in lift)
+    held = mix(shift(hand, 0., .026, 0.),
+               tuple(end - .063 * direction for end, direction in zip(mouth, axis)), sip)
+    passed = smooth(t, 7.14, 7.54)
+    put_down = smooth(t, 9.08, 9.53)
+    bottle = mix(mix(offered, held, passed), shift(DENIS_HOME, -.99, 1.038, -.58), put_down)
+    fill = smooth(t, 2.59, 5.26) * (1. - smooth(t, 8.12, 8.68))
+    props = [*apartment_set(dessert=False), *fabric, *potion_vial(bottle, axis, fill)]
+    if flowing > .015:
+        opening = shift(bottle, 0., .062, 0.)
+        bend = shift(mix(stream, opening, .46), .003 * sin(t * 13.), .009, .008)
+        thickness = (.0066 + .0016 * sin(t * 17.)) * flowing
+        props.extend((beam(stream, bend, thickness, '#f8e8ba', glow=.18),
+                      beam(bend, opening, thickness * .88, '#f8e8ba', glow=.18)))
+
+    proud = smooth(t, 10.83, 12.12)
+    reaction = smooth(t, 2.96, 3.38) * (1. - smooth(t, 4.69, 5.4))
+    denis = looked('denis', shift(DENIS_HOME, .69, 0., .54), mix(artem.at, seryoga.at, proud),
+                   head_pitch=.23 * reaction, arms=(.26, .66, .48 + .28 * reaction, .89 + .41 * reaction))
+    grisha = looked('grisha', shift(DENIS_HOME, -.04, 0., -1.64), seryoga.at,
+                    arms=mix((.05, .18, .10, .22), (.37, .82, .44, .91), proud))
+    vlad = looked('vlad', shift(DENIS_HOME, 1.92, 0., -.54), seryoga.at, motion='dance',
+                  phase=t * 6.5, power=.60 * proud)
+    liza = looked('liza', shift(DENIS_HOME, -2.37, 0., -.95), seryoga.at, arms=(.41, 1.16, .41, 1.16))
+    bread = local(liza.at, liza.yaw, .01, 1.10, -.34)
+    props.extend(loaf(bread, yaw=liza.yaw, scale=.78))
+    patch = local(grisha.at, grisha.yaw, -.264, 1.53, -.040)
+    props.append(Prop('box', patch, (.131, .081, .022), CREAM, yaw=grisha.yaw, roll=-.18))
+    mark_at = shift(DENIS_HOME, 1.66, 0., 1.13)
+    mark = DogActor(mark_at, facing(mark_at, seryoga.at), clock=t * .74,
+                    head_yaw=.10 * sin(t * 3.4), head_pitch=-.12 * proud)
+    subtitle = line(t, (.44, ''), (2.93, 'Артём\nЯ же говорил, что навайбкодю зелье.'),
+                    (5.60, 'Денис\nПогоди. Ты его прямо сейчас сцеживаешь?'),
+                    (7.94, 'Артём\nДа. Держи, Серёга, пока свежее.'), (10.63, ''),
+                    (13.12, 'Серёга\nО! Больше не надо жить в кармане.'),
+                    (15.51, 'Гриша\nНапёрсток-то ему оставьте.'))
+    return Frame(epilogue_view(t, (-.30, 1.09, -.46)), (artem, seryoga, denis, grisha, vlad, liza),
+                 tuple(props), world=False, dusk=.38, subtitle=subtitle, checklist=5, dogs=(mark,))
 
 
 def credits(t):
@@ -755,7 +827,7 @@ SHOTS = {
     'denis_party': (6.2, denis_party),
     'ending_director': (5.9, ending_director),
     'ending_fired': (5.9, ending_fired),
-    'epilogue': (6.95, epilogue),
+    'epilogue': (15.6, epilogue),
     'credits': (6.7, credits),
     'post_credits': (4.8, post_credits),
 }

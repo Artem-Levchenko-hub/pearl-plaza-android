@@ -378,11 +378,15 @@ public final class BirthdayScenarioCheck {
                                           : BirthdayScenario.Stage.ENDING_FIRED), "Ending branch changed");
         String ending = director ? "ending_director" : "ending_fired";
         take(story, ending);
+        require((story.saveAfterCutscene(ending) & 31) == BirthdayScenario.Stage.EPILOGUE.saveCode,
+                "Saving during the skip hands off to the shared epilogue");
         story.completeClip(ending);
         require(story.stage().hasPocketSeryoga(), "Seryoga disappeared before the epilogue");
         for (String clip : new String[]{"epilogue", "credits", "post_credits"}) {
             take(story, clip);
+            int skip = story.saveAfterCutscene(clip) & 31;
             story.completeClip(clip);
+            require(story.stage().saveCode == skip, "Skipping and finishing disagree for " + clip);
             require(!story.stage().hasPocketSeryoga(), "Seryoga stayed miniature after the epilogue");
         }
         require(story.stage() == BirthdayScenario.Stage.COMPLETE && story.pollClip() == null,

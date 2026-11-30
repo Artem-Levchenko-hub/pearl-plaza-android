@@ -350,10 +350,12 @@ class Hero:
         vertex = (assets / 'world.vert').read_text()
         # Scale the game rig after pose solving so film shots can use the same
         # textured model for small or seated compositions.
-        vertex = 'uniform vec2 uFilmScale;\n' + vertex.replace(
-            'p.y+=max(0.,.13*sin(uPose.x)-.10)+.065*sin(uPose.x)*(1.-guard)+uActor.w;',
-            'p*=vec3(uFilmScale.x,uFilmScale.y,uFilmScale.x);\n'
-            '        p.y+=max(0.,.13*sin(uPose.x)-.10)+.065*sin(uPose.x)*(1.-guard)+uActor.w;')
+        self.scale_uniform = 'uStoryScale' if 'uniform vec2 uStoryScale;' in vertex else 'uFilmScale'
+        if self.scale_uniform == 'uFilmScale':
+            vertex = 'uniform vec2 uFilmScale;\n' + vertex.replace(
+                'p.y+=max(0.,.13*sin(uPose.x)-.10)+.065*sin(uPose.x)*(1.-guard)+uActor.w;',
+                'p*=vec3(uFilmScale.x,uFilmScale.y,uFilmScale.x);\n'
+                '        p.y+=max(0.,.13*sin(uPose.x)-.10)+.065*sin(uPose.x)*(1.-guard)+uActor.w;')
         self.program = Program(gl, vertex, b'#define ACTOR_PASS\n' + (assets / 'world.frag').read_bytes(), 'game hero skin')
         self.mesh = GameMesh(gl, packs / 'hero.pmesh', assets / 'hero.bin')
         pocket = assets / 'seryoga-pocket.pmesh'
@@ -408,7 +410,7 @@ class Hero:
         program.matrix('uVP', matrix)
         program.floats('uEye', *eye)
         program.floats('uActor', actor.at[0], actor.at[2], actor.yaw, actor.at[1])
-        program.floats('uFilmScale', actor.width*actor.scale, actor.scale)
+        program.floats(self.scale_uniform, actor.width*actor.scale, actor.scale)
         program.floats('uDayCycle', *lighting)
         program.floats('uTime', time)
         program.floats('uPose', -actor.pitch, 0., actor.at[1])

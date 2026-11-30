@@ -21,6 +21,7 @@ uniform vec3 uEye;
 uniform mediump vec2 uWetness;
 uniform vec2 uWaterPose;
 uniform float uBikeRig;
+uniform vec2 uStoryScale;
 // Local palm XYZ and blend, indexed left then right.
 uniform vec4 uClimbHands[2];
 #endif
@@ -31,6 +32,10 @@ varying mediump vec4 vTile;
 varying lowp vec3 vColor;
 varying mediump float vMat;
 varying mediump float vFog;
+#ifdef ENVIRONMENT_PASS
+uniform highp vec3 uStageCutOrigin;
+varying mediump vec3 vStagePoint;
+#endif
 #if defined(IMPACT_DEFORMATION) && defined(ENVIRONMENT_PASS) && defined(GL_FRAGMENT_PRECISION_HIGH)
 #define WORLD_DENTS
 uniform highp vec4 uDentContact[3]; // world x, y, z, severity (zero is inactive)
@@ -247,6 +252,7 @@ void main(){
         // Existing contact-driven fall and recovery rotate the solved body.
         p.yz=rotate2(p.yz,uPose.x);
         normal.yz=rotate2(normal.yz,uPose.x);
+        p*=vec3(uStoryScale.x,uStoryScale.y,uStoryScale.x);
         p.y+=max(0.,.13*sin(uPose.x)-.10)+.065*sin(uPose.x)*(1.-guard)+uActor.w;
         p.xz=rotate2(p.xz,uActor.z)+uActor.xy;
         normal.xz=rotate2(normal.xz,uActor.z);
@@ -275,6 +281,9 @@ void main(){
         p.xz-=displacement*min(1.,.14/max(a+b+c,.0001));
         p.y-=.09*min(.14,a+b+c);
     }
+    #endif
+    #ifdef ENVIRONMENT_PASS
+    vStagePoint=p-uStageCutOrigin;
     #endif
     gl_Position=uVP*vec4(p,1.);
     if(kind==37.)gl_Position.z-=.000002*gl_Position.w;

@@ -34,11 +34,12 @@ class Backdrop:
     def __init__(self, gl, assets, packed):
         self.gl = gl
         source = (assets / 'sky.frag').read_text()
-        source = source.replace('uniform vec3 aim;', 'uniform vec3 aim;\nuniform vec2 uLens;')
-        source = source.replace('vec3 ray=normalize(vec3(pos.x*aim.z*.53171,pos.y*.53171,1.));',
-                                'vec2 p=vec2(pos.x*aim.z,pos.y);\n'
-                                '    p=mat2(uLens.x,uLens.y,-uLens.y,uLens.x)*p;\n'
-                                '    vec3 ray=normalize(vec3(p,1.));')
+        if 'uniform vec2 uLens;' not in source:
+            source = source.replace('uniform vec3 aim;', 'uniform vec3 aim;\nuniform vec2 uLens;')
+            source = source.replace('vec3 ray=normalize(vec3(pos.x*aim.z*.53171,pos.y*.53171,1.));',
+                                    'vec2 p=vec2(pos.x*aim.z,pos.y);\n'
+                                    '    p=mat2(uLens.x,uLens.y,-uLens.y,uLens.x)*p;\n'
+                                    '    vec3 ray=normalize(vec3(p,1.));')
         self.sky = Program(gl, SKY_VERTEX, source, 'game sky', ('aPos',))
         self.sky.use()
         self.sky.integer('clouds', 4)

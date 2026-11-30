@@ -1,6 +1,6 @@
 package ru.pearl.walk;
 
-/** Offline story, local objectives, and film requests for Denis's birthday. */
+/** Offline story, local objectives, and cutscene requests for Denis's birthday. */
 final class BirthdayScenario {
     static final int VLAD_APPEARANCE = 0;
     static final int MARK_APPEARANCE = 2;
@@ -197,11 +197,7 @@ final class BirthdayScenario {
 
     synchronized int saveAfterCutscene(String clip) {
         int state = saveState();
-        if (stage == Stage.MARK_TAME && Clip.MARK_BOND.id.equals(clip))
-            return (state & ~(STAGE_MASK | Clip.MARK_BOND.bit)) | Stage.SERYOGA.saveCode;
-        if (stage == Stage.SERYOGA_REVEAL && Clip.SERYOGA_ASH_TRAY.id.equals(clip))
-            return (state & ~(STAGE_MASK | Clip.SERYOGA_ASH_TRAY.bit)) | Stage.POCKET_ROUTE.saveCode;
-        return state;
+        return (state & ~STAGE_MASK) | stageAfterCutscene(clip).saveCode;
     }
 
     synchronized float[] saveMarkChase() {
@@ -223,13 +219,13 @@ final class BirthdayScenario {
         pendingClips = 0;
         arrivalSeen = directorEnding = false;
         stage = Stage.VLAD;
-        boolean hasFilmState = (saved & SAVE_FORMAT) != 0;
-        if (hasFilmState && (saved & ~SAVE_MASK) != 0) return;
-        int code = hasFilmState ? saved & STAGE_MASK : saved;
+        boolean hasClipState = (saved & SAVE_FORMAT) != 0;
+        if (hasClipState && (saved & ~SAVE_MASK) != 0) return;
+        int code = hasClipState ? saved & STAGE_MASK : saved;
         for (Stage candidate : Stage.values()) {
             if (candidate.saveCode != code) continue;
             stage = candidate;
-            if (hasFilmState) {
+            if (hasClipState) {
                 pendingClips = saved & CLIP_MASK;
                 if (candidate != Stage.MARK_TAME) pendingClips &= ~Clip.MARK_BOND.bit;
                 if (candidate != Stage.MARK_CHASE) pendingClips &= ~Clip.PARK_MARK.bit;
@@ -258,24 +254,24 @@ final class BirthdayScenario {
     }
 
     synchronized void completeClip(String id) {
-        Clip expected = stage.finishesWith;
-        if (expected == null || !expected.id.equals(id) || (pendingClips & expected.bit) != 0) return;
-        switch (stage) {
-            case MARK_TAME: stage = Stage.SERYOGA; break;
-            case SERYOGA_REVEAL: stage = Stage.POCKET_ROUTE; break;
-            case PARTY_DIRECTOR: stage = Stage.ENDING_DIRECTOR; break;
-            case PARTY_FIRED: stage = Stage.ENDING_FIRED; break;
-            case ENDING_DIRECTOR:
-            case ENDING_FIRED: stage = Stage.EPILOGUE; break;
-            case EPILOGUE: stage = Stage.CREDITS; break;
-            case CREDITS: stage = Stage.POST_CREDITS; break;
-            case POST_CREDITS: stage = Stage.COMPLETE; break;
-            default: break;
-        }
+        stage = stageAfterCutscene(id);
     }
 
-    static boolean endsAtGrishaLanding(String clip) {
-        return Clip.GRISHA_BALCONY.id.equals(clip);
+    private Stage stageAfterCutscene(String id) {
+        Clip expected = stage.finishesWith;
+        if (expected == null || !expected.id.equals(id) || (pendingClips & expected.bit) != 0) return stage;
+        switch (stage) {
+            case MARK_TAME: return Stage.SERYOGA;
+            case SERYOGA_REVEAL: return Stage.POCKET_ROUTE;
+            case PARTY_DIRECTOR: return Stage.ENDING_DIRECTOR;
+            case PARTY_FIRED: return Stage.ENDING_FIRED;
+            case ENDING_DIRECTOR:
+            case ENDING_FIRED: return Stage.EPILOGUE;
+            case EPILOGUE: return Stage.CREDITS;
+            case CREDITS: return Stage.POST_CREDITS;
+            case POST_CREDITS: return Stage.COMPLETE;
+            default: return stage;
+        }
     }
 
     synchronized void setDirectorEnding(boolean selected) {

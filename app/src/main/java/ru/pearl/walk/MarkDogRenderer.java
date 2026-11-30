@@ -99,17 +99,38 @@ final class MarkDogRenderer {
     void draw(Scene scene, NpcSystem.Actor actor, float eyeX, float eyeY, float eyeZ,
               float[] lighting, int bodyTexture) {
         if (!available()) return;
+        updatePose(actor);
+        drawPose(scene, actor.x, actor.y, actor.z, actor.heading, actor.storyDogScale,
+                 eyeX, eyeY, eyeZ, lighting, bodyTexture);
+    }
+
+    void drawStory(Scene scene, int clip, float[] sample, float eyeX, float eyeY, float eyeZ,
+                   float[] lighting, int bodyTexture) {
+        if (!available()) return;
+        float seconds = sample[4], weight = sample[5];
+        Clip animation = clips[clip];
+        animation.sample(seconds / animation.duration, pose, clip != LEAP);
+        if (weight < 1f) {
+            clips[IDLE].sample(seconds / clips[IDLE].duration, walk);
+            for (int i = 0; i < pose.length; i++) pose[i] = walk[i] + weight * (pose[i] - walk[i]);
+        }
+        turnStoryHead(sample[6], sample[7]);
+        drawPose(scene, sample[0], sample[1], sample[2], sample[3], 1f,
+                 eyeX, eyeY, eyeZ, lighting, bodyTexture);
+    }
+
+    private void drawPose(Scene scene, float x, float y, float z, float heading, float size,
+                          float eyeX, float eyeY, float eyeZ, float[] lighting, int bodyTexture) {
         glUseProgram(program);
         glUniformMatrix4fv(vp, 1, false, scene.vp, 0);
-        glUniform3f(at, actor.x, actor.y, actor.z);
-        glUniform2f(yaw, (float) Math.cos(actor.heading), (float) Math.sin(actor.heading));
-        glUniform1f(scale, actor.storyDogScale);
+        glUniform3f(at, x, y, z);
+        glUniform2f(yaw, (float) Math.cos(heading), (float) Math.sin(heading));
+        glUniform1f(scale, size);
         glUniform3f(sun, lighting[2], .92f, lighting[3]);
         glUniform3f(eye, eyeX, eyeY, eyeZ);
         float night = lighting[0], dusk = lighting[1];
         glUniform3f(light, .98f - .55f * night + .07f * dusk,
                     .99f - .48f * night - .05f * dusk, 1f - .35f * night - .10f * dusk);
-        updatePose(actor);
         glUniform4fv(bones, rows, pose, 0);
         glActiveTexture(GL_TEXTURE0 + TEXTURE_UNIT);
         glBindTexture(GL_TEXTURE_2D, texture);
@@ -126,6 +147,20 @@ final class MarkDogRenderer {
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
         }
         glBindTexture(GL_TEXTURE_2D, bodyTexture);
+    }
+
+    private void turnStoryHead(float yaw, float pitch) {
+        float cosYaw = (float) Math.cos(yaw), sinYaw = (float) Math.sin(yaw);
+        float cosPitch = (float) Math.cos(pitch), sinPitch = (float) Math.sin(pitch);
+        // The baked human head is the last bone. Rotate around its rest pivot.
+        for (int i = (rows - 3) * 4; i < rows * 4; i += 4) {
+            float x = pose[i], y = pose[i + 1], z = pose[i + 2];
+            float forward = -x * sinYaw + z * cosYaw;
+            pose[i] = x * cosYaw + z * sinYaw;
+            pose[i + 1] = y * cosPitch + forward * sinPitch;
+            pose[i + 2] = -y * sinPitch + forward * cosPitch;
+            pose[i + 3] += .925f * (y - pose[i + 1]) - .615f * (z - pose[i + 2]);
+        }
     }
 
     private void updatePose(NpcSystem.Actor actor) {
@@ -170,7 +205,12 @@ final class MarkDogRenderer {
         }
 
         void sample(float cycle, float[] output) {
-            float frame = (cycle - (float) Math.floor(cycle)) * (frames - 1);
+            sample(cycle, output, true);
+        }
+
+        private void sample(float cycle, float[] output, boolean loop) {
+            float phase = loop ? cycle - (float) Math.floor(cycle) : Math.max(0f, Math.min(1f, cycle));
+            float frame = phase * (frames - 1);
             int before = Math.min(frames - 2, (int) frame);
             float blend = frame - before;
             int first = before * output.length, after = first + output.length;

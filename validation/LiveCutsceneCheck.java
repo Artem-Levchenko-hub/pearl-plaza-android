@@ -1,6 +1,9 @@
 package ru.pearl.walk;
 
-/** Exercises opening timing and the live cast against the district the APK ships. */
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+/** Exercises scene timing, authored 3D playback and the cast against the shipped district. */
 public final class LiveCutsceneCheck {
     private static final float DT = 1f / 60f;
 
@@ -23,11 +26,25 @@ public final class LiveCutsceneCheck {
             String line = new LiveCutscene(found, ms).caption();
             if (line != null && !text.contains(line)) { text += line + "\n"; lines++; }
         }
-        require(lines >= 9 && text.contains("энергетик") && text.contains("медкомисси")
-                && text.contains("зелье") && text.contains("карман"), "Seryoga explains the event and what to do next");
+        require(lines >= 11 && text.contains("джинн") && text.contains("нахуй") && text.contains("напёрсток")
+                && text.contains("навайбкодит") && text.contains("медкомисси") && text.contains("карман"),
+                "Seryoga tells the genie joke, toasts, and explains where to go next");
+        require(new LiveCutscene(found, 29_650).seryogaToast() > .9f
+                        && new LiveCutscene(found, 41_000).seryogaToast() == 0f,
+                "The toast follows the joke and finishes before the pocket transfer");
+        require(LiveCutscene.resumePosition(found, 12_400, false) == 0
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.EPILOGUE, 6_200, false) == 0
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.OPENING, 4_350, false) == 4_350
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.EPILOGUE, 6_200, true) == 6_200,
+                "Only changed scene timelines restart when coming from a previous release");
         require(BirthdayScenario.Stage.SERYOGA.x > 3f && BirthdayScenario.Stage.SERYOGA.z > 197f,
                 "The marker belongs outside the south entrance on Tribut͡sa 7");
-        require(LiveCutscene.Shot.forClip("denis_party") == null, "unconverted clips still play through the film player");
+        String[] authored = {"pocket_route", "clinic_bench", "bakery_liza", "artem_wakes", "grisha_call",
+                "grisha_wait", "grisha_hall", "grisha_balcony", "canal_lift", "canal_bucket", "canal_snake",
+                "denis_door", "denis_party", "ending_director", "ending_fired", "epilogue", "credits", "post_credits"};
+        for (String id : authored) {
+            require(LiveCutscene.Shot.forClip(id) != null, "missing 3D scene " + id);
+        }
         LiveCutscene tame = new LiveCutscene(LiveCutscene.Shot.MARK_BOND, 3000);
         require(tame.atMark() && !tame.atVlad() && tame.walk() == 0f && tame.markTrust() > 0f && tame.markTrust() < 1f,
                 "the current Mark cutscene directs the existing dog without walking for the player");
@@ -72,6 +89,45 @@ public final class LiveCutsceneCheck {
         firstMeeting.blendView(justAfterHalfTurn, .5f, 0f, 2f, 4f, 0f, 1f, 0f);
         require(Math.abs(justBeforeHalfTurn[0] - justAfterHalfTurn[0]) < .10f,
                 "a drifting view crossing the half-turn keeps its established orbit");
+    }
+
+    private static void checkAuthoredScenes() throws Exception {
+        Path assets = Path.of("app/src/main/assets/story");
+        int frameCount = 0, shots = 0;
+        for (LiveCutscene.Shot shot : LiveCutscene.Shot.values()) {
+            if (!shot.authored) continue;
+            BirthdayStageData data = BirthdayStageData.read(Files.newInputStream(assets.resolve(shot.id + ".bin")));
+            require(Math.abs(shot.duration - data.duration()) <= 1f / data.hz + .001f,
+                    "Duration mismatch in " + shot.id);
+            require(shot.cues.length > 0, "Dialogue missing in " + shot.id);
+            for (int frame = 0; frame < data.frameCount; frame++) {
+                BirthdayStageData.Frame view = data.sample((frame + .25f) / data.hz);
+                require(view.npcCount + view.dogCount > 0 || view.hero.present, "No cast in " + shot.id);
+            }
+            frameCount += data.frameCount;
+            shots++;
+            if (shot == LiveCutscene.Shot.GRISHA_BALCONY) {
+                require((data.sample(4.8f).flags & BirthdayStageData.CUTOUT) != 0,
+                        "The sixth-floor set needs its open balcony");
+                require(Math.abs(data.sample(10.9f).camera[3] - BirthdayScenario.Stage.GRISHA_BALCONY.x) < .02f,
+                        "The last frame returns to Denis's courtyard camera");
+            }
+            if (shot == LiveCutscene.Shot.EPILOGUE) {
+                BirthdayStageData.Frame before = data.sample(1.2f);
+                int startProps = before.propCount;
+                require(scale(before, 3) < .25f, "Seryoga is small before drinking");
+                BirthdayStageData.Frame pour = data.sample(3.65f);
+                require(pour.propCount > startProps && scale(pour, 2) == 1f, "Artem fills the vial on screen");
+                require(scale(data.sample(13f), 3) > .95f, "Seryoga regains full height");
+            }
+        }
+        require(shots == 18 && LiveCutscene.Shot.values().length == 24, "The complete story is staged in 3D");
+        System.out.println("All " + shots + " authored 3D scenes and " + frameCount + " keyframes read by the game.");
+    }
+
+    private static float scale(BirthdayStageData.Frame view, int model) {
+        for (int i = 0; i < view.npcCount; i++) if (view.npcs[i].model == model) return view.npcs[i].extra[3];
+        throw new AssertionError("Missing cast model " + model);
     }
 
     private static void checkCrowd(World world) throws Exception {
@@ -127,6 +183,7 @@ public final class LiveCutsceneCheck {
 
     public static void main(String[] args) throws Exception {
         checkTimeline();
+        checkAuthoredScenes();
         checkCrowd(new World(new android.content.Context()));
         System.out.println("Live prologue, both Vlad encounters, resume and matched-camera skip verified.");
     }

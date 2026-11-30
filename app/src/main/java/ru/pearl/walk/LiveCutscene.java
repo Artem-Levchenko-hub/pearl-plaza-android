@@ -2,7 +2,7 @@ package ru.pearl.walk;
 
 /** Timed direction for scenes rendered by the ordinary district camera and actors. */
 final class LiveCutscene {
-    enum Speaker { NONE, DENIS, VLAD, GIRL, SERYOGA, PASSERBY }
+    enum Speaker { NONE, DENIS, VLAD, GIRL, SERYOGA, PASSERBY, ARTEM, GRISHA, LIZA, MARK, WOMAN }
 
     enum Shot {
         OPENING("arrival", 8.6f,
@@ -21,42 +21,134 @@ final class LiveCutscene {
         MARK_BOND("mark_bond", 5.6f,
                 new Cue(.55f, 2.82f, Speaker.DENIS, "Денис: Спокойно, Марк. Видишь, я свой."),
                 new Cue(2.95f, 5.05f, Speaker.DENIS, "Денис: Молодец. Поедем вместе за Серёгой.")),
-        SERYOGA("seryoga_ashtray", 36.9f,
+        SERYOGA("seryoga_ashtray", 49.5f,
                 new Cue(.80f, 2.95f, Speaker.NONE, "Улица Адмирала Трибуца, 7"),
                 new Cue(3.10f, 5.40f, Speaker.SERYOGA, "Серёга: Эй! Я тут вообще-то сижу!"),
                 new Cue(5.55f, 7.50f, Speaker.PASSERBY, "Прохожий: Пепельница разговаривает?.."),
                 new Cue(7.80f, 10.12f, Speaker.DENIS, "Денис: Серёга? Ты куда пропал?"),
-                new Cue(10.36f, 13.72f, Speaker.SERYOGA, "Серёга: Выпил просроченный энергетик и стал меньше ладони."),
-                new Cue(13.94f, 17.52f, Speaker.SERYOGA, "Серёга: Тут хоть ветер не сдувает. Я думал, ты меня не найдёшь."),
-                new Cue(17.74f, 20.20f, Speaker.DENIS, "Денис: Я тебя вижу. Как вернуть нормальный рост?"),
-                new Cue(20.42f, 23.76f, Speaker.SERYOGA, "Серёга: Артём навайбкодит зелье. Он сейчас у поликлиники."),
-                new Cue(23.99f, 27.38f, Speaker.SERYOGA, "Серёга: У него медкомиссия для военкомата. Ищи у входа, возле лавочки."),
-                new Cue(27.58f, 30.18f, Speaker.DENIS, "Денис: Залезай в нагрудный карман. Вместе его найдём."),
-                new Cue(30.40f, 33.64f, Speaker.SERYOGA, "Серёга: Договорились. Спроси меня, если собьёшься с дороги."),
-                new Cue(33.86f, 35.55f, Speaker.SERYOGA, "Серёга: Только не застёгивай карман."));
+                new Cue(10.36f, 14.24f, Speaker.SERYOGA, "Серёга: Нашёл лампу. Из неё джинн вылез: «Назови одно желание»."),
+                new Cue(14.44f, 16.29f, Speaker.DENIS, "Денис: И что ты пожелал?"),
+                new Cue(16.48f, 20.46f, Speaker.SERYOGA, "Серёга: Я ему: «Да пошёл ты нахуй». Он переспросил: «Уверен?»"),
+                new Cue(20.65f, 24.73f, Speaker.SERYOGA, "Серёга: Я кивнул. Он щёлкнул пальцами. Теперь напёрсток вместо рюмки."),
+                new Cue(24.93f, 28.61f, Speaker.DENIS, "Денис: Тебе ещё повезло с тем, как он понял желание."),
+                new Cue(28.83f, 30.36f, Speaker.SERYOGA, "Серёга: Ну, за удачу."),
+                new Cue(31.00f, 33.30f, Speaker.DENIS, "Денис: Как тебе вернуть рост?"),
+                new Cue(33.50f, 37.46f, Speaker.SERYOGA, "Серёга: Артём навайбкодит зелье. Он сейчас у поликлиники."),
+                new Cue(37.66f, 41.54f, Speaker.SERYOGA, "Серёга: У него медкомиссия для военкомата. Ищи у входа, возле лавочки."),
+                new Cue(41.74f, 44.85f, Speaker.DENIS, "Денис: Залезай в нагрудный карман. Вместе его найдём."),
+                new Cue(45.06f, 47.97f, Speaker.SERYOGA, "Серёга: Если собьёшься с дороги, спроси меня."),
+                new Cue(48.07f, 49.00f, Speaker.SERYOGA, "Серёга: Карман не застёгивай!")),
+        POCKET_ROUTE("pocket_route", 6.2f, true,
+                new Cue(0f, 2.2083f, Speaker.SERYOGA, "Серёга: Захвати все «ВкусВиллы» и «Ozon Fresh»."),
+                new Cue(2.2083f, 3.2917f, Speaker.DENIS, "Денис: А если не захвачу?"),
+                new Cue(3.2917f, 5.25f, Speaker.SERYOGA, "Серёга: Уволят. И меня из кармана вытряхнут."),
+                new Cue(5.25f, 6.2f, Speaker.SERYOGA, "Серёга: Стой, я перепутал поворот.")),
+        CLINIC_BENCH("clinic_bench", 5.8f, true,
+                new Cue(1.0417f, 2.4167f, Speaker.DENIS, "Денис: Артём? Ты меня слышишь?"),
+                new Cue(2.4167f, 3.8333f, Speaker.PASSERBY, "Медсестра: Он так всё утро лежит."),
+                new Cue(3.8333f, 5.7917f, Speaker.SERYOGA, "Серёга: У Хлебника возьми хлеб. На запах проснётся.")),
+        BAKERY_LIZA("bakery_liza", 6.7f, true,
+                new Cue(0f, 1.25f, Speaker.DENIS, "Денис: Лиза, дай хлеб для Артёма."),
+                new Cue(1.25f, 2.375f, Speaker.LIZA, "Лиза: Комплимент и танец."),
+                new Cue(2.375f, 3.5833f, Speaker.DENIS, "Денис: У тебя улыбка теплее свежего хлеба!"),
+                new Cue(4.4167f, 6.5833f, Speaker.LIZA, "Лиза: Держи. Мы с Артёмом вообще-то встречаемся.")),
+        ARTEM_WAKES("artem_wakes", 10.9f, true,
+                new Cue(0.6667f, 2.375f, Speaker.DENIS, "Денис: Артём, я хлеб принёс."),
+                new Cue(3.2917f, 4.0833f, Speaker.ARTEM, "Артём: Поднимите мои сиськи."),
+                new Cue(5.375f, 6.3333f, Speaker.ARTEM, "Артём: Вот. Теперь вижу."),
+                new Cue(7.7083f, 9.125f, Speaker.ARTEM, "Артём: Пройду медкомиссию и навайбкодю зелье."),
+                new Cue(9.125f, 10.8333f, Speaker.ARTEM, "Артём: На день рождения привезу его Серёге.")),
+        GRISHA_CALL("grisha_call", 4.9f, true,
+                new Cue(0f, 1.125f, Speaker.DENIS, "Денис: Гриша, ты где?"),
+                new Cue(1.125f, 3.25f, Speaker.GRISHA, "Гриша: Черокова, 22. Подъезд 5, этаж 6."),
+                new Cue(3.25f, 4.7917f, Speaker.SERYOGA, "Серёга: Выходи быстрее. Ветер уши раздует!")),
+        GRISHA_WAIT("grisha_wait", 6.5f, true,
+                new Cue(0f, 1.5f, Speaker.NONE, "15 минут спустя"),
+                new Cue(1.5f, 3.1667f, Speaker.MARK, "Марк: Я отмылся. А вы всё стоите?"),
+                new Cue(3.1667f, 5.25f, Speaker.PASSERBY, "Соседка: Он так всю жизнь выходит."),
+                new Cue(5.25f, 6.375f, Speaker.SERYOGA, "Серёга: Идём в пятый подъезд, на шестой этаж.")),
+        GRISHA_HALL("grisha_hall", 6.8f, true,
+                new Cue(0f, 1.5f, Speaker.SERYOGA, "Серёга: Может, он из-за них не выходит?"),
+                new Cue(1.5f, 2.625f, Speaker.DENIS, "Денис: Девушки, можно пройти?"),
+                new Cue(4.1667f, 4.875f, Speaker.DENIS, "Денис: Гриш?"),
+                new Cue(4.875f, 5.5f, Speaker.NONE, "[За дверью грохот]"),
+                new Cue(5.5f, 6.75f, Speaker.SERYOGA, "Серёга: Кажется, нам снова к Владу.")),
+        GRISHA_BALCONY("grisha_balcony", 11.25f, true,
+                new Cue(0f, 1.9583f, Speaker.NONE, "Адмирала Черокова, 22 · Подъезд 5 · 6-й этаж"),
+                new Cue(2.5833f, 3.8333f, Speaker.WOMAN, "Женщина: А-а-а!")),
+        CANAL_LIFT("canal_lift", 7.55f, true,
+                new Cue(0f, 1.5833f, Speaker.SERYOGA, "Серёга: Давай, ты же сильный."),
+                new Cue(2.4583f, 3.7083f, Speaker.DENIS, "Денис: Раз… два…"),
+                new Cue(5.5f, 6.3333f, Speaker.DENIS, "Денис: Да он даже не качнулся!"),
+                new Cue(6.3333f, 7.5417f, Speaker.SERYOGA, "Серёга: Триста миллионов тонн. Возьми ведро.")),
+        CANAL_BUCKET("canal_bucket", 7.73f, true,
+                new Cue(1.125f, 2.375f, Speaker.DENIS, "Денис: Сейчас наберу воды."),
+                new Cue(5.9583f, 6.7083f, Speaker.GRISHA, "Гриша: Держи ровно."),
+                new Cue(6.7083f, 7.7083f, Speaker.SERYOGA, "Серёга: Теперь обратно к змею.")),
+        CANAL_SNAKE("canal_snake", 6.95f, true,
+                new Cue(0f, 1.2083f, Speaker.SERYOGA, "Серёга: Это Ёрмунганд. Ты сильный, подними его."),
+                new Cue(1.2083f, 2.2083f, Speaker.DENIS, "Денис: Он вообще не двигается!"),
+                new Cue(2.2083f, 3.375f, Speaker.MARK, "Марк: Пахнет каналом."),
+                new Cue(3.375f, 4.5f, Speaker.DENIS, "Денис: Холодной воды ему!"),
+                new Cue(5.4583f, 6.875f, Speaker.PASSERBY, "Рыбак: Вот теперь его на удочку можно.")),
+        DENIS_DOOR("denis_door", 7.95f, true,
+                new Cue(3.25f, 4.7083f, Speaker.DENIS, "Денис: Ну вот, пришли."),
+                new Cue(6.3333f, 7.1667f, Speaker.MARK, "Марк: Все на месте?"),
+                new Cue(7.1667f, 7.9167f, Speaker.DENIS, "Денис: Все. Заходите.")),
+        DENIS_PARTY("denis_party", 6.2f, true,
+                new Cue(0f, 1.7083f, Speaker.NONE, "Квартира Дениса"),
+                new Cue(1.7083f, 3.4583f, Speaker.DENIS, "Денис: Все собрались. Теперь можно праздновать!"),
+                new Cue(3.4583f, 5.2083f, Speaker.GRISHA, "Гриша: Я даже уши не задел в дверях."),
+                new Cue(5.2083f, 6.0417f, Speaker.NONE, "Все: С днём рождения!")),
+        ENDING_DIRECTOR("ending_director", 5.9f, true,
+                new Cue(0f, 1.625f, Speaker.NONE, "Все территории собраны"),
+                new Cue(1.625f, 3.2083f, Speaker.DENIS, "Денис: Теперь это «Яндекс Лавка». Я всё ещё директор!"),
+                new Cue(3.2083f, 5.7917f, Speaker.NONE, "Хор: Мистер бизнес!")),
+        ENDING_FIRED("ending_fired", 5.9f, true,
+                new Cue(0f, 1.75f, Speaker.NONE, "Территории собраны не все"),
+                new Cue(1.75f, 3.2083f, Speaker.DENIS, "Денис: Меня уволили. Праздничный бюджет — один батон."),
+                new Cue(3.2083f, 5.7917f, Speaker.VLAD, "Влад: Зато танцы бесплатные.")),
+        EPILOGUE("epilogue", 15.6f, true,
+                new Cue(0.4583f, 2.9583f, Speaker.ARTEM, "Артём: Я же говорил, что навайбкодю зелье."),
+                new Cue(2.9583f, 5.625f, Speaker.DENIS, "Денис: Погоди. Ты его прямо сейчас сцеживаешь?"),
+                new Cue(5.625f, 7.9583f, Speaker.ARTEM, "Артём: Да. Держи, Серёга, пока свежее."),
+                new Cue(10.6667f, 13.125f, Speaker.SERYOGA, "Серёга: О! Больше не надо жить в кармане."),
+                new Cue(13.125f, 15.5417f, Speaker.GRISHA, "Гриша: Напёрсток-то ему оставьте.")),
+        CREDITS("credits", 6.7f, true,
+                new Cue(0f, 1.5f, Speaker.NONE, "Жемчужная Плаза · Собрать пацанов"),
+                new Cue(1.5f, 2.7917f, Speaker.NONE, "Хор: Король свитипса!"),
+                new Cue(2.7917f, 4.0417f, Speaker.NONE, "Хор: Мясная дубина!"),
+                new Cue(4.0417f, 5.375f, Speaker.NONE, "Хор: Мистер бизнес!"),
+                new Cue(5.375f, 6.625f, Speaker.NONE, "Денис, Влад, Марк, Серёга · Артём, Гриша и Лиза")),
+        POST_CREDITS("post_credits", 5.75f, true,
+                new Cue(.10f, 1.20f, Speaker.NONE, "Чуть раньше, у КБ"),
+                new Cue(1.20f, 3.4583f, Speaker.SERYOGA, "Серёга: Джинна встретите — скажите «пожалуйста»."),
+                new Cue(3.4583f, 5.75f, Speaker.SERYOGA, "Серёга: Ну что, до встречи во второй части!"));
 
+        private static final Shot[] ALL = values();
         final String id;
         final float duration;
+        final boolean authored;
         final Cue[] cues;
 
         Shot(String id, float duration, Cue... cues) {
+            this(id, duration, false, cues);
+        }
+
+        Shot(String id, float duration, boolean authored, Cue... cues) {
             this.id = id;
             this.duration = duration;
+            this.authored = authored;
             this.cues = cues;
         }
 
         static Shot forClip(String id) {
-            if ("arrival".equals(id)) return OPENING;
-            if ("vlad_dance".equals(id)) return VLAD_FIRST;
-            if ("vlad_again".equals(id)) return VLAD_RETURN;
-            if ("park_mark".equals(id)) return MARK_MEET;
-            if ("mark_bond".equals(id)) return MARK_BOND;
-            if ("seryoga_ashtray".equals(id)) return SERYOGA;
+            for (Shot shot : ALL) if (shot.id.equals(id)) return shot;
             return null;
         }
     }
 
-    private static final class Cue {
+    static final class Cue {
         final float start, end;
         final Speaker speaker;
         final String caption;
@@ -83,6 +175,11 @@ final class LiveCutscene {
         time = Math.max(0f, Math.min(shot.duration - .05f, positionMillis / 1000f));
     }
 
+    static int resumePosition(Shot shot, int position, boolean currentTimeline) {
+        if (shot == null || !currentTimeline && (shot.authored || shot == Shot.SERYOGA)) return 0;
+        return position;
+    }
+
     boolean atVlad() { return shot == Shot.VLAD_FIRST || shot == Shot.VLAD_RETURN; }
     boolean atMark() { return shot == Shot.MARK_MEET || shot == Shot.MARK_BOND; }
     boolean atSeryoga() { return shot == Shot.SERYOGA; }
@@ -92,6 +189,14 @@ final class LiveCutscene {
     boolean finished() { return finished; }
     boolean finishedForSave() { return finished || skipRequested; }
     void requestSkip() { skipRequested = true; }
+
+    float fade() {
+        if (!shot.authored) return 0f;
+        if (skipAge >= 0f) return smooth(skipAge / RETURN_SECONDS);
+        float entrance = 1f - smooth(time / .22f);
+        float exit = shot == Shot.GRISHA_BALCONY ? 0f : smooth((time - shot.duration + .30f) / .30f);
+        return Math.max(entrance, exit);
+    }
 
     void advance(float dt) {
         if (skipRequested && skipAge < 0f) {
@@ -107,6 +212,7 @@ final class LiveCutscene {
     }
 
     float cameraWeight() {
+        if (shot.authored) return 1f;
         if (skipAge >= 0f) return skipWeight * (1f - smooth(skipAge / RETURN_SECONDS));
         float t = time;
         return smooth(t / .95f) * (1f - smooth((t - (shot.duration - 1.25f)) / 1.25f));
@@ -140,12 +246,14 @@ final class LiveCutscene {
     }
 
     float seryogaReach() {
-        return skipAge >= 0f ? 0f : span(time, 28.92f, 30.07f, 32.33f, 33.46f);
+        return skipAge >= 0f ? 0f : span(time, 42.8f, 43.85f, 46.47f, 47.60f);
     }
 
-    float seryogaTransfer() { return skipAge >= 0f ? 1f : smooth((time - 30.12f) / 2.53f); }
+    float seryogaTransfer() { return skipAge >= 0f ? 1f : smooth((time - 43.86f) / 2.53f); }
 
     float seryogaStartled() { return span(time, 2.93f, 3.23f, 4.04f, 5.54f); }
+
+    float seryogaToast() { return span(time, 27.95f, 29.50f, 30.18f, 31.10f); }
 
     private static float span(float t, float start, float full, float release, float end) {
         return smooth((t - start) / (full - start)) * (1f - smooth((t - release) / (end - release)));
@@ -205,14 +313,14 @@ final class LiveCutscene {
     }
 
     void composeSeryoga(float x, float y, float z, float denisX, float denisY, float denisZ, float[] view) {
-        float near = span(time, 5.8f, 9.55f, 27.50f, 30.10f);
-        float reply = span(time, 17.52f, 17.94f, 20.15f, 20.75f);
-        float hand = smooth((time - 27.65f) / 2.5f);
-        float drift = smooth(time / 27.5f);
+        float near = span(time, 5.8f, 9.55f, 41.35f, 43.85f);
+        float reply = .66f * span(time, 24.75f, 25.18f, 27.18f, 28.08f);
+        float hand = smooth((time - 41.70f) / 2.15f);
+        float drift = smooth(time / 41.5f);
         // Establish the entrance from the public walk, then hold on the eyes above the rim.
-        view[0] = mix(x + 2.52f, x + .19f + .06f * drift, near);
-        view[1] = mix(y + 1.78f, y + ASHTRAY_EYE + .16f, near);
-        view[2] = mix(z + 4.85f, z + .39f - .035f * drift, near);
+        view[0] = mix(x + 2.52f, x + .16f + .07f * drift, near);
+        view[1] = mix(y + 1.78f, y + ASHTRAY_EYE + .103f, near);
+        view[2] = mix(z + 4.85f, z + .43f - .027f * drift, near);
         view[3] = mix(x - 1.35f, x + .012f, near);
         view[4] = mix(y + 1.92f, y + ASHTRAY_EYE, near);
         view[5] = mix(z - .87f, z, near);

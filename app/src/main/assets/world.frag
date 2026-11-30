@@ -27,6 +27,10 @@ varying mediump float vMat;
 varying mediump float vFog;
 varying mediump vec3 vReflect;
 varying mediump vec3 vFoot;
+#ifdef ENVIRONMENT_PASS
+uniform mediump vec3 uStageCutSize;
+varying mediump vec3 vStagePoint;
+#endif
 // Four columns and four rows. Insets protect neighbours under mobile filtering.
 vec3 grainRegion(vec2 origin,vec2 size,vec2 cell,bool mirrored){
     vec2 span=.992*size;
@@ -317,6 +321,10 @@ float shadowTap(vec2 uv,float depth){
     return mask.r*smoothstep(-.035,.018,mask.g/max(mask.r,.001)-depth);
 }
 void main(){
+    #ifdef ENVIRONMENT_PASS
+    if(uStageCutSize.x>0. && all(greaterThan(vStagePoint,vec3(0.)))
+        && all(lessThan(vStagePoint,uStageCutSize)))discard;
+    #endif
     #ifdef ACTOR_PASS
     if(uActorCoverage<1.){
         // Ordered coverage leaves depth untouched where the camera can see through Denis.

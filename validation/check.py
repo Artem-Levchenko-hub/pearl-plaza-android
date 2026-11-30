@@ -15,7 +15,7 @@ sources.extend(root/'app/src/main/java/ru/pearl/walk'/name for name in (
     'FrameClock.java','RenderProfile.java','RideSystem.java','BikeRig.java','WaterSystem.java','SwimPose.java',
     'ChaseCamera.java','HeroVitals.java','ImpactEffects.java','ImpactAudio.java',
     'NpcSystem.java','NpcRagdoll.java','TerritorySystem.java','CourierCyclist.java','CourierTerritories.java','BirthdayScenario.java',
-    'LiveCutscene.java','MarkEncounter.java','VladCrowd.java'))
+    'LiveCutscene.java','BirthdayStageData.java','MarkEncounter.java','VladCrowd.java'))
 def jdk(tool):
     if os.environ.get('JAVA_HOME'):
         return str(Path(os.environ['JAVA_HOME'])/'bin'/(tool+'.exe' if os.name=='nt' else tool))

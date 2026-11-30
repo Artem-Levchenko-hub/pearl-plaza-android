@@ -24,6 +24,10 @@ final class Scene implements GLSurfaceView.Renderer {
     private int seryogaPasser = -1;
     private final float[] seryogaPose = new float[4];
     private LiveCutscene directedCutscene;
+    private BirthdayStageData stageData;
+    private BirthdayStageProps stageProps;
+    private boolean stagePropsLoaded, stageCutoutActive;
+    private final float[] stageProjection=new float[16];
     final DayCycle day=new DayCycle();
     final HeroVitals vitals=new HeroVitals();
     final HeroInventory inventory=new HeroInventory(-47.7f,0f,445.1f);
@@ -60,7 +64,6 @@ final class Scene implements GLSurfaceView.Renderer {
     volatile float swimStamina=1f;
     private boolean interactRequested,interactHeld,attackRequested,combatCancelRequested;
     private final DesktopInput desktopInput=new DesktopInput();
-    private Runnable landingFrameReady;
     volatile int rideInputGeneration;
     private boolean respawnRequested,paintAction;
     private String voicePhrase;
@@ -85,6 +88,7 @@ final class Scene implements GLSurfaceView.Renderer {
     private float anisotropy=1;
     private int streetsProgram,streetsVP,streetsEye,streetsActor,streetsTime;
     private int streetsDay,actorDay,skyDay,actorWetness,waterPoseLocation,actorInteriorLight;
+    private int skyLens,stageCutOrigin,stageCutSize,storyScale;
     private int streetsDentContact,streetsDentSurface;
     private boolean hadVisibleDents;
     private int actorCoverageUniform,bikeRigUniform,fenceHandsUniform;
@@ -325,14 +329,17 @@ final class Scene implements GLSurfaceView.Renderer {
             String environment="#define ENVIRONMENT_PASS\n";
             String dents="#define IMPACT_DEFORMATION\n";
             try{
-                streetsProgram=link(environment+dents+vertex,dents+fragment);
+                streetsProgram=link(environment+dents+vertex,environment+dents+fragment);
             }catch(IllegalStateException unsupported){
                 Log.w("PearlWalk","Surface deformation shader unavailable",unsupported);
-                streetsProgram=link(environment+vertex,fragment);
+                streetsProgram=link(environment+vertex,environment+fragment);
             }
             streetsDentContact=glGetUniformLocation(streetsProgram,"uDentContact[0]");
             streetsDentSurface=glGetUniformLocation(streetsProgram,"uDentSurface[0]");
             hadVisibleDents=false;
+            stageCutoutActive=false;
+            stageCutOrigin=glGetUniformLocation(streetsProgram,"uStageCutOrigin");
+            stageCutSize=glGetUniformLocation(streetsProgram,"uStageCutSize");
             streetsVP=glGetUniformLocation(streetsProgram,"uVP");streetsEye=glGetUniformLocation(streetsProgram,"uEye");
             streetsActor=glGetUniformLocation(streetsProgram,"uActor");streetsTime=glGetUniformLocation(streetsProgram,"uTime");
             streetsDay=glGetUniformLocation(streetsProgram,"uDayCycle");
@@ -343,8 +350,11 @@ final class Scene implements GLSurfaceView.Renderer {
             bikeRigUniform=glGetUniformLocation(program,"uBikeRig");
             sky=link("attribute vec2 a;varying mediump vec2 pos;void main(){pos=a;gl_Position=vec4(a,1.,1.);}",World.text(context,"sky.frag"));
             skyPos=glGetAttribLocation(sky,"a");skyAim=glGetUniformLocation(sky,"aim");skyDay=glGetUniformLocation(sky,"uDayCycle");
+            skyLens=glGetUniformLocation(sky,"uLens");
             glUseProgram(sky);glUniform1i(glGetUniformLocation(sky,"clouds"),4);
             glUseProgram(program);
+            storyScale=glGetUniformLocation(program,"uStoryScale");
+            glUniform2f(storyScale,1f,1f);
             p=glGetAttribLocation(program,"aPos");uv=glGetAttribLocation(program,"aUv");col=glGetAttribLocation(program,"aColor");
             matrix=glGetUniformLocation(program,"uVP");actor=glGetUniformLocation(program,"uActor");
             gait=glGetUniformLocation(program,"uGait");pose=glGetUniformLocation(program,"uPose");
@@ -378,6 +388,10 @@ final class Scene implements GLSurfaceView.Renderer {
             impactRenderer.load(this,vertexArrays);
             npcRenderer.load(this,vertexArrays,bodyTexture);
             birthdayProps.load(this,vertexArrays);
+            stageProps=new BirthdayStageProps();
+            stagePropsLoaded=false;
+            stageData=null;
+            directedCutscene=null;
             itemRenderer.load(vertexArrays,this::link);
             territoryRenderer.load(this,vertexArrays,groundTexture,signTexture);
             if(water.boardCount()>0)waterRenderer=new WaterRenderer(context,world.waterData);
@@ -402,14 +416,17 @@ final class Scene implements GLSurfaceView.Renderer {
             for(int k=0;k<4;k++)planes[at+k]=vp[k*4+3]+sign*vp[k*4+axis];
         }
     }
+    synchronized void resetPresentationTime(){previous=0;}
+
     @Override public void onDrawFrame(GL10 gl){
-        long now;float dt,elapsed;
+        long now;float dt,elapsed,cutsceneElapsed;
         float sx,sy;boolean pressedJump,climbOnly,interact,holdAction,attack,cancelCombat,brake,respawn;
         String utterance;
         synchronized(this){
             // Coalesced GL draws consume the latest display timestamp once.
             // A late driver wakeup should not change the length of a stride.
             now=requestedFrame;
+            cutsceneElapsed=FrameClock.presentationSeconds(previous,now);
             elapsed=FrameClock.simulationSeconds(previous,now);previous=now;
             dt=FrameClock.movementSeconds(elapsed,requestedFps);
             yaw+=lookX;pitch=Math.min(1.08f,Math.max(-.36f,pitch+lookY));
@@ -430,15 +447,28 @@ final class Scene implements GLSurfaceView.Renderer {
             utterance=voicePhrase;voicePhrase=null;
         }
         LiveCutscene live=liveCutscene;
+        if(live!=directedCutscene){
+            stageData=null;
+            if(live!=null){
+                if(live.shot.authored)prepareAuthoredCutscene(live);
+                else prepareLiveCutscene(live);
+            }
+            directedCutscene=live;
+            cutsceneElapsed=0f;
+        }
         if(live!=null){
-            if(live!=directedCutscene)prepareLiveCutscene(live);
-            live.advance(elapsed);
+            live.advance(live.shot.authored||live.atSeryoga()?cutsceneElapsed:elapsed);
+            if(stageData!=null){
+                drawAuthoredCutscene(live,stageData.sample(live.seconds()),now);
+                frames++;
+                live.frameRendered();
+                return;
+            }
             sx=0f;
             sy=live.walk();
             pressedJump=climbOnly=interact=holdAction=attack=brake=respawn=false;
             utterance=null;
         }
-        directedCutscene=live;
         if(cancelCombat)combat.cancelAttack();
         if(!holdAction||interact)paintAction=false;
         vitals.advance(dt);
@@ -686,43 +716,14 @@ final class Scene implements GLSurfaceView.Renderer {
         glUniform1f(actorCoverageUniform,1);
         for(Mesh m:heroShadow)m.draw(p,uv,col);
         glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,width,height);
-        glClearColor(.77f,.82f,.85f,1);
-        // Keep sky, streets and character in a single pass over the display tiles.
-        glClear(GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
-        glDisable(GL_DEPTH_TEST);glUseProgram(sky);
-        if(vertexArrays)GLES30.glBindVertexArray(skyArray);
-        else{
-            glBindBuffer(GL_ARRAY_BUFFER,skyBuffer);glEnableVertexAttribArray(skyPos);
-            glVertexAttribPointer(skyPos,2,GL_FLOAT,false,8,0);
-        }
         float eyePitch=shown.distance>.001f?
                 (float)Math.atan2(eyeY-shown.targetY,Math.hypot(eyeX-focusX,eyeZ-focusZ)):chasePitch;
-        glUniform3f(skyAim,shownYaw,eyePitch,aspect);glUniform4fv(skyDay,1,lighting,0);glDrawArrays(GL_TRIANGLES,0,3);
-        if(!vertexArrays)glDisableVertexAttribArray(skyPos);
-        glEnable(GL_DEPTH_TEST);glUseProgram(streetsProgram);
-        glUniform4fv(streetsDay,1,lighting,0);
-        glUniformMatrix4fv(streetsVP,1,false,vp,0);glUniform3f(streetsEye,eyeX,eyeY,eyeZ);
-        glUniform4f(streetsActor,runner.x,runner.z,runner.heading,afloat?water.level()-3:runner.y);
-        float time=(now%128_000_000_000L)*1e-9f;
-        glUniform1f(streetsTime,time);
-        if(streetsDentContact>=0){
-            boolean visibleDents=impacts.visibleDents(eyeX,eyeY,eyeZ)>0;
-            if(visibleDents||hadVisibleDents){
-                glUniform4fv(streetsDentContact,ImpactEffects.DRAW_DENTS,impacts.dents,0);
-                glUniform4fv(streetsDentSurface,ImpactEffects.DRAW_DENTS,impacts.surface,0);
-            }
-            hadVisibleDents=visibleDents;
-        }
-        if(!vertexArrays){glEnableVertexAttribArray(p);glEnableVertexAttribArray(uv);glEnableVertexAttribArray(col);}
-        glBindTexture(GL_TEXTURE_2D,shadowMap);
-        for(MeshGroup group:cityGroups)group.drawVisible(p,uv,col,planes);
-        for(Mesh m:grass){
-            float gx=Math.max(0,Math.max(m.minX-eyeX,eyeX-m.maxX));
-            float gz=Math.max(0,Math.max(m.minZ-eyeZ,eyeZ-m.maxZ));
-            if(gx*gx+gz*gz<32*32&&m.visible(planes))m.draw(p,uv,col);
-        }
-        glUseProgram(program);glUniform1f(shadow,0);glBindTexture(GL_TEXTURE_2D,bodyTexture);
+        drawBackdrop(eyeX,eyeY,eyeZ,shownYaw,eyePitch,.53171f,0f,lighting,now,true,null,
+                runner.x,runner.z,runner.heading,afloat?water.level()-3:runner.y);
+        glUseProgram(program);glUniform1f(shadow,0);
+        glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,bodyTexture);
         if(coverage>0){
+            if(!vertexArrays){glEnableVertexAttribArray(p);glEnableVertexAttribArray(uv);glEnableVertexAttribArray(col);}
             glUniform1f(actorCoverageUniform,coverage);
             glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
             for(Mesh m:hero)m.draw(p,uv,col);
@@ -757,11 +758,135 @@ final class Scene implements GLSurfaceView.Renderer {
         atEdge=!World.inside(world.boundary,runner.x+dx*1.4f,runner.z+dz*1.4f);
         if(++frames==2)Log.i("PearlWalk","first frames, GL error="+glGetError());
         if(live!=null)live.frameRendered();
-        if(landingFrameReady!=null){
-            Runnable ready=landingFrameReady;
-            landingFrameReady=null;
-            ready.run();
+    }
+
+    private void prepareAuthoredCutscene(LiveCutscene live){
+        try(InputStream data=context.getAssets().open("story/"+live.shot.id+".bin")){
+            if(!stagePropsLoaded){
+                stageProps.load(context);
+                stagePropsLoaded=true;
+            }
+            stageData=BirthdayStageData.read(data);
+            if(live.shot==LiveCutscene.Shot.GRISHA_BALCONY)prepareGrishaLanding();
+            // The actors in the 3D set cast their own contact shadows.
+            glBindFramebuffer(GL_FRAMEBUFFER,shadowTarget);
+            glClearColor(0,0,0,0);
+            glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+            glBindFramebuffer(GL_FRAMEBUFFER,0);
+        }catch(Exception failure){
+            stageData=null;
+            Log.e("PearlWalk","Cannot stage "+live.shot.id,failure);
+            live.requestSkip();
         }
+    }
+
+    private void drawAuthoredCutscene(LiveCutscene live,BirthdayStageData.Frame frame,long now){
+        float[] shot=frame.camera;
+        float ex=shot[0],ey=shot[1],ez=shot[2],tx=shot[3],ty=shot[4],tz=shot[5];
+        float dx=tx-ex,dy=ty-ey,dz=tz-ez;
+        float distance=(float)Math.hypot(dx,dz);
+        float shotYaw=(float)Math.atan2(dx,-dz),shotPitch=(float)Math.atan2(-dy,distance);
+        float rollSin=(float)Math.sin(shot[7]),rollCos=(float)Math.cos(shot[7]);
+        // Tilt along the view's right axis so the sky and the set roll together.
+        Matrix.setLookAtM(view,0,ex,ey,ez,tx,ty,tz,-rollSin*(float)Math.cos(shotYaw),
+                rollCos,-rollSin*(float)Math.sin(shotYaw));
+        Matrix.perspectiveM(stageProjection,0,shot[6],aspect,shot[8],shot[9]);
+        Matrix.multiplyMM(vp,0,stageProjection,0,view,0);frustum();
+        float lens=(float)Math.tan(shot[6]*Math.PI/360.);
+        boolean outside=(frame.flags&BirthdayStageData.WORLD)!=0;
+        float[] cut=(frame.flags&BirthdayStageData.CUTOUT)!=0?frame.cutout:null;
+        BirthdayStageData.Hero heroPose=frame.hero;
+        drawBackdrop(ex,ey,ez,shotYaw,shotPitch,lens*rollCos,lens*rollSin,frame.lighting,now,outside,cut,
+                heroPose.present?heroPose.base[0]:tx,heroPose.present?heroPose.base[2]:tz,
+                heroPose.present?heroPose.base[3]:0f,heroPose.present?heroPose.base[1]:ty);
+
+        stageProps.draw(vp,frame.lighting,ex,ey,ez,stageData,frame,false);
+        if(heroPose.present)drawAuthoredHero(heroPose,frame.lighting,ex,ey,ez,!outside);
+        for(int i=0;i<frame.npcCount;i++){
+            BirthdayStageData.Npc npc=frame.npcs[i];
+            npcRenderer.drawStory(this,ex,ey,ez,frame.lighting,!outside,npc.model,npc.palette,npc.pose,npc.extra);
+        }
+        for(int i=0;i<frame.dogCount;i++){
+            BirthdayStageData.Dog dog=frame.dogs[i];
+            npcRenderer.storyDog().drawStory(this,dog.clip,dog.pose,ex,ey,ez,frame.lighting,bodyTexture);
+        }
+        if(live.shot==LiveCutscene.Shot.POST_CREDITS)birthdayProps.draw(this,birthday.stage(),ex,ez,frame.lighting);
+        if(outside&&waterRenderer!=null)waterRenderer.draw(vp,water,swimPose,runner,ex,ey,ez,frame.lighting);
+        stageProps.draw(vp,frame.lighting,ex,ey,ez,stageData,frame,true);
+    }
+
+    private void drawAuthoredHero(BirthdayStageData.Hero heroPose,float[] light,float ex,float ey,float ez,
+                                 boolean indoors){
+        float[] place=heroPose.base;
+        glUseProgram(program);
+        glUniformMatrix4fv(matrix,1,false,vp,0);
+        glUniform3f(eye,ex,ey,ez);
+        glUniform4fv(actorDay,1,light,0);
+        glUniform2f(actorWetness,0f,0f);
+        glUniform2f(waterPoseLocation,0f,0f);
+        glUniform1f(actorInteriorLight,indoors?1f:0f);
+        glUniform1f(bikeRigUniform,0f);
+        glUniform1f(shadow,0f);
+        glUniform1f(actorCoverageUniform,1f);
+        glUniform2f(storyScale,place[5],place[6]);
+        glUniform4f(actor,place[0],place[2],place[3],place[1]);
+        glUniform3f(pose,-place[4],0f,place[1]);
+        glUniform4fv(skeletonLocation,8,heroPose.rig,0);
+        glUniform4fv(fenceHandsUniform,2,heroPose.hands,0);
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D,bodyTexture);
+        if(!vertexArrays){glEnableVertexAttribArray(p);glEnableVertexAttribArray(uv);glEnableVertexAttribArray(col);}
+        for(Mesh mesh:hero)mesh.draw(p,uv,col);
+        if(heroPose.pocket)for(Mesh mesh:seryogaPocket)mesh.draw(p,uv,col);
+        if(!vertexArrays){glDisableVertexAttribArray(p);glDisableVertexAttribArray(uv);glDisableVertexAttribArray(col);}
+        glUniform2f(storyScale,1f,1f);
+    }
+
+    private void drawBackdrop(float ex,float ey,float ez,float aimYaw,float aimPitch,float lensX,float lensY,
+                              float[] light,long now,boolean outside,float[] cut,float x,float z,float heading,float y){
+        glClearColor(.77f,.82f,.85f,1);
+        glClear(GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT);
+        glDisable(GL_DEPTH_TEST);glUseProgram(sky);
+        if(vertexArrays)GLES30.glBindVertexArray(skyArray);
+        else{
+            glBindBuffer(GL_ARRAY_BUFFER,skyBuffer);glEnableVertexAttribArray(skyPos);
+            glVertexAttribPointer(skyPos,2,GL_FLOAT,false,8,0);
+        }
+        glUniform3f(skyAim,aimYaw,aimPitch,aspect);
+        glUniform2f(skyLens,lensX,lensY);
+        glUniform4fv(skyDay,1,light,0);
+        glDrawArrays(GL_TRIANGLES,0,3);
+        if(!vertexArrays)glDisableVertexAttribArray(skyPos);
+        glEnable(GL_DEPTH_TEST);
+        if(!outside)return;
+        glUseProgram(streetsProgram);
+        glUniform4fv(streetsDay,1,light,0);
+        glUniformMatrix4fv(streetsVP,1,false,vp,0);
+        glUniform3f(streetsEye,ex,ey,ez);
+        glUniform4f(streetsActor,x,z,heading,y);
+        glUniform1f(streetsTime,(now%128_000_000_000L)*1e-9f);
+        if(cut!=null){
+            glUniform3fv(stageCutOrigin,1,cut,0);
+            glUniform3f(stageCutSize,cut[3]-cut[0],cut[4]-cut[1],cut[5]-cut[2]);
+        }else if(stageCutoutActive)glUniform3f(stageCutSize,0f,0f,0f);
+        stageCutoutActive=cut!=null;
+        if(streetsDentContact>=0){
+            boolean visibleDents=impacts.visibleDents(ex,ey,ez)>0;
+            if(visibleDents||hadVisibleDents){
+                glUniform4fv(streetsDentContact,ImpactEffects.DRAW_DENTS,impacts.dents,0);
+                glUniform4fv(streetsDentSurface,ImpactEffects.DRAW_DENTS,impacts.surface,0);
+            }
+            hadVisibleDents=visibleDents;
+        }
+        if(!vertexArrays){glEnableVertexAttribArray(p);glEnableVertexAttribArray(uv);glEnableVertexAttribArray(col);}
+        glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,shadowMap);
+        for(MeshGroup group:cityGroups)group.drawVisible(p,uv,col,planes);
+        for(Mesh mesh:grass){
+            float gx=Math.max(0,Math.max(mesh.minX-ex,ex-mesh.maxX));
+            float gz=Math.max(0,Math.max(mesh.minZ-ez,ez-mesh.maxZ));
+            if(gx*gx+gz*gz<32*32&&mesh.visible(planes))mesh.draw(p,uv,col);
+        }
+        if(!vertexArrays){glDisableVertexAttribArray(p);glDisableVertexAttribArray(uv);glDisableVertexAttribArray(col);}
     }
 
     private float cameraFloor(float x,float z){
@@ -870,7 +995,7 @@ final class Scene implements GLSurfaceView.Renderer {
         if(transfer>=1f)return;
         npcRenderer.drawSeryoga(this,eyeX,eyeY,eyeZ,lighting,
                 seryogaPose[0],seryogaPose[1],seryogaPose[2],seryogaPose[3],1f-transfer,
-                live.speaker()==LiveCutscene.Speaker.SERYOGA?1f:0f,live.seryogaStartled(),live.seconds());
+                live.speaker()==LiveCutscene.Speaker.SERYOGA?1f:0f,live.seryogaStartled(),live.seconds(),live.seryogaToast());
     }
 
     private void hitFromRival(int amount,float x,float z){
@@ -924,7 +1049,7 @@ final class Scene implements GLSurfaceView.Renderer {
         }
     }
 
-    void prepareGrishaLanding(Runnable onFrame){
+    private void prepareGrishaLanding(){
         synchronized(rides){
             BirthdayScenario.Stage place=BirthdayScenario.Stage.GRISHA_BALCONY;
             float support=world.floorNear(place.x,place.z,place.y);
@@ -939,7 +1064,6 @@ final class Scene implements GLSurfaceView.Renderer {
                 resetBirthdayView(BirthdayScenario.GRISHA_VIEW_YAW,BirthdayScenario.GRISHA_VIEW_PITCH,
                         BirthdayScenario.GRISHA_VIEW_DISTANCE);
             }
-            landingFrameReady=onFrame;
         }
     }
 

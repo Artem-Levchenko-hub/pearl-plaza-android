@@ -26,6 +26,7 @@ final class NpcRenderer {
     private static final String ARTEM_HEAD = "artem-head.bin";
     private static final String ARTEM_ATLAS = "artem-portrait.webp";
     private static final String SERYOGA_ACTOR = "seryoga-actor.bin";
+    private static final String SERYOGA_THIMBLE = "seryoga-thimble.bin";
     private static final float SERYOGA_SCALE = .159f, SERYOGA_SOLE = .009f;
     private static final String PEDESTRIANS = "pedestrians.bin";
     private static final float PEDESTRIAN_DETAIL_DISTANCE_SQUARED = 30f * 30f;
@@ -88,7 +89,8 @@ final class NpcRenderer {
     private final int[] glassSlots = new int[NpcSystem.CAPACITY];
     private int program, matrix, poseUniform, paletteUniform, lightingUniform, sunUniform, eyeUniform;
     private int ragdollUniform, ragdollWeightUniform;
-    private int seryogaIndices, seryogaFaceUniform;
+    private int seryogaIndices, thimbleIndices, seryogaFaceUniform, seryogaGripUniform;
+    private int storyPoseUniform, storyHeadLiftUniform;
     private int humanIndices, rivalIndices, grishaIndices, grishaGlassIndices, artemIndices;
     private int portraitTexture, artemTexture, bodyTexture;
     private int[] pedestrianStarts, pedestrianCounts;
@@ -96,7 +98,7 @@ final class NpcRenderer {
     /** Recreates handles in the current context, including after GLSurfaceView context loss. */
     void load(Scene scene, boolean useVao, int bodyTexture) throws Exception {
         program = buffers[0] = buffers[1] = vao[0] = portraitTexture = artemTexture = 0;
-        seryogaIndices = seryogaBuffers[0] = seryogaBuffers[1] = seryogaVao[0] = 0;
+        seryogaIndices = thimbleIndices = seryogaBuffers[0] = seryogaBuffers[1] = seryogaVao[0] = 0;
         this.bodyTexture = bodyTexture;
         try {
             PortraitMesh head = PortraitMesh.read(scene.context.getAssets().open(PORTRAIT_HEAD), false);
@@ -115,6 +117,9 @@ final class NpcRenderer {
             ragdollUniform = glGetUniformLocation(program, "uFallParts[0]");
             ragdollWeightUniform = glGetUniformLocation(program, "uFallWeight");
             seryogaFaceUniform = glGetUniformLocation(program, "uSeryogaFace");
+            seryogaGripUniform = glGetUniformLocation(program, "uSeryogaGrip");
+            storyPoseUniform = glGetUniformLocation(program, "uStoryPose");
+            storyHeadLiftUniform = glGetUniformLocation(program, "uStoryHeadLift");
             paletteUniform = glGetUniformLocation(program, "uPalette[0]");
             lightingUniform = glGetUniformLocation(program, "uLighting");
             sunUniform = glGetUniformLocation(program, "uSun");
@@ -160,11 +165,27 @@ final class NpcRenderer {
     private void loadSeryoga(Scene scene, boolean useVao) throws IOException {
         PortraitMesh mesh = readOptional(scene, SERYOGA_ACTOR, false);
         if (mesh == null) return;
+        PortraitMesh thimble = null;
+        try {
+            thimble = readOptional(scene, SERYOGA_THIMBLE, false);
+        } catch (IOException propFailure) {
+            Log.w("PearlWalk", "Seryoga’s thimble could not be loaded", propFailure);
+        }
         int vertexBytes = mesh.vertexCount * STRIDE;
-        ByteBuffer vertices = ByteBuffer.allocateDirect(vertexBytes);
-        ByteBuffer indices = ByteBuffer.allocateDirect(mesh.indexCount * Short.BYTES);
-        vertices.put(mesh.data.array(), 0, vertexBytes).flip();
-        indices.put(mesh.data.array(), vertexBytes, indices.capacity()).flip();
+        int thimbleBytes = thimble == null ? 0 : thimble.vertexCount * STRIDE;
+        thimbleIndices = thimble == null ? 0 : thimble.indexCount;
+        ByteBuffer vertices = ByteBuffer.allocateDirect(vertexBytes + thimbleBytes);
+        ByteBuffer indices = ByteBuffer.allocateDirect((mesh.indexCount + thimbleIndices) * Short.BYTES)
+                .order(ByteOrder.LITTLE_ENDIAN);
+        vertices.put(mesh.data.array(), 0, vertexBytes);
+        indices.put(mesh.data.array(), vertexBytes, mesh.indexCount * Short.BYTES);
+        if (thimble != null) {
+            vertices.put(thimble.data.array(), 0, thimbleBytes);
+            for (int at = thimbleBytes; at < thimble.data.limit(); at += Short.BYTES)
+                indices.putShort((short)(mesh.vertexCount + (thimble.data.getShort(at) & 0xffff)));
+        }
+        vertices.flip();
+        indices.flip();
         // This standalone model has its own unsigned-short index range.
         glGenBuffers(2, seryogaBuffers, 0);
         if (useVao) {
@@ -213,7 +234,7 @@ final class NpcRenderer {
         if (portraitTexture != 0) glDeleteTextures(1, new int[]{portraitTexture}, 0);
         if (artemTexture != 0) glDeleteTextures(1, new int[]{artemTexture}, 0);
         program = buffers[0] = buffers[1] = vao[0] = portraitTexture = artemTexture = bodyTexture = 0;
-        seryogaIndices = seryogaBuffers[0] = seryogaBuffers[1] = seryogaVao[0] = 0;
+        seryogaIndices = thimbleIndices = seryogaBuffers[0] = seryogaBuffers[1] = seryogaVao[0] = 0;
     }
 
     private static void bindBuffers(int[] handles) {
@@ -326,13 +347,14 @@ final class NpcRenderer {
     /** Draw at the miniature's planted soles. Heading zero faces north (-Z). */
     void drawSeryoga(Scene scene, float eyeX, float eyeY, float eyeZ, float[] lighting,
                      float x, float y, float z, float heading, float sitting, float talking,
-                     float startled, float time) {
+                     float startled, float time, float toast) {
         if (program == 0 || seryogaIndices == 0) return;
         float seated = unit(sitting), speech = unit(talking), flinch = unit(startled);
-        setSeryogaPose(x, y, z, heading, seated, speech, flinch, time);
+        float raised = seated * unit(toast);
+        setSeryogaPose(x, y, z, heading, seated, speech, flinch, time, raised);
         float syllable = (float) Math.sin(time * 10.7f);
-        float mouth = speech * (.12f + .88f * syllable * syllable);
-        float nod = -.079f * seated + .17f * flinch - .021f * mouth
+        float mouth = speech * (.12f + .88f * syllable * syllable) * (1f - .83f * raised);
+        float nod = -.079f * seated + .17f * flinch - .021f * mouth - .14f * raised
                 + .015f * (float) Math.sin(time * 2.22f);
 
         glUseProgram(program);
@@ -344,17 +366,21 @@ final class NpcRenderer {
         glUniform3fv(paletteUniform, 4, SERYOGA.palette, 0);
         glUniform1f(ragdollWeightUniform, 0f);
         glUniform2f(seryogaFaceUniform, nod, mouth);
+        glUniform1f(seryogaGripUniform, -seated * .095f - .255f * raised);
         bindMesh(seryogaVao[0], seryogaBuffers);
         try {
             glDrawElements(GL_TRIANGLES, seryogaIndices, GL_UNSIGNED_SHORT, 0);
+            if (seated > .02f && thimbleIndices != 0)
+                glDrawElements(GL_TRIANGLES, thimbleIndices, GL_UNSIGNED_SHORT, seryogaIndices * Short.BYTES);
         } finally {
             glUniform2f(seryogaFaceUniform, 0f, 0f);
+            glUniform1f(seryogaGripUniform, 0f);
             unbindMesh(seryogaVao[0]);
         }
     }
 
     private void setSeryogaPose(float x, float y, float z, float heading, float seated,
-                                float speech, float flinch, float time) {
+                                float speech, float flinch, float time, float raised) {
         float breath = (float) Math.sin(time * 2.22f);
         float gesture = speech * (.56f + .44f * (float) Math.sin(time * 4.6f));
         pose[0] = x;
@@ -370,8 +396,8 @@ final class NpcRenderer {
         rotation(14, .26f * seated);
         rotation(16, .04f + .44f * seated + .16f * flinch + .08f * gesture);
         rotation(18, .16f + .65f * seated + .24f * flinch + .13f * gesture);
-        rotation(20, .06f + .52f * seated + .22f * flinch + .29f * gesture);
-        rotation(22, .21f + .81f * seated + .29f * flinch + .42f * gesture);
+        rotation(20, .06f + .26f * seated + .18f * flinch + .11f * gesture + .62f * raised);
+        rotation(22, .21f + 1.26f * seated + .24f * flinch + .13f * gesture + 1.53f * raised);
         pose[24] = pose[25] = 0f;
         rotation(26, 0f);
         pose[28] = SERYOGA_SCALE * SERYOGA.width;
@@ -388,6 +414,76 @@ final class NpcRenderer {
 
     private static float unit(float value) {
         return Math.max(0f, Math.min(1f, value));
+    }
+
+    MarkDogRenderer storyDog() { return markDog; }
+
+    /** Draw an authored pose using the same rig as the pedestrians and the scene's current light. */
+    void drawStory(Scene scene, float eyeX, float eyeY, float eyeZ, float[] lighting, boolean indoors,
+                   int model, float[] palette, float[] storyPose, float[] extra) {
+        if (program == 0 || storyPose[28] <= 0f || storyPose[29] <= 0f) return;
+        int first = 0, count = humanIndices, texture = 0, glasses = 0;
+        switch (model) {
+            case 0:
+                break;
+            case 1:
+                first = humanIndices + rivalIndices;
+                glasses = grishaGlassIndices;
+                count = grishaIndices - glasses;
+                texture = portraitTexture;
+                break;
+            case 2:
+                if (artemIndices != 0) {
+                    first = humanIndices + rivalIndices + grishaIndices;
+                    count = artemIndices;
+                    texture = artemTexture;
+                }
+                break;
+            case 3:
+                count = seryogaIndices;
+                break;
+            default:
+                return;
+        }
+        if (count == 0) return;
+        int array = model == 3 ? seryogaVao[0] : vao[0];
+        int[] handles = model == 3 ? seryogaBuffers : buffers;
+        glUseProgram(program);
+        glUniformMatrix4fv(matrix, 1, false, scene.vp, 0);
+        glUniform3f(sunUniform, lighting[2], .92f, lighting[3]);
+        glUniform3f(eyeUniform, eyeX, eyeY, eyeZ);
+        uploadLighting(lighting, indoors);
+        glUniform4fv(poseUniform, 8, storyPose, 0);
+        glUniform3fv(paletteUniform, 4, palette, 0);
+        glUniform1f(ragdollWeightUniform, 0f);
+        glUniform4f(storyPoseUniform, extra[0], extra[1], extra[2], extra[3] - 1f);
+        glUniform1f(storyHeadLiftUniform, extra[4]);
+        if (texture != 0) {
+            glActiveTexture(GL_TEXTURE0 + PORTRAIT_UNIT);
+            glBindTexture(GL_TEXTURE_2D, texture);
+        }
+        bindMesh(array, handles);
+        try {
+            glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
+            if (glasses != 0) drawStoryGlasses(first + count, glasses);
+        } finally {
+            glUniform4f(storyPoseUniform, 0f, 0f, 0f, 0f);
+            glUniform1f(storyHeadLiftUniform, 0f);
+            if (texture != 0) glBindTexture(GL_TEXTURE_2D, bodyTexture);
+            unbindMesh(array);
+        }
+    }
+
+    private static void drawStoryGlasses(int first, int count) {
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(false);
+        try {
+            glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
+        } finally {
+            glDepthMask(true);
+            glDisable(GL_BLEND);
+        }
     }
 
     private void uploadLighting(float[] lighting, boolean indoors) {
@@ -605,8 +701,9 @@ final class NpcRenderer {
         }
 
         static PortraitMesh read(InputStream source, boolean body, String name) throws IOException {
-            boolean wholeActor = SERYOGA_ACTOR.equals(name);
-            int magic = wholeActor ? 0x53455231 : body ? 0x47524231 : 0x47525031;
+            boolean thimble = SERYOGA_THIMBLE.equals(name);
+            boolean wholeActor = thimble || SERYOGA_ACTOR.equals(name);
+            int magic = thimble ? 0x54484d31 : wholeActor ? 0x53455231 : body ? 0x47524231 : 0x47525031;
             try (DataInputStream in = new DataInputStream(source)) {
                 if (in.readInt() != magic) throw new IOException("Invalid magic in " + name);
                 PortraitMesh mesh = readPayload(in, body, wholeActor, name);
@@ -1016,7 +1113,8 @@ final class NpcRenderer {
     private static final String VERTEX =
             "attribute vec3 aPos;attribute vec4 aUv,aColor;\n" +
             "uniform mat4 uVP;uniform vec4 uPose[8];uniform vec3 uPalette[4],uLighting,uSun,uEye;\n" +
-            "uniform vec2 uSeryogaFace;\n" +
+            "uniform vec2 uSeryogaFace;uniform float uSeryogaGrip;\n" +
+            "uniform vec4 uStoryPose;uniform float uStoryHeadLift;\n" +
             "uniform vec4 uFallParts[36];uniform float uFallWeight;\n" +
             "varying lowp vec3 vPaint;\n" +
             PORTRAIT_VARYINGS +
@@ -1040,22 +1138,37 @@ final class NpcRenderer {
             "        float lip=(1.-smoothstep(.015,.041,abs(p.x)))*smoothstep(.059,.088,-p.z);\n" +
             "        p.y-=.014*jaw*lip*uSeryogaFace.y;\n" +
             "      }\n" +
-            "      if(uSeryogaFace.x!=0.){\n" +
-            "        vec2 pivot=vec2(1.52,-.014),tilt=vec2(cos(uSeryogaFace.x),sin(uSeryogaFace.x));\n" +
+            "      float headPitch=uSeryogaFace.x+uStoryPose.y;\n" +
+            "      if(headPitch!=0.){\n" +
+            "        vec2 pivot=vec2(1.52,-.014),tilt=vec2(cos(headPitch),sin(headPitch));\n" +
             "        p.yz=pivot+rot(p.yz-pivot,tilt);n.yz=rot(n.yz,tilt);\n" +
             "      }\n" +
+            "      p.z-=uStoryHeadLift*smoothstep(1.462,1.531,p.y);\n" +
             "      vec2 neck=vec2(0.,-.014);p.xz=neck+rot(p.xz-neck,uPose[7].zw);n.xz=rot(n.xz,uPose[7].zw);\n" +
             "    }else if(part>=7.){\n" +
             "      vec4 arms=part<=8.?uPose[4]:uPose[5];\n" +
             "      if(part==7.||part==9.){p.yz=vec2(shoulder,0.)+rot(p.yz-vec2(shoulder,0.),arms.xy);n.yz=rot(n.yz,arms.xy);}\n" +
             "      else{p.yz=vec2(shoulder,0.)+rot(vec2(elbow-shoulder,0.),arms.xy)+rot(p.yz-vec2(elbow,0.),arms.zw);n.yz=rot(n.yz,arms.zw);}\n" +
+            "      if((part==9.||part==10.)&&uSeryogaGrip!=0.){\n" +
+            "        vec2 pivot=vec2(.194,0.),turn=vec2(cos(uSeryogaGrip),sin(uSeryogaGrip));\n" +
+            "        p.xz=pivot+rot(p.xz-pivot,turn);n.xz=rot(n.xz,turn);\n" +
+            "      }\n" +
+            "      if(uStoryPose.x!=0.){\n" +
+            "        float side=part<=8.?-1.:1.;vec2 joint=vec2(side*.196,shoulder);\n" +
+            "        vec2 outward=vec2(cos(uStoryPose.x),side*sin(uStoryPose.x));\n" +
+            "        p.xy=joint+rot(p.xy-joint,outward);n.xy=rot(n.xy,outward);\n" +
+            "      }\n" +
             "    }\n" +
             "    p.yz=loweredHip+rot(p.yz-vec2(hip,0.),uPose[1].zw);n.yz=rot(n.yz,uPose[1].zw);\n" +
             "  }\n" +
             "  vec3 scale=uPose[7].xyx;p*=scale;n/=scale;\n" +
+            "  if(uStoryPose.z!=0.){\n" +
+            "    vec2 roll=vec2(cos(uStoryPose.z),sin(uStoryPose.z));p.xy=rot(p.xy,roll);n.xy=rot(n.xy,roll);\n" +
+            "  }\n" +
             "  vec2 yaw=vec2(uPose[0].w,uPose[1].x);p.xz=rot(p.xz,yaw);n.xz=rot(n.xz,yaw);\n" +
             "  vec2 away=uPose[6].xy,r=uPose[6].zw;float depth=dot(p.xz,away),normalDepth=dot(n.xz,away);\n" +
             "  p.xz+=away*(p.y*r.y+depth*(r.x-1.));p.y=r.x*p.y-r.y*depth+.19*r.y;\n" +
+            "  p.y+=.19*r.y*uStoryPose.w;\n" +
             "  n.xz+=away*(n.y*r.y+normalDepth*(r.x-1.));n.y=r.x*n.y-r.y*normalDepth;\n" +
             "  vec3 world=p+uPose[0].xyz;\n" +
             "  if(uFallWeight>0.){\n" +

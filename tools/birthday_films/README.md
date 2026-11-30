@@ -1,4 +1,6 @@
-# Birthday cutscene renderer
+# Birthday cutscene authoring
+
+The Android game renders the district, cast and props live. To update its authored camera, rig and prop data, run `python tools/export_live_cutscenes.py`. To rebuild the local effects and music, run `python tools/export_cutscene_audio.py`. The media renderer below can produce reference previews for authoring.
 
 The film stages are measured in the game's local metres. X points east, Y points up, and Z points south. The storefront and the sixth-floor balcony at Admiral Cherokova Street 22 use game map positions. The fifth entrance is the story's sector between the fourth and sixth entrances present in the map. The opening, interior, floor and rail are cutscene props. The final pose and camera use the courtyard handoff in `balcony_shot.py`.
 
@@ -34,13 +36,13 @@ python tools/birthday_films/film.py \
 
 The default is 640×360 at 24 frames per second. Supply shot stems to render a subset, or use `--still 2.25` for a framing preview. The ashtray and balcony clips can be rendered at 960×540 with `--width 960 --height 540 seryoga_ashtray grisha_balcony`. For the 270-frame balcony clip, `--video-kbps 1710 grisha_balcony` limits the Android package size. The courtyard clips `grisha_call`, `grisha_wait`, and `grisha_hall` use `--width 640 --height 360 --video-kbps 740`. Set `LP_NUM_THREADS` to a suitable number of CPU threads and `MESA_SHADER_CACHE_DIR` to a writable directory when needed.
 
-After replacing `grisha_balcony.mp4`, store its last decoded frame losslessly beside it as `grisha_balcony_handoff.webp`. Android shows this frame until the live courtyard is drawn at the same camera pose.
+For a reference preview of `grisha_balcony`, compare the final camera against the playable courtyard view. Android draws that transition directly in the game.
 
 The canal lift, bucket, and entry scenes are filmed at 854×480. To render just this extension, use `--module tools/birthday_films/extra_shots.py --width 854 --height 480 canal_lift canal_bucket denis_door` with the same assets, cast, and output options.
 
 For the compact APK versions, encode the three silent masters with two-pass libx264 at 1490, 1660, and 1275 kbps respectively. Use the `slow` preset, `main` profile, and `yuv420p`. Then run the soundtrack command on the compact files.
 
-The renderer writes H.264 yuv420p MP4s. The soundtrack script adds the original AAC mix while preserving the video streams. Verify the mixed clips before placing them in `app/src/main/assets/birthday`.
+The preview renderer writes H.264 yuv420p MP4s. The soundtrack script adds the original AAC mix while preserving the preview video streams.
 
 ```sh
 python tools/birthday_films/soundtrack.py /path/to/encoded /path/to/mixed

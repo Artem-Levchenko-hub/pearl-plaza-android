@@ -203,8 +203,14 @@ def soundtrack(shot, seconds):
         score(m,.03,.94 if shot=='credits' else .67,exposed=shot=='credits')
     elif shot in ('denis_party','ending_director','ending_fired','epilogue'):
         at,level = {'denis_party':(1.69,1.04),'ending_director':(.02,.94),
-                    'ending_fired':(3.08,.55),'epilogue':(4.70,.58)}[shot]
+                    'ending_fired':(3.08,.55),'epilogue':(11.65,.58)}[shot]
         score(m,at,level)
+    if shot == 'epilogue':
+        m.add(2.59,pour(m),.113,.14)
+        m.add(3.58,pour(m),.093,.14)
+        m.add(4.60,pour(m)[:round(.68*RATE)],.097,.14)
+        m.add(7.40,metal(m,.22),.048,-.13)
+        m.add(9.42,contact(m,.18),.093,-.08)
     if shot == 'arrival':
         steps(m,.77,4.72,8,.097)
     if shot == 'pocket_route':
@@ -220,10 +226,15 @@ def soundtrack(shot, seconds):
         m.add(2.50,metal(m),.25,.13)
         m.add(2.53,swish(m,.13),.063,.15)
         steps(m,3.22,5.20,5,.071)
-        m.add(11.80,metal(m,.22),.045,.17)
-        m.add(12.34,swish(m,.43),.073,-.15)
-        m.add(13.45,swish(m,.71),.092,-.11)
-        m.add(14.24,swish(m,.31),.049,-.07)
+        if seconds > 40:
+            m.add(29.78,metal(m,.21),.058,.17)
+            m.add(43.89,swish(m,.43),.073,-.15)
+            m.add(45.76,swish(m,.71),.092,-.11)
+        else:
+            m.add(11.80,metal(m,.22),.045,.17)
+            m.add(12.34,swish(m,.43),.073,-.15)
+            m.add(13.45,swish(m,.71),.092,-.11)
+            m.add(14.24,swish(m,.31),.049,-.07)
     if shot == 'artem_wakes':
         steps(m,.22,1.81,5,.069)
         m.add(2.00,swish(m,.63),.053,.13)
