@@ -21,6 +21,7 @@ final class HeroItemRenderer {
             "uniform mat4 uLeftGrip;\n" +
             "uniform mat4 uLeftBlade;\n" +
             "uniform float uDaylight;\n" +
+            "uniform float uHeat;\n" +
             "varying mediump vec3 vColor;\n" +
             "void main() {\n" +
             "    mat4 grip = uRightGrip, blade = uRightBlade;\n" +
@@ -31,14 +32,21 @@ final class HeroItemRenderer {
             "        vec3 eye = (grip * vec4(0.0, " + TideBladeMesh.GRIP_EYE + ", 0.0, 1.0)).xyz;\n" +
             "        vec3 delta = blade[3].xyz - eye;\n" +
             "        float span = length(delta);\n" +
+            "        float exposed = span - (aLink + .5) * " + TideBladeMesh.LINK_PITCH + ";\n" +
+            "        if (exposed <= -.023) {\n" +
+            "            vColor = vec3(0.0); gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return;\n" +
+            "        }\n" +
+            "        float station = max(0.0, exposed / span);\n" +
+            "        float scale = smoothstep(-.023, .042, exposed);\n" +
             "        vec3 sag = vec3(0.0, -" + TideBladeMesh.CHAIN_SAG + " * (1.0 - smoothstep(" +
                     TideBladeMesh.REST_SPAN + ", " + TideBladeMesh.TAUT_SPAN + ", span)), 0.0);\n" +
-            "        vec3 tangent = normalize(delta + sag * (1.0 - 2.0 * aLink));\n" +
-            "        vec3 normal = normalize(cross(grip[0].xyz, tangent));\n" +
+            "        vec3 tangent = normalize(delta + sag * (1.0 - 2.0 * station));\n" +
+            "        vec3 crossAxis = abs(dot(blade[0].xyz, tangent)) < .85 ? blade[0].xyz : blade[2].xyz;\n" +
+            "        vec3 normal = normalize(cross(crossAxis, tangent));\n" +
             "        vec3 across = cross(tangent, normal);\n" +
-            "        vec3 center = eye + delta * aLink + sag * aLink * (1.0 - aLink);\n" +
-            "        point = center + across * aPos.x + tangent * aPos.y * span + normal * aPos.z;\n" +
-            "        n = normalize(across * aUv.x + tangent * aUv.y / span + normal * aUv.z);\n" +
+            "        vec3 center = eye + delta * station + sag * station * (1.0 - station);\n" +
+            "        point = center + scale * (across * aPos.x + tangent * aPos.y + normal * aPos.z);\n" +
+            "        n = normalize(across * aUv.x + tangent * aUv.y + normal * aUv.z);\n" +
             "    } else {\n" +
             "        mat4 model = grip;\n" +
             "        if (part > 1.5) model = blade;\n" +
@@ -48,7 +56,8 @@ final class HeroItemRenderer {
             "    float light = max(0.0, dot(n, vec3(-0.38, 0.82, -0.43)));\n" +
             "    vec3 night = vec3(0.30, 0.39, 0.48) + 0.21 * light;\n" +
             "    vec3 day = vec3(0.58, 0.60, 0.62) + 0.44 * light;\n" +
-            "    vColor = aColor.rgb * (mix(night, day, uDaylight) + aColor.a);\n" +
+            "    vec3 albedo = aColor.rgb * mix(night, day, uDaylight);\n" +
+            "    vColor = albedo + aColor.rgb * aColor.a * (.36 + .8 * uHeat);\n" +
             "    gl_Position = uVP * vec4(point, 1.0);\n" +
             "}\n";
     private static final String FRAGMENT =
@@ -73,7 +82,7 @@ final class HeroItemRenderer {
     private final float[] rightGrip = new float[16], rightBlade = new float[16];
     private final float[] leftGrip = new float[16], leftBlade = new float[16];
     private int program, buffer, array, vertexCount;
-    private int position, normal, color, link, vpUniform, daylightUniform, coverageUniform;
+    private int position, normal, color, link, vpUniform, daylightUniform, coverageUniform, heatUniform;
     private int rightGripUniform, rightBladeUniform, leftGripUniform, leftBladeUniform;
 
     void load(boolean useVao, ProgramLinker linker) {
@@ -85,6 +94,7 @@ final class HeroItemRenderer {
         vpUniform = glGetUniformLocation(program, "uVP");
         daylightUniform = glGetUniformLocation(program, "uDaylight");
         coverageUniform = glGetUniformLocation(program, "uCoverage");
+        heatUniform = glGetUniformLocation(program, "uHeat");
         rightGripUniform = glGetUniformLocation(program, "uRightGrip");
         rightBladeUniform = glGetUniformLocation(program, "uRightBlade");
         leftGripUniform = glGetUniformLocation(program, "uLeftGrip");
@@ -117,7 +127,7 @@ final class HeroItemRenderer {
 
         pickupModels(rightGrip, rightBlade, inventory, 1f);
         pickupModels(leftGrip, leftBlade, inventory, -1f);
-        draw(vp, daylight, 1f);
+        draw(vp, daylight, 1f, 0f);
     }
 
     private static void pickupModels(float[] grip, float[] blade, HeroInventory inventory,
@@ -136,10 +146,10 @@ final class HeroItemRenderer {
     void drawHeld(float[] vp, HeroCombat combat, float[] pose, float x, float y, float z,
                   float heading, float tip, float daylight, float coverage) {
         combat.heldModels(rightGrip, rightBlade, leftGrip, leftBlade, pose, x, y, z, heading, tip);
-        draw(vp, daylight, coverage);
+        draw(vp, daylight, coverage, combat.heat());
     }
 
-    private void draw(float[] vp, float daylight, float coverage) {
+    private void draw(float[] vp, float daylight, float coverage, float heat) {
         glUseProgram(program);
         glUniformMatrix4fv(vpUniform, 1, false, vp, 0);
         glUniformMatrix4fv(rightGripUniform, 1, false, rightGrip, 0);
@@ -148,6 +158,7 @@ final class HeroItemRenderer {
         glUniformMatrix4fv(leftBladeUniform, 1, false, leftBlade, 0);
         glUniform1f(daylightUniform, Math.max(0f, Math.min(1f, daylight)));
         glUniform1f(coverageUniform, coverage);
+        glUniform1f(heatUniform, heat);
         if (array != 0) GLES30.glBindVertexArray(array);
         else {
             glBindBuffer(GL_ARRAY_BUFFER, buffer);

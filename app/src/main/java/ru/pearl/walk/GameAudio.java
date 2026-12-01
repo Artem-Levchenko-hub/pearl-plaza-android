@@ -4,10 +4,11 @@ import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.SoundPool;
 
-/** Local footsteps and collision sounds share a bounded playback pool. */
+/** Local footsteps, combat and collision sounds share a bounded playback pool. */
 final class GameAudio {
     private static final int FIRST_IMPACT = 8;
     private static final int FIRST_VLAD_VOICE = 11;
+    private static final int BLADE_SWEEP = 17, BLADE_CONTACT = 18;
     private final SoundPool pool;
     private final int[] sounds;
     private volatile int loaded;
@@ -22,7 +23,7 @@ final class GameAudio {
                 R.raw.grass_0,R.raw.grass_1,R.raw.grass_2,R.raw.grass_3,
                 R.raw.impact_car,R.raw.impact_post,R.raw.impact_facade,
                 R.raw.vlad_crowd_0,R.raw.vlad_crowd_1,R.raw.vlad_crowd_2,R.raw.vlad_crowd_3,R.raw.vlad_crowd_4,
-                R.raw.vlad_girl_help};
+                R.raw.vlad_girl_help,R.raw.tide_sweep,R.raw.tide_contact};
         sounds=new int[ids.length];
         pool.setOnLoadCompleteListener((p,id,status)->{
             if(status!=0)return;
@@ -46,6 +47,12 @@ final class GameAudio {
     }
     int impact(ImpactEffects.Surface surface,float left,float right,float rate){
         return play(FIRST_IMPACT+surface.ordinal(),left,right,2,rate);
+    }
+    void bladeSweep(boolean left){
+        play(BLADE_SWEEP,left?.60f:.47f,left?.47f:.60f,2,left?1.09f:1f);
+    }
+    void bladeContact(){
+        play(BLADE_CONTACT,.61f,.61f,3,1f);
     }
     void vladVoice(int cue,float left,float right){
         stopVladVoice();

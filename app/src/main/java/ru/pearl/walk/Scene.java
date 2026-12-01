@@ -55,6 +55,7 @@ final class Scene implements GLSurfaceView.Renderer {
     private final ChaseCamera.Solid cameraObstacles=this::cameraSolid;
     private final ChaseCamera.Floor cameraSupport=this::cameraFloor;
     private final HeroItemRenderer itemRenderer=new HeroItemRenderer();
+    private final BladeTrailRenderer bladeTrailRenderer=new BladeTrailRenderer();
     private final NpcRenderer npcRenderer=new NpcRenderer();
     private final BirthdaySiteRenderer birthdayProps=new BirthdaySiteRenderer();
     private final TerritoryRenderer territoryRenderer=new TerritoryRenderer();
@@ -403,6 +404,7 @@ final class Scene implements GLSurfaceView.Renderer {
             stageData=null;
             directedCutscene=null;
             itemRenderer.load(vertexArrays,this::link);
+            bladeTrailRenderer.load(vertexArrays,this::link);
             territoryRenderer.load(this,vertexArrays,groundTexture,signTexture);
             if(water.boardCount()>0)waterRenderer=new WaterRenderer(context,world.waterData);
             createShadowTarget();
@@ -591,6 +593,9 @@ final class Scene implements GLSurfaceView.Renderer {
             }
             combat.advance(dt,inventory,canAttack(),runner.x,runner.y,runner.z,runner.heading,
                     runner.tip,skeleton.uniforms,bladeOcclusion,fantasyContact);
+            int bladeSweep=combat.takeSweepCue();
+            if(bladeSweep!=0)audio.bladeSweep(bladeSweep==2);
+            if(combat.takeContactCue())audio.bladeContact();
             boolean targetsHero=live==null&&vehicle==null&&!mounted&&!water.ownsRunner()&&vitals.alive()&&runner.grounded&&!runner.fallen;
             couriers.update(dt,runner,scenario,targetsHero,rivalDamage);
         }
@@ -772,6 +777,7 @@ final class Scene implements GLSurfaceView.Renderer {
         if(holding&&coverage>0)
             itemRenderer.drawHeld(vp,combat,rig,runner.x,actorY,runner.z,runner.heading,tip,daylight,coverage);
         if(scenario)territoryRenderer.draw(this,couriers.progress,eyeX,eyeZ,daylight,paintProgress>0f?painting:-1);
+        if(holding)bladeTrailRenderer.draw(vp,combat.trail);
         hudX=runner.x;hudZ=runner.z;hudYaw=yaw;hudHeading=runner.heading;
         territoryStatus=scenario?couriers.status(inventory.isEquipped()):null;
         RideSystem.Vehicle nearby=vehicle==null&&!mounted&&!water.ownsRunner()?rides.nearby(runner):null;
@@ -1312,7 +1318,8 @@ final class Scene implements GLSurfaceView.Renderer {
     }
 
     private boolean canAttack(){
-        return vitals.alive()&&rides.active==null&&!birthday.mark.riding()&&!water.ownsRunner()&&runner.grounded&&!runner.fallen;
+        return vitals.alive()&&rides.active==null&&!birthday.mark.riding()&&!water.ownsRunner()
+                &&runner.grounded&&!runner.fallen&&!runner.climb.active()&&!paintAction;
     }
 
     private String interactionLabel(RideSystem.Vehicle vehicle,RideSystem.Vehicle nearby){

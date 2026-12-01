@@ -9,42 +9,45 @@ import java.nio.FloatBuffer;
 final class TideBladeMesh {
     static final int STRIDE = 12 * Float.BYTES;
     static final float GRIP_EYE = .115f;
-    static final float REST_SPAN = .16f, TAUT_SPAN = .63f, CHAIN_SAG = .095f;
-    private static final int LINK_COUNT = 7;
+    static final float REST_SPAN = .17f, TAUT_SPAN = 1.24f, CHAIN_SAG = .156f;
+    static final float LINK_PITCH = .108f;
+    private static final int LINK_COUNT = 15;
     private static final float TAU = (float) (2d * Math.PI);
     private static final int GRIP = 1, BLADE = 2, LINK = 3;
 
     // Height from the chain eye, curved spine X, outer edge X, ridge X, half-thickness.
     private static final float[][] PROFILE = {
-            {.027f, -.039f, .052f, -.002f, .022f},
-            {.089f, -.070f, .107f,  .010f, .033f},
-            {.217f, -.109f, .150f,  .031f, .042f},
-            {.356f, -.100f, .164f,  .041f, .044f},
-            {.494f, -.041f, .126f,  .060f, .030f},
-            {.590f,  .079f, .079f,  .079f, 0f}
+            {.029f, -.033f, .046f,  .011f, .024f},
+            {.086f, -.092f, .101f, -.017f, .042f},
+            {.165f, -.125f, .149f, -.026f, .051f},
+            {.295f, -.101f, .175f,  .005f, .045f},
+            {.410f, -.037f, .187f,  .066f, .039f},
+            {.534f,  .026f, .181f,  .107f, .026f},
+            {.610f,  .067f, .178f,  .130f, .017f},
+            {.674f,  .155f, .155f,  .155f, 0f}
     };
 
     // Nearby small spheres follow the outer edge from heel through the taper.
     // The renderer mirrors X for the left blade, and the contact solver does the same.
     static final float[][] CONTACT = {
-            {.039f, .077f, .086f}, {.102f, .197f, .092f},
-            {.125f, .335f, .095f}, {.107f, .465f, .074f},
-            {.079f, .565f, .060f}
+            {.038f, .077f, .085f}, {.116f, .206f, .094f},
+            {.156f, .345f, .10f}, {.163f, .483f, .087f},
+            {.155f, .627f, .064f}
     };
 
-    private static final float[] LEATHER = {.16f, .23f, .25f, 0f};
-    private static final float[] WRAP = {.31f, .39f, .38f, 0f};
-    private static final float[] BRASS = {.84f, .64f, .34f, .025f};
-    private static final float[] SPINE = {.27f, .37f, .39f, 0f};
-    private static final float[] RIDGE = {.37f, .58f, .59f, .035f};
-    private static final float[] ENAMEL = {.20f, .73f, .66f, .27f};
-    private static final float[] EDGE = {.75f, .89f, .88f, .040f};
-    private static final float[] CHAIN = {.63f, .73f, .71f, .105f};
+    private static final float[] LEATHER = {.10f, .13f, .16f, 0f};
+    private static final float[] WRAP = {.24f, .30f, .32f, 0f};
+    private static final float[] BRASS = {.80f, .54f, .26f, .07f};
+    private static final float[] SPINE = {.21f, .32f, .39f, 0f};
+    private static final float[] RIDGE = {.33f, .46f, .55f, .035f};
+    private static final float[] AMBER = {1f, .58f, .12f, .71f};
+    private static final float[] EDGE = {.85f, .91f, .94f, .085f};
+    private static final float[] CHAIN = {.66f, .63f, .56f, .065f};
 
     private TideBladeMesh() {}
 
     static FloatBuffer vertices() {
-        FloatBuffer output = ByteBuffer.allocateDirect(6144 * STRIDE)
+        FloatBuffer output = ByteBuffer.allocateDirect(8192 * STRIDE)
                 .order(ByteOrder.nativeOrder()).asFloatBuffer();
         for (int side : new int[]{1, -1}) {
             Geometry g = new Geometry(output, side);
@@ -59,27 +62,34 @@ final class TideBladeMesh {
     private static void buildGrip(Geometry g) {
         g.part = GRIP;
         g.tube(-.130f, .088f, .026f, .031f, 8, LEATHER);
-        g.tube(-.123f, -.093f, .047f, .034f, 8, BRASS);
-        for (int band = 0; band < 5; band++) {
-            float y = -.087f + band * .033f;
-            g.tube(y, y + .012f, .031f, .034f, 8, WRAP);
+        g.tube(-.143f, -.115f, .038f, .048f, 6, BRASS);
+        g.tube(-.115f, -.093f, .048f, .034f, 6, BRASS);
+        for (int band = 0; band < 6; band++) {
+            float y = -.082f + band * .028f;
+            g.tube(y, y + .012f, .031f, .034f, 6, WRAP);
         }
-        g.tube(.071f, .100f, .040f, .034f, 8, BRASS);
-        g.loop(GRIP_EYE, .020f, .029f, .006f, .007f, false, BRASS);
+        g.tube(.069f, .098f, .040f, .036f, 6, BRASS);
+        g.loop(GRIP_EYE, .020f, .029f, .006f, .007f, false, 8, BRASS);
     }
 
     private static void buildBlade(Geometry g) {
         g.part = BLADE;
-        g.loop(0f, .024f, .027f, .007f, .006f, true, BRASS);
-        g.tube(.006f, .064f, .026f, .043f, 8, BRASS);
+        g.loop(0f, .024f, .027f, .007f, .006f, true, 8, BRASS);
+        g.tube(.010f, .043f, .030f, .042f, 6, BRASS);
+        g.tube(.043f, .096f, .042f, .036f, 6, SPINE);
         for (int face : new int[]{1, -1}) {
             for (int i = 1; i < PROFILE.length; i++) {
                 float[][] a = section(PROFILE[i - 1], face), b = section(PROFILE[i], face);
                 for (int surface = 0; surface < 3; surface++) {
-                    float[] tint = surface == 2 ? EDGE : surface == 0 ? SPINE
-                            : i == 2 || i == 3 ? ENAMEL : RIDGE;
-                    if (face > 0) g.quad(a[surface], a[surface + 1], b[surface + 1], b[surface], tint);
-                    else g.quad(a[surface + 1], a[surface], b[surface], b[surface + 1], tint);
+                    float[] tint = surface == 2 ? EDGE : surface == 0 ? SPINE : RIDGE;
+                    g.bladeFace(a[surface], a[surface + 1], b[surface + 1], b[surface], face, tint);
+                }
+                if (i >= 2 && i <= 6) {
+                    // A narrow, tapered amber inlay that follows the raised ridge.
+                    float from = i == 2 ? .012f : .080f;
+                    float to = i == 6 ? .012f : .080f;
+                    g.bladeFace(inlay(a, .27f - from, face), inlay(a, .27f + from, face),
+                            inlay(b, .27f + to, face), inlay(b, .27f - to, face), face, AMBER);
                 }
             }
         }
@@ -99,12 +109,18 @@ final class TideBladeMesh {
         };
     }
 
+    private static float[] inlay(float[][] section, float across, int face) {
+        float[] ridge = section[1], bevel = section[2];
+        return new float[]{ridge[0] + (bevel[0] - ridge[0]) * across, ridge[1],
+                ridge[2] + (bevel[2] - ridge[2]) * across + .0023f * face};
+    }
+
     private static void buildChain(Geometry g) {
         g.part = LINK;
         for (int i = 0; i < LINK_COUNT; i++) {
-            g.linkStation = (i + .5f) / LINK_COUNT;
-            // Y is a fraction of the chain span. The width stays constant as the links deploy.
-            g.loop(0f, .018f, .68f / LINK_COUNT, .005f, .064f / LINK_COUNT, (i & 1) != 0, CHAIN);
+            g.linkStation = i;
+            // The reel exposes additional fixed-size links as the blade pays out.
+            g.loop(0f, .019f, .062f, .0052f, .0058f, (i & 1) != 0, 6, CHAIN);
         }
     }
 
@@ -132,9 +148,9 @@ final class TideBladeMesh {
         }
 
         void loop(float y, float wide, float tall, float tube, float tubeHeight,
-                  boolean turned, float[] tint) {
-            for (int i = 0; i < 8; i++) {
-                float a = i * TAU / 8, b = (i + 1) * TAU / 8;
+                  boolean turned, int segments, float[] tint) {
+            for (int i = 0; i < segments; i++) {
+                float a = i * TAU / segments, b = (i + 1) * TAU / segments;
                 for (int j = 0; j < 3; j++) {
                     float c = j * TAU / 3, d = (j + 1) * TAU / 3;
                     quad(loopPoint(y, wide, tall, tube, tubeHeight, a, c, turned),
@@ -161,6 +177,11 @@ final class TideBladeMesh {
         private void quad(float[] a, float[] b, float[] c, float[] d, float[] tint) {
             triangle(a, b, c, tint);
             triangle(a, c, d, tint);
+        }
+
+        private void bladeFace(float[] a, float[] b, float[] c, float[] d, int face, float[] tint) {
+            if (face > 0) quad(a, b, c, d, tint);
+            else quad(d, c, b, a, tint);
         }
 
         private void triangle(float[] a, float[] b, float[] c, float[] tint) {

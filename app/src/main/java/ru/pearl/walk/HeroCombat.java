@@ -2,7 +2,7 @@ package ru.pearl.walk;
 
 import java.util.Arrays;
 
-/** Land combat layers two timed casts over the locomotion rig. */
+/** Two alternating chain casts over the grounded locomotion rig. */
 final class HeroCombat {
     private static final int SKELETON_FLOATS = 32;
     private static final float CONTACT_STEP = 1f / 120f;
@@ -14,22 +14,28 @@ final class HeroCombat {
     private static final float PROBE_STEP = 2f * CHAIN_PROBE_RADIUS;
 
     // Seconds, weight, chest pitch/yaw/roll, lead shoulder/elbow/opening,
-    // then blade hinge pitch, outward flare and taut chain length in metres.
-    private static final Strike CAST = new Strike(false, .24f, .401f, new float[][]{
-            {0f,   0f, 0f,     0f,    0f,   .17f, .85f, .18f,   IDLE_PITCH, IDLE_FLARE, IDLE_CHAIN},
-            {.17f, 1f, .10f,   .63f,  .09f,-.42f,1.12f, .43f,    .18f, .30f, .19f},
-            {.23f, 1f, .03f,   .48f,  .02f, .07f,1.04f, .47f,   -.02f, .21f, .29f},
-            {.39f, 1f,-.18f,  -.69f, -.12f,1.02f, .42f,-.27f,   -.75f,-.16f, .63f},
-            {.50f,.91f,-.11f, -.87f, -.09f, .73f, .72f,-.37f,   -.62f,-.22f, .45f},
-            {.74f, 0f, 0f,     0f,    0f,   .17f, .85f, .18f,   IDLE_PITCH, IDLE_FLARE, IDLE_CHAIN}
+    // then cast bearing, elevation, payout in metres and blend from the loose carry.
+    private static final Strike CAST = new Strike(false, .190f, .443f, new float[][]{
+            {0f,   0f, 0f,    0f,    0f,   .17f, .85f, .18f,   1.22f, .12f, IDLE_CHAIN, 0f},
+            {.115f,.96f,.09f, .73f,  .13f,-.56f, 1.19f,.60f,   1.61f, .23f, .46f, .74f},
+            {.190f,1f, -.11f, .63f,  .17f, .12f, 1.06f,.71f,   1.36f, .26f, .93f, 1f},
+            {.255f,1f, -.13f, .28f,  .09f, .73f, .64f, .45f,    .61f, .16f, 1.33f, 1f},
+            {.319f,1f, -.06f,-.29f, -.09f, .90f, .35f, .07f,   -.18f, .07f, 1.48f, 1f},
+            {.389f,1f,  .04f,-.79f, -.17f, .67f, .37f,-.31f,   -.98f, .06f, 1.43f, 1f},
+            {.468f,.92f,.115f,-1.04f,-.18f,.44f, .69f,-.51f,  -1.48f,-.14f, 1.08f, .96f},
+            {.565f,.56f,.08f,-.65f, -.08f, .18f, .96f,-.20f,  -1.69f,-.38f, .49f, .46f},
+            {.682f,0f, 0f,    0f,    0f,   .17f, .85f, .18f,  -1.82f,-.48f, IDLE_CHAIN, 0f}
     });
-    private static final Strike RETURN = new Strike(true, .23f, .36f, new float[][]{
-            {0f,   0f, 0f,     0f,    0f,   .17f, .85f, .18f,   IDLE_PITCH, IDLE_FLARE, IDLE_CHAIN},
-            {.15f, 1f, .035f,  .53f,  .14f,-.23f,1.07f, .38f,    .26f, .22f, .18f},
-            {.22f, 1f,-.05f,   .43f,  .07f, .15f, .82f, .48f,   -.24f, .21f, .27f},
-            {.35f, 1f,-.24f,  -.63f, -.14f, .75f, .55f,-.32f,  -1.10f,-.14f, .59f},
-            {.48f,.88f,-.145f,-.81f, -.10f, .63f, .80f,-.26f,   -.84f,-.19f, .39f},
-            {.69f, 0f, 0f,     0f,    0f,   .17f, .85f, .18f,   IDLE_PITCH, IDLE_FLARE, IDLE_CHAIN}
+    private static final Strike RETURN = new Strike(true, .166f, .410f, new float[][]{
+            {0f,   0f, 0f,    0f,    0f,   .17f, .85f, .18f,   1.20f,-.20f, IDLE_CHAIN, 0f},
+            {.104f,.95f,.14f, .62f,  .16f,-.49f, .99f, .59f,   1.47f,-.26f, .47f, .73f},
+            {.166f,1f,  .17f, .50f,  .14f, .12f, .82f, .66f,   1.31f,-.26f, .85f, 1f},
+            {.229f,1f,  .12f, .17f,  .06f, .67f, .48f, .41f,    .65f,-.22f, 1.27f, 1f},
+            {.287f,1f,  .03f,-.35f, -.11f, .83f, .32f, .04f,   -.13f,-.15f, 1.47f, 1f},
+            {.359f,1f, -.08f,-.77f, -.19f, .79f, .45f,-.34f,   -.94f, .02f, 1.36f, 1f},
+            {.435f,.90f,-.12f,-.93f,-.13f, .60f, .68f,-.47f,  -1.47f, .25f, 1.04f, .93f},
+            {.525f,.50f,-.06f,-.58f,-.06f, .30f, .96f,-.20f,  -1.67f, .38f, .48f, .41f},
+            {.652f,0f, 0f,    0f,    0f,   .17f, .85f, .18f,  -1.81f, .31f, IDLE_CHAIN, 0f}
     });
 
     /** Tests the scene at a weapon probe in the same argument order as World.solidAt. */
@@ -46,32 +52,50 @@ final class HeroCombat {
     private static final class Strike {
         final boolean left;
         final float contactStart, contactEnd, recovery, duration;
-        final float[][] keys;
+        final float[][] keys, tangents;
 
         Strike(boolean left, float contactStart, float contactEnd, float[][] keys) {
             this.left = left;
             this.contactStart = contactStart;
             this.contactEnd = contactEnd;
-            recovery = keys[keys.length - 2][0];
+            recovery = contactEnd - .09f;
             duration = keys[keys.length - 1][0];
             this.keys = keys;
+            tangents = new float[keys.length][keys[0].length];
+            for (int i = 1; i < keys.length - 1; i++) {
+                for (int j = 1; j < keys[i].length; j++) {
+                    float before = (keys[i][j] - keys[i - 1][j]) / (keys[i][0] - keys[i - 1][0]);
+                    float after = (keys[i + 1][j] - keys[i][j]) / (keys[i + 1][0] - keys[i][0]);
+                    if (before * after > 0f) tangents[i][j] = 2f * before * after / (before + after);
+                }
+            }
         }
 
         void sample(float time, float[] out) {
             int next = 1;
             while (next < keys.length - 1 && time > keys[next][0]) next++;
             float[] a = keys[next - 1], b = keys[next];
-            float t = ramp(time, a[0], b[0]);
-            for (int i = 1; i < out.length; i++) out[i] = mix(a[i], b[i], t);
+            float interval = b[0] - a[0];
+            float t = (time - a[0]) / interval;
+            float smooth = t * t * (3f - 2f * t);
+            float outgoing = t * (1f - t) * (1f - t) * interval;
+            float incoming = -t * t * (1f - t) * interval;
+            for (int i = 1; i < out.length; i++) {
+                out[i] = mix(a[i], b[i], smooth)
+                        + outgoing * tangents[next - 1][i] + incoming * tangents[next][i];
+            }
         }
     }
 
     private final float[] contactPose = new float[SKELETON_FLOATS];
     private final float[] previousGait = new float[SKELETON_FLOATS];
     private final float[] contactGrip = new float[16], contactBlade = new float[16];
-    private final float[] frame = new float[11];
+    private final float[] frame = new float[12];
+    final BladeTrail trail = new BladeTrail();
     private Strike strike, nextStrike = CAST;
     private boolean enabled, queued, contacted, hasPrevious;
+    private int sweepCue;
+    private boolean contactCue;
     private float elapsed, prevX, prevY, prevZ, prevHeading, prevTip;
     private int nextSample;
 
@@ -92,6 +116,9 @@ final class HeroCombat {
         strike = null;
         nextStrike = CAST;
         queued = hasPrevious = false;
+        sweepCue = 0;
+        contactCue = false;
+        trail.clear();
     }
 
     boolean requestAttack(HeroInventory inventory, boolean canAttack) {
@@ -113,39 +140,54 @@ final class HeroCombat {
         queued = contacted = hasPrevious = false;
     }
 
+    int takeSweepCue() {
+        int cue = sweepCue;
+        sweepCue = 0;
+        return cue;
+    }
+
+    boolean takeContactCue() {
+        boolean cue = contactCue;
+        contactCue = false;
+        return cue;
+    }
+
+    float heat() {
+        if (strike == null) return 0f;
+        return ramp(elapsed, strike.contactStart - .09f, strike.contactStart)
+                * (1f - ramp(elapsed, strike.contactEnd, strike.duration));
+    }
+
     /** dt is simulation seconds. Position is at the feet and heading zero points along -Z. */
     void advance(float dt, HeroInventory inventory, boolean canAttack,
                  float x, float y, float z, float heading, float tip, float[] gait,
                  BladeOcclusion occlusion, FantasyContact contact) {
-        if (strike == null) return;
         if (!eligible(inventory, canAttack)) {
-            cancelAttack();
+            if (strike != null || !trail.empty()) cancelAttack();
             return;
         }
         if (!(dt > 0f && dt < Float.POSITIVE_INFINITY)) return;
+        trail.advance(dt);
+        if (strike == null) return;
 
         float after = elapsed + dt;
-        // Evaluate fixed-time cuts with interpolated roots and gait, even on a missed presentation.
-        // A single accepted volume ends contact for the entire strike.
-        if (contact != null && !contacted) {
-            while (true) {
-                float sampleTime = strike.contactStart + nextSample * CONTACT_STEP;
-                if (sampleTime > strike.contactEnd || sampleTime > after) break;
-                nextSample++;
-                float t = hasPrevious ? (sampleTime - elapsed) / dt : 1f;
-                if (t < 0f) continue;
-                float sx = mix(prevX, x, t), sy = mix(prevY, y, t), sz = mix(prevZ, z, t);
-                for (int i = 0; i < SKELETON_FLOATS; i++) contactPose[i] = mix(previousGait[i], gait[i], t);
-                strike.sample(sampleTime, frame);
-                blendPose(contactPose, strike);
-                gripModel(contactGrip, contactPose, sx, sy, sz, mix(prevHeading, heading, t),
-                        mix(prevTip, tip, t), strike.left);
-                bladeModel(contactBlade, contactGrip, strike.left, true);
-                if (bladeContact(occlusion, contact, sx, sy, sz)) {
-                    contacted = true;
-                    break;
-                }
-            }
+        // Both the cutting edge and its ribbon use the same fixed-time poses.
+        while (true) {
+            float sampleTime = strike.contactStart + nextSample * CONTACT_STEP;
+            if (sampleTime > strike.contactEnd || sampleTime > after) break;
+            if (nextSample++ == 0) sweepCue = strike.left ? 2 : 1;
+            float t = hasPrevious ? (sampleTime - elapsed) / dt : 1f;
+            if (t < 0f) continue;
+            float sx = mix(prevX, x, t), sy = mix(prevY, y, t), sz = mix(prevZ, z, t);
+            float facing = mixAngle(prevHeading, heading, t);
+            for (int i = 0; i < SKELETON_FLOATS; i++) contactPose[i] = mix(previousGait[i], gait[i], t);
+            strike.sample(sampleTime, frame);
+            blendPose(contactPose, strike);
+            gripModel(contactGrip, contactPose, sx, sy, sz, facing, mix(prevTip, tip, t), strike.left);
+            bladeModel(contactBlade, contactGrip, strike.left, true, facing);
+            if (bladeClear(occlusion, contact, sx, sy, sz)) {
+                trail.append(contactBlade, strike.left, after - sampleTime);
+            } else trail.breakRibbon();
         }
         elapsed = after;
         if (elapsed >= strike.duration) {
@@ -163,7 +205,7 @@ final class HeroCombat {
         }
     }
 
-    private boolean bladeContact(BladeOcclusion occlusion, FantasyContact contact, float x, float y, float z) {
+    private boolean bladeClear(BladeOcclusion occlusion, FantasyContact contact, float x, float y, float z) {
         float gx = contactGrip[12], gy = contactGrip[13], gz = contactGrip[14];
         float ex = gx + contactGrip[4] * TideBladeMesh.GRIP_EYE;
         float ey = gy + contactGrip[5] * TideBladeMesh.GRIP_EYE;
@@ -178,19 +220,40 @@ final class HeroCombat {
 
         // Check the cutting edge from heel to tip. A blocked section ends this pose's reach.
         float sign = strike.left ? -1f : 1f;
+        boolean clear = true;
         for (float[] volume : TideBladeMesh.CONTACT) {
             float across = sign * volume[0], along = volume[1];
             float bx = contactBlade[12] + contactBlade[0] * across + contactBlade[4] * along;
             float by = contactBlade[13] + contactBlade[1] * across + contactBlade[5] * along;
             float bz = contactBlade[14] + contactBlade[2] * across + contactBlade[6] * along;
             float radius = volume[2];
-            if (blockedPath(occlusion, px, py, pz, bx, by, bz, radius, 0f)) return false;
-            if (contact.hit(x, y, z, bx, by, bz, radius)) return true;
+            if (blockedPath(occlusion, px, py, pz, bx, by, bz, radius, 0f)) {
+                clear = false;
+                break;
+            }
+            offerContact(contact, x, y, z, bx, by, bz, radius);
             px = bx;
             py = by;
             pz = bz;
         }
-        return false;
+        // An opponent inside the blade's radius can still meet the moving chain.
+        if (contact != null) {
+            int links = Math.max(1, (int) Math.ceil(span / .16f));
+            for (int i = 1; i <= links; i++) {
+                float t = (i - .5f) / links;
+                offerContact(contact, x, y, z, ex + dx * t, ey + dy * t + sag * t * (1f - t),
+                        ez + dz * t, CHAIN_PROBE_RADIUS);
+            }
+        }
+        return clear;
+    }
+
+    private void offerContact(FantasyContact contact, float x, float y, float z,
+                              float bx, float by, float bz, float radius) {
+        // NPCs in stagger or fall reject repeat contacts.
+        if (contact != null && contact.hit(x, y, z, bx, by, bz, radius) && !contacted) {
+            contacted = contactCue = true;
+        }
     }
 
     private static boolean blockedPath(BladeOcclusion occlusion, float ax, float ay, float az,
@@ -212,7 +275,7 @@ final class HeroCombat {
 
     float movementScale() {
         if (strike == null) return 1f;
-        float plant = ramp(elapsed, .025f, strike.contactStart - .055f);
+        float plant = ramp(elapsed, .025f, strike.contactStart - .040f);
         float release = ramp(elapsed, strike.contactEnd, strike.duration);
         return 1f - .70f * plant * (1f - release);
     }
@@ -259,8 +322,8 @@ final class HeroCombat {
         gripModel(rightGrip, pose, x, y, z, heading, tip, false);
         gripModel(leftGrip, pose, x, y, z, heading, tip, true);
         if (strike != null) strike.sample(elapsed, frame);
-        bladeModel(rightBlade, rightGrip, false, strike == CAST);
-        bladeModel(leftBlade, leftGrip, true, strike == RETURN);
+        bladeModel(rightBlade, rightGrip, false, strike == CAST, heading);
+        bladeModel(leftBlade, leftGrip, true, strike == RETURN, heading);
     }
 
     /** Same palm as the forearm skinning in world.vert, in column-major order. */
@@ -295,14 +358,39 @@ final class HeroCombat {
         rotate(out, 0, 2, -.16f * side);
     }
 
-    private void bladeModel(float[] out, float[] grip, boolean left, boolean leading) {
+    private void bladeModel(float[] out, float[] grip, boolean left, boolean leading, float heading) {
         float side = left ? -1f : 1f;
         System.arraycopy(grip, 0, out, 0, out.length);
         translate(out, 0, TideBladeMesh.GRIP_EYE, 0);
-        rotate(out, 0, 1, -side * (leading ? frame[9] : IDLE_FLARE));
-        rotate(out, 1, 2, leading ? frame[8] : IDLE_PITCH);
-        rotate(out, 0, 2, side * (-.19f + (leading ? .29f * frame[1] : 0f)));
+        rotate(out, 0, 1, -side * IDLE_FLARE);
+        rotate(out, 1, 2, IDLE_PITCH);
+        rotate(out, 0, 2, -.19f * side);
+        if (leading && frame[11] > 0f) aimBlade(out, heading + side * frame[8], frame[9], side * .48f, frame[11]);
         translate(out, 0, leading ? frame[10] : IDLE_CHAIN, 0);
+    }
+
+    private static void aimBlade(float[] model, float bearing, float elevation, float roll, float blend) {
+        float carryBearing = (float) Math.atan2(model[4], -model[6]);
+        float carryElevation = (float) Math.asin(Math.max(-1f, Math.min(1f, model[5])));
+        float carrySin = (float) Math.sin(carryBearing), carryCos = (float) Math.cos(carryBearing);
+        float carryRoll = (float) Math.atan2(
+                -model[0] * carrySin * model[5] + model[1] * Math.cos(carryElevation)
+                        + model[2] * carryCos * model[5],
+                model[0] * carryCos + model[2] * carrySin);
+        float yaw = mixAngle(carryBearing, bearing, blend);
+        float pitch = mix(carryElevation, elevation, blend);
+        float sinYaw = (float) Math.sin(yaw), cosYaw = (float) Math.cos(yaw);
+        float sinPitch = (float) Math.sin(pitch), cosPitch = (float) Math.cos(pitch);
+        setAxis(model, 0, cosYaw, 0f, sinYaw);
+        setAxis(model, 4, sinYaw * cosPitch, sinPitch, -cosYaw * cosPitch);
+        setAxis(model, 8, -sinYaw * sinPitch, cosPitch, cosYaw * sinPitch);
+        rotate(model, 0, 2, mixAngle(carryRoll, roll, blend));
+    }
+
+    private static void setAxis(float[] model, int index, float x, float y, float z) {
+        model[index] = x;
+        model[index + 1] = y;
+        model[index + 2] = z;
     }
 
     private static void translate(float[] m, float x, float y, float z) {
@@ -321,6 +409,11 @@ final class HeroCombat {
 
     private static float mix(float from, float to, float weight) {
         return from + (to - from) * weight;
+    }
+
+    private static float mixAngle(float from, float to, float weight) {
+        float delta = to - from;
+        return from + (float) Math.atan2(Math.sin(delta), Math.cos(delta)) * weight;
     }
 
     private static float ramp(float time, float start, float end) {
