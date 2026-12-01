@@ -4,6 +4,7 @@
 import argparse
 from dataclasses import dataclass
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -12,9 +13,13 @@ import shutil
 import subprocess
 import sys
 import time
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 REPO = 'Artem-Levchenko-hub/pearl-plaza-android'
+RAW_HOST = 'raw.githubusercontent.com'
+RAW_MARKER = '<!-- pearl-android-apk'
 PACKAGE = 'ru.pearl.walk'
 SIGNER = 'b8d38a11730412d80a34a1a6f9b05601d0e9b069ae3d6ac0faee34d617157ab4'
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +30,7 @@ SEMVER = (rf'{NUMBER}\.{NUMBER}\.{NUMBER}'
           rf'(?:-{PRERELEASE}(?:\.{PRERELEASE})*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?')
 APK_NAME = re.compile(rf'Pearl-Plaza-({SEMVER})-Android\.apk')
 MAX_APK_SIZE = 2 * 1024 ** 3
+MAX_RAW_APK_SIZE = 100 * 1024 ** 2
 
 
 class PublishError(Exception):
@@ -48,6 +54,9 @@ class Apk:
     @property
     def url(self):
         return f'https://github.com/{REPO}/releases/download/{self.tag}/{self.path.name}'
+
+    def raw_url(self, commit):
+        return f'https://{RAW_HOST}/{REPO}/{commit}/{self.path.name}'
 
 
 def execute(args, *, description, env=None, cwd=None, body=None, timeout=90):
@@ -218,7 +227,78 @@ def check_asset(github, release_id, apk, *, visible=False):
     raise PublishError('GitHub has not reported an uploaded APK with a SHA-256 digest. Retry when it has.')
 
 
-def publish(github, apk, commit, notes):
+class RejectRawRedirects(HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, new_url):
+        return None
+
+
+def verify_raw_apk(apk, commit):
+    if not 0 < apk.size <= MAX_RAW_APK_SIZE:
+        raise PublishError('Raw APK delivery requires a file of at most 100 MiB.')
+    url = apk.raw_url(commit)
+    opener = build_opener(RejectRawRedirects)
+    request = Request(url, headers={
+        'Accept-Encoding': 'identity', 'User-Agent': 'PearlPlaza-Android-Publisher/1',
+    })
+    digest = hashlib.sha256()
+    remaining = apk.size
+    try:
+        with opener.open(request, timeout=60) as response:
+            if response.status != 200 or response.geturl() != url:
+                raise PublishError('The public raw APK did not return HTTP 200 at the expected URL.')
+            length = response.headers.get('Content-Length')
+            if length is not None and length != str(apk.size):
+                raise PublishError('The public raw APK size differs from the verified local APK.')
+            while remaining:
+                block = response.read(min(remaining, 1024 * 1024))
+                if not block:
+                    raise PublishError('The public raw APK ended before its expected size.')
+                digest.update(block)
+                remaining -= len(block)
+            if response.read(1) or digest.hexdigest() != apk.sha256:
+                raise PublishError('The public raw APK size or SHA-256 differs from the verified local APK.')
+    except HTTPError as error:
+        raise PublishError(f'Public raw APK could not be read (HTTP {error.code}).') from error
+    except (OSError, http.client.HTTPException) as error:
+        raise PublishError('Could not stream the public raw APK for verification.') from error
+
+
+def raw_body(body, apk, commit, *, published=False):
+    marker = f'{RAW_MARKER} {commit} {apk.size} {apk.sha256} {apk.path.name} -->'
+    link = f'[Скачать APK]({apk.raw_url(commit)})'
+    has_marker = body.count(RAW_MARKER) == 1 and marker in body.splitlines()
+    if RAW_MARKER in body and not has_marker:
+        raise PublishError('The release has conflicting raw APK metadata.')
+    if published:
+        if not has_marker or link not in body.splitlines():
+            raise PublishError('The published release is missing the expected raw APK marker or link.')
+        return body
+    lines = body.splitlines()
+    additions = [line for line in (link, marker) if line not in lines]
+    return '\n\n'.join(part for part in (body.rstrip(), *additions) if part)
+
+
+def publish_raw(github, apk, release, source_commit, raw_commit):
+    release_id = release['id']
+    endpoint = f'releases/{release_id}'
+    release = release_state(github, github.api(endpoint), apk.tag, source_commit)
+    assets = f'{endpoint}/assets?per_page=100'
+    if github.api(assets, jq='.[].id').strip():
+        raise PublishError('Raw APK delivery requires a release without attached assets.')
+    body = raw_body(release.get('body') or '', apk, raw_commit, published=not release['draft'])
+    if not release['draft']:
+        return 'already-published'
+    github.api(endpoint, method='PATCH', data={
+        'draft': False, 'prerelease': True, 'make_latest': 'false', 'body': body,
+    })
+    published = release_state(github, github.api(endpoint), apk.tag, source_commit)
+    if published['draft'] or github.api(assets, jq='.[].id').strip():
+        raise PublishError('GitHub did not confirm the public raw APK release.')
+    raw_body(published.get('body') or '', apk, raw_commit, published=True)
+    return 'published'
+
+
+def publish(github, apk, commit, notes, raw_commit=None):
     info = github.api('')
     if info.get('full_name', '').casefold() != REPO.casefold() or info.get('visibility') != 'public':
         raise PublishError('The authorized update repository is not public.')
@@ -229,6 +309,11 @@ def publish(github, apk, commit, notes):
     tagged = github.tag_commit(apk.tag)
     if tagged is not None and tagged != commit:
         raise PublishError('The release tag already points to a different source commit.')
+    if raw_commit is not None:
+        verify_raw_apk(apk, raw_commit)
+        notes = raw_body(notes, apk, raw_commit)
+    elif RAW_MARKER in notes:
+        raise PublishError('Use --raw-commit for release notes carrying raw APK metadata.')
 
     release_id = github.matching_id('releases', 'tag_name', apk.tag)
     if release_id is None:
@@ -246,6 +331,10 @@ def publish(github, apk, commit, notes):
     else:
         release = github.api(f'releases/{release_id}')
     release = release_state(github, release, apk.tag, commit)
+    if raw_commit is not None:
+        return publish_raw(github, apk, release, commit, raw_commit)
+    if RAW_MARKER in (release.get('body') or ''):
+        raise PublishError('An existing release uses raw APK delivery. Supply the matching --raw-commit.')
     release_id = release['id']
 
     if release['draft'] and find_asset(github, release_id, apk) is None:
@@ -257,6 +346,8 @@ def publish(github, apk, commit, notes):
                 raise
     check_asset(github, release_id, apk)
     release = release_state(github, github.api(f'releases/{release_id}'), apk.tag, commit)
+    if RAW_MARKER in (release.get('body') or ''):
+        raise PublishError('The release acquired raw APK metadata while preparing an attached APK.')
     if not release['draft']:
         check_asset(github, release_id, apk, visible=True)
         return 'already-published'
@@ -275,6 +366,7 @@ def main():
     parser.add_argument('apk', type=Path)
     parser.add_argument('--build-tools', type=Path, help='Android SDK directory containing aapt and apksigner')
     parser.add_argument('--commit', help='Full source commit, required when publishing')
+    parser.add_argument('--raw-commit', help='Publish a verified raw APK from this full artifact commit instead of uploading an asset')
     parser.add_argument('--expected-sha256', help='Require this exact local APK digest')
     parser.add_argument('--notes-file', type=Path, help='Read optional release notes from a UTF-8 file')
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -283,6 +375,8 @@ def main():
     args = parser.parse_args()
     if args.publish and args.commit is None:
         parser.error('--publish requires --commit')
+    if args.raw_commit is not None and not (args.publish and COMMIT.fullmatch(args.raw_commit)):
+        parser.error('--raw-commit requires --publish and a full lowercase Git commit ID')
     try:
         apk = inspect_apk(args.apk, args.build_tools)
         if args.expected_sha256 is not None and args.expected_sha256.lower() != apk.sha256:
@@ -293,13 +387,14 @@ def main():
         if args.publish:
             notes = (args.notes_file.read_text(encoding='utf-8') if args.notes_file
                      else f'Android {apk.version} (versionCode {apk.code}).\n\nSource: `{args.commit}`.')
-            status = publish(GitHub(), apk, args.commit, notes)
+            status = publish(GitHub(), apk, args.commit, notes, args.raw_commit)
     except (PublishError, OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(1, f'{error if isinstance(error, PublishError) else "Could not read the APK, notes or GitHub metadata."}\n')
     print(json.dumps({
         'status': status, 'repository': REPO, 'tag': apk.tag, 'source_commit': args.commit,
         'package': PACKAGE, 'version_code': apk.code, 'version_name': apk.version, 'signer_sha256': SIGNER,
-        'asset': apk.path.name, 'size': apk.size, 'sha256': apk.sha256, 'download_url': apk.url,
+        'asset': apk.path.name, 'size': apk.size, 'sha256': apk.sha256,
+        'download_url': apk.raw_url(args.raw_commit) if args.raw_commit else apk.url,
     }, sort_keys=True))
 
 
