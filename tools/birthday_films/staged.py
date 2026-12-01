@@ -23,7 +23,10 @@ DENIS_HOME = denis_position(0., 8.4, -8.)
 CANAL = (-44., 0., 367.65)
 CANAL_BUCKET = (-54., 0., 367.65)
 ARTEM_WAKE_DURATION, DENIS_PARTY_DURATION = 13.2, 6.70
-EPILOGUE_DURATION, CREDITS_DURATION = 15.6, 9.45
+EPILOGUE_BASE_DURATION, CREDITS_DURATION = 15.6, 9.45
+EPILOGUE_DRINK_START, EPILOGUE_DRINK_END = 8.12, 8.68
+EPILOGUE_DRINK_EXTRA = 2.368  # 111 AAC frames at 48 kHz, matching story-audio/epilogue.m4a.
+EPILOGUE_DURATION = EPILOGUE_BASE_DURATION + EPILOGUE_DRINK_EXTRA
 POST_CREDITS_DURATION = 7.0
 
 CREAM = '#f0e2c7'
@@ -654,14 +657,14 @@ def epilogue_artem(t):
     return artem, source, active
 
 
-def epilogue_seryoga(t, bottle, artem):
+def epilogue_seryoga(t, bottle, artem, pull):
     hop = smooth(t, 9.60, 10.42)
     grow = smooth(t, 10.26, 11.66)
     crouch = smooth(t, 10.17, 10.40) * (1. - smooth(t, 10.43, 10.96))
     height = mix(.974, 0., smooth(t, 9.97, 10.42)) + .126 * sin(pi * hop)
     at = shift(DENIS_HOME, mix(-.83, -.64, hop), height, mix(-.50, .63, hop))
     reach = smooth(t, 6.36, 7.25) * (1. - smooth(t, 9.0, 9.56))
-    sip = smooth(t, 7.62, 8.12) * (1. - smooth(t, 8.61, 9.14))
+    sip = smooth(t, 7.62, EPILOGUE_DRINK_START) * (1. - smooth(t, 8.61, 9.14))
     cheer = smooth(t, 11.40, 12.31) * (1. - smooth(t, 13.13, 14.41))
     yaw = mix(facing(at, mix(artem.at, bottle, reach)), 2.69, smooth(t, 9.74, 11.03))
     grip = mix((1.06, 1.42, .98, 1.46), (.53, 2.39, .60, 2.52), sip)
@@ -671,7 +674,7 @@ def epilogue_seryoga(t, bottle, artem):
     seryoga = Actor('seryoga', at, yaw=yaw, scale=mix(.23, .98, grow), arms=arms,
                     motion='air' if 0. < hop < 1. else 'crouch' if crouch > .02 else 'idle',
                     power=crouch if crouch > .02 else 1., spread=-.24 * reach + .19 * cheer,
-                    head_pitch=.19 * reach - .41 * sip - .08 * cheer, shadow=hop >= 1.)
+                    head_pitch=.19 * reach - (.41 + .052 * pull) * sip - .08 * cheer, shadow=hop >= 1.)
     return seryoga, sip
 
 
@@ -679,23 +682,32 @@ def epilogue_view(t, group):
     close = smooth(t, 1.78, 2.73)
     transfer = smooth(t, 5.22, 6.58)
     wide = smooth(t, 8.93, 10.57)
-    end = smooth(t, 10.58, EPILOGUE_DURATION)
+    end = smooth(t, 10.58, EPILOGUE_BASE_DURATION)
+    drink = smooth(t, 7.68, EPILOGUE_DRINK_START) * (1. - smooth(t, EPILOGUE_DRINK_END, 9.05))
     eye = mix((-1.36, 1.54, 1.56), (-1.54, 1.49, .88), close)
     eye = mix(eye, (-.58, 1.48, .93), transfer)
     target = mix((-1.52, 1.30, -.33), (-1.59, 1.24, -.28), close)
     target = mix(target, (-1.08, 1.23, -.49), transfer)
+    eye = mix(eye, (-.51, 1.49, .55), drink)
+    target = mix(target, (-.87, 1.26, -.49), drink)
     eye = mix(eye, mix((.58, 1.68, 2.99), (.85, 1.74, 3.09), end), wide)
     target = mix(target, group, wide)
     return Camera(shift(DENIS_HOME, *eye), shift(DENIS_HOME, *target),
-                  fov=mix(mix(52., 48., close), 54., wide), near=.055)
+                  fov=mix(mix(mix(52., 48., close), 42., drink), 54., wide), near=.055)
 
 
-def epilogue(t):
+def epilogue(seconds):
+    # Stretch the drinking beat and keep the original blocking and dialogue after it.
+    t = seconds - EPILOGUE_DRINK_EXTRA * progress(seconds, EPILOGUE_DRINK_START,
+                                                  EPILOGUE_DRINK_END + EPILOGUE_DRINK_EXTRA)
+    elapsed = seconds - EPILOGUE_DRINK_START
+    first_pull = smooth(elapsed, .15, .41) * (1. - smooth(elapsed, .59, .90))
+    second_pull = smooth(elapsed, 1.17, 1.51) * (1. - smooth(elapsed, 2.27, 2.58))
     artem, stream, flowing = epilogue_artem(t)
-    offered = shift(npc_hand(artem, t, right=True), 0., .034, 0.)
-    seryoga, sip = epilogue_seryoga(t, offered, artem)
-    hand = npc_hand(seryoga, t, right=True)
-    mouth = actor_point(seryoga, (0., 1.542, -.110), t, head=True)
+    offered = shift(npc_hand(artem, seconds, right=True), 0., .034, 0.)
+    seryoga, sip = epilogue_seryoga(t, offered, artem, first_pull + .76 * second_pull)
+    hand = npc_hand(seryoga, seconds, right=True)
+    mouth = actor_point(seryoga, (0., 1.542, -.110), seconds, head=True)
     upright = (0., 1., 0.)
     to_mouth = tuple(end - start for start, end in zip(hand, mouth))
     length = sum(value * value for value in to_mouth) ** .5
@@ -707,7 +719,7 @@ def epilogue(t):
     passed = smooth(t, 7.14, 7.54)
     put_down = smooth(t, 9.08, 9.53)
     bottle = mix(mix(offered, held, passed), shift(DENIS_HOME, -.99, 1.038, -.58), put_down)
-    fill = smooth(t, 2.59, 5.26) * (1. - smooth(t, 8.12, 8.68))
+    fill = smooth(t, 2.59, 5.26) * (1. - smooth(t, EPILOGUE_DRINK_START, EPILOGUE_DRINK_END))
     props = [*apartment_set(dessert=False), *potion_vial(bottle, axis, fill)]
     if flowing > .015:
         opening = shift(bottle, 0., .062, 0.)

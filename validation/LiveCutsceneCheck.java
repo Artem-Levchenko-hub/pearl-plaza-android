@@ -109,9 +109,16 @@ public final class LiveCutsceneCheck {
         require(afterCredits.caption().equals("Серёга: Ну что, до встречи во второй части!")
                         && afterCredits.shot.duration >= 7f,
                 "The second recording follows at its recorded pace");
-        require(new LiveCutscene(LiveCutscene.Shot.EPILOGUE, 11_300).caption()
+        LiveCutscene.Shot epilogue = LiveCutscene.Shot.EPILOGUE;
+        require(new LiveCutscene(epilogue, 10_700).caption() == null
+                        && new LiveCutscene(epilogue, 13_668).caption()
                         .equals("Серёга: Да мне и в кармане заебись было."),
-                "The restored-height reaction matches the new performance");
+                "The recorded drink plays before the retimed reaction");
+        require(LiveCutscene.resumePosition(epilogue, 8_000, 8) == 8_000
+                        && LiveCutscene.resumePosition(epilogue, 8_400, 8) == 9_584
+                        && LiveCutscene.resumePosition(epilogue, 11_300, 8) == 13_668
+                        && LiveCutscene.resumePosition(epilogue, 10_500, 9) == 10_500,
+                "Old epilogue saves retain their position before, through and after the longer drink");
         require(new LiveCutscene(LiveCutscene.Shot.CANAL_LIFT, 4_200).speaker() == LiveCutscene.Speaker.SERYOGA
                         && new LiveCutscene(LiveCutscene.Shot.CANAL_LIFT, 5_300).speaker() == LiveCutscene.Speaker.DENIS,
                 "The longer spoken introduction ends before Denis attempts the lift");
@@ -274,7 +281,8 @@ public final class LiveCutsceneCheck {
                 require(scale(before, 3) < .25f, "Seryoga is small before drinking");
                 BirthdayStageData.Frame pour = data.sample(3.65f);
                 require(pour.propCount > startProps && scale(pour, 2) == 1f, "Artem fills the vial on screen");
-                require(scale(data.sample(13f), 3) > .95f, "Seryoga regains full height");
+                require(scale(data.sample(10.65f), 3) < .25f, "Seryoga stays small through the longer drink");
+                require(scale(data.sample(15.37f), 3) > .95f, "Seryoga regains full height");
             }
         }
         require(shots == 16 && LiveCutscene.Shot.values().length == 24, "The complete story stays in the game engine");

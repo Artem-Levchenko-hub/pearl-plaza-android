@@ -2,6 +2,9 @@ package ru.pearl.walk;
 
 /** Timed direction for scenes rendered by the ordinary district camera and actors. */
 final class LiveCutscene {
+    private static final float EPILOGUE_DRINK_EXTRA = 2.368f;
+    private static final int EPILOGUE_DRINK_START_MS = 8_120, EPILOGUE_DRINK_LENGTH_MS = 560;
+
     enum Speaker { NONE, DENIS, VLAD, GIRL, SERYOGA, PASSERBY, ARTEM, GRISHA, LIZA, MARK, WOMAN }
 
     enum Shot {
@@ -96,12 +99,14 @@ final class LiveCutscene {
                 new Cue(.20f, 2.12f, Speaker.NONE, "Территории собраны не все"),
                 new Cue(2.34f, 5.44f, Speaker.DENIS, "Денис: Меня уволили. Из запасов батон и водка."),
                 new Cue(11.14f, 14.20f, Speaker.DENIS, "Денис: Марк! Я не про это занюхивать говорил.")),
-        EPILOGUE("epilogue", 15.6f, true,
+        EPILOGUE("epilogue", 15.6f + EPILOGUE_DRINK_EXTRA, true,
                 new Cue(0.4583f, 2.9583f, Speaker.ARTEM, "Артём: Я же говорил, что я навайбкодю зелье."),
                 new Cue(2.9583f, 5.625f, Speaker.DENIS, "Денис: Погоди. Ты его прямо сейчас сцеживаешь?"),
                 new Cue(5.625f, 7.9583f, Speaker.ARTEM, "Артём: Да. Держи, Серёга, пока свежее."),
-                new Cue(10.6667f, 13.125f, Speaker.SERYOGA, "Серёга: Да мне и в кармане заебись было."),
-                new Cue(13.125f, 15.5417f, Speaker.GRISHA, "Гриша: Напёрсток-то ему оставьте.")),
+                new Cue(10.6667f + EPILOGUE_DRINK_EXTRA, 13.125f + EPILOGUE_DRINK_EXTRA,
+                        Speaker.SERYOGA, "Серёга: Да мне и в кармане заебись было."),
+                new Cue(13.125f + EPILOGUE_DRINK_EXTRA, 15.5417f + EPILOGUE_DRINK_EXTRA,
+                        Speaker.GRISHA, "Гриша: Напёрсток-то ему оставьте.")),
         CREDITS("credits", 9.45f, true,
                 new Cue(.10f, 2.42f, Speaker.NONE, "Жемчужная Плаза · Собрать пацанов"),
                 new Cue(6.45f, 9.41f, Speaker.NONE, "Денис, Марк, Серёга · Артём, Гриша и Лиза")),
@@ -169,7 +174,7 @@ final class LiveCutscene {
         time = Math.max(0f, Math.min(shot.duration - .05f, positionMillis / 1000f));
     }
 
-    static final int TIMELINE_REVISION = 8;
+    static final int TIMELINE_REVISION = 9;
 
     static int resumePosition(Shot shot, int position, int timelineRevision) {
         if (shot == null || timelineRevision == 0 && (shot.authored || shot == Shot.SERYOGA)) return 0;
@@ -183,6 +188,11 @@ final class LiveCutscene {
         if (timelineRevision < 7 && (shot == Shot.CANAL_LIFT || shot == Shot.CANAL_BUCKET
                 || shot == Shot.CANAL_SNAKE || shot == Shot.DENIS_DOOR || shot == Shot.DENIS_PARTY)) return 0;
         if (timelineRevision < 8 && (shot == Shot.CANAL_LIFT || shot == Shot.POST_CREDITS)) return 0;
+        if (timelineRevision < 9 && shot == Shot.EPILOGUE && position > EPILOGUE_DRINK_START_MS) {
+            float completed = Math.min(1f, (position - EPILOGUE_DRINK_START_MS) / (float) EPILOGUE_DRINK_LENGTH_MS);
+            int oldDuration = Math.round((shot.duration - EPILOGUE_DRINK_EXTRA) * 1_000f);
+            return Math.min(position, oldDuration) + Math.round(EPILOGUE_DRINK_EXTRA * 1_000f * completed);
+        }
         if (timelineRevision < 2) {
             switch (shot) {
                 case CREDITS:
