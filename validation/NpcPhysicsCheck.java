@@ -89,11 +89,134 @@ public final class NpcPhysicsCheck {
                 "The articulated fall returned to the bicycle after a safe dismount");
         checkStorySupport();
         checkContinuousArm(open);
+        checkDrivenCarBodyRebound();
+        checkDrivenCarCornerAndReverse();
+        checkStationaryCarAndWall();
         checkMarkSweep(open);
         checkMarkPassenger(open);
         checkMarkEffects(open);
         checkMarkCyclist(open);
         System.out.printf("NPC physics: %.2f m travel, %.2f m hip peak, independent limbs, terrain, shared vehicle contact and recovery.%n", launch, hipPeak);
+    }
+
+    private static final class StreetDrive {
+        final World world;
+        final RideSystem rides;
+        final RideSystem.Vehicle car;
+        final NpcSystem npcs;
+        final Runner driver;
+        private int substeps;
+
+        StreetDrive(float z, float speed, String obstacles) throws Exception {
+            world = RideCheck.fixture(obstacles);
+            rides = new RideSystem(world);
+            car = rides.vehicles[2];
+            car.x = 0f;
+            car.z = z;
+            car.heading = 0f;
+            car.speed = speed;
+            car.settle(world);
+            rides.active = car;
+            driver = new Runner(world);
+            npcs = new NpcSystem(new NpcSystem.Environment() {
+                private final World.Contact bodyContact = new World.Contact();
+                @Override public float floor(float x, float z) { return world.floorNear(x, z, 0f); }
+                @Override public boolean canOccupy(float x, float z, float radius, float y) {
+                    return world.walkable(x, z, y) && !world.solidAt(x, z, radius, y + .4f)
+                            && !rides.overlapsParked(x, z, radius);
+                }
+                @Override public boolean lineClear(float x, float y, float z, float tx, float ty, float tz) {
+                    int steps = Math.max(1, (int) Math.ceil(Math.hypot(tx - x, tz - z) / .15f));
+                    for (int i = 1; i <= steps; i++) {
+                        float t = (float) i / steps;
+                        if (world.solidAt(x + (tx - x) * t, z + (tz - z) * t, .08f, y + (ty - y) * t)) return false;
+                    }
+                    return true;
+                }
+                @Override public boolean bodyClear(float x, float y, float z, float radius) {
+                    return !world.contactHeight(x, z, radius, y - radius + .026f, y - radius, y + radius, bodyContact)
+                            && !rides.carSolidAt(x, z, radius, y);
+                }
+            }, rides);
+            rides.pedestrianContacts = npcs::drivenCarSweep;
+        }
+
+        void step(float throttle) {
+            rides.step(driver, 0f, throttle, false, DT * .5f);
+            if ((substeps++ & 1) != 0) tickActors();
+        }
+
+        void tickActors() { npcs.step(DT, driver.x, driver.y, driver.z, false); }
+
+        NpcSystem.Actor storyActor(float x, float z) {
+            return npcs.find(npcs.spawn(NpcSystem.Kind.STORY, x, z, 0f, 0));
+        }
+    }
+
+    private static void checkDrivenCarBodyRebound() throws Exception {
+        StreetDrive drive = new StreetDrive(105f, 13f, "");
+        RideSystem.Vehicle car = drive.car;
+        NpcSystem.Actor target = pedestrian(drive.npcs, 0f, 100f);
+        float firstGap = Float.NaN, highestHip = 0f;
+        for (int step = 0; step < 90; step++) {
+            drive.step(0f);
+            NpcRagdoll body = target.ragdoll;
+            if (body == null || !body.active()) continue;
+            if (Float.isNaN(firstGap)) firstGap = car.z - car.model.length * .5f - body.z();
+            highestHip = Math.max(highestHip, body.y());
+            require(car.gap2(body.x(), body.z()) > .012f || body.y() > car.y + car.model.height,
+                    "The driven chassis ran through the ragdoll pelvis at substep " + step
+                            + " (car z=" + car.z + ", pelvis z=" + body.z() + ")");
+        }
+        require(firstGap >= .25f && firstGap < .41f && target.impactZ < -.8f && highestHip > 1f,
+                "A direct hit should start at the bumper and rebound away under the articulated pose");
+        car.stop();
+        for (int i = 0; i < 170; i++) drive.tickActors();
+        require(!target.reactingToImpact() && car.gap2(target.x, target.z) >= .085f,
+                "The pedestrian stood back up inside the stationary chassis");
+    }
+
+    private static void checkDrivenCarCornerAndReverse() throws Exception {
+        StreetDrive corner = new StreetDrive(104f, 9f, "");
+        NpcSystem.Actor side = corner.storyActor(1.10f, 100f);
+        for (int i = 0; i < 30 && corner.car.z > 102.33f; i++) corner.step(0f);
+        require(corner.car.z < 102.35f && !side.reactingToImpact() && side.x == 1.10f,
+                "The bumper's empty rectangle corner caused a premature hit");
+        float farthest = side.x;
+        for (int i = 0; i < 80; i++) {
+            corner.step(0f);
+            farthest = Math.max(farthest, side.x);
+        }
+        require(farthest > 1.22f && side.impactX > .5f,
+                "The glancing shoulder of the car did not send the pedestrian sideways: " + farthest + "/" + side.impactX);
+
+        StreetDrive reverse = new StreetDrive(96.5f, -2.65f, "");
+        NpcSystem.Actor pedestrian = reverse.storyActor(0f, 100f);
+        for (int i = 0; i < 170; i++) reverse.step(-1f);
+        float rearGap = pedestrian.z - reverse.car.z - reverse.car.model.length * .5f;
+        require(pedestrian.z > 100.40f && pedestrian.impactZ > .75f && rearGap > .295f && pedestrian.ragdoll == null,
+                "The reverse bumper should push outward without launching a full ragdoll");
+    }
+
+    private static void checkStationaryCarAndWall() throws Exception {
+        StreetDrive stationary = new StreetDrive(105f, 0f, "");
+        NpcSystem.Actor walking = stationary.storyActor(0f, 101.5f);
+        for (int i = 0; i < 180; i++) {
+            stationary.npcs.moveStoryActor(walking, 0f, 107f, 1.4f, DT, stationary.driver);
+        }
+        float frontGap = stationary.car.z - stationary.car.model.length * .5f - walking.z;
+        require(walking.z > 102.4f && frontGap > .295f && frontGap < .35f && !walking.reactingToImpact(),
+                "A walking pedestrian should reach the stationary car boundary without going through it");
+
+        StreetDrive backedByWall = new StreetDrive(104f, 7f, RideCheck.box(0f, 99.55f, 8f, .10f));
+        NpcSystem.Actor blocked = backedByWall.storyActor(0f, 100f);
+        for (int i = 0; i < 130; i++) {
+            backedByWall.step(.6f);
+            require(blocked.z >= 99.90f && backedByWall.car.gap2(blocked.x, blocked.z) >= .086f,
+                    "The driven car pushed a pedestrian into the wall or through its bumper");
+        }
+        require(backedByWall.car.z > 102.30f && backedByWall.car.z < 102.46f,
+                "The car should reach the trapped pedestrian before keeping the last clear pose");
     }
 
     private static void checkStorySupport() {

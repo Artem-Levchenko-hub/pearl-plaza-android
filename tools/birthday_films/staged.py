@@ -290,22 +290,29 @@ def grisha_call(t):
 
 
 def grisha_wait(t):
+    pocket_talk = smooth(t, 1.50, 2.12) * (1. - smooth(t, 4.40, 4.80))
     denis = looked('denis', GRISHA_HOME, GRISHA_ENTRY, arms=(-.16, -.79, -.45, -.91),
-                  head_pitch=.15 if t < 1.4 else -.11)
-    denis = replace(denis, pocket_seryoga=True)
+                   head_pitch=.15 - .26 * smooth(t, 1.1, 1.5) + .30 * pocket_talk,
+                   gaze=-.19 * pocket_talk)
+    tiny, rim = pocket(denis, t, pointing=4.79 < t < 6.97)
+    tiny = replace(tiny, gaze=.13 * sin(4.4*t) * pocket_talk, head_pitch=.08 * pocket_talk)
+    pouch = replace(rim, at=local(denis.at, denis.yaw, -.136, 1.115, -.212),
+                    size=(.176, .168, .026), color='#1c2028')
+    rim = replace(rim, at=shift(pouch.at, 0., .086), size=(.179, .021, .031))
     mark_at = shift(GRISHA_HOME, -.81, 0., .28)
     mark = DogActor(mark_at, facing(mark_at, GRISHA_ENTRY), clock=.76*t, head_yaw=.16*sin(t*1.15))
     senior = walk('elder', shift(GRISHA_HOME, -3.30, 0., -1.71), shift(GRISHA_HOME, 2.32, 0., -.75),
                   t, .10, 5.6)
-    if 2.0 < t < 4.25:
-        senior = looked('elder', senior.at, GRISHA_HOME, motion='walk',
-                        arms=(-.61, -1.02, -.41, -.33), phase=t * 4.8)
     cam = camera(t, GRISHA_WAIT_DURATION, shift(GRISHA_HOME, 2.13, 1.54, 4.24), shift(GRISHA_HOME, 1.35, 1.62, 3.04),
                  shift(GRISHA_HOME, -.37, 1.07, .05), fov=50)
-    subtitle = line(t, (1.49, '15 минут спустя'), (2.81, ''),
-                    (4.67, 'Соседка\nОн так всю жизнь выходит.'),
-                    (4.79, ''), (6.97, 'Серёга\nПятый подъезд, шестой этаж.'))
-    return Frame(cam, (denis, senior), grisha_facade(), dusk=.28,
+    close_eye = local(denis.at, denis.yaw, -.73, 1.48, -1.49)
+    cam = replace(cam, eye=mix(cam.eye, close_eye, pocket_talk),
+                  target=mix(cam.target, shift(tiny.at, 0., .22, 0.), pocket_talk),
+                  fov=mix(cam.fov, 44., pocket_talk))
+    subtitle = line(t, (1.50, '15 минут спустя'), (1.67, ''),
+                    (4.55, 'Серёга\nЭтот пидор, блять, как всегда опаздывает нахуй.'), (4.79, ''),
+                    (6.97, 'Серёга\nПятый подъезд, шестой этаж.'))
+    return Frame(cam, (denis, tiny, senior), (*grisha_facade(), pouch, rim), dusk=.28,
                  subtitle=subtitle, checklist=3, dogs=(mark,))
 
 

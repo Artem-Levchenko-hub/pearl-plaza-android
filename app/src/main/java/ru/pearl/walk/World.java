@@ -238,6 +238,37 @@ final class World {
             this.edges=edges;this.x=x;this.z=z;this.c=c;this.s=s;this.radius=radius+SKIN;
         }
 
+        /** Circle contact against the actual outline, including the rounded distance to vertices. */
+        boolean circleContact(float px,float pz,float size,Contact out){
+            out.depth=0f;
+            float dx=px-x,dz=pz-z,reach=radius+size;
+            if(dx*dx+dz*dz>=reach*reach)return false;
+            float u=c*dx+s*dz,v=c*dz-s*dx;
+            float inward=Float.POSITIVE_INFINITY,near2=Float.POSITIVE_INFINITY,nu=0f,nv=0f;
+            int face=0;
+            for(int i=0;i<edges.length;i+=EDGE_FIELDS){
+                int next=(i+EDGE_FIELDS)%edges.length;
+                float ax=edges[i+3],az=edges[i+4];
+                float ex=edges[next+3]-ax,ez=edges[next+4]-az;
+                float plane=edges[i]*u+edges[i+1]*v+edges[i+2]-SKIN;
+                if(plane<inward){inward=plane;face=i;}
+                float t=Math.max(0f,Math.min(1f,((u-ax)*ex+(v-az)*ez)/(ex*ex+ez*ez)));
+                float xGap=u-(ax+ex*t),zGap=v-(az+ez*t);
+                float gap2=xGap*xGap+zGap*zGap;
+                if(gap2<near2){near2=gap2;nu=xGap;nv=zGap;}
+            }
+            if(inward>=0f||near2<1e-12f){
+                out.depth=size+inward;
+                nu=-edges[face];nv=-edges[face+1];
+            }else{
+                if(near2>=size*size)return false;
+                float gap=(float)Math.sqrt(near2);
+                out.depth=size-gap;nu/=gap;nv/=gap;
+            }
+            out.nx=c*nu-s*nv;out.nz=s*nu+c*nv;
+            return out.depth>0f;
+        }
+
         boolean overlaps(Solid solid){
             if(x<solid.minX-radius||x>solid.maxX+radius||z<solid.minZ-radius||z>solid.maxZ+radius)return false;
             if(solid.contains(x,z))return true;

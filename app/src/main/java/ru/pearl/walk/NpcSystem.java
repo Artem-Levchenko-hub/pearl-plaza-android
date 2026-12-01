@@ -50,6 +50,7 @@ final class NpcSystem {
     private static final float FALL_BODY_ANGLE = (float) Math.atan2(FALL_BODY_DEPTH, FALL_BODY_HEIGHT);
     private static final int FALL_PROBES = 15;
     private static final float VEHICLE_CONTACT_LEVEL = .84f;
+    private static final float CAR_CONTACT_SKIN = .004f;
     private static final float MARK_CONTACT_LEVEL = .55f, MARK_HALF_LENGTH = 1.03f;
     private static final float MARK_GALLOP_SPEED = 4.6f, MARK_HARD_CLOSING = 3.7f;
     private static final float VEHICLE_SWEEP_SPACING = .17f;
@@ -173,7 +174,11 @@ final class NpcSystem {
     }
 
     private final Environment environment;
+    private final RideSystem rides;
     private final Actor[] actors = new Actor[CAPACITY];
+    private final World.Footprint carFootprint = new World.Footprint(), carSweep = new World.Footprint();
+    private final World.Contact carContact = new World.Contact(), walkContact = new World.Contact();
+    private final float[] carShiftX = new float[CAPACITY], carShiftZ = new float[CAPACITY];
     private int nextId;
     private int noiseRevision, previousHalf;
     private float noiseX, noiseY, noiseZ, noiseRadius, noiseTime;
@@ -182,8 +187,26 @@ final class NpcSystem {
     private float streetRefresh;
 
     NpcSystem(Environment environment) {
+        this(environment, null);
+    }
+
+    NpcSystem(Environment environment, RideSystem rides) {
         this.environment = environment;
+        this.rides = rides;
         for (int i = 0; i < CAPACITY; i++) actors[i] = new Actor();
+    }
+
+    private RideSystem.Vehicle activeCar() {
+        RideSystem.Vehicle active = rides == null ? null : rides.active;
+        return active != null && active.kind == RideSystem.Kind.CAR ? active : null;
+    }
+
+    private boolean canOccupy(float x, float z, float radius, float floor) {
+        if (!environment.canOccupy(x, z, radius, floor)) return false;
+        RideSystem.Vehicle car = activeCar();
+        if (car == null || Math.abs(floor - car.y) > VEHICLE_CONTACT_LEVEL) return true;
+        car.placeChassis(carSweep, car.x, car.z, car.heading);
+        return !carSweep.circleContact(x, z, radius, walkContact);
     }
 
     void loadStreetRoutes(InputStream source) throws IOException {
@@ -230,7 +253,7 @@ final class NpcSystem {
         int limit = kind == Kind.STORY ? MAX_STORY : kind == Kind.HUMAN ? MAX_HUMANS : MAX_COURIERS;
         if (slot == null || count >= limit) return -1;
         float y = environment.floor(x, z);
-        if (!finite(y) || !environment.canOccupy(x, z, RADIUS, y) || occupied(null, x, y, z, RADIUS)) return -1;
+        if (!finite(y) || !canOccupy(x, z, RADIUS, y) || occupied(null, x, y, z, RADIUS)) return -1;
 
         slot.id = nextId++;
         slot.kind = kind;
@@ -341,7 +364,7 @@ final class NpcSystem {
     boolean placeStoryActor(Actor actor, float x, float z, float heading) {
         if (actor == null || actor.kind != Kind.STORY || actor.reactingToImpact()) return false;
         float y = environment.floor(x, z);
-        if (!finite(y) || !environment.canOccupy(x, z, RADIUS, y) || occupied(actor, x, y, z, RADIUS)) return false;
+        if (!finite(y) || !canOccupy(x, z, RADIUS, y) || occupied(actor, x, y, z, RADIUS)) return false;
         actor.x = actor.homeX = actor.goalX = x;
         actor.z = actor.homeZ = actor.goalZ = z;
         actor.y = y;
@@ -394,6 +417,106 @@ final class NpcSystem {
                       float halfWidth, float halfLength, float dt) {
         bodySweep(fromX, fromY, fromZ, fromHeading, toX, toY, toZ, toHeading,
                 halfWidth, halfLength, VEHICLE_CONTACT_LEVEL, dt, null);
+    }
+
+    /** Resolves a proposed dry step before the car and its occupants are drawn. */
+    boolean drivenCarSweep(RideSystem.Vehicle car, float fromX, float fromY, float fromZ, float fromHeading, float dt) {
+        float dx = car.x - fromX, dz = car.z - fromZ, dy = car.y - fromY;
+        float turn = wrapAngle(car.heading - fromHeading);
+        float carReach = .5f * (float) Math.hypot(car.model.width, car.model.length);
+        float travel = (float) Math.hypot(dx, dz) + carReach * Math.abs(turn);
+        if (!(dt > 0f && dt <= .25f && travel <= 12f && Math.abs(dy) <= 1.4f)) return true;
+        float margin = carReach + travel + FALL_BODY_REACH;
+        car.placeChassis(carFootprint, car.x, car.z, car.heading);
+        // Plan every correction before changing any actor so a blocked pose can be rolled back.
+        for (int i = 0; i < actors.length; i++) {
+            carShiftX[i] = carShiftZ[i] = 0f;
+            Actor a = actors[i];
+            if (nearDrivenCar(a, car, margin) && !planCarSeparation(a, car, i)) return false;
+        }
+        int steps = Math.max(1,Math.min(VEHICLE_SWEEP_LIMIT, (int) Math.ceil(travel / VEHICLE_SWEEP_SPACING)));
+        for (int i = 0; i < actors.length; i++) {
+            Actor a = actors[i];
+            if (!nearDrivenCar(a, car, margin)) continue;
+            if (travel > .001f && !a.reactingToImpact() && a.state != State.STAGGER
+                    && a.state != State.FALL && a.state != State.DOWN) {
+                startDrivenImpact(a, car, fromX, fromY, fromZ, fromHeading, dx, dy, dz, turn, dt, steps);
+            }
+            float sx = carShiftX[i], sz = carShiftZ[i];
+            if (sx == 0f && sz == 0f) continue;
+            a.x += sx;
+            a.z += sz;
+            if (a.ragdoll != null && a.ragdoll.active()) {
+                a.ragdoll.translate(sx, 0f, sz);
+                a.recoveryX += sx;
+                a.recoveryZ += sz;
+            }
+        }
+        return true;
+    }
+
+    private static boolean nearDrivenCar(Actor a, RideSystem.Vehicle car, float margin) {
+        return a.id >= 0 && !a.replacedByImpact && !a.storyDogMounted && !a.storyOnMark
+                && Math.abs(a.x - car.x) < margin && Math.abs(a.z - car.z) < margin;
+    }
+
+    private boolean planCarSeparation(Actor a, RideSystem.Vehicle car, int slot) {
+        NpcRagdoll body = a.ragdoll != null && a.ragdoll.active() ? a.ragdoll : null;
+        float floor = a.reactingToImpact() ? a.vehicleFloor : a.y;
+        boolean sameLevel = Math.abs(floor - car.y) <= VEHICLE_CONTACT_LEVEL;
+        float sx = 0f, sz = 0f;
+        for (int pass = 0; pass < 5; pass++) {
+            carContact.depth = 0f;
+            if (sameLevel) carFootprint.circleContact(a.x + sx, a.z + sz, RADIUS, carContact);
+            if (body != null) body.deepenCarContact(car, carFootprint, sx, sz, carContact);
+            if (carContact.depth == 0f) {
+                if (sx == 0f && sz == 0f) return true;
+                if (!environment.canOccupy(a.x + sx, a.z + sz, RADIUS, floor)
+                        || !environment.lineClear(a.x, floor + .58f, a.z, a.x + sx, floor + .58f, a.z + sz)
+                        || body != null && !body.canTranslate(environment, sx, sz)) return false;
+                carShiftX[slot] = sx;
+                carShiftZ[slot] = sz;
+                return true;
+            }
+            sx += (carContact.depth + CAR_CONTACT_SKIN) * carContact.nx;
+            sz += (carContact.depth + CAR_CONTACT_SKIN) * carContact.nz;
+        }
+        return false;
+    }
+
+    private void startDrivenImpact(Actor a, RideSystem.Vehicle car, float fromX, float fromY, float fromZ,
+                                   float heading, float dx, float dy, float dz, float turn, float dt, int steps) {
+        for (int sample = 0; sample <= steps; sample++) {
+            float end = (float) sample / steps;
+            if (!carTouches(a, car, fromX + dx * end, fromY + dy * end, fromZ + dz * end, heading + turn * end)) continue;
+            if (sample > 0) {
+                float start = (float) (sample - 1) / steps;
+                for (int refine = 0; refine < 5; refine++) {
+                    float mid = (start + end) * .5f;
+                    if (carTouches(a, car, fromX + dx * mid, fromY + dy * mid, fromZ + dz * mid, heading + turn * mid)) end = mid;
+                    else start = mid;
+                }
+            }
+            float x = fromX + dx * end, y = fromY + dy * end, z = fromZ + dz * end;
+            if (!carTouches(a, car, x, y, z, heading + turn * end)) return;
+            float nx = carContact.nx, nz = carContact.nz;
+            float gap = RADIUS - carContact.depth;
+            float edgeX = a.x - x - nx * gap, edgeZ = a.z - z - nz * gap;
+            float vx = (dx - turn * edgeZ) / dt - a.speed * sine(a.heading);
+            float vz = (dz + turn * edgeX) / dt + a.speed * cosine(a.heading);
+            float closing = vx * nx + vz * nz;
+            if (closing >= .75f && environment.lineClear(a.x - nx * gap + nx * .085f, y + .58f,
+                    a.z - nz * gap + nz * .085f, a.x, a.y + .58f, a.z)) {
+                beginImpact(a, nx, nz, vz * nx - vx * nz, clampUnit((closing - .75f) / 9.25f), false);
+            }
+            return;
+        }
+    }
+
+    private boolean carTouches(Actor a, RideSystem.Vehicle car, float x, float y, float z, float heading) {
+        if (Math.abs(a.y - y) > VEHICLE_CONTACT_LEVEL) return false;
+        car.placeChassis(carSweep, x, z, heading);
+        return carSweep.circleContact(a.x, a.z, RADIUS, carContact);
     }
 
     /** Consumes Mark's committed movement using the mounted footprint. */
@@ -599,7 +722,7 @@ final class NpcSystem {
             if ((x != 0f || z != 0f) && !moveDuringVehicleContact(a, x, z)) {
                 if (x != 0f && moveDuringVehicleContact(a, x, 0f)) a.vehicleVZ = 0f;
                 else if (z != 0f && moveDuringVehicleContact(a, 0f, z)) a.vehicleVX = 0f;
-                else if (environment.canOccupy(a.x, a.z, RADIUS, a.vehicleFloor))
+                else if (canOccupy(a.x, a.z, RADIUS, a.vehicleFloor))
                     a.vehicleVX = a.vehicleVZ = 0f;
                 // A sliding vehicle can momentarily cover the starting point.
                 // Keep the decaying impulse until there is an open step.
@@ -633,9 +756,9 @@ final class NpcSystem {
 
     private void tickRagdoll(Actor a, float dt) {
         NpcRagdoll body = a.ragdoll;
-        body.advance(dt, environment);
+        body.advance(dt, environment, activeCar());
         float floor = environment.bodyFloor(body.x(), body.z(), body.y() + .20f, RADIUS);
-        if (finite(floor) && environment.canOccupy(body.x(), body.z(), RADIUS, floor)) {
+        if (finite(floor) && canOccupy(body.x(), body.z(), RADIUS, floor)) {
             a.recoveryX = body.x();
             a.recoveryZ = body.z();
             a.vehicleFloor = floor;
@@ -663,7 +786,7 @@ final class NpcSystem {
         float floor = environment.floor(x, z);
         float maxDrop = a.street != null || a.kind == Kind.STORY ? .18f : .74f;
         if (!finite(floor) || floor > a.y + .18f || floor < a.vehicleFloor - maxDrop
-                || !environment.canOccupy(x, z, RADIUS, floor)
+                || !canOccupy(x, z, RADIUS, floor)
                 || occupied(a, x, Math.max(a.y, floor), z, RADIUS)) return false;
         a.x = x;
         a.z = z;
@@ -756,7 +879,7 @@ final class NpcSystem {
             if (score >= best) continue;
             float y = environment.floor(route.x, route.z);
             if (!finite(y) || occupied(null,route.x,y,route.z,2.1f)
-                    || !environment.canOccupy(route.x,route.z,RADIUS,y)) continue;
+                    || !canOccupy(route.x,route.z,RADIUS,y)) continue;
             choice = route;
             best = score;
         }
@@ -1009,7 +1132,7 @@ final class NpcSystem {
                 float direction = away + ((a.appearance & 1) == 0 ? angle : -angle);
                 float x = a.x + sine(direction) * length, z = a.z - cosine(direction) * length;
                 float y = environment.floor(x, z);
-                if (!finite(y) || !environment.canOccupy(x, z, RADIUS, a.y) || occupied(a, x, y, z, RADIUS)) continue;
+                if (!finite(y) || !canOccupy(x, z, RADIUS, a.y) || occupied(a, x, y, z, RADIUS)) continue;
                 float gain = (float) Math.sqrt(distance2(x, z, a.dangerX, a.dangerZ)) - initial;
                 if (gain < .08f || !keepsDistance(a, x, z)) continue;
                 boolean protectedSpot = a.dangerId >= 0 && occluded(a, x, y, z);
@@ -1098,7 +1221,7 @@ final class NpcSystem {
             float z = a.homeZ - cosine(angle) * radius;
             if (distance2(a.x, a.z, x, z) < .9f * .9f) continue;
             float y = environment.floor(x, z);
-            if (!finite(y) || Math.abs(y - a.y) > .32f || !environment.canOccupy(x, z, RADIUS, y)) continue;
+            if (!finite(y) || Math.abs(y - a.y) > .32f || !canOccupy(x, z, RADIUS, y)) continue;
             if (!environment.lineClear(a.x, a.y + 1f, a.z, x, y + 1f, z)) continue;
             a.goalX = x;
             a.goalZ = z;
@@ -1529,7 +1652,7 @@ final class NpcSystem {
         float traveled = (float) Math.hypot(a.x - x, a.z - z);
         a.speed = traveled / dt;
         float probe = a.kind == Kind.RIVAL ? .16f : .255f;
-        boolean clear = environment.canOccupy(a.x + forwardX * probe, a.z + forwardZ * probe, RADIUS, a.y);
+        boolean clear = canOccupy(a.x + forwardX * probe, a.z + forwardZ * probe, RADIUS, a.y);
         a.stepClearance = clear ? approach(a.stepClearance, 1f, 7f * dt) : 0f;
         float stride = a.kind == Kind.RIVAL
                 ? 1.18f + .15f * (a.appearance & 3) + .32f * clampUnit((a.speed - 1.72f) / 1.25f)
@@ -1557,7 +1680,7 @@ final class NpcSystem {
 
     private boolean validStep(float x, float z, float fromY, float toY) {
         return finite(toY) && toY - fromY <= .18f && toY - fromY >= -.34f
-                && environment.canOccupy(x, z, RADIUS, fromY);
+                && canOccupy(x, z, RADIUS, fromY);
     }
 
     private boolean occupied(Actor ignored, float x, float y, float z, float radius) {
@@ -1642,7 +1765,7 @@ final class NpcSystem {
         float step = (rootTravel + FALL_BODY_REACH) / FALL_PROBES;
         for (int i = 1; i <= FALL_PROBES; i++) {
             float reach = step * i;
-            if (environment.canOccupy(a.x + a.impactX * reach, a.z + a.impactZ * reach, .48f, floor)) continue;
+            if (canOccupy(a.x + a.impactX * reach, a.z + a.impactZ * reach, .48f, floor)) continue;
             float usable = clampUnit((step * (i - 1) - rootTravel) / FALL_BODY_REACH);
             float angle = (float) Math.asin(usable) - FALL_BODY_ANGLE;
             return Math.max(0f, angle / FALL_ANGLE);

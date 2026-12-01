@@ -162,6 +162,15 @@ final class RideSystem {
             return reboundX!=0||reboundZ!=0||reboundYaw!=0;
         }
 
+        void placeChassis(World.Footprint footprint,float x,float z,float heading){
+            footprint.place(CAR_OUTLINES[model.ordinal()-Model.CAR.ordinal()],x,z,
+                    (float)Math.cos(heading),(float)Math.sin(heading),.5f*(float)Math.hypot(model.length,model.width));
+        }
+
+        boolean coversHeight(float pointY,float radius){
+            return pointY+radius>=y-.04f&&pointY-radius<=y+model.height;
+        }
+
         // Squared distance to the oriented footprint, including the ends.
         float gap2(float px,float pz){
             return gap2(px,pz,x,z,heading);
@@ -183,11 +192,13 @@ final class RideSystem {
     private final World.Footprint chassis=new World.Footprint();
     private float probeX,probeZ,probeHeading;
     private final GroundSample candidateGround=new GroundSample(),sweepGround=new GroundSample();
+    private final GroundSample beforePedestrianContact=new GroundSample();
     private boolean impactContact;
     private float impactX,impactZ,impactRadius,impactFloor;
     private Vehicle impactVehicle;
     private float vehicleNX,vehicleNZ;
     Vehicle active;
+    PedestrianContacts pedestrianContacts;
     ImpactListener impactListener;
     private WaterDrop waterDrop;
 
@@ -197,6 +208,10 @@ final class RideSystem {
         /** A resolved contact. The normal points from the obstacle towards the moving ride. */
         void collided(Vehicle ride,Vehicle other,World.Solid solid,float x,float y,float z,
                       float nx,float nz,float closingSpeed);
+    }
+
+    interface PedestrianContacts {
+        boolean separate(Vehicle car,float fromX,float fromY,float fromZ,float fromHeading,float dt);
     }
 
     private static final class WaterDrop {
@@ -679,13 +694,14 @@ final class RideSystem {
             return;
         }
         float fromX=v.x,fromY=v.y,fromZ=v.z,fromHeading=v.heading;
+        float fromSpin=v.spin;
+        if(pedestrianContacts!=null&&v.kind==Kind.CAR)beforePedestrianContact.copyFrom(v.ground);
         float demand=Math.max(-1,Math.min(1,longitudinal));
         if(Math.abs(demand)<=.04f)demand=0;
         if(v.drifting()){
             double along=v.reboundX*Math.sin(v.heading)-v.reboundZ*Math.cos(v.heading);
             advanceRebound(v,brake||demand*along<0,dt,water);
-            follow(r);
-            notifyMoved(v,fromX,fromY,fromZ,fromHeading,dt);
+            finishDryDrive(r,v,fromX,fromY,fromZ,fromHeading,fromSpin,dt);
             return;
         }
         Kind k=v.kind;
@@ -789,6 +805,18 @@ final class RideSystem {
         float bank=k==Kind.CAR?.0046f:-.042f;
         float bankLimit=k==Kind.CAR?.075f:.25f;
         v.lean+=(Math.max(-bankLimit,Math.min(bankLimit,lateral*bank))-v.lean)*Math.min(1,dt*7);
+        finishDryDrive(r,v,fromX,fromY,fromZ,fromHeading,fromSpin,dt);
+    }
+
+    private void finishDryDrive(Runner r,Vehicle v,float fromX,float fromY,float fromZ,
+                                float fromHeading,float fromSpin,float dt){
+        if(pedestrianContacts!=null&&v.kind==Kind.CAR&&(fromX!=v.x||fromY!=v.y||fromZ!=v.z||fromHeading!=v.heading)
+                &&!pedestrianContacts.separate(v,fromX,fromY,fromZ,fromHeading,dt)){
+            // The chassis and a pedestrian could not both fit against the world on this substep.
+            v.x=fromX;v.z=fromZ;v.heading=fromHeading;v.spin=fromSpin;
+            v.setGround(beforePedestrianContact);
+            v.stop();
+        }
         follow(r);
         notifyMoved(v,fromX,fromY,fromZ,fromHeading,dt);
     }

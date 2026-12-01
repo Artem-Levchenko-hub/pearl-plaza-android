@@ -48,6 +48,8 @@ final class NpcRagdoll {
     private final Point[] points = new Point[REST.length];
     private final float[] transforms = new float[TRANSFORM_FLOATS];
     private final float[] sideAxes = new float[12 * 3];
+    private final World.Footprint carFootprint = new World.Footprint();
+    private final World.Contact carContact = new World.Contact();
     private float age, duration, remainder, rightX, rightZ;
     private float minimumFloor;
 
@@ -68,6 +70,28 @@ final class NpcRagdoll {
         }
         minimumFloor += dy;
         refreshTransforms();
+    }
+
+    void deepenCarContact(RideSystem.Vehicle car, World.Footprint footprint, float dx, float dz,
+                          World.Contact deepest) {
+        for (int i = 0; i < points.length; i++) {
+            Point p = points[i];
+            float radius = RADIUS[i];
+            if (car.coversHeight(p.y, radius) && footprint.circleContact(p.x + dx, p.z + dz, radius, carContact)
+                    && carContact.depth > deepest.depth) {
+                deepest.depth = carContact.depth;
+                deepest.nx = carContact.nx;
+                deepest.nz = carContact.nz;
+            }
+        }
+    }
+
+    boolean canTranslate(NpcSystem.Environment environment, float dx, float dz) {
+        for (int i = 0; i < points.length; i++) {
+            Point p = points[i];
+            if (!environment.bodyClear(p.x + dx, p.y, p.z + dz, RADIUS[i])) return false;
+        }
+        return true;
     }
 
     float weight() {
@@ -118,15 +142,20 @@ final class NpcRagdoll {
     }
 
     void advance(float dt, NpcSystem.Environment environment) {
+        advance(dt, environment, null);
+    }
+
+    void advance(float dt, NpcSystem.Environment environment, RideSystem.Vehicle car) {
         age += dt;
         remainder += dt;
+        if (car != null) car.placeChassis(carFootprint, car.x, car.z, car.heading);
         while (remainder >= STEP) {
-            integrate(environment);
+            integrate(environment, car);
             remainder -= STEP;
         }
     }
 
-    private void integrate(NpcSystem.Environment environment) {
+    private void integrate(NpcSystem.Environment environment, RideSystem.Vehicle car) {
         for (Point p : points) {
             float x = p.x, y = p.y, z = p.z;
             p.travelX = (x - p.previousX) * .991f;
@@ -145,7 +174,7 @@ final class NpcRagdoll {
             distance(LEFT_SHOULDER, LEFT_HAND, .16f, .543f);
             distance(RIGHT_SHOULDER, RIGHT_HAND, .16f, .543f);
             if (pass == 1 || pass == 3 || pass == 5) {
-                for (int i = 0; i < points.length; i++) constrainSurface(environment, points[i], RADIUS[i], pass == 5);
+                for (int i = 0; i < points.length; i++) constrainSurface(environment, car, points[i], RADIUS[i], pass == 5);
             }
         }
         refreshTransforms();
@@ -163,18 +192,18 @@ final class NpcRagdoll {
         q.x -= dx * push; q.y -= dy * push; q.z -= dz * push;
     }
 
-    private void constrainSurface(NpcSystem.Environment environment, Point p, float radius, boolean finish) {
+    private void constrainSurface(NpcSystem.Environment environment, RideSystem.Vehicle car, Point p, float radius, boolean finish) {
         float floor = environment.bodyFloor(p.x, p.z, p.previousY + radius + .055f, radius);
         boolean grounded = p.y - radius <= floor + .002f;
         float down = Math.max(0f, p.previousY - p.y);
         if (grounded) p.y = Math.max(p.y, floor + radius);
         float wallX = 0f, wallZ = 0f;
         boolean covered = false;
-        if (!clear(environment, p.x, p.y, p.z, radius)) {
-            if (clear(environment, p.x, p.y, p.previousZ, radius)) {
+        if (!clear(environment, car, p.x, p.y, p.z, radius)) {
+            if (clear(environment, car, p.x, p.y, p.previousZ, radius)) {
                 wallZ = p.z - p.previousZ;
                 p.z = p.previousZ;
-            } else if (clear(environment, p.previousX, p.y, p.z, radius)) {
+            } else if (clear(environment, car, p.previousX, p.y, p.z, radius)) {
                 wallX = p.x - p.previousX;
                 p.x = p.previousX;
             } else {
@@ -182,7 +211,7 @@ final class NpcRagdoll {
                 wallZ = p.z - p.previousZ;
                 p.x = p.previousX;
                 p.z = p.previousZ;
-                if (!clear(environment, p.x, p.y, p.z, radius)) p.y = p.previousY;
+                if (!clear(environment, car, p.x, p.y, p.z, radius)) p.y = p.previousY;
                 covered = !environment.bodyClear(p.x, p.y, p.z, radius);
             }
         }
@@ -203,10 +232,11 @@ final class NpcRagdoll {
         }
     }
 
-    private boolean clear(NpcSystem.Environment env, float x, float y, float z, float radius) {
+    private boolean clear(NpcSystem.Environment env, RideSystem.Vehicle car, float x, float y, float z, float radius) {
         return (minimumFloor == Float.NEGATIVE_INFINITY ||
                 env.bodyFloor(x, z, minimumFloor + .38f, 0f) >= minimumFloor)
-                && env.bodyClear(x, y, z, radius);
+                && env.bodyClear(x, y, z, radius)
+                && (car == null || !car.coversHeight(y, radius) || !carFootprint.circleContact(x, z, radius, carContact));
     }
 
     void writeTransforms(float[] out) {

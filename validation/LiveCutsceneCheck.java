@@ -64,10 +64,18 @@ public final class LiveCutsceneCheck {
         bakery.advance(2f);
         require(bakery.caption().equals("Денис: Да он уже в сиськи сопли напускал."), "Denis answers at the counter");
         LiveCutscene wakes = new LiveCutscene(LiveCutscene.Shot.ARTEM_WAKES, 11_500);
-        LiveCutscene doorstep = new LiveCutscene(LiveCutscene.Shot.DENIS_DOOR, 1_500);
-        require(wakes.speaker() == LiveCutscene.Speaker.ARTEM && wakes.caption().contains("излечу")
-                        && doorstep.speaker() == LiveCutscene.Speaker.ARTEM && doorstep.caption().contains("опаздывает"),
-                "Artem promises the cure and is waiting outside Denis's birthday party");
+        require(wakes.speaker() == LiveCutscene.Speaker.ARTEM && wakes.caption().contains("излечу"),
+                "Artem promises the cure at the clinic");
+        LiveCutscene waiting = new LiveCutscene(LiveCutscene.Shot.GRISHA_WAIT, 2_500);
+        require(waiting.speaker() == LiveCutscene.Speaker.SERYOGA && waiting.caption().contains("опаздывает"),
+                "Seryoga comments on the delay while Denis is waiting for Grisha");
+        LiveCutscene.Cue[] waitingCues = waiting.shot.cues;
+        require(waitingCues.length == 3 && waitingCues[2].speaker == LiveCutscene.Speaker.SERYOGA
+                        && waitingCues[2].caption.contains("Пятый подъезд"),
+                "The pocket directions follow without a line from the neighbour");
+        require(LiveCutscene.resumePosition(LiveCutscene.Shot.GRISHA_WAIT, 3_100, 5) == 0
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.DENIS_DOOR, 1_500, 5) == 0,
+                "Updated dialogue plays from the beginning when loading an older timeline");
         for (LiveCutscene.Shot scene : new LiveCutscene.Shot[]{LiveCutscene.Shot.GRISHA_CALL, LiveCutscene.Shot.GRISHA_WAIT,
                 LiveCutscene.Shot.GRISHA_HALL, LiveCutscene.Shot.GRISHA_BALCONY}) {
             for (LiveCutscene.Cue cue : scene.cues) require(cue.speaker != LiveCutscene.Speaker.MARK, "Mark waits silently");
@@ -146,8 +154,9 @@ public final class LiveCutsceneCheck {
             boolean withoutVlad = partySequence.contains(shot);
             if (withoutVlad) {
                 for (LiveCutscene.Cue cue : shot.cues)
-                    require(cue.speaker != LiveCutscene.Speaker.VLAD && !cue.caption.contains("Влад"),
-                            "Vlad subtitle in " + shot.id);
+                    require(cue.speaker != LiveCutscene.Speaker.VLAD && !cue.caption.contains("Влад")
+                                    && !cue.caption.contains("опаздывает"),
+                            "A removed party subtitle returned in " + shot.id);
             }
             for (int frame = 0; frame < data.frameCount; frame++) {
                 BirthdayStageData.Frame view = data.sample((frame + .25f) / data.hz);
@@ -159,6 +168,13 @@ public final class LiveCutsceneCheck {
             }
             frameCount += data.frameCount;
             shots++;
+            if (shot == LiveCutscene.Shot.GRISHA_WAIT) {
+                BirthdayStageData.Frame listening = data.sample(2.8f);
+                require(listening.hero.present && scale(listening, 3) < .23f
+                                && Math.abs(actorDepth(listening, 3)) < .31f
+                                && actor(listening, 3).pose[1] - listening.hero.base[1] > .95f,
+                        "Seryoga is visibly speaking from Denis's pocket at Grisha's courtyard");
+            }
             if (shot == LiveCutscene.Shot.GRISHA_BALCONY) {
                 require((data.sample(4.8f).flags & BirthdayStageData.CUTOUT) != 0,
                         "The sixth-floor set needs its open balcony");

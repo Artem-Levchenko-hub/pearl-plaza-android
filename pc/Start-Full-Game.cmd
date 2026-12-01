@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-set "pearlApk=%~dp0Pearl-Plaza-0.7.17-Android.apk"
+set "pearlApk=%~dp0Pearl-Plaza-0.7.18-Android.apk"
 
 if not exist "%pearlApk%" (
   echo Extract this launcher and the game APK to the same folder.

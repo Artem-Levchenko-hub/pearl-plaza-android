@@ -341,9 +341,7 @@ def denis_door(t):
         denis = Actor('denis',denis_at,yaw=.28*(1.-exit),lean=.17*press,head_pitch=.14*press,
                       motion='walk' if .02<exit<.98 else 'idle',phase=exit*tau*.84)
     artem_at = shift(at, .94, 0., 2.70)
-    impatience = smooth(t,.25,.72) * (1.-smooth(t,2.60,3.18))
-    artem = looked('artem', artem_at, denis.at, head_pitch=.09 * impatience,
-                   arms=(.18,.35,.32+.29*impatience,.63+.30*impatience))
+    artem = looked('artem', artem_at, denis.at, arms=(.18,.35,.32,.63))
     if t >= 3.72:
         artem = advance('artem',artem_at,shift(at,.93,0.,-1.02),t,3.72,7.81)
     friends = []
@@ -375,8 +373,7 @@ def denis_door(t):
     else:
         cam = camera(t-5.72,2.23,(52.64,1.23,219.96),(53.35,1.35,219.56),
                      (55.15,1.21,217.81),(55.00,1.20,217.34),fov=51,near=.038)
-    text = line(t,(.28,''),(3.13,'Артём\nЭтот пидор, блять, как всегда опаздывает нахуй.'),
-                (3.25,''),(4.7083,'Денис\nНу вот, пришли.'),(5.80,''),
+    text = line(t,(3.25,''),(4.7083,'Денис\nНу вот, пришли.'),(5.80,''),
                 (6.97,'Марк\nВсе на месте?'),(7.04,''),(7.94,'Денис\nЗаходите.'))
     return Frame(cam,(denis,tiny,artem,*friends),props,dusk=.66,subtitle=text,checklist=4)
 

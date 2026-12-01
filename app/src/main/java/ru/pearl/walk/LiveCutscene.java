@@ -57,7 +57,7 @@ final class LiveCutscene {
                 new Cue(5.13f, 7.62f, Speaker.GRISHA, "Гриша: Сейчас выйду и пойду тебе навстречу.")),
         GRISHA_WAIT("grisha_wait", 7.27f, true,
                 new Cue(0f, 1.5f, Speaker.NONE, "15 минут спустя"),
-                new Cue(2.81f, 4.67f, Speaker.PASSERBY, "Соседка: Он так всю жизнь выходит."),
+                new Cue(1.67f, 4.55f, Speaker.SERYOGA, "Серёга: Этот пидор, блять, как всегда опаздывает нахуй."),
                 new Cue(4.79f, 6.97f, Speaker.SERYOGA, "Серёга: Пятый подъезд, шестой этаж.")),
         GRISHA_HALL("grisha_hall", 3.9f,
                 new Cue(.18f, 3.68f, Speaker.SERYOGA, "Серёга: Гриша девушек до паники боится. Разъеби их.")),
@@ -79,7 +79,6 @@ final class LiveCutscene {
                 new Cue(2.11f, 3.49f, Speaker.DENIS, "Денис: Сейчас полью."),
                 new Cue(5.16f, 6.88f, Speaker.PASSERBY, "Рыбак: Теперь на удочку можно.")),
         DENIS_DOOR("denis_door", 7.95f, true,
-                new Cue(.28f, 3.13f, Speaker.ARTEM, "Артём: Этот пидор, блять, как всегда опаздывает нахуй."),
                 new Cue(3.25f, 4.7083f, Speaker.DENIS, "Денис: Ну вот, пришли."),
                 new Cue(5.80f, 6.97f, Speaker.MARK, "Марк: Все на месте?"),
                 new Cue(7.04f, 7.94f, Speaker.DENIS, "Денис: Заходите.")),
@@ -159,7 +158,7 @@ final class LiveCutscene {
         time = Math.max(0f, Math.min(shot.duration - .05f, positionMillis / 1000f));
     }
 
-    static final int TIMELINE_REVISION = 5;
+    static final int TIMELINE_REVISION = 6;
 
     static int resumePosition(Shot shot, int position, int timelineRevision) {
         if (shot == null || timelineRevision == 0 && (shot.authored || shot == Shot.SERYOGA)) return 0;
@@ -169,6 +168,7 @@ final class LiveCutscene {
                 || shot == Shot.CLINIC_BENCH || shot == Shot.ARTEM_WAKES || shot == Shot.GRISHA_WAIT)) return 0;
         if (timelineRevision < 5 && (shot == Shot.ARTEM_WAKES || shot == Shot.DENIS_DOOR
                 || shot == Shot.DENIS_PARTY)) return 0;
+        if (timelineRevision < 6 && (shot == Shot.GRISHA_WAIT || shot == Shot.DENIS_DOOR)) return 0;
         if (timelineRevision < 2) {
             switch (shot) {
                 case CREDITS:

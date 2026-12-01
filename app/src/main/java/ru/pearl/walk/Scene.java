@@ -144,13 +144,16 @@ final class Scene implements GLSurfaceView.Renderer {
                 return npcLineClear(x,y,z,tx,ty,tz);
             }
         };
-        npcs=new NpcSystem(npcGround);
+        npcs=new NpcSystem(npcGround,rides);
+        rides.pedestrianContacts=npcs::drivenCarSweep;
         audio=new GameAudio(c);impactAudio=new ImpactAudio(audio::impact);
         rides.impactListener=new RideSystem.ImpactListener(){
             @Override public void moved(RideSystem.Vehicle ride,float fromX,float fromY,float fromZ,
                                         float fromHeading,float dt){
-                npcs.vehicleSweep(fromX,fromY,fromZ,fromHeading,ride.x,ride.y,ride.z,ride.heading,
-                        ride.model.width*.5f,ride.model.length*.5f,dt);
+                if(ride!=rides.active||ride.kind!=RideSystem.Kind.CAR||rides.droppingIntoWater()){
+                    npcs.vehicleSweep(fromX,fromY,fromZ,fromHeading,ride.x,ride.y,ride.z,ride.heading,
+                            ride.model.width*.5f,ride.model.length*.5f,dt);
+                }
                 impacts.disturbPieces(ride,fromX,fromY,fromZ,dt);
             }
             @Override public void collided(RideSystem.Vehicle ride,RideSystem.Vehicle other,World.Solid solid,
