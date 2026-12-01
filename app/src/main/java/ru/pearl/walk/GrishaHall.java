@@ -7,10 +7,10 @@ final class GrishaHall {
     static final float CENTER_X = -563.21f, FLOOR = 15.25f, CENTER_Z = 267.87f;
     private static final float[] START_X = {-.62f, .63f, -.95f, .88f, -.08f};
     private static final float[] START_Z = {-.30f, -.72f, -1.55f, -1.94f, -2.55f};
-    private static final int OPPONENT_HP = 20, PUNCH_DAMAGE = 10, LUNGE_DAMAGE = 5;
+    private static final int OPPONENT_HP = 20, HIT_DAMAGE = 10, LUNGE_DAMAGE = 5;
     private static final float PUNCH_CONTACT = .15f, PUNCH_DURATION = .43f, PUNCH_REACH = 1.22f;
     private static final float WINDUP = .29f, LUNGE = .38f, RECOVERY = .56f;
-    private static final float STAGGER = .23f, DEFEAT = .36f;
+    private static final float PUNCH_STAGGER = .23f, BLADE_STAGGER = .28f, DEFEAT = .36f;
     private static final float LUNGE_RANGE = 1.43f, LUNGE_REACH = 1.00f, LUNGE_HEIGHT = .46f;
 
     private enum Motion { NEUTRAL, CHASE, WINDUP, LUNGE, RECOVER, HURT, DEFEATED }
@@ -19,12 +19,14 @@ final class GrishaHall {
         NpcSystem.Actor actor;
         Motion motion;
         int health;
-        float age, cooldown, goalX, goalZ, directionX, directionZ, lift, fallExtent;
+        float age, cooldown, goalX, goalZ, directionX, directionZ, lift, fallExtent, hurtDuration;
         boolean contact;
     }
 
     final World world;
     final NpcSystem cast;
+    final HeroCombat.BladeOcclusion bladeOcclusion = this::blocks;
+    final HeroCombat.FantasyContact bladeContact = this::landBlade;
     private final Opponent[] opponents = new Opponent[START_X.length];
     private Opponent attacker;
     private int remaining;
@@ -75,16 +77,21 @@ final class GrishaHall {
 
     boolean fighting() { return provoked && remaining > 0; }
 
+    boolean blocks(float x, float z, float radius, float y) {
+        return !World.inside(world.boundary, x, z) || World.near(world.boundary, x, z, radius)
+                || world.solidAt(x, z, radius, y) || y + radius > 17.82f;
+    }
+
     boolean nearExit(Runner runner) {
         return remaining == 0 && runner.world == world && runner.grounded && !runner.fallen
                 && runner.z >= CENTER_Z + 2.60f && Math.abs(runner.x - CENTER_X) < 1.04f;
     }
 
-    void step(float dt, Runner runner, boolean attackPressed, HeroVitals vitals) {
+    void step(float dt, Runner runner, boolean attackPressed, boolean bladesEquipped, HeroVitals vitals) {
         if (!(dt > 0f) || !Float.isFinite(dt) || runner.world != world) return;
         dt = Math.min(dt, .10f);
         vitals.advance(dt);
-        boolean canPunch = vitals.alive() && !runner.fallen;
+        boolean canPunch = !bladesEquipped && vitals.alive() && !runner.fallen;
         if (!canPunch) punchAge = PUNCH_DURATION;
         if (canPunch && attackPressed && punchAge >= PUNCH_DURATION) {
             punchAge = 0f;
@@ -114,7 +121,28 @@ final class GrishaHall {
             closest = distance;
             target = opponent;
         }
-        if (target == null) return;
+        if (target != null) strike(target, runner.x, runner.z, PUNCH_STAGGER);
+    }
+
+    private boolean landBlade(float heroX, float heroY, float heroZ,
+                              float bladeX, float bladeY, float bladeZ, float radius) {
+        double closest = Double.POSITIVE_INFINITY;
+        Opponent target = null;
+        for (Opponent opponent : opponents) {
+            if (opponent.health == 0 || opponent.motion == Motion.HURT) continue;
+            NpcSystem.Actor actor = opponent.actor;
+            double dx = (double) actor.x - bladeX, dz = (double) actor.z - bladeZ;
+            double distance = dx * dx + dz * dz;
+            if (distance >= closest || !NpcSystem.bladeOverlaps(actor, distance, bladeY, radius)) continue;
+            closest = distance;
+            target = opponent;
+        }
+        if (target == null) return false;
+        strike(target, heroX, heroZ, BLADE_STAGGER);
+        return true;
+    }
+
+    private void strike(Opponent target, float sourceX, float sourceZ, float hurtDuration) {
         if (!provoked) {
             provoked = true;
             for (Opponent opponent : opponents) {
@@ -130,15 +158,16 @@ final class GrishaHall {
         struck.attackPose = struck.storyCheer = 0f;
         target.age = 0f;
         target.lift = Math.max(0f, struck.y - FLOOR);
-        target.health -= PUNCH_DAMAGE;
+        target.health -= HIT_DAMAGE;
         if (target.health == 0) {
             remaining--;
             struck.state = NpcSystem.State.FALL;
             target.motion = Motion.DEFEATED;
-            target.fallExtent = fallClearance(struck, runner);
+            target.fallExtent = fallClearance(struck, sourceX, sourceZ);
         } else {
             struck.state = NpcSystem.State.STAGGER;
             target.motion = Motion.HURT;
+            target.hurtDuration = hurtDuration;
         }
     }
 
@@ -170,11 +199,11 @@ final class GrishaHall {
                 if (opponent.age >= RECOVERY) resume(opponent, .16f);
                 break;
             case HURT:
-                float hurt = 1f - ease(opponent.age / STAGGER);
+                float hurt = 1f - ease(opponent.age / opponent.hurtDuration);
                 actor.y = FLOOR + opponent.lift * hurt;
                 actor.startle = .88f * hurt;
                 actor.storyCrouch = .28f * hurt;
-                if (opponent.age >= STAGGER) resume(opponent, .24f);
+                if (opponent.age >= opponent.hurtDuration) resume(opponent, .24f);
                 break;
             case DEFEATED:
                 float fall = ease(opponent.age / DEFEAT);
@@ -272,11 +301,11 @@ final class GrishaHall {
         opponent.cooldown = cooldown + .04f * actor.storySpectator;
     }
 
-    private float fallClearance(NpcSystem.Actor actor, Runner source) {
-        float dx = actor.x - source.x, dz = actor.z - source.z;
+    private float fallClearance(NpcSystem.Actor actor, float sourceX, float sourceZ) {
+        float dx = actor.x - sourceX, dz = actor.z - sourceZ;
         float distance = (float) Math.hypot(dx, dz);
-        actor.impactX = distance > .01f ? dx / distance : (float) Math.sin(source.heading);
-        actor.impactZ = distance > .01f ? dz / distance : -(float) Math.cos(source.heading);
+        actor.impactX = distance > .01f ? dx / distance : -(float) Math.sin(actor.heading);
+        actor.impactZ = distance > .01f ? dz / distance : (float) Math.cos(actor.heading);
         float clear = 0f;
         for (int i = 1; i <= 8; i++) {
             float tilt = i / 8f;

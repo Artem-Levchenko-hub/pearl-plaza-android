@@ -1,6 +1,7 @@
 package ru.pearl.walk;
 
 import android.content.Context;
+import java.io.InputStream;
 
 public final class GrishaHallCheck {
     private static final float DT = 1f / 120f;
@@ -11,7 +12,8 @@ public final class GrishaHallCheck {
         checkRoom(hall);
         checkProvocation(hall);
         checkWinAndReset(hall);
-        System.out.println("Grisha hall passed room physics, five neutral opponents, provocation, jumping, 5 HP hits, defeat and reset.");
+        checkEquippedBlades(hall);
+        System.out.println("Grisha hall passed room physics, provocation, jumping, 5 HP hits, defeat, reset and equipped blade combat.");
     }
 
     private static void checkRoom(GrishaHall hall) {
@@ -37,14 +39,14 @@ public final class GrishaHallCheck {
         HeroVitals vitals = new HeroVitals();
         NpcSystem.Actor[] women = cast(hall);
         float firstZ = women[0].z;
-        hall.step(DT, runner, true, vitals);
+        hall.step(DT, runner, true, false, vitals);
         require(!hall.fighting(), "pressing attack started the encounter before contact");
         wait(hall, runner, vitals, 90);
         require(!hall.fighting() && hall.remaining() == 5 && vitals.health() == 100 && women[0].z == firstZ,
                 "a missed punch provoked the neutral group");
 
         lineUp(hall, runner, women[0]);
-        hall.step(DT, runner, true, vitals);
+        hall.step(DT, runner, true, false, vitals);
         wait(hall, runner, vitals, 24);
         require(hall.fighting() && hall.remaining() == 5, "the first successful punch must provoke without defeating");
         for (NpcSystem.Actor woman : women) require(woman.guard > .1f, "a member of the group stayed neutral");
@@ -52,7 +54,7 @@ public final class GrishaHallCheck {
         float peak = FLOOR;
         int lastHealth = vitals.health(), lastHit = -120;
         for (int i = 0; i < 235; i++) {
-            hall.step(DT, runner, false, vitals);
+            hall.step(DT, runner, false, false, vitals);
             for (NpcSystem.Actor woman : women) {
                 peak = Math.max(peak, woman.y);
                 require(hall.world.walkable(woman.x, woman.z, FLOOR), "a lunging opponent crossed a wall");
@@ -68,7 +70,7 @@ public final class GrishaHallCheck {
         wait(hall, runner, vitals, 300);
         require(!vitals.alive() && runner.fallen, "a final 5 HP hit did not defeat the player");
         int remaining = hall.remaining();
-        hall.step(DT, runner, true, vitals);
+        hall.step(DT, runner, true, false, vitals);
         wait(hall, runner, vitals, 90);
         require(hall.remaining() == remaining, "the defeated player could still attack");
     }
@@ -85,7 +87,7 @@ public final class GrishaHallCheck {
             }
             require(target != null, "no opponent remained to defeat");
             lineUp(hall, runner, target);
-            hall.step(DT, runner, true, vitals);
+            hall.step(DT, runner, true, false, vitals);
             float[] rig = new float[32];
             hall.applyPose(rig);
             require(rig[17] > 0f || rig[21] > 0f, "punch overlay was missing from the hero rig");
@@ -104,6 +106,38 @@ public final class GrishaHallCheck {
         cast(hall);
         require(!hall.fighting() && hall.remaining() == 5 && reset.grounded && reset.y == FLOOR,
                 "the next entry did not restore the neutral encounter");
+    }
+
+    private static void checkEquippedBlades(GrishaHall hall) throws Exception {
+        Runner runner = hall.enter();
+        HeroVitals vitals = new HeroVitals();
+        NpcSystem.Actor target = cast(hall)[0];
+        runner.x = target.x;
+        runner.z = target.z + 1.60f;
+        runner.heading = 0f;
+        HeroInventory inventory = new HeroInventory(runner.x, runner.y, runner.z);
+        require(inventory.tryPickup(runner.x, runner.y, runner.z), "equip both blades");
+        HeroCombat combat = new HeroCombat();
+        combat.setEnabled(true);
+        GaitPose gait;
+        try (InputStream input = new Context().getAssets().open("gait.bin")) {
+            gait = new GaitPose(input);
+        }
+        gait.update(hall.world, runner, DT);
+        require(combat.requestAttack(inventory, true), "equipped hallway attack");
+        boolean contacted = false;
+        for (int i = 0; i < 86; i++) {
+            hall.step(DT, runner, i == 0, true, vitals);
+            combat.advance(DT, inventory, vitals.alive(), runner.x, runner.y, runner.z, runner.heading,
+                    runner.tip, gait.uniforms, hall.bladeOcclusion, hall.bladeContact);
+            contacted |= combat.takeContactCue();
+        }
+        require(contacted && hall.fighting() && hall.remaining() == 5,
+                "one real blade sweep reaches beyond fist range and provokes without defeating an opponent");
+        require(inventory.isEquipped(), "the encounter removed the equipped item");
+        float[] pose = new float[32];
+        combat.applyPose(gait.uniforms, pose, true);
+        require(pose[17] != gait.uniforms[17] && pose[21] != gait.uniforms[21], "both hands retain the blade carry pose");
     }
 
     private static NpcSystem.Actor[] cast(GrishaHall hall) {
@@ -133,7 +167,7 @@ public final class GrishaHallCheck {
     }
 
     private static void wait(GrishaHall hall, Runner runner, HeroVitals vitals, int frames) {
-        for (int i = 0; i < frames; i++) hall.step(DT, runner, false, vitals);
+        for (int i = 0; i < frames; i++) hall.step(DT, runner, false, false, vitals);
     }
 
     private static void require(boolean condition, String detail) {

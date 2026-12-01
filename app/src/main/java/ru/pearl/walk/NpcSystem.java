@@ -1698,23 +1698,25 @@ final class NpcSystem {
     int findRingContact(float heroX, float heroY, float heroZ, float ringX, float ringY, float ringZ, float ringRadius) {
         if (!finite(heroX) || !finite(heroY) || !finite(heroZ) || !finite(ringX) || !finite(ringY) || !finite(ringZ)
                 || !finite(ringRadius) || ringRadius <= 0f) return -1;
-        double radiusSquared = (double) ringRadius * ringRadius;
         double best = Double.POSITIVE_INFINITY;
         int target = -1;
         for (Actor a : actors) {
             if (!canReact(a) || Math.abs(a.y - heroY) > .9f) continue;
             double dx = (double) a.x - ringX, dz = (double) a.z - ringZ;
             double distance = dx * dx + dz * dz;
-            if (distance >= best) continue;
-            // Distance to the nearest point of the upright body cylinder.
-            double horizontal = Math.max(0d, Math.sqrt(distance) - RADIUS);
-            double vertical = Math.max(0d, Math.max(a.y + .25f - ringY, ringY - (a.y + 1.65f)));
-            if (horizontal * horizontal + vertical * vertical > radiusSquared) continue;
+            if (distance >= best || !bladeOverlaps(a, distance, ringY, ringRadius)) continue;
             if (!environment.lineClear(heroX, heroY + .98f, heroZ, a.x, a.y + .98f, a.z)) continue;
             best = distance;
             target = a.id;
         }
         return target;
+    }
+
+    /** Distance from the weapon sample to the nearest point on an upright actor. */
+    static boolean bladeOverlaps(Actor actor, double horizontalSquared, float bladeY, float radius) {
+        double horizontal = Math.max(0d, Math.sqrt(horizontalSquared) - RADIUS);
+        double vertical = Math.max(0d, Math.max(actor.y + .25f - bladeY, bladeY - (actor.y + 1.65f)));
+        return horizontal * horizontal + vertical * vertical <= (double) radius * radius;
     }
 
     /** Applies the contact just selected by findRingContact. Civilian, stale and recovering IDs always fail. */
