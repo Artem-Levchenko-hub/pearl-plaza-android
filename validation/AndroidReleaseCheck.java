@@ -107,7 +107,13 @@ public final class AndroidReleaseCheck {
             Files.write(destination, previous);
             Wire good = new Wire().redirect(release.apkUri, ASSET.toString())
                     .body(ASSET, 200, APK, Long.toString(release.size));
-            release.downloadTo(apkFile, good);
+            long[] received = {0L, 0L};
+            release.downloadTo(apkFile, good, bytes -> {
+                require(bytes > received[0] && bytes <= APK.length, "Download progress must be monotonic and bounded");
+                received[0] = bytes;
+                received[1]++;
+            });
+            require(received[0] == APK.length && received[1] > 1, "Report progress during download, before publication");
             require(good.remaining() == 0 && release.matches(apkFile), "The verified redirect download must replace the cache");
             unchanged(folder, destination, APK);
 
@@ -247,7 +253,13 @@ public final class AndroidReleaseCheck {
             if ("Content-Length".equalsIgnoreCase(name)) return length;
             return null;
         }
-        @Override public InputStream getInputStream() { return new ByteArrayInputStream(data); }
+        @Override public InputStream getInputStream() {
+            return new ByteArrayInputStream(data) {
+                @Override public synchronized int read(byte[] bytes, int offset, int length) {
+                    return super.read(bytes, offset, Math.min(length, 3));
+                }
+            };
+        }
         @Override public void disconnect() { }
         @Override public boolean usingProxy() { return false; }
         @Override public void connect() { }

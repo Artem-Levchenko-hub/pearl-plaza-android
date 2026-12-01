@@ -106,25 +106,32 @@ def decorate(m, areas, roads, block, shade, plaque):
         points = [line.interpolate(i * line.length / panels) for i in range(panels + 1)]
         # Follow the same chords as the rendered panels. Separate runs leave
         # the bus platform, side streets and pedestrian crossings open.
-        centres = [(p.x, p.y) for p in points]
         half_width = .0275
-        footprint = LineString(centres).buffer(half_width, cap_style=3, join_style=2)
-        # Keep the visible top beam (.965 + half its section) distinct from the posts' collider.
-        grips = [(a, b, .9875, half_width) for a, b in zip(centres, centres[1:])]
-        block(footprint, 1.06, step=False, climb=grips)
-        for p in points:
-            m.box(p.x, .035, p.y, .055, 1.025, .055, steel)
+        sections = list(zip(points, points[1:]))
+        pieces = []
+        for a, b in sections:
+            start, end = (a.x, a.y), (b.x, b.y)
+            axis = LineString((start, end))
+            footprint = axis.buffer(half_width, cap_style=3)
+            grip = (start, end, .9875, half_width)
+            solids = block(footprint, 1.06, step=False, climb=(grip,))
+            pieces.append(m.breakable('fence', solids, (a.x+b.x)*.5, (a.y+b.y)*.5,
+                                      axis.length, 1.06, math.atan2(b.x-a.x, b.y-a.y)))
+        for i, p in enumerate(points):
+            with m.mark_breakable_mesh(pieces[min(i, panels-1)]):
+                m.box(p.x, .035, p.y, .055, 1.025, .055, steel)
             stats["posts"] += 1
             stats["triangles"] += 12
-        for a, b in zip(points, points[1:]):
+        for (a, b), piece in zip(sections, pieces):
             dx, dz = b.x - a.x, b.y - a.y
             length = max(.001, math.hypot(dx, dz))
             inset_x, inset_z = dx / length * .045, dz / length * .045
             ax, az, bx, bz = a.x + inset_x, a.y + inset_z, b.x - inset_x, b.y - inset_z
-            for height in (.225, .965):
-                beam((ax, height, az), (bx, height, bz), .045, steel)
-            beam((ax, .255, az), (bx, .935, bz), .026, (127, 139, 131))
-            beam((ax, .935, az), (bx, .255, bz), .026, (127, 139, 131))
+            with m.mark_breakable_mesh(piece):
+                for height in (.225, .965):
+                    beam((ax, height, az), (bx, height, bz), .045, steel)
+                beam((ax, .255, az), (bx, .935, bz), .026, (127, 139, 131))
+                beam((ax, .935, az), (bx, .255, bz), .026, (127, 139, 131))
             stats["panels"] += 1
         stats["rail_metres"] += line.length
         shade(line.buffer(.045, cap_style=2), 35)

@@ -9,6 +9,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
 import android.opengl.GLSurfaceView;
 import android.os.Build;
@@ -16,10 +17,12 @@ import android.os.Bundle;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.*;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -41,7 +44,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private Scene scene;
     private BirthdayStageAudio birthdayAudio;
     private GameUpdates updates;
+    private TextView updateStatus;
     private HallMusic hallMusic;
+    private HallDoorAudio hallDoorAudio;
     private Controls controls;
     private Button checkpointButton;
     private final DesktopInput.MouseDrag mouseDrag=new DesktopInput.MouseDrag();
@@ -68,10 +73,13 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         super.onCreate(state);immersive();
         displayManager=(DisplayManager)getSystemService(DISPLAY_SERVICE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        updateStatus=createUpdateStatus();
+        updates=new GameUpdates(this,this::openPanel,this::showUpdateStatus);
+        updates.start();
         try{scene=new Scene(this,new World(this));}catch(Exception e){throw new IllegalStateException(e);}
         birthdayAudio=new BirthdayStageAudio(this);
-        updates=new GameUpdates(this,this::openPanel);
         hallMusic=new HallMusic(this);
+        hallDoorAudio=new HallDoorAudio(this);
         SharedPreferences saved=getPreferences(MODE_PRIVATE);
         int birthdayProgress=saved.getInt(BIRTHDAY_PROGRESS,0);
         scene.birthday.restoreState(state==null?birthdayProgress:state.getInt(BIRTHDAY_PROGRESS,birthdayProgress));
@@ -138,13 +146,43 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             }
             @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height){}
             @Override public void surfaceDestroyed(SurfaceHolder holder){
-                hasSurface=false;hintedFps=-1;birthdayAudio.stop();hallMusic.stop();stopVoice();resetInteraction();nextFrame();
+                hasSurface=false;hintedFps=-1;
+                birthdayAudio.stop();hallMusic.stop();hallDoorAudio.pause();
+                stopVoice();resetInteraction();nextFrame();
             }
         });
         // Only the GL buffer is scaled. Input and the map use the entire window.
         root.addView(surface,-1,-1);root.addView(controls,-1,-1);
         if((getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)!=0)addCheckpointButton(root);
+        FrameLayout.LayoutParams updatePosition=new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,FrameLayout.LayoutParams.WRAP_CONTENT,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
+        updatePosition.topMargin=Math.round(3*getResources().getDisplayMetrics().density);
+        root.addView(updateStatus,updatePosition);
         setContentView(root);
+    }
+
+    private TextView createUpdateStatus(){
+        float density=getResources().getDisplayMetrics().density;
+        TextView view=new TextView(this);
+        view.setTextColor(0xfffff3df);
+        view.setTextSize(11);
+        view.setIncludeFontPadding(false);
+        view.setSingleLine(true);
+        view.setEllipsize(TextUtils.TruncateAt.END);
+        view.setMaxWidth(Math.round(236*density));
+        int horizontal=Math.round(9*density),vertical=Math.round(2*density);
+        view.setPadding(horizontal,vertical,horizontal,vertical);
+        GradientDrawable background=new GradientDrawable();
+        background.setColor(0xeb2d4141);
+        background.setCornerRadius(6*density);
+        view.setBackground(background);
+        view.setVisibility(View.GONE);
+        return view;
+    }
+
+    private void showUpdateStatus(String message){
+        updateStatus.setText(message);
+        updateStatus.setVisibility(message==null?View.GONE:View.VISIBLE);
     }
 
     private void addCheckpointButton(FrameLayout root){
@@ -273,7 +311,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0)d.dismiss();
             return true;
         });
-        birthdayAudio.stop();hallMusic.stop();
+        birthdayAudio.stop();hallMusic.stop();hallDoorAudio.pause();
         stopVoice();resetInteraction();applyProfile();nextFrame();
         dialog.setOnDismissListener(d->{
             if(panel!=dialog)return;
@@ -692,16 +730,18 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         }
     }
     @Override protected void onResume(){
-        super.onResume();scene.resetPresentationTime();surface.onResume();active=true;nextVoiceCheck=0;resetInteraction();
+        super.onResume();
+        updates.onResume();
+        scene.resetPresentationTime();surface.onResume();active=true;nextVoiceCheck=0;resetInteraction();
         displayManager.registerDisplayListener(this,null);
         scene.encounters.setRemoteEnabled(getPreferences(MODE_PRIVATE).getBoolean("npcRemote",false));
         if(Build.VERSION.SDK_INT>=29)stopThermal=ThermalApi29.start(this);
         refreshDisplay();applyProfile();nextFrame();
-        updates.onResume();
     }
     @Override protected void onPause(){
         birthdayAudio.stop();
         hallMusic.stop();
+        hallDoorAudio.pause();
         active=false;stopVoice();displayManager.unregisterDisplayListener(this);
         scene.encounters.setRemoteEnabled(false);
         if(stopThermal!=null){stopThermal.run();stopThermal=null;}
@@ -714,6 +754,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     @Override protected void onDestroy(){
         if(birthdayAudio!=null)birthdayAudio.stop();
         if(hallMusic!=null)hallMusic.stop();
+        if(hallDoorAudio!=null)hallDoorAudio.release();
         if(updates!=null)updates.close();
         if(voiceInput!=null)voiceInput.close();
         if(scene!=null){scene.audio.release();scene.encounters.close();}
@@ -788,6 +829,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 &&!scene.insideGrishaHall()&&hasWindowFocus()&&updates.offerIfReady())return;
         birthdayAudio.update(scene.liveCutscene);
         hallMusic.update(scene.insideGrishaHall(),scene.hallFighting);
+        hallDoorAudio.update(scene.insideGrishaHall(),scene.hallDoorAudioLevel,scene.hallDoorCue);
         int birthdayProgress=scene.birthday.saveState();
         if(ordinaryRun==null&&birthdayProgress!=savedBirthdayProgress){
             savedBirthdayProgress=birthdayProgress;
@@ -999,16 +1041,18 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
 
         private void drawBirthday(Canvas c,BirthdayScenario.Stage stage,float centre,float d){
             LiveCutscene live=scene.liveCutscene;
-            String line=live!=null&&live.inGameplay()?live.caption():scene.birthday.subtitle();
+            String doorLine=scene.hallDoorCaption;
+            String line=doorLine!=null?doorLine:live!=null&&live.inGameplay()?live.caption():scene.birthday.subtitle();
             if(line==null&&live==null)line=scene.vladCrowd.caption();
             float width=Math.min(centre-6*d,144*d);
             fill(0xca293b39);c.drawRoundRect(centre-width,66*d,centre+width,105*d,7*d,7*d,paint);
             label(c,stage.progress,centre,81*d,13*d,0xffffdd96,true,true);
             int remaining=scene.hallRemaining;
+            String doorObjective=scene.hallDoorObjective;
             String objective=scene.hallGrabbed?"Захват · дважды нажми «Вырваться»":remaining<0?stage.objective:
-                    remaining==0?"Выйди из подъезда":"Соперниц осталось "+remaining+" из 5";
-            label(c,objective,centre,97*d,11*d,0xfff8f5e7,false,true);
-            if(line!=null&&live!=null&&live.inGameplay()){
+                    remaining==0?doorObjective:"Соперниц осталось "+remaining+" из 5";
+            if(objective!=null)label(c,objective,centre,97*d,11*d,0xfff8f5e7,false,true);
+            if(line!=null&&(doorLine!=null||live!=null&&live.inGameplay())){
                 drawCutsceneCaption(c,line,2*centre,138*d,d);
             }else if(line!=null){
                 paint.setTypeface(plain);paint.setTextSize(12*d);
@@ -1077,6 +1121,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             float scale=Math.max(1,len);kx=dx/scale;ky=dy/scale;
             if(len<.09f)scene.stick(stickGeneration,0,0);else scene.stick(stickGeneration,kx,-ky);
         }
+        private boolean doorHit(float x,float y){
+            GrishaHall.DoorTarget door=scene.hallDoorTarget;
+            return door!=null&&door.hits(x/getWidth(),y/getHeight());
+        }
         @Override public boolean onTouchEvent(MotionEvent e){
             int action=e.getActionMasked();
             if(action==MotionEvent.ACTION_CANCEL){reset();return true;}
@@ -1116,6 +1164,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 boolean onFoot=scene.riding==null&&!scene.inWater;
                 if(scene.actionLabel!=null&&actionHit(x,y,actionY())){
                     if(interactId<0){interactId=id;scene.interact();}
+                }else if(doorHit(x,y)){
+                    scene.knockHallDoor();
                 }else if(onFoot&&scene.attackAvailable&&!scene.hallGrabbed&&Math.hypot(x-guardX(),y-jumpY)<=jumpR*1.08f){
                     if(guardId<0){guardId=id;scene.guard(true);}
                 }else if(onFoot&&scene.attackAvailable&&Math.hypot(x-attackX(),y-jumpY)<=jumpR*1.08f){

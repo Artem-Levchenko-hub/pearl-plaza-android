@@ -1,6 +1,7 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-set "pearlApk=%~dp0Pearl-Plaza-0.7.21-Android.apk"
+set "pearlApk=%~dp0Pearl-Plaza-0.7.22-Android.apk"
+if not exist "%pearlApk%" set "pearlApk=%~dp0Pearl-Plaza-0.7.21-Android.apk"
 if not exist "%pearlApk%" set "pearlApk=%~dp0Pearl-Plaza-0.7.20-Android.apk"
 
 if not exist "%pearlApk%" (

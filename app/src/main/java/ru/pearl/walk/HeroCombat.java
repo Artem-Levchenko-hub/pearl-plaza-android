@@ -7,8 +7,8 @@ final class HeroCombat {
     private static final int SKELETON_FLOATS = 32;
     private static final float CONTACT_STEP = 1f / 120f;
     private static final float GRIP_PITCH = -2.07f;
-    private static final float IDLE_PITCH = .14f;
-    private static final float IDLE_FLARE = .09f;
+    private static final float IDLE_GRIP_TURN = -2.47f;
+    private static final float IDLE_BEARING = 2.63f, IDLE_ELEVATION = -.82f, IDLE_ROLL = .24f;
     private static final float IDLE_CHAIN = TideBladeMesh.REST_SPAN;
     private static final float CHAIN_PROBE_RADIUS = .045f;
     private static final float PROBE_STEP = 2f * CHAIN_PROBE_RADIUS;
@@ -183,8 +183,8 @@ final class HeroCombat {
             for (int i = 0; i < SKELETON_FLOATS; i++) contactPose[i] = mix(previousGait[i], gait[i], t);
             strike.sample(sampleTime, frame);
             blendPose(contactPose, strike);
-            gripModel(contactGrip, contactPose, sx, sy, sz, facing, mix(prevTip, tip, t), strike.left);
-            bladeModel(contactBlade, contactGrip, strike.left, true, facing);
+            weaponModels(contactGrip, contactBlade, contactPose, sx, sy, sz, facing,
+                    mix(prevTip, tip, t), strike.left, true);
             if (bladeClear(occlusion, contact, sx, sy, sz)) {
                 trail.append(contactBlade, strike.left, after - sampleTime);
             } else trail.breakRibbon();
@@ -319,11 +319,27 @@ final class HeroCombat {
 
     void heldModels(float[] rightGrip, float[] rightBlade, float[] leftGrip, float[] leftBlade,
                     float[] pose, float x, float y, float z, float heading, float tip) {
-        gripModel(rightGrip, pose, x, y, z, heading, tip, false);
-        gripModel(leftGrip, pose, x, y, z, heading, tip, true);
         if (strike != null) strike.sample(elapsed, frame);
-        bladeModel(rightBlade, rightGrip, false, strike == CAST, heading);
-        bladeModel(leftBlade, leftGrip, true, strike == RETURN, heading);
+        weaponModels(rightGrip, rightBlade, pose, x, y, z, heading, tip, false, strike == CAST);
+        weaponModels(leftGrip, leftBlade, pose, x, y, z, heading, tip, true, strike == RETURN);
+    }
+
+    private void weaponModels(float[] grip, float[] blade, float[] pose, float x, float y, float z,
+                              float heading, float tip, boolean left, boolean leading) {
+        float side = left ? -1f : 1f;
+        float cast = leading ? frame[11] : 0f;
+        gripModel(grip, pose, x, y, z, heading, tip, left);
+        // Bring the chain eye under the unchanged palm while the weapon hangs at the hip.
+        if (cast < 1f) rotate(grip, 1, 2, IDLE_GRIP_TURN * (1f - cast));
+        System.arraycopy(grip, 0, blade, 0, blade.length);
+        translate(blade, 0, TideBladeMesh.GRIP_EYE, 0);
+        if (cast == 1f) {
+            bladeAxes(blade, heading + side * frame[8], frame[9], side * .48f);
+        } else {
+            bladeAxes(blade, heading + side * IDLE_BEARING, IDLE_ELEVATION, side * IDLE_ROLL);
+            if (cast > 0f) aimBlade(blade, heading + side * frame[8], frame[9], side * .48f, cast);
+        }
+        translate(blade, 0, leading ? frame[10] : IDLE_CHAIN, 0);
     }
 
     /** Same palm as the forearm skinning in world.vert, in column-major order. */
@@ -358,17 +374,6 @@ final class HeroCombat {
         rotate(out, 0, 2, -.16f * side);
     }
 
-    private void bladeModel(float[] out, float[] grip, boolean left, boolean leading, float heading) {
-        float side = left ? -1f : 1f;
-        System.arraycopy(grip, 0, out, 0, out.length);
-        translate(out, 0, TideBladeMesh.GRIP_EYE, 0);
-        rotate(out, 0, 1, -side * IDLE_FLARE);
-        rotate(out, 1, 2, IDLE_PITCH);
-        rotate(out, 0, 2, -.19f * side);
-        if (leading && frame[11] > 0f) aimBlade(out, heading + side * frame[8], frame[9], side * .48f, frame[11]);
-        translate(out, 0, leading ? frame[10] : IDLE_CHAIN, 0);
-    }
-
     private static void aimBlade(float[] model, float bearing, float elevation, float roll, float blend) {
         float carryBearing = (float) Math.atan2(model[4], -model[6]);
         float carryElevation = (float) Math.asin(Math.max(-1f, Math.min(1f, model[5])));
@@ -377,14 +382,17 @@ final class HeroCombat {
                 -model[0] * carrySin * model[5] + model[1] * Math.cos(carryElevation)
                         + model[2] * carryCos * model[5],
                 model[0] * carryCos + model[2] * carrySin);
-        float yaw = mixAngle(carryBearing, bearing, blend);
-        float pitch = mix(carryElevation, elevation, blend);
+        bladeAxes(model, mixAngle(carryBearing, bearing, blend), mix(carryElevation, elevation, blend),
+                mixAngle(carryRoll, roll, blend));
+    }
+
+    private static void bladeAxes(float[] model, float yaw, float pitch, float roll) {
         float sinYaw = (float) Math.sin(yaw), cosYaw = (float) Math.cos(yaw);
         float sinPitch = (float) Math.sin(pitch), cosPitch = (float) Math.cos(pitch);
         setAxis(model, 0, cosYaw, 0f, sinYaw);
         setAxis(model, 4, sinYaw * cosPitch, sinPitch, -cosYaw * cosPitch);
         setAxis(model, 8, -sinYaw * sinPitch, cosPitch, cosYaw * sinPitch);
-        rotate(model, 0, 2, mixAngle(carryRoll, roll, blend));
+        rotate(model, 0, 2, roll);
     }
 
     private static void setAxis(float[] model, int index, float x, float y, float z) {

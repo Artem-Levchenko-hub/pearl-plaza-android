@@ -961,17 +961,18 @@ def _bus_shelter(m,q,road,clear,block,*,sidewalk=None):
 
 def _tree(m,x,z,height,angle,block,shrub=False):
     y=_bank_height(x,z)
-    if not shrub:
-        m.rings([(x,y,z,.11,.11),(x,y+height*.27,z,.065,.065)],(117,113,88),n=5)
-        block(Point(x,z).buffer(.11,quad_segs=2))
+    piece=None if shrub else m.breakable('tree',block(Point(x,z).buffer(.11,quad_segs=2)),x,z,.22,height)
     base=y+.02
     width=height*(1.5 if shrub else .76)
     u0,u1=(.502,.998) if shrub else (.002,.498)
-    for i in range(3):
-        a=angle+i*math.pi/3
-        dx,dz=math.cos(a)*width*.5,math.sin(a)*width*.5
-        m.quad((x-dx,base,z-dz),(x+dx,base,z+dz),(x+dx,y+height,z+dz),(x-dx,y+height,z-dz),
-               (229,235,211),10,[(u0,.997),(u1,.997),(u1,.003),(u0,.003)])
+    with m.mark_breakable_mesh(piece):
+        if not shrub:
+            m.rings([(x,y,z,.11,.11),(x,y+height*.27,z,.065,.065)],(117,113,88),n=5)
+        for i in range(3):
+            a=angle+i*math.pi/3
+            dx,dz=math.cos(a)*width*.5,math.sin(a)*width*.5
+            m.quad((x-dx,base,z-dz),(x+dx,base,z+dz),(x+dx,y+height,z+dz),(x-dx,y+height,z-dz),
+                   (229,235,211),10,[(u0,.997),(u1,.997),(u1,.003),(u0,.003)])
 
 
 def _street_furniture(m,points,roads,outer,blocked,water,drive,sidewalks,block,stats):

@@ -16,6 +16,7 @@ public final class HeroCombatSmoke {
         strikeCuesAndBuffering();
         movementAndCancellation();
         ribbonExpiresAndBreaks();
+        restingBladesHangBesideTheLegs();
         finiteBatchedMesh();
         System.out.println("HeroCombatSmoke passed");
     }
@@ -248,18 +249,37 @@ public final class HeroCombatSmoke {
         require(combat.trail.empty() && combat.takeSweepCue() == 0, "cancellation clears visuals and audio");
     }
 
+    private static void restingBladesHangBesideTheLegs() {
+        HeroCombat combat = enabled();
+        float[] pose = new float[32], right = new float[16], left = new float[16];
+        combat.applyPose(GAIT, pose, true);
+        combat.heldModels(new float[16], right, new float[16], left, pose, 0f, 0f, 0f, 0f, 0f);
+        for (int side : new int[]{1, -1}) {
+            float[] blade = side > 0 ? right : left;
+            float dx = blade[12] + blade[0] * side * TideBladeMesh.TIP_X + blade[4] * TideBladeMesh.TIP_Y;
+            float y = blade[13] + blade[1] * side * TideBladeMesh.TIP_X + blade[5] * TideBladeMesh.TIP_Y;
+            require(side * dx > .42f && y > .14f && y < .60f, "resting blade is visible beside the leg and above the floor");
+        }
+    }
+
     private static void finiteBatchedMesh() {
         FloatBuffer mesh = TideBladeMesh.vertices();
         int stride = TideBladeMesh.STRIDE / Float.BYTES;
         int vertices = mesh.remaining() / stride;
         require(vertices < 7000 && vertices % 6 == 0, "single batch budget and two mirrored meshes");
         int[] pieces = new int[7];
+        float spine = Float.POSITIVE_INFINITY, edge = Float.NEGATIVE_INFINITY, guard = 0f;
         while (mesh.hasRemaining()) {
             int base = mesh.position();
             for (int i = 0; i < stride; i++) require(Float.isFinite(mesh.get()), "finite mesh vertex");
             int part = (int) mesh.get(base + 6);
             require(part >= -3 && part <= 3 && part != 0, "vertex part");
             pieces[part + 3]++;
+            if (part == 1) guard = Math.max(guard, Math.abs(mesh.get(base)));
+            if (part == 2) {
+                spine = Math.min(spine, mesh.get(base));
+                edge = Math.max(edge, mesh.get(base));
+            }
             if (Math.abs(part) == 3) {
                 float station = mesh.get(base + 11);
                 require(station >= 0f && station < 15f && (int) station == station, "fixed-size chain link");
@@ -268,6 +288,7 @@ public final class HeroCombatSmoke {
         for (int part = 1; part <= 3; part++) {
             require(pieces[3 + part] > 0 && pieces[3 - part] == pieces[3 + part], "both hands contain every piece");
         }
+        require(edge - spine < .21f && guard > .078f, "long blade silhouette and a distinct crossguard");
         System.out.println("Tide blade pair: " + vertices + " vertices, " + vertices * TideBladeMesh.STRIDE
                 + " bytes in one VBO");
     }

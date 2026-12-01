@@ -10,13 +10,14 @@ public final class GrishaHallCheck {
     public static void main(String[] args) throws Exception {
         GrishaHall hall = new GrishaHall(new Context());
         checkRoom(hall);
-        checkResistsTwoBladeHits(hall);
+        checkBladeEndurance(hall);
         checkProvocation(hall);
+        checkApproachAttack(hall);
         checkGrabEscapeAndGuard(hall);
         checkCombo(hall);
         checkWinAndReset(hall);
         checkEquippedBlades(hall);
-        System.out.println("Grisha hall passed room physics, provocation, jumping, 5 HP hits, grabs, guard, combo, reset and equipped blade combat.");
+        System.out.println("Grisha hall passed room physics, five-hit opponents, pursuit and rotating lunges, three hand knocks and the gated exit.");
     }
 
     private static void checkRoom(GrishaHall hall) {
@@ -35,6 +36,10 @@ public final class GrishaHallCheck {
                 "the hallway side wall must hold the player on the deck");
         runner.z = 271.09f;
         require(!hall.nearExit(runner), "the exit opened before defeating all five opponents");
+        runner.x = GrishaHall.CENTER_X;
+        runner.z = 264.90f;
+        require(!hall.knock(runner) && hall.doorTarget(runner, hallwayView()) == null && hall.doorAudioLevel(runner) == 0f,
+                "the door became interactive before the room was clear");
     }
 
     private static void checkProvocation(GrishaHall hall) {
@@ -79,19 +84,54 @@ public final class GrishaHallCheck {
         require(hall.remaining() == remaining, "the defeated player could still attack");
     }
 
-    private static void checkResistsTwoBladeHits(GrishaHall hall) {
+    private static void checkBladeEndurance(GrishaHall hall) {
         Runner runner = hall.enter();
         NpcSystem.Actor first = cast(hall)[0];
         HeroVitals vitals = new HeroVitals();
         lineUp(hall, runner, first);
         HeroMelee melee = new HeroMelee();
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 5; i++) {
             require(hall.bladeContact.hit(runner.x, runner.y, runner.z, first.x, first.y + 1f, first.z, .12f),
-                    "first opponent should accept a second clean strike after recovering");
+                    "first opponent should accept another clean strike after recovering");
             wait(hall, runner, vitals, melee, 42);
-            if (i < 2) require(hall.remaining() == 5, "two blade hits still defeat a hallway opponent");
+            if (i < 4) require(hall.remaining() == 5, "a hallway opponent was defeated before the fifth clean blade hit");
         }
-        require(hall.remaining() == 4, "three clean blade strikes should defeat one opponent");
+        require(hall.remaining() == 4, "five clean blade strikes should defeat one opponent");
+    }
+
+    private static void checkApproachAttack(GrishaHall hall) {
+        Runner runner = hall.enter();
+        HeroVitals vitals = new HeroVitals();
+        HeroMelee melee = new HeroMelee();
+        NpcSystem.Actor[] opponents = cast(hall);
+        hall.provokeOnApproach(runner, vitals);
+        require(!hall.fighting(), "the group rushed the entrance before Denis approached");
+        for (int i = 0; i < 200 && runner.z > 268.77f; i++) {
+            runner.step(0f, -.53f, DT);
+            tick(hall, runner, vitals, melee);
+        }
+        require(!hall.fighting(), "merely walking during the introductory advice triggered the group");
+        hall.provokeOnApproach(runner, vitals);
+        require(hall.fighting() && hall.remaining() == 5, "the group waited for damage after an approach at the end of the advice");
+
+        int windups = 0;
+        boolean pounced = false;
+        float furthestChaseZ = Float.NEGATIVE_INFINITY;
+        for (int i = 0; i < 480; i++) {
+            runner.step(0f, i < 260 ? .57f : 0f, DT);
+            tick(hall, runner, vitals, melee);
+            for (NpcSystem.Actor actor : opponents) {
+                if (actor.state == NpcSystem.State.WINDUP) windups |= 1 << actor.storySpectator;
+                furthestChaseZ = Math.max(furthestChaseZ, actor.z);
+                require(hall.world.walkable(actor.x, actor.z, FLOOR), "an attacker crossed the hallway walls during pursuit");
+            }
+            if (hall.grabbed()) {
+                pounced = vitals.health() < HeroVitals.MAX_HEALTH;
+                hall.struggle(2);
+            }
+        }
+        require(Integer.bitCount(windups) >= 3 && furthestChaseZ > 269.55f && pounced,
+                "different opponents must chase Denis towards the entrance, lunge and pin him without his having swung first");
     }
 
     private static void checkGrabEscapeAndGuard(GrishaHall hall) {
@@ -148,15 +188,16 @@ public final class GrishaHallCheck {
             hall.step(DT, runner, vitals, melee);
             if (count[0] < 3) lineUp(hall, runner, target);
         }
-        require(count[0] == 3 && blows[2] > blows[1] && hall.remaining() == 4, "the three-hit combo did not land its finisher");
+        require(count[0] == 3 && blows[2] > blows[1] && hall.remaining() == 5,
+                "the combo needs to land its finisher while the stronger opponent survives");
     }
 
-    private static void checkWinAndReset(GrishaHall hall) {
+    private static void checkWinAndReset(GrishaHall hall) throws Exception {
         Runner runner = hall.enter();
         HeroVitals vitals = new HeroVitals();
         HeroMelee melee = new HeroMelee();
         int swings = 0;
-        while (hall.remaining() > 0 && swings < 21) {
+        while (hall.remaining() > 0 && swings < 25) {
             NpcSystem.Actor target = null;
             for (int i = 0; i < NpcSystem.CAPACITY && target == null; i++) {
                 NpcSystem.Actor actor = hall.cast.actorAt(i);
@@ -170,18 +211,125 @@ public final class GrishaHallCheck {
             if (hall.grabbed()) hall.struggle(2);
             swings++;
         }
-        require(hall.remaining() == 0 && !hall.fighting() && vitals.alive() && swings == 15,
+        require(hall.remaining() == 0 && !hall.fighting() && vitals.alive() && swings == 25,
                 "the five opponents did not clear after repeated successful strikes");
-        runner.x = -563.21f;
-        runner.z = 271.09f;
-        require(hall.nearExit(runner), "defeating everyone did not open the entrance-side exit");
-        runner.grounded = false;
-        require(!hall.nearExit(runner), "exit was active while the player was airborne");
+        checkDoor(hall, runner, vitals, melee);
 
         Runner reset = hall.enter();
         cast(hall);
-        require(!hall.fighting() && hall.remaining() == 5 && reset.grounded && reset.y == FLOOR,
-                "the next entry did not restore the neutral encounter");
+        require(!hall.fighting() && hall.remaining() == 5 && reset.grounded && reset.y == FLOOR
+                        && hall.doorCue() == 0 && hall.doorCaption() == null,
+                "the next entry did not restore the neutral encounter and unvisited door");
+    }
+
+    private static void checkDoor(GrishaHall hall, Runner runner, HeroVitals vitals, HeroMelee melee) throws Exception {
+        runner.x = -563.21f;
+        runner.z = 271.09f;
+        require(!hall.nearExit(runner) && !hall.knock(runner) && hall.doorAudioLevel(runner) == 0f,
+                "the entrance-side wall was mistaken for the apartment door");
+        require(hall.doorObjective(runner).equals("Подойди к двери квартиры"), "the objective skipped the approach");
+
+        for (int i = 0; runner.z > 266.60f && i < 900; i++) runner.step(0f, -1f, DT);
+        float quiet = hall.doorAudioLevel(runner);
+        require(quiet > 0f && !hall.knock(runner), "bathroom sounds must be audible before the player is within reach");
+        for (int i = 0; runner.z > 264.94f && i < 900; i++) runner.step(0f, -1f, DT);
+        require(hall.doorAudioLevel(runner) > quiet && "Постучать".equals(hall.doorAction(runner))
+                        && "Нажми на дверь трижды".equals(hall.doorObjective(runner)),
+                "the player could not walk to the authored door and hear a louder sound");
+        runner.grounded = false;
+        require(!hall.knock(runner) && hall.doorTarget(runner, hallwayView()) == null, "airborne knock activated");
+        runner.grounded = true;
+
+        float[] camera = hallwayView();
+        GrishaHall.DoorTarget target = hall.doorTarget(runner, camera);
+        require(target != null && target.hits(.50f, .54f) && !target.hits(.14f, .54f)
+                        && !target.hits(.50f, .03f) && !target.hits(Float.NaN, .54f),
+                "the touch area did not match the visible front face of the door");
+        camera[15] = 263f;
+        require(!hall.doorTarget(runner, camera).hits(.50f, .54f) && target.hits(.50f, .54f),
+                "a door behind the camera accepted a tap, or frame data leaked into a published target");
+
+        runner.x = GrishaHall.CENTER_X + .65f;
+        runner.z = 265.28f;
+        runner.heading = 2.24f;
+        runner.vx = runner.vz = runner.speed = 0f;
+        GaitPose gait = new GaitPose(new Context().getAssets().open("gait.bin"));
+        float[] body = new float[32], hands = new float[8];
+        require(hall.knock(runner), "the first knock was ignored");
+        float startX = runner.x;
+        for (int i = 0; i < 10; i++) doorFrame(hall, runner, vitals, melee, gait, body, hands);
+        require(hall.doorCue() == 0 && hands[3] == 0f && runner.x < startX,
+                "knock sounded before Denis could walk up and lift his hand to the door");
+        checkHandContact(hall, runner, vitals, melee, gait, body, hands, 1);
+
+        for (int i = 0; i < 75; i++) doorFrame(hall, runner, vitals, melee, gait, body, hands);
+        require(hall.doorCue() == 1 && hall.doorCaption() == null && !hall.knocking() && hands[3] == 0f,
+                "a single tap either repeated the knock or kept the player's movement locked");
+        require(hall.knock(runner) && hall.knock(runner) && !hall.knock(runner)
+                        && hall.doorAudioLevel(runner) > 0f && hall.doorAction(runner) == null,
+                "two separate quick taps did not finish the three-knock input exactly once");
+        checkHandContact(hall, runner, vitals, melee, gait, body, hands, 2);
+        checkHandContact(hall, runner, vitals, melee, gait, body, hands, 3);
+        require(hall.doorCaption() == null && hall.doorAudioLevel(runner) == 0f, "the reply overlapped the third knock");
+        for (int i = 0; i < 54; i++) doorFrame(hall, runner, vitals, melee, gait, body, hands);
+        require(hall.doorCue() == GrishaHall.GRISHA_RESPONSE && "Гриша: Отойди, я сру!".equals(hall.doorCaption()),
+                "the apartment response did not follow the third sound");
+        require(!hall.knocking() && hands[3] == 0f, "the hand was still locked after the third knock");
+        runner.x = GrishaHall.CENTER_X;
+        runner.z = 271.09f;
+        require(!hall.nearExit(runner), "the entrance unlocked during Grisha's line");
+        wait(hall, runner, vitals, melee, 288);
+        require("Серёга: Я знаю, как его выкурить. Пойдём к Владосу за помощью".equals(hall.doorCaption())
+                        && !hall.nearExit(runner), "Seryoga must finish his in-hall reply before the entrance unlocks");
+        wait(hall, runner, vitals, melee, 525);
+        require(hall.nearExit(runner) && hall.doorCaption() == null, "the entrance did not unlock after the dialogue");
+        runner.grounded = false;
+        require(!hall.nearExit(runner), "exit was active while the player was airborne");
+    }
+
+    private static void checkHandContact(GrishaHall hall, Runner runner, HeroVitals vitals, HeroMelee melee,
+                                         GaitPose gait, float[] body, float[] hands, int expectedCue) {
+        boolean liftedAndRetracted = false;
+        for (int i = 0; i < 350; i++) {
+            float lastX = runner.x, lastZ = runner.z;
+            doorFrame(hall, runner, vitals, melee, gait, body, hands);
+            require(Math.hypot(runner.x - lastX, runner.z - lastZ) < .045f
+                            && hall.world.walkable(runner.x, runner.z, FLOOR), "the assisted step crossed a wall or jumped position");
+            double tip = -runner.tip;
+            double localZ = Math.sin(tip) * hands[1] + Math.cos(tip) * hands[2];
+            double palmZ = runner.z + Math.sin(runner.heading) * hands[0] + Math.cos(runner.heading) * localZ;
+            float doorFace = 264.2005f;
+            if (hands[3] > .93f && palmZ - doorFace > .15f) liftedAndRetracted = true;
+            if (hall.doorCue() < expectedCue) continue;
+            require(liftedAndRetracted && hall.doorCue() == expectedCue && hands[3] == 1f && hands[7] == 0f
+                            && palmZ - doorFace > .03f && palmZ - doorFace < .09f,
+                    "a knock cue missed the raised right hand reaching the door");
+            return;
+        }
+        throw new AssertionError("the assisted knock never reached the door");
+    }
+
+    private static void doorFrame(GrishaHall hall, Runner runner, HeroVitals vitals, HeroMelee melee,
+                                  GaitPose gait, float[] body, float[] hands) {
+        if (!hall.stepDoor(runner, DT)) runner.step(0f, 0f, DT);
+        gait.update(hall.world, runner, DT);
+        hall.step(DT, runner, vitals, melee);
+        System.arraycopy(gait.uniforms, 0, body, 0, body.length);
+        hall.applyKnockPose(runner, body, hands);
+    }
+
+    private static float[] hallwayView() {
+        // A perspective view from the hallway looking at the north wall.
+        float[] matrix = new float[16];
+        matrix[0] = .91f;
+        matrix[5] = 1.62f;
+        matrix[10] = -1.0028f;
+        matrix[11] = -1f;
+        matrix[12] = -matrix[0] * GrishaHall.CENTER_X;
+        matrix[13] = -matrix[5] * (FLOOR + 1.11f);
+        matrix[14] = -matrix[10] * 266.50f - .0701f;
+        matrix[15] = 266.50f;
+        return matrix;
     }
 
     private static void checkEquippedBlades(GrishaHall hall) throws Exception {

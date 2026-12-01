@@ -96,7 +96,7 @@ final class BirthdayScenario {
         GRISHA_WAIT(9, 3, "Дождись Гришу во дворе на Черокова, 22", "Двор Гриши", "Подождать", GRISHA_YARD_X, GRISHA_YARD_Z),
         GRISHA_HALL(10, 3, "Зайди в пятый подъезд", "Подъезд 5 · Черокова, 22", "Войти в подъезд",
                     GRISHA_ENTRY_X, GRISHA_ENTRY_Z),
-        VLAD_AGAIN(11, 3, "Попроси Влада одолжить одну девушку", "Влад", "Поговорить с Владом", VLAD_X, VLAD_Z),
+        VLAD_AGAIN(11, 3, "Найди Владоса у Плазы и попроси помощи", "Влад", "Поговорить с Владом", VLAD_X, VLAD_Z),
         GRISHA_BALCONY(12, 3, "Отвези подругу Влада к балкону Гриши", "Балкон · 6-й этаж", "Отправить приглашение",
                        GRISHA_BALCONY_APPROACH_X, GRISHA_BALCONY_APPROACH_Z),
         CANAL_SNAKE(13, 4, "Подойди к змею у канала", "Змей у канала", "Попробовать поднять", SNAKE_X, SNAKE_Z),
@@ -408,6 +408,8 @@ final class BirthdayScenario {
                         "Денис: Пойду постучу.");
                 break;
             case GRISHA_HALL:
+                dialogue = null;
+                subtitle = null;
                 queue(Clip.GRISHA_HALL);
                 break;
             case VLAD_AGAIN:
@@ -460,7 +462,7 @@ final class BirthdayScenario {
     synchronized boolean finishHall() {
         if (stage != Stage.GRISHA_HALL) return false;
         pendingClips &= ~Clip.GRISHA_HALL.bit;
-        advance(Stage.VLAD_AGAIN, null, "Серёга: Попроси Влада помочь выманить Гришу.");
+        advance(Stage.VLAD_AGAIN, null);
         return true;
     }
 

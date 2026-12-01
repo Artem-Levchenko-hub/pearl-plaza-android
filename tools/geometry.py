@@ -2,6 +2,7 @@
 import math
 import struct
 from collections import defaultdict
+from contextlib import contextmanager
 import numpy as np
 import mapbox_earcut
 
@@ -12,6 +13,37 @@ class Mesh:
         self.tiled = tiled
         self.drape = None
         self.cell = cell
+        self.breakables = []
+
+    def breakable(self, kind, solids, x, z, span, height, angle=0.):
+        if not solids:
+            return None
+        ranges = []
+        self.breakables.append(([kind, solids, x, z, span, height, angle], ranges))
+        return ranges
+
+    @contextmanager
+    def mark_breakable_mesh(self, ranges):
+        if ranges is None:
+            yield
+            return
+        before = {key: len(part) // 24 for key, part in self.parts.items()}
+        yield
+        for key, part in self.parts.items():
+            end = len(part) // 24
+            first = before.get(key, 0)
+            if end > first:
+                ranges.append((key, first, end))
+
+    def breakable_metadata(self):
+        # PackMeshes keeps triangle index order even when it splits a batch.
+        offsets, index = {}, 0
+        for key, part in self.parts.items():
+            offsets[key] = index
+            index += len(part) // 24
+        return [[*item, sorted([[offsets[key] + first, offsets[key] + end]
+                               for key, first, end in ranges])]
+                for item, ranges in self.breakables]
 
     def tri(self, a, b, c, rgb, material=0, uv=None, *, light_scale=None):
         if self.drape is not None:

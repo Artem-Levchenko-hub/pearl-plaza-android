@@ -49,6 +49,8 @@ final class AndroidRelease {
         HttpURLConnection open(URI uri) throws IOException;
     }
 
+    interface Progress { void transferred(long bytes); }
+
     private static final ConnectionFactory HTTPS = uri -> (HttpsURLConnection) uri.toURL().openConnection();
 
     final long versionCode, size;
@@ -150,11 +152,15 @@ final class AndroidRelease {
         }
     }
 
-    void downloadTo(File destination) throws IOException {
-        downloadTo(destination, HTTPS);
+    void downloadTo(File destination, Progress progress) throws IOException {
+        downloadTo(destination, HTTPS, progress);
     }
 
     void downloadTo(File destination, ConnectionFactory transport) throws IOException {
+        downloadTo(destination, transport, null);
+    }
+
+    void downloadTo(File destination, ConnectionFactory transport, Progress progress) throws IOException {
         URI uri = apkUri;
         for (int redirects = 0; ; redirects++) {
             HttpURLConnection connection = open(uri, transport);
@@ -167,7 +173,7 @@ final class AndroidRelease {
                     continue;
                 }
                 requireOk(status, "APK download");
-                saveApk(connection, destination.getAbsoluteFile());
+                saveApk(connection, destination.getAbsoluteFile(), progress);
                 return;
             } finally {
                 connection.disconnect();
@@ -178,11 +184,11 @@ final class AndroidRelease {
     boolean matches(File apk) throws IOException {
         if (!apk.isFile() || apk.length() != size) return false;
         try (InputStream input = new FileInputStream(apk)) {
-            return transferMatches(input, null);
+            return transferMatches(input, null, null);
         }
     }
 
-    private void saveApk(HttpURLConnection connection, File destination) throws IOException {
+    private void saveApk(HttpURLConnection connection, File destination, Progress progress) throws IOException {
         String length = connection.getHeaderField("Content-Length");
         if (length != null && !Long.toString(size).equals(length.trim())) {
             throw new IOException("APK download reported the wrong size");
@@ -191,7 +197,7 @@ final class AndroidRelease {
         File part = File.createTempFile("pearl-release-", ".part", destination.getParentFile());
         try {
             try (InputStream input = connection.getInputStream(); FileOutputStream output = new FileOutputStream(part)) {
-                if (!transferMatches(input, output)) throw new IOException("APK size or SHA-256 did not match the release");
+                if (!transferMatches(input, output, progress)) throw new IOException("APK size or SHA-256 did not match the release");
                 output.getFD().sync();
             }
             requireRunning();
@@ -203,7 +209,7 @@ final class AndroidRelease {
         }
     }
 
-    private boolean transferMatches(InputStream input, OutputStream output) throws IOException {
+    private boolean transferMatches(InputStream input, OutputStream output, Progress progress) throws IOException {
         MessageDigest digest;
         try {
             digest = MessageDigest.getInstance("SHA-256");
@@ -216,9 +222,11 @@ final class AndroidRelease {
             requireRunning();
             int count = input.read(buffer, 0, (int) Math.min(buffer.length, remaining));
             if (count < 0) return false;
+            if (count == 0) continue;
             if (output != null) output.write(buffer, 0, count);
             digest.update(buffer, 0, count);
             remaining -= count;
+            if (progress != null) progress.transferred(size - remaining);
         }
         requireRunning();
         if (input.read() != -1) return false;

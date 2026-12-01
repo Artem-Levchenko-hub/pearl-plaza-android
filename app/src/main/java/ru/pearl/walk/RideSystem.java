@@ -228,6 +228,7 @@ final class RideSystem {
     private static final float WALKER_RADIUS=.28f, MAX_WALKER_PUSH=.32f;
     private static final float MOTION_SAMPLE=.12f, PARK_CLEARANCE=.025f;
     private static final float REBOUND_THRESHOLD=3f, REBOUND_RESTITUTION=.28f, REBOUND_DRAG=7.8f;
+    private static final float FENCE_BREAK_SPEED=6.8f, TREE_BREAK_SPEED=10.2f;
     private static final float PARKED_DRAG=2.55f, MIN_IMPULSE_SPEED=.12f, IMPACT_EVENT_SPEED=.65f;
     private static final float RIDER_MASS=75f, MAX_IMPACT_SPIN=3.2f;
     private static final float KICK_STROKE=.40f, MIN_KICK_CYCLE=.78f;
@@ -762,6 +763,7 @@ final class RideSystem {
             }
             v.straightAssist=straight;
             if(!moved){
+                boolean broke=false;
                 boolean touchedRide=impactVehicle!=null;
                 if(water!=null&&!braking&&startWaterDrop(v,distance,turn,water)){
                     advanceWaterDrop(r,v,water,dt);
@@ -777,9 +779,9 @@ final class RideSystem {
                         float axle=k==Kind.CAR?v.model.rearAxle:0;
                         resolveRideImpact(v,vx+axle*(float)Math.cos(v.heading)*yaw,
                                 vz+axle*(float)Math.sin(v.heading)*yaw,yaw);
-                    }else if(k==Kind.CAR&&impactContact)resolveStaticImpact(v,water,vx,vz);
+                    }else if(k==Kind.CAR&&impactContact)broke=resolveStaticImpact(v,water,vx,vz)==StaticImpact.BROKE;
                 }
-                v.speed=v.slip=turn=0;
+                if(!broke)v.speed=v.slip=turn=0;
             }else if(k!=Kind.CAR&&distance<0){
                 v.backPhase-=distance/BikeRig.PUSH_CYCLE_METRES;
                 if(v.backPhase>=1)v.backPhase%=1;
@@ -871,13 +873,15 @@ final class RideSystem {
         }
     }
 
-    private boolean resolveStaticImpact(Vehicle v,WaterSystem water,float vx,float vz){
+    private enum StaticImpact { NONE, BLOCKED, BROKE }
+
+    private StaticImpact resolveStaticImpact(Vehicle v,WaterSystem water,float vx,float vz){
         World.Solid obstacle=contact.solid;
         float nx=contact.nx,nz=contact.nz;
         boolean retest=false;
         if(water!=null&&water.vehicleShoreApproach(v.x,v.z,v.y)){
             if(!water.vehicleShoreContact(impactX,impactZ,impactRadius,impactFloor,v.model.step,contact))
-                return false;
+                return StaticImpact.NONE;
             if(obstacle!=contact.solid){
                 obstacle=contact.solid;nx=contact.nx;nz=contact.nz;retest=true;
             }
@@ -889,7 +893,20 @@ final class RideSystem {
             hitX=chassis.strikeX;hitZ=chassis.strikeZ;
         }
         float normal=vx*nx+vz*nz;
-        if(normal>=0)return false;
+        if(normal>=0)return StaticImpact.NONE;
+        World.Breakable prop=obstacle==null?null:obstacle.breakable;
+        if(v.kind==Kind.CAR&&prop!=null){
+            boolean fence=prop.kind==World.BreakableKind.FENCE;
+            if(-normal>=(fence?FENCE_BREAK_SPEED:TREE_BREAK_SPEED)&&world.breakObstacle(obstacle)){
+                // Only the committed contact can break a prop. The next substep starts from the clear pose.
+                float retained=fence?.82f:.66f;
+                v.speed*=retained;
+                v.reboundX*=retained;v.reboundZ*=retained;v.reboundYaw*=retained;
+                v.pitch=-Math.min(.09f,.016f-normal*.0035f);
+                notifyCollision(v,null,obstacle,hitX,hitZ,nx,nz,-normal);
+                return StaticImpact.BROKE;
+            }
+        }
         // Like Box2D's restitution threshold, a slow contact comes to rest without a bounce.
         if(v.kind==Kind.CAR&&normal<=-REBOUND_THRESHOLD){
             float rebound=-normal*REBOUND_RESTITUTION;
@@ -902,16 +919,22 @@ final class RideSystem {
             v.reboundX*=scale;v.reboundZ*=scale;
             v.reboundYaw=Math.max(-1.55f,Math.min(1.55f,lever*(-normal)*.16f));
             v.pitch=-Math.min(.13f,.028f-normal*.006f);
+        }else if(v.kind==Kind.CAR){
+            // A light normal impact removes the inward motion. Friction slows travel along the surface.
+            float tangentX=vx-normal*nx,tangentZ=vz-normal*nz;
+            float tangentSpeed=(float)Math.hypot(tangentX,tangentZ);
+            float retained=Math.max(0f,1f+.60f*normal/Math.max(.001f,tangentSpeed));
+            v.reboundX=tangentX*retained;v.reboundZ=tangentZ*retained;v.reboundYaw=0f;
         }else v.reboundX=v.reboundZ=v.reboundYaw=0;
         notifyCollision(v,null,obstacle,hitX,hitZ,nx,nz,-normal);
-        return true;
+        return StaticImpact.BLOCKED;
     }
 
     private void advanceRebound(Vehicle v,boolean brake,float dt,WaterSystem water){
         float dx=v.reboundX*dt,dz=v.reboundZ*dt,turn=v.reboundYaw*dt;
         if(!slide(v,dx,dz,turn)){
             boolean resolved=impactVehicle!=null?resolveRideImpact(v,v.reboundX,v.reboundZ,v.reboundYaw):
-                    impactContact&&resolveStaticImpact(v,water,v.reboundX,v.reboundZ);
+                    impactContact&&resolveStaticImpact(v,water,v.reboundX,v.reboundZ)!=StaticImpact.NONE;
             if(!resolved){
                 v.reboundYaw=0;
                 if(turn==0)v.reboundX=v.reboundZ=0;

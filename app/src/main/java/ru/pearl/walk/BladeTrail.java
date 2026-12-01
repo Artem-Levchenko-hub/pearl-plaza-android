@@ -35,8 +35,8 @@ final class BladeTrail {
         int slot = slot(size);
         int at = offset(slot);
         float side = left ? -1f : 1f;
-        putPoint(at, blade, side * .104f, .321f, -.036f);
-        putPoint(at + 3, blade, side * TideBladeMesh.TIP_X, TideBladeMesh.TIP_Y, .054f);
+        putPoint(at, blade, side * TideBladeMesh.EDGE_X, TideBladeMesh.EDGE_Y, 0f);
+        putPoint(at + 3, blade, side * TideBladeMesh.TIP_X, TideBladeMesh.TIP_Y, 0f);
         // The cutting edge runs through the ribbon. The hot air curls up above it.
         samples[at + 1] -= .19f;
         samples[at + 4] += .34f;

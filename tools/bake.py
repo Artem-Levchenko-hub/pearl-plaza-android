@@ -206,14 +206,18 @@ fence_segments=[]
 def block(poly,height=None,*,step=True,climb=()):
     if climb and (height is None or step):
         raise ValueError('Climbable fences require a finite non-step solid')
+    ids=[]
     for p in polys(poly.intersection(collision_extent)):
         rings=[[list(v) for v in r.coords] for r in [p.exterior,*p.interiors]]
         if height is None:
+            ids.append(len(obstacles))
             obstacles.append(rings)
         else:
+            ids.append(len(raised))
             raised.append([rings,height] if step else [rings,height,False])
             if climb:
                 climb_fences.register(fence_segments,len(raised)-1,p,height,climb)
+    return ids
 bridges = unary_union([p for _, t, _, p, _ in roads if t.get('bridge') not in (None, 'no')])
 district_features=outer_district.read_features(xml,local,boundary)
 connected_canal=outer_district.plaza_connected_water(district_features[0])
@@ -414,14 +418,15 @@ def tree(x,z,size,unplantable=unary_union(
     if unplantable.contains(point):
         rng.random()  # Preserve the deterministic layout of subsequent site features.
         return
-    if distance<=42:
-        raised=.112 if -108<x<5 and 482<z<555 and any(p.contains(point) for p in grass) else 0.
-        urban_trees.place(m,x,z,size,rng.random()*math.tau,distance,raised)
-    else:
-        m.rings([(x,0,z,.12,.12),(x,size*.27,z,.085,.085)],(99,88,67),n=6)
-        foliage(x,z,size,size*.39)
+    segments=m.breakable('tree',block(point.buffer(.13,quad_segs=4)),x,z,.26,size)
+    with m.mark_breakable_mesh(segments):
+        if distance<=42:
+            raised=.112 if -108<x<5 and 482<z<555 and any(p.contains(point) for p in grass) else 0.
+            urban_trees.place(m,x,z,size,rng.random()*math.tau,distance,raised)
+        else:
+            m.rings([(x,0,z,.12,.12),(x,size*.27,z,.085,.085)],(99,88,67),n=6)
+            foliage(x,z,size,size*.39)
     canopies.draw(shadow,pix,x,z,size)
-    block(Point(x,z).buffer(.13,quad_segs=4))
 for e in xml.findall('node'):
     x,z=nodes[e.get('id')]
     if not scene.contains(Point(x,z)):continue
@@ -579,7 +584,7 @@ if '--world-only' not in sys.argv:build_avatar(assets/'hero.bin')
 fences=climb_fences.with_clear_approaches(fence_segments,boundary,water_mask.difference(decks),
                                           obstacles,raised,supports,embankment.height)
 meta={'play':list(boundary.exterior.coords),'obstacles':obstacles,'raised':raised,'supports':supports,'spawn':[-53,518],'yaw':.115,'mall':list(mall_footprint.exterior.coords),'interior':interior,'water':water,
-      'climbFences':fences,'vehicles':vehicles}
+      'climbFences':fences,'vehicles':vehicles,'breakables':m.breakable_metadata()}
 print('Climbable fence segments',len(fences),'of',len(fence_segments))
 print('Rideable district fleet',len(vehicles),'vehicles')
 (assets/'world.json').write_text(json.dumps(meta,separators=(',',':')),encoding='utf8')

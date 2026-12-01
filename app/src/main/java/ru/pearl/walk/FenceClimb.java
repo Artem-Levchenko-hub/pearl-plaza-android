@@ -59,6 +59,7 @@ final class FenceClimb {
         Rail chosen=null;
         float acrossX=0,acrossZ=0,gripStation=0;
         for(Rail rail:world.climbFences){
+            if(rail.solid.breakable!=null&&rail.solid.breakable.broken)continue;
             float side=(actor.x-rail.x)*-rail.tz+(actor.z-rail.z)*rail.tx;
             float sign=side>=0f?1f:-1f;
             float nx=sign*rail.tz,nz=-sign*rail.tx;

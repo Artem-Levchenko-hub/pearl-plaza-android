@@ -10,7 +10,8 @@ final class ImpactEffects {
     static final int DRAW_DENTS = 3;
     private static final int DENT_CAPACITY = 40;
     private static final int SPRAY_START = 36, REMAINS_START = SPRAY_START + 32;
-    private static final int STAIN_START = REMAINS_START + 36, PIECE_CAPACITY = STAIN_START + 12;
+    private static final int STAIN_START = REMAINS_START + 36, FRAGMENT_START = STAIN_START + 12;
+    private static final int PIECE_CAPACITY = FRAGMENT_START + 56;
     private static final float DENT_DISTANCE = 62f;
     private static final float PIECE_SECONDS = 5f;
     private static final float MIN_DENT_SPEED = 3.8f;
@@ -20,11 +21,14 @@ final class ImpactEffects {
 
     enum PieceKind {
         DEBRIS(0, SPRAY_START), SPRAY(SPRAY_START, REMAINS_START),
-        REMAINS(REMAINS_START, STAIN_START), STAIN(STAIN_START, PIECE_CAPACITY);
+        REMAINS(REMAINS_START, STAIN_START), STAIN(STAIN_START, FRAGMENT_START),
+        FRAGMENT(FRAGMENT_START, PIECE_CAPACITY);
 
         final int first, end;
         PieceKind(int first, int end) { this.first = first; this.end = end; }
     }
+
+    enum Fragment { STEEL, WOOD, LEAF }
 
     final float[] dents = new float[DRAW_DENTS * 4];
     final float[] surface = new float[DRAW_DENTS * 4];
@@ -49,8 +53,10 @@ final class ImpactEffects {
         final PieceKind kind;
         final float[] stainVertices;
         float x, y, z, radius, angle, life;
+        float length, heading, floor;
         float vx, vy, vz, spin, touchDelay;
         boolean metal, resting;
+        Fragment fragment;
 
         Piece(PieceKind kind) {
             this.kind = kind;
@@ -77,6 +83,10 @@ final class ImpactEffects {
         if (viewedVehicle && force > shake) {
             shake = force;
             shakeAge = 0f;
+        }
+        if (solid != null && solid.breakable != null && solid.breakable.broken) {
+            scatterBreakable(solid.breakable, y - .42f, nx, nz, force);
+            return Surface.FIXTURE;
         }
         boolean fixture = solid == null || Float.isFinite(solid.height)
                 || Math.max(solid.maxX - solid.minX, solid.maxZ - solid.minZ) < 3.25f;
@@ -189,6 +199,45 @@ final class ImpactEffects {
             p.angle = spread * 5f;
             p.touchDelay = .16f;
             p.metal = metal;
+        }
+    }
+
+    private void scatterBreakable(World.Breakable object, float base, float nx, float nz, float force) {
+        boolean tree = object.kind == World.BreakableKind.TREE;
+        int seed = serial++ * 37;
+        float bearing = (float) Math.atan2(-nx, -nz);
+        for (int i = 0, count = tree ? 17 : 10; i < count; i++) {
+            boolean trunk = tree && i == 0;
+            boolean leaf = tree && i >= 7;
+            float size = variation(seed + i * 23 + 8);
+            float across = variation(seed + i * 13 + 2) - .5f;
+            float spread = (variation(seed + i * 19 + 5) - .5f) * (tree ? 3.8f : 2.7f);
+            float forward = 1.15f + size * (1.8f + force * 4f);
+            if (trunk) forward *= .53f;
+            Piece p = acquire(PieceKind.FRAGMENT, leaf ? PIECE_SECONDS : trunk ? 27f : 18f);
+            p.fragment = tree ? leaf ? Fragment.LEAF : Fragment.WOOD : Fragment.STEEL;
+            p.floor = base;
+            p.x = object.x + (tree ? nz : (float) Math.sin(object.angle)) * across * object.span;
+            p.z = object.z + (tree ? -nx : (float) Math.cos(object.angle)) * across * object.span;
+            if (trunk) {
+                p.radius = object.span * .58f;
+                p.length = Math.min(3.6f, object.height * .59f);
+                p.y = base + p.length * .51f;
+            } else if (tree) {
+                p.radius = leaf ? .18f + size * .19f : .045f + size * .062f;
+                p.length = leaf ? p.radius * 2.2f : .32f + size * .99f;
+                p.y = base + object.height * ((leaf ? .52f : .20f) + size * .35f);
+            } else {
+                p.radius = .033f + size * .026f;
+                p.length = i < 3 ? object.span * (.45f + size * .40f) : .16f + size * .37f;
+                p.y = base + .20f + size * (object.height - .14f);
+            }
+            p.vx = -nx * forward + nz * spread;
+            p.vz = -nz * forward - nx * spread;
+            p.vy = trunk ? .48f : .85f + size * (1.3f + force * 2.2f);
+            p.heading = (tree ? bearing : object.angle) + (trunk ? 0f : spread * .38f);
+            p.angle = trunk ? -1.38f : across * 2.2f;
+            p.spin = trunk ? 1.9f : spread * 5.5f;
         }
     }
 
@@ -323,6 +372,7 @@ final class ImpactEffects {
             p.spin *= .62f;
         }
         float floor = world.floorBelow(nx, nz, p.y + radius + .02f);
+        if (p.kind == PieceKind.FRAGMENT) p.floor = floor;
         if (Float.isFinite(floor) && ny < floor + radius) {
             ny = floor + radius;
             p.vy = p.vy < -.66f ? p.vy * -.27f : 0f;

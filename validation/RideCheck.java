@@ -12,9 +12,12 @@ public final class RideCheck {
         return fixture(obstacles,"","");
     }
     private static World fixture(String obstacles,String raised,String vehicles)throws Exception{
+        return fixture(obstacles,raised,vehicles,"");
+    }
+    private static World fixture(String obstacles,String raised,String vehicles,String breakables)throws Exception{
         String json="{\"play\":[[-140,-700],[140,-700],[140,700],[-140,700],[-140,-700]],\"supports\":[],"+
                 "\"spawn\":[0,100],\"yaw\":0,\"obstacles\":["+obstacles+"],\"raised\":["+raised+
-                "],\"vehicles\":["+vehicles+"]}";
+                "],\"vehicles\":["+vehicles+"],\"breakables\":["+breakables+"]}";
         return new World(new android.content.Context(){
             public android.content.res.AssetManager getAssets(){return new android.content.res.AssetManager(){
                 public java.io.InputStream open(String name){return new java.io.ByteArrayInputStream(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));}
@@ -603,6 +606,36 @@ public final class RideCheck {
                 "the baked plaza post deflects and turns the car at the visible contact: "+nearest);
     }
 
+    private static void carGlancingWall()throws Exception{
+        World world=fixture(box(0,100,100,.06f));
+        RideSystem rides=new RideSystem(world);
+        Runner runner=new Runner(world);
+        RideSystem.Vehicle car=rides.vehicles[2];
+        float heading=(float)Math.acos(.115f);
+        float[] closing={0};
+        rides.impactListener=new RideSystem.ImpactListener(){
+            public void moved(RideSystem.Vehicle ride,float x,float y,float z,float heading,float dt){}
+            public void collided(RideSystem.Vehicle ride,RideSystem.Vehicle other,World.Solid solid,
+                                 float x,float y,float z,float nx,float nz,float speed){
+                check(other==null&&solid!=null&&Math.abs(nx)<.01f&&nz>.999f,
+                        "glancing hit uses the wall's normal, got ("+nx+", "+nz+") at "+speed+" m/s");
+                closing[0]=speed;
+            }
+        };
+        startCar(rides,car,-16f,102.4f,heading);
+        car.speed=20f;
+        for(int i=0;i<120&&closing[0]==0;i++)safeStep(rides,runner,0,0,false);
+        check(closing[0]>1.8f&&closing[0]<2.6f,"a fast glancing approach has a low normal closing speed");
+        float contactX=car.x,contactZ=car.z;
+        float separation=contactZ-100.03f-frontExtent(carOutline(car.model),car.heading);
+        check(separation>=-.002f&&separation<.012f,"the visible side touches the wall: "+separation);
+        for(int i=0;i<48;i++)safeStep(rides,runner,0,0,false);
+        check(car.x-contactX>1f&&Math.abs(car.z-contactZ)<.035f,
+                "glancing contact must retain motion along the wall: "+(car.x-contactX)+" m");
+        System.out.printf(java.util.Locale.ROOT,"Glancing wall: %.1f mm visual clearance, %.2f m/s normal approach, %.2f m onward slide.%n",
+                separation*1000f,closing[0],car.x-contactX);
+    }
+
     private static final class ImpactLog implements RideSystem.ImpactListener {
         final java.util.IdentityHashMap<RideSystem.Vehicle,Integer> lastMove=new java.util.IdentityHashMap<>();
         final RideSystem.Vehicle driver,target,third;
@@ -929,7 +962,8 @@ public final class RideCheck {
                 case "car-obstacles": carObstacles(); mappedCarObstacles(w); return;
                 case "car-rebound": carRebound(w); return;
                 case "car-momentum": mappedParkingImpact(w); fastParkingImpact(); return;
-                case "car-contact": carWallAtSpeed(); carRebound(w); return;
+                case "car-contact": carWallAtSpeed(); carRebound(w); carGlancingWall(); return;
+                case "breakables": carBreakables(w); return;
                 case "pedestrian-push": walkingBesideRollingCar(); return;
                 case "single-stick": singleStickDirections(); return;
                 case "entry": plazaEntry(w); return;
@@ -984,10 +1018,75 @@ public final class RideCheck {
         mappedCarObstacles(w);
         carWallAtSpeed();
         carRebound(w);
+        carGlancingWall();
         mappedParkingImpact(w);
         fastParkingImpact();
+        carBreakables(w);
         plazaEntry(w);
         districtFleet(w);
         check(Math.abs(RideSystem.Kind.SCOOTER.topSpeed*3.6f-35)<.001f,"35 km/h scooter cap");
+    }
+
+    private static void carBreakables(World baked)throws Exception{
+        check(java.util.Arrays.stream(baked.breakables).anyMatch(p -> p.kind == World.BreakableKind.TREE)
+                        && java.util.Arrays.stream(baked.breakables).anyMatch(p -> p.kind == World.BreakableKind.FENCE),
+                "the shipped district includes independently removable tree and fence geometry");
+        String walls = String.join(",", box(0,40,.26f,.26f), box(0,31,12,.10f));
+        String rails = String.join(",", raised(box(0,50,2.5f,.06f),1.06f,false),
+                raised(box(2.5f,50,2.5f,.06f),1.06f,false));
+        String breakables = "[\"tree\",[0],0,40,0.26,5,0,[[0,3]]],"
+                + "[\"fence\",[0],0,50,2.5,1.06,1.5708,[[3,6]]],"
+                + "[\"fence\",[1],2.5,50,2.5,1.06,1.5708,[[6,9]]]";
+        World world = fixture(walls, rails, "", breakables);
+        RideSystem rides = new RideSystem(world);
+        Runner runner = new Runner(world);
+        RideSystem.Vehicle car = rides.vehicles[2];
+        ImpactEffects effects = new ImpactEffects();
+        int[] brokenHits = new int[2];
+        int[] solidHits = {0};
+        rides.impactListener = new RideSystem.ImpactListener() {
+            public void moved(RideSystem.Vehicle ride,float x,float y,float z,float heading,float dt) { }
+            public void collided(RideSystem.Vehicle ride,RideSystem.Vehicle other,World.Solid solid,
+                                 float x,float y,float z,float nx,float nz,float speed) {
+                if (solid != null && solid.breakable != null && solid.breakable.broken) {
+                    brokenHits[solid.breakable.kind.ordinal()]++;
+                    check(ride.speed > 4f,"hard impacts continue with weight after the object breaks");
+                } else if (solid != null && solid.breakable == null) solidHits[0]++;
+                effects.contact(solid,other!=null,x,y,z,nx,nz,speed,true);
+            }
+        };
+        startCar(rides, car, 0,55,0);
+        car.speed=2f;
+        for(int i=0;i<330;i++)safeStep(rides,runner,0,0,false);
+        check(!world.breakables[1].broken && car.z>51f && car.z<53f,"slow contact holds the intact fence");
+        startCar(rides, car, 0,45,0);
+        car.speed=2f;
+        for(int i=0;i<330;i++)safeStep(rides,runner,0,0,false);
+        check(!world.breakables[0].broken && car.z>41f && car.z<43f,"slow contact holds the intact tree");
+
+        startCar(rides, car, 0,55,0);
+        car.speed=17f;
+        float closest=car.z;
+        for(int i=0;i<300;i++){
+            safeStep(rides,runner,0,0,false);
+            effects.advance(world,DT);
+            closest=Math.min(closest,car.z);
+        }
+        check(world.breakables[0].broken && world.breakables[1].broken && !world.breakables[2].broken,
+                "hard contacts destroy the touched trunk and fence panel, preserving the adjacent panel");
+        check(!world.solid(0,40,.05f) && !world.contact(0,50,.28f,0,new World.Contact())
+                        && world.contact(2.5f,50,.28f,0,new World.Contact()),
+                "the visual gap and the next intact panel must agree with the collision index");
+        check(closest>32f && closest<34f && solidHits[0]==1 && world.solid(0,31,.04f),
+                "the solid wall still stops the car after both breaks: closest="+closest+", hits="+solidHits[0]);
+        long fragments=java.util.Arrays.stream(effects.pieces)
+                .filter(p -> p.kind == ImpactEffects.PieceKind.FRAGMENT && p.life>0).count();
+        check(fragments>=12,"both fractures emit independently moving, bounded debris");
+
+        startCar(rides,car,0,36,(float)Math.PI);
+        car.speed=11f;
+        for(int i=0;i<250;i++)safeStep(rides,runner,0,0,false);
+        check(car.z>53f && brokenHits[0]==1 && brokenHits[1]==1,"drive back through the same openings without repeat breaks");
+        System.out.printf(java.util.Locale.ROOT,"Car destruction: both low-speed contacts hold, both hard impacts break once, %d fragments and return through both gaps.%n",fragments);
     }
 }

@@ -53,11 +53,18 @@ final class HeroItemRenderer {
             "        point = (model * vec4(aPos, 1.0)).xyz;\n" +
             "        n = (model * vec4(aUv.xyz, 0.0)).xyz;\n" +
             "    }\n" +
-            "    float light = max(0.0, dot(n, vec3(-0.38, 0.82, -0.43)));\n" +
-            "    vec3 night = vec3(0.30, 0.39, 0.48) + 0.21 * light;\n" +
-            "    vec3 day = vec3(0.58, 0.60, 0.62) + 0.44 * light;\n" +
-            "    vec3 albedo = aColor.rgb * mix(night, day, uDaylight);\n" +
-            "    vColor = albedo + aColor.rgb * aColor.a * (.36 + .8 * uHeat);\n" +
+            "    n = normalize(n);\n" +
+            "    vec3 key = vec3(-.38, .82, -.43);\n" +
+            // The perspective matrix supplies the view direction for both world and hallway cameras.
+            "    vec3 view = -normalize(vec3(uVP[0].w, uVP[1].w, uVP[2].w));\n" +
+            "    float light = max(0., dot(n, key));\n" +
+            "    float rim = 1. - abs(dot(n, view));\n" +
+            "    float glint = pow(abs(dot(n, normalize(key + view))), 12.);\n" +
+            "    vec3 shade = mix(vec3(.38, .46, .54), vec3(.62, .66, .72), uDaylight);\n" +
+            "    vec3 reflectance = mix(vec3(.44, .57, .73), vec3(.86, .92, .98), uDaylight);\n" +
+            "    vec3 metal = reflectance * (.062 + .24 * glint + .16 * rim * rim);\n" +
+            "    metal += vec3(.22, .08, .035) * uHeat * (.39 + .61 * rim);\n" +
+            "    vColor = aColor.rgb * (shade + .29 * light) + aColor.a * metal;\n" +
             "    gl_Position = uVP * vec4(point, 1.0);\n" +
             "}\n";
     private static final String FRAGMENT =

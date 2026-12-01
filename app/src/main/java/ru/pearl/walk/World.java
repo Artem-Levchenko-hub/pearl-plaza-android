@@ -19,6 +19,7 @@ final class World {
     final float originX,originZ;
     final float[][] supports;
     final FenceClimb.Rail[] climbFences;
+    final Breakable[] breakables;
     final VehicleSpawn[] vehicleSpawns;
     final float spawnX, spawnZ, spawnYaw;
 
@@ -45,24 +46,22 @@ final class World {
         for(int j=0;j<supports.length;j++)for(int k=0;k<5;k++)supports[j][k]=(float)boxes.getJSONArray(j).getDouble(k);
         JSONArray obstaclesJson = scene.getJSONArray("obstacles");
         JSONArray raised=scene.optJSONArray("raised");
+        Solid[] obstacleSolids=new Solid[obstaclesJson.length()];
         Solid[] raisedSolids=new Solid[raised==null?0:raised.length()];
-        for(int i=0;i<obstaclesJson.length()+raisedSolids.length;i++){
+        for(int i=0;i<obstacleSolids.length+raisedSolids.length;i++){
             Solid s;
-            if(i<obstaclesJson.length())s=new Solid(obstaclesJson.getJSONArray(i));
+            if(i<obstacleSolids.length)s=obstacleSolids[i]=new Solid(obstaclesJson.getJSONArray(i));
             else{
-                int index=i-obstaclesJson.length();
+                int index=i-obstacleSolids.length;
                 JSONArray entry=raised.getJSONArray(index);
                 s=new Solid(entry.getJSONArray(0));s.height=(float)entry.getDouble(1);
                 raisedSolids[index]=s;
                 s.step=entry.optBoolean(2,true);
                 if(!s.step)s.railProfile();
             }
-            int left=Math.max(0,(int)Math.floor((s.minX-originX-1)/CELL));
-            int right=Math.min(columns-1,(int)Math.floor((s.maxX-originX+1)/CELL));
-            int top=Math.max(0,(int)Math.floor((s.minZ-originZ-1)/CELL));
-            int bottom=Math.min(rows-1,(int)Math.floor((s.maxZ-originZ+1)/CELL));
-            for(int z=top;z<=bottom;z++)for(int x=left;x<=right;x++)cells.get(z*columns+x).add(s);
+            indexSolid(s,true);
         }
+        breakables=readBreakables(scene.optJSONArray("breakables"),obstacleSolids,raisedSolids);
         climbFences=readClimbFences(scene.optJSONArray("climbFences"),raisedSolids);
         JSONArray parking=scene.optJSONArray("vehicles");
         vehicleSpawns=new VehicleSpawn[parking==null?0:parking.length()];
@@ -70,6 +69,75 @@ final class World {
         JSONArray spawn = scene.getJSONArray("spawn");
         spawnX=(float)spawn.getDouble(0); spawnZ=(float)spawn.getDouble(1);
         spawnYaw=(float)scene.getDouble("yaw");
+    }
+
+    private void indexSolid(Solid solid,boolean add){
+        int left=Math.max(0,(int)Math.floor((solid.minX-originX-1)/CELL));
+        int right=Math.min(columns-1,(int)Math.floor((solid.maxX-originX+1)/CELL));
+        int top=Math.max(0,(int)Math.floor((solid.minZ-originZ-1)/CELL));
+        int bottom=Math.min(rows-1,(int)Math.floor((solid.maxZ-originZ+1)/CELL));
+        for(int z=top;z<=bottom;z++)for(int x=left;x<=right;x++){
+            ArrayList<Solid> cell=cells.get(z*columns+x);
+            if(add)cell.add(solid);else cell.remove(solid);
+        }
+    }
+
+    enum BreakableKind { TREE, FENCE }
+
+    static final class Breakable {
+        final BreakableKind kind;
+        final Solid[] solids;
+        final float x,z,span,height,angle;
+        final int[] meshRanges;
+        boolean broken;
+
+        Breakable(JSONArray row,Solid[] obstacles,Solid[] raised)throws Exception{
+            String type=row.getString(0);
+            if("tree".equals(type))kind=BreakableKind.TREE;
+            else if("fence".equals(type))kind=BreakableKind.FENCE;
+            else throw new IOException("Unknown destructible scenery type");
+            Solid[] source=kind==BreakableKind.TREE?obstacles:raised;
+            JSONArray indices=row.getJSONArray(1);
+            if(indices.length()==0)throw new IOException("Destructible scenery without collision");
+            solids=new Solid[indices.length()];
+            for(int i=0;i<solids.length;i++){
+                int index=indices.getInt(i);
+                if(index<0||index>=source.length||source[index].breakable!=null
+                        ||kind==BreakableKind.FENCE&&source[index].step)
+                    throw new IOException("Invalid destructible scenery collider");
+                solids[i]=source[index];
+                solids[i].breakable=this;
+            }
+            x=(float)row.getDouble(2);z=(float)row.getDouble(3);span=(float)row.getDouble(4);
+            height=(float)row.getDouble(5);angle=(float)row.getDouble(6);
+            if(!Float.isFinite(x+z+span+height+angle)||span<=0f||height<=0f)
+                throw new IOException("Invalid destructible scenery dimensions");
+            JSONArray ranges=row.getJSONArray(7);
+            if(ranges.length()==0)throw new IOException("Destructible scenery without geometry");
+            meshRanges=new int[ranges.length()*2];
+            int previous=0;
+            for(int i=0;i<ranges.length();i++){
+                JSONArray range=ranges.getJSONArray(i);
+                int start=range.getInt(0),end=range.getInt(1);
+                if(start<previous||end<=start||start%3!=0||end%3!=0)
+                    throw new IOException("Invalid destructible scenery index range");
+                meshRanges[i*2]=start;meshRanges[i*2+1]=previous=end;
+            }
+        }
+    }
+
+    private static Breakable[] readBreakables(JSONArray rows,Solid[] obstacles,Solid[] raised)throws Exception{
+        Breakable[] result=new Breakable[rows==null?0:rows.length()];
+        for(int i=0;i<result.length;i++)result[i]=new Breakable(rows.getJSONArray(i),obstacles,raised);
+        return result;
+    }
+
+    boolean breakObstacle(Solid solid){
+        Breakable item=solid.breakable;
+        if(item==null||item.broken)return false;
+        item.broken=true;
+        for(Solid collider:item.solids)indexSolid(collider,false);
+        return true;
     }
 
     static final class VehicleSpawn {
@@ -149,6 +217,7 @@ final class World {
 
     static final class Solid {
         final float[][] rings;
+        Breakable breakable;
         float height=Float.POSITIVE_INFINITY;
         boolean step=true;
         private float ground00,ground10,ground11,ground01;

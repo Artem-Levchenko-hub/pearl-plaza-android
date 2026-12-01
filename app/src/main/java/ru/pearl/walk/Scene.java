@@ -34,6 +34,11 @@ final class Scene implements GLSurfaceView.Renderer {
     private final ChaseCamera.Floor hallFloor=(x,z)->hall.world.floor(x,z);
     volatile int hallRemaining=-1;
     volatile boolean hallFighting,hallGrabbed;
+    volatile String hallDoorObjective,hallDoorCaption;
+    volatile GrishaHall.DoorTarget hallDoorTarget;
+    volatile int hallDoorCue;
+    volatile float hallDoorAudioLevel;
+    private float hallKnockViewBlend;
     private BirthdayStageData stageData;
     private BirthdayStageProps stageProps;
     private boolean stagePropsLoaded, stageCutoutActive;
@@ -75,8 +80,8 @@ final class Scene implements GLSurfaceView.Renderer {
     volatile boolean inWater,paddling,attackAvailable,markRiding;
     volatile float markGoalX=Float.NaN,markGoalZ=Float.NaN;
     volatile float swimStamina=1f;
-    private boolean interactRequested,interactHeld,guardHeld,combatCancelRequested;
-    private int attackPresses;
+    private boolean interactHeld,guardHeld,combatCancelRequested;
+    private int interactionPresses,attackPresses;
     private final DesktopInput desktopInput=new DesktopInput();
     volatile int rideInputGeneration;
     private boolean respawnRequested,paintAction;
@@ -210,7 +215,7 @@ final class Scene implements GLSurfaceView.Renderer {
         int button=DesktopInput.button(keyCode);
         if(button==0)return false;
         if(desktopInput.press(button,repeatCount)&&button==DesktopInput.INTERACT){
-            if(vitals.alive())interactRequested=true;
+            if(vitals.alive())requestInteraction();
             else respawnRequested=true;
         }
         return true;
@@ -228,7 +233,9 @@ final class Scene implements GLSurfaceView.Renderer {
     synchronized void climbOnSpaceRelease(){
         if(!jumpRequested){jumpRequested=true;climbOnlyJump=true;}
     }
-    synchronized void interact(){interactRequested=interactHeld=true;}
+    private void requestInteraction(){interactionPresses=Math.min(3,interactionPresses+1);}
+    synchronized void interact(){requestInteraction();interactHeld=true;}
+    synchronized void knockHallDoor(){if(insideGrishaHall())requestInteraction();}
     synchronized void endInteraction(){interactHeld=false;}
     synchronized void attack(){attackPresses=Math.min(2,attackPresses+1);}
     synchronized void guard(boolean held){guardHeld=held;}
@@ -246,8 +253,8 @@ final class Scene implements GLSurfaceView.Renderer {
     synchronized void release(){
         desktopInput.reset();
         stickX=stickY=lookX=lookY=0;
-        jumpRequested=climbOnlyJump=interactRequested=interactHeld=guardHeld=false;
-        attackPresses=0;
+        jumpRequested=climbOnlyJump=interactHeld=guardHeld=false;
+        interactionPresses=attackPresses=0;
         combatCancelRequested=true;
         voicePhrase=null;
         previous=requestedFrame=0;
@@ -403,6 +410,7 @@ final class Scene implements GLSurfaceView.Renderer {
             seryogaPocket=Mesh.load(context,"seryoga-pocket.pmesh");
             grass=Mesh.load(context,"grass.bin");
             MeshVisibility.load(context,city);
+            Mesh.bindBreakables(city,world);
             cityGroups=MeshGroup.build(city);
             createVertexArrays();
             rideRenderer.load(this,vertexArrays);
@@ -442,7 +450,7 @@ final class Scene implements GLSurfaceView.Renderer {
 
     @Override public void onDrawFrame(GL10 gl){
         long now;float dt,elapsed,cutsceneElapsed;
-        int attacks;
+        int attacks,interactions;
         float sx,sy;boolean pressedJump,climbOnly,interact,holdAction,guard,cancelCombat,brake,respawn;
         String utterance;
         synchronized(this){
@@ -461,7 +469,8 @@ final class Scene implements GLSurfaceView.Renderer {
             }
             pressedJump=jumpRequested;climbOnly=climbOnlyJump;
             jumpRequested=climbOnlyJump=false;
-            interact=interactRequested;interactRequested=false;
+            interactions=interactionPresses;interactionPresses=0;
+            interact=interactions>0;
             holdAction=interactHeld||desktopInput.interacting();
             attacks=attackPresses;attackPresses=0;
             guard=guardHeld||desktopInput.guarding();
@@ -504,7 +513,7 @@ final class Scene implements GLSurfaceView.Renderer {
         }
         if(cancelCombat)cancelFight();
         if(insideGrishaHall()){
-            playHallFrame(now,dt,sx,sy,pressedJump,attacks,guard,interact,respawn,timed);
+            playHallFrame(now,dt,sx,sy,pressedJump,attacks,guard,interact?interactions:0,respawn,timed);
             return;
         }
         if(!holdAction||interact)paintAction=false;
@@ -543,7 +552,7 @@ final class Scene implements GLSurfaceView.Renderer {
                 boolean wasPaddling=water.riding(),wasMounted=birthday.mark.riding();
                 interactInWorld();
                 if(insideGrishaHall()){
-                    playHallFrame(now,0f,0f,0f,false,0,false,false,false,timed);
+                    playHallFrame(now,0f,0f,0f,false,0,false,0,false,timed);
                     return;
                 }
                 if(previousRide!=rides.active||wasPaddling!=water.riding()||wasMounted!=birthday.mark.riding()){
@@ -873,6 +882,10 @@ final class Scene implements GLSurfaceView.Renderer {
         if(insideGrishaHall())cancelFight();
         hallReturn=null;
         hallFighting=hallGrabbed=false;
+        hallDoorTarget=null;
+        hallDoorObjective=hallDoorCaption=null;
+        hallDoorCue=0;
+        hallDoorAudioLevel=hallKnockViewBlend=0f;
         hallRemaining=-1;
     }
 
@@ -887,30 +900,35 @@ final class Scene implements GLSurfaceView.Renderer {
     }
 
     private void playHallFrame(long now,float dt,float sx,float sy,boolean jump,int attacks,
-                               boolean guard,boolean interact,boolean respawn,LiveCutscene timed){
+                               boolean guard,int interactions,boolean respawn,LiveCutscene timed){
         synchronized(rides){
             if(!vitals.alive()&&respawn){
                 leaveGrishaHall(true,timed);
                 return;
             }
-            if(interact&&vitals.alive()&&hall.nearExit(runner)){
-                leaveGrishaHall(false,timed);
-                return;
+            if(vitals.alive()&&interactions>0){
+                if(hall.nearExit(runner)){
+                    leaveGrishaHall(false,timed);
+                    return;
+                }
+                for(int i=0;i<interactions;i++)hall.knock(runner);
             }
             float s=(float)Math.sin(yaw),c=(float)Math.cos(yaw);
             float dx=vitals.alive()?sx*c+sy*s:0f,dz=vitals.alive()?sx*s-sy*c:0f;
             boolean struggle=hall.struggle(attacks);
             fightInput(!struggle&&attacks>0,guard,!hall.grabbed()&&hallRemaining>0&&canAttack());
-            if(jump&&!hall.grabbed()&&vitals.alive()&&!combat.isAttacking()&&!melee.attacking()&&!melee.guarding())
+            if(jump&&!hall.grabbed()&&!hall.knocking()&&vitals.alive()&&!combat.isAttacking()&&!melee.attacking()&&!melee.guarding())
                 runner.jump(dx,dz);
             int steps=Math.max(1,(int)Math.ceil(dt*120));
             float step=dt/steps;
             float scale=hall.grabbed()?.24f:combat.movementScale()*melee.movementScale();
             for(int i=0;i<steps;i++){
-                runner.stepOnFoot(dx*scale,dz*scale,sx,sy,step);
+                if(!hall.stepDoor(runner,step))runner.stepOnFoot(dx*scale,dz*scale,sx,sy,step);
                 skeleton.update(hall.world,runner,step);
             }
             int health=vitals.health();
+            if(timed==null||timed.shot!=LiveCutscene.Shot.GRISHA_HALL||timed.finished())
+                hall.provokeOnApproach(runner,vitals);
             hall.step(dt,runner,vitals,melee);
             if(vitals.health()<health)audio.meleeContact();
             hallGrabbed=hall.grabbed();
@@ -920,9 +938,13 @@ final class Scene implements GLSurfaceView.Renderer {
             noticeTime=Math.max(0,noticeTime-dt);
             if(noticeTime==0)rideNotice=null;
             attackAvailable=vitals.alive()&&hallRemaining>0;
-            actionLabel=hall.nearExit(runner)&&vitals.alive()?"Выйти из подъезда":null;
+            hallDoorObjective=hallRemaining==0?hall.doorObjective(runner):null;
+            hallDoorCaption=hall.doorCaption();
+            hallDoorAudioLevel=hall.doorAudioLevel(runner);
+            hallDoorCue=hall.doorCue();
+            actionLabel=vitals.alive()?(hall.nearExit(runner)?"Выйти из подъезда":hall.doorAction(runner)):null;
             hudX=runner.x;hudZ=runner.z;hudHeading=runner.heading;hudYaw=yaw;
-            drawHall(now,dt,s,c,inventory.isEquipped()&&vitals.alive());
+            drawHall(now,dt,inventory.isEquipped()&&vitals.alive());
         }
         frames++;
         if(timed!=null)timed.frameRendered();
@@ -952,7 +974,14 @@ final class Scene implements GLSurfaceView.Renderer {
         if(combat.takeContactCue())audio.bladeContact();
     }
 
-    private void drawHall(long now,float dt,float s,float c,boolean holding){
+    private void drawHall(long now,float dt,boolean holding){
+        boolean knocking=hall.knocking();
+        if(knocking)holding=false;
+        hallKnockViewBlend+=((knocking?1f:0f)-hallKnockViewBlend)*Math.min(1f,dt*7f);
+        // Frame the raised right hand from over Denis's right shoulder.
+        float offset=-.42f-yaw;
+        float viewYaw=yaw+hallKnockViewBlend*(float)Math.atan2(Math.sin(offset),Math.cos(offset));
+        float s=(float)Math.sin(viewYaw),c=(float)Math.cos(viewYaw);
         float aimPitch=Math.max(.30f,Math.min(.84f,pitch));
         float vertical=(float)Math.sin(aimPitch),horizontal=(float)Math.cos(aimPitch);
         float focusY=runner.y+(runner.fallen?.75f:1.26f);
@@ -963,6 +992,7 @@ final class Scene implements GLSurfaceView.Renderer {
         else Matrix.setLookAtM(view,0,ex,ey,ez,ex+s*horizontal,ey-vertical,ez-c*horizontal,0f,1f,0f);
         Matrix.perspectiveM(stageProjection,0,64f,aspect,.035f,25f);
         Matrix.multiplyMM(vp,0,stageProjection,0,view,0);frustum();
+        hallDoorTarget=vitals.alive()?hall.doorTarget(runner,vp):null;
         try{authoredProps();}catch(java.io.IOException failure){
             Log.e("PearlWalk","Cannot reload the hallway geometry",failure);
             leaveGrishaHall(true,liveCutscene);
@@ -971,7 +1001,7 @@ final class Scene implements GLSurfaceView.Renderer {
         BirthdayStageData.Frame room=hallSet.sample(0f);
         room.propCount=0;
         float lens=(float)Math.tan(Math.toRadians(32));
-        drawBackdrop(ex,ey,ez,yaw,aimPitch,lens,0f,room.lighting,now,false,null,
+        drawBackdrop(ex,ey,ez,viewYaw,aimPitch,lens,0f,room.lighting,now,false,null,
                 runner.x,runner.z,runner.heading,runner.y);
         stageProps.draw(vp,room.lighting,ex,ey,ez,hallSet,room,false);
         BirthdayStageData.Hero heroPose=room.hero;
@@ -981,6 +1011,7 @@ final class Scene implements GLSurfaceView.Renderer {
         combat.applyPose(skeleton.uniforms,heroPose.rig,holding);
         melee.applyPose(heroPose.rig);
         hall.applyGrabPose(heroPose.rig);
+        if(knocking)hall.applyKnockPose(runner,heroPose.rig,heroPose.hands);
         drawAuthoredHero(heroPose,room.lighting,ex,ey,ez,true);
         npcRenderer.draw(this,hall.cast,ex,ey,ez,room.lighting);
         if(holding){

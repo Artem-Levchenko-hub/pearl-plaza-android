@@ -26,10 +26,12 @@ import java.util.concurrent.Executors;
 /** Checks for signed Android releases and hands verified APKs to the system installer. */
 final class GameUpdates {
     interface Panel { void show(AlertDialog dialog); }
+    interface Status { void show(String message); }
 
     private static final long CHECK_INTERVAL = 5 * 60_000L;
     private final Activity activity;
     private final Panel panel;
+    private final Status status;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final File cache;
     private AndroidRelease ready;
@@ -37,10 +39,15 @@ final class GameUpdates {
     private boolean busy, manual, waitingForPermission;
     private volatile boolean closed;
 
-    GameUpdates(Activity activity, Panel panel) {
+    GameUpdates(Activity activity, Panel panel, Status status) {
         this.activity = activity;
         this.panel = panel;
+        this.status = status;
         cache = new File(activity.getCacheDir(), "android-updates");
+    }
+
+    void start() {
+        check(false);
     }
 
     void onResume() {
@@ -57,7 +64,6 @@ final class GameUpdates {
         } else {
             ready = null;
             check(true);
-            toast("Проверяю обновления…");
         }
     }
 
@@ -69,6 +75,7 @@ final class GameUpdates {
 
     private void offer() {
         offered = ready.versionCode;
+        status.show(null);
         panel.show(new AlertDialog.Builder(activity).setTitle("Обновление готово")
                 .setMessage("Версия " + ready.versionName + " загружена.")
                 .setPositiveButton("Установить", (dialog, which) -> install())
@@ -83,15 +90,18 @@ final class GameUpdates {
         if (!userRequested && lastAttempt > 0 && now - lastAttempt < CHECK_INTERVAL) return;
         lastAttempt = now;
         busy = true;
+        status.show("Проверяю обновления…");
         worker.execute(() -> {
             try {
                 long installedCode = version(installed(0));
-                discardInstalled(installedCode);
                 AndroidRelease release = AndroidRelease.query(installedCode);
+                discardInstalled(installedCode);
                 if (release != null) {
                     if (!cache.isDirectory() && !cache.mkdirs()) throw new IOException("Update cache unavailable");
                     File apk = fileFor(release);
-                    if (!release.matches(apk)) release.downloadTo(apk);
+                    if (apk.isFile()) reportStatus("Проверяю файл " + release.versionName + "…");
+                    if (!release.matches(apk)) download(release, apk);
+                    reportStatus("Проверяю подпись обновления…");
                     verifyPackage(apk, release);
                 }
                 finishCheck(release, false);
@@ -101,11 +111,34 @@ final class GameUpdates {
         });
     }
 
+    private void download(AndroidRelease release, File apk) throws IOException {
+        String title = "Скачиваю " + release.versionName + " · ";
+        reportStatus(title + "0%");
+        release.downloadTo(apk, new AndroidRelease.Progress() {
+            private int lastPercent;
+
+            @Override public void transferred(long bytes) {
+                int percent = (int) (100 * bytes / release.size);
+                if (percent >= lastPercent + 5 || percent == 100) {
+                    lastPercent = percent;
+                    reportStatus(title + percent + "%");
+                }
+            }
+        });
+    }
+
+    private void reportStatus(String message) {
+        activity.runOnUiThread(() -> {
+            if (!closed) status.show(message);
+        });
+    }
+
     private void finishCheck(AndroidRelease release, boolean failed) {
         activity.runOnUiThread(() -> {
             if (closed) return;
             busy = false;
             ready = release;
+            status.show(release == null ? null : "Обновление " + release.versionName + " готово");
             if (manual && release == null) toast(failed ? "Не удалось получить обновление с GitHub" : "Установлена актуальная версия");
             if (manual && release != null) offered = 0L;
             manual = false;
@@ -146,6 +179,7 @@ final class GameUpdates {
         AndroidRelease release = ready;
         File apk = fileFor(release);
         busy = true;
+        status.show("Готовлю установку обновления…");
         worker.execute(() -> {
             boolean failed = false;
             try {
@@ -159,6 +193,7 @@ final class GameUpdates {
             activity.runOnUiThread(() -> {
                 if (closed) return;
                 busy = false;
+                status.show(null);
                 if (showError) toast("Android не смог подготовить установку");
             });
         });

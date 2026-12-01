@@ -447,6 +447,11 @@ public final class BirthdayScenarioCheck {
         take(story, "grisha_hall");
         require(story.stage() == BirthdayScenario.Stage.GRISHA_HALL && story.finishHall(),
                 "The encounter, not the spoken line, opens the next objective");
+        require(story.stage().objective.equals("Найди Владоса у Плазы и попроси помощи") && story.subtitle() == null,
+                "The courtyard objective revealed the idea or repeated the in-hall dialogue");
+        story.restoreState(story.saveState());
+        require(story.stage() == BirthdayScenario.Stage.VLAD_AGAIN && story.pollClip() == null,
+                "An older save on the way to Vlad replayed the hallway");
         reach(world, runner, story, BirthdayScenario.Stage.VLAD_AGAIN);
         take(story, "vlad_again");
         reach(world, runner, story, BirthdayScenario.Stage.GRISHA_BALCONY);

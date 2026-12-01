@@ -25,6 +25,8 @@ final class ImpactRenderer {
     private static final int[] REMAINS_TRIANGLES = {0,1,2, 0,2,3, 0,4,5, 0,5,1, 1,5,6, 1,6,2,
             2,6,7, 2,7,3, 3,7,4, 3,4,0, 4,7,6, 4,6,5};
     private static final float[] REMAINS_LIGHT = {.5f,.5f,.79f,.79f,.96f,.96f,.64f,.64f,.86f,.86f,1.18f,1.07f};
+    private static final float[] FRAGMENT_CORNERS = {-1,-1,-1, 1,-.91f,-1, 1,-1,1, -1,-.89f,1,
+            -.94f,.87f,-1, .95f,1,-1, .91f,.91f,1, -.96f,1,1};
     private static final int MAX_VERTICES = Math.max(REMAINS_TRIANGLES.length, ImpactEffects.STAIN_POINTS * 3);
     private static final int STRIDE = 6 * Float.BYTES;
 
@@ -98,6 +100,10 @@ final class ImpactRenderer {
             if (piece.resting) appendStain(piece);
             return;
         }
+        if (piece.kind == ImpactEffects.PieceKind.FRAGMENT) {
+            appendFragment(piece);
+            return;
+        }
         boolean remains = piece.kind == ImpactEffects.PieceKind.REMAINS;
         boolean spray = piece.kind == ImpactEffects.PieceKind.SPRAY;
         float[] geometry = remains ? REMAINS_CORNERS : CORNERS;
@@ -134,6 +140,38 @@ final class ImpactRenderer {
             int offset = triangles[i] * 3;
             float shade = faceLight[i / 3];
             vertices.put(corners[offset]).put(corners[offset + 1]).put(corners[offset + 2]);
+            vertices.put(red * shade).put(green * shade).put(blue * shade);
+        }
+    }
+
+    private void appendFragment(ImpactEffects.Piece piece) {
+        boolean steel = piece.fragment == ImpactEffects.Fragment.STEEL;
+        boolean wood = piece.fragment == ImpactEffects.Fragment.WOOD;
+        float[] shape = steel || wood ? FRAGMENT_CORNERS : REMAINS_CORNERS;
+        float halfLength = piece.length * .5f;
+        float c = (float) Math.cos(piece.heading), s = (float) Math.sin(piece.heading);
+        float tilt = Math.max(0f, Math.min(1f, (piece.y - piece.floor - piece.radius) / halfLength));
+        float spinSin = piece.resting ? 0f : Math.max(-tilt, Math.min(tilt, (float) Math.sin(piece.angle)));
+        float spinCos = piece.resting ? 1f : (float) Math.copySign(Math.sqrt(1f-spinSin*spinSin), Math.cos(piece.angle));
+        for (int i = 0; i < shape.length; i += 3) {
+            float x = shape[i] * piece.radius;
+            float y = shape[i + 1] * piece.radius;
+            float z = shape[i + 2] * halfLength;
+            if (wood && z > 0) x *= .64f;
+            float pitchY = y * spinCos - z * spinSin;
+            float pitchZ = y * spinSin + z * spinCos;
+            corners[i] = piece.x + x * c + pitchZ * s;
+            corners[i + 1] = piece.y + pitchY;
+            corners[i + 2] = piece.z - x * s + pitchZ * c;
+        }
+        for (int i = 0; i < REMAINS_TRIANGLES.length; i++) {
+            int at = REMAINS_TRIANGLES[i] * 3, face = i / 3;
+            float shade = REMAINS_LIGHT[face];
+            boolean cutWood = wood && (face == 2 || face == 3 || face == 6 || face == 7);
+            float red = steel ? .46f : cutWood ? .68f : wood ? .36f : .24f;
+            float green = steel ? .52f : cutWood ? .50f : wood ? .24f : .38f;
+            float blue = steel ? .48f : cutWood ? .28f : wood ? .14f : .17f;
+            vertices.put(corners[at]).put(corners[at + 1]).put(corners[at + 2]);
             vertices.put(red * shade).put(green * shade).put(blue * shade);
         }
     }
