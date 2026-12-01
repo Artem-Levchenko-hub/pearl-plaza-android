@@ -70,6 +70,21 @@ public final class LiveCutsceneCheck {
         LiveCutscene pour = new LiveCutscene(LiveCutscene.Shot.CANAL_SNAKE, 4_700);
         require(pour.inGameplay() && pour.cameraWeight() == 0f && pour.fade() == 0f,
                 "Bucket action must render at the normal gameplay camera without a fade");
+        LiveCutscene openingPour = new LiveCutscene(LiveCutscene.Shot.CANAL_SNAKE, 0);
+        openingPour.followAudio();
+        openingPour.advance(1.29f);
+        require(openingPour.position() == 0 && !openingPour.readyToStartAudio(),
+                "Loading the pour must leave the opening recording at its first frame");
+        openingPour.frameRendered();
+        require(openingPour.readyToStartAudio(), "Audio can start after the first render");
+        openingPour.setAudioPosition(450);
+        openingPour.advance(1.29f);
+        require(openingPour.position() == 450 && "Серёга: Ведро наготове?".equals(openingPour.caption()),
+                "A late render uses the audio clock and keeps the opening cue");
+        openingPour.advance(3f);
+        openingPour.advance(.10f);
+        require(!openingPour.followsAudio() && openingPour.position() > 450,
+                "A stalled audio decoder still lets the player finish pouring");
         require(LiveCutscene.Shot.CANAL_BUCKET.duration >= 10f && !new LiveCutscene(LiveCutscene.Shot.CANAL_BUCKET, 0).inGameplay(),
                 "The bucket pickup film includes the walk to the gameplay handoff");
         LiveCutscene bakery = new LiveCutscene(LiveCutscene.Shot.BAKERY_LIZA, 1_500);
@@ -86,6 +101,24 @@ public final class LiveCutsceneCheck {
         require(waitingCues.length == 3 && waitingCues[2].speaker == LiveCutscene.Speaker.SERYOGA
                         && waitingCues[2].caption.contains("Пятый подъезд"),
                 "The pocket directions follow without a line from the neighbour");
+        LiveCutscene afterCredits = new LiveCutscene(LiveCutscene.Shot.POST_CREDITS, 2_500);
+        require(afterCredits.speaker() == LiveCutscene.Speaker.SERYOGA
+                        && afterCredits.caption().equals("Серёга: Джинна встретите? Пошлите его нахуй!"),
+                "The recorded genie warning is heard after the credits");
+        afterCredits.advance(2.3f);
+        require(afterCredits.caption().equals("Серёга: Ну что, до встречи во второй части!")
+                        && afterCredits.shot.duration >= 7f,
+                "The second recording follows at its recorded pace");
+        require(new LiveCutscene(LiveCutscene.Shot.EPILOGUE, 11_300).caption()
+                        .equals("Серёга: Да мне и в кармане заебись было."),
+                "The restored-height reaction matches the new performance");
+        require(new LiveCutscene(LiveCutscene.Shot.CANAL_LIFT, 4_200).speaker() == LiveCutscene.Speaker.SERYOGA
+                        && new LiveCutscene(LiveCutscene.Shot.CANAL_LIFT, 5_300).speaker() == LiveCutscene.Speaker.DENIS,
+                "The longer spoken introduction ends before Denis attempts the lift");
+        require(LiveCutscene.resumePosition(LiveCutscene.Shot.POST_CREDITS, 3_100, 7) == 0
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.POST_CREDITS, 3_100, 8) == 3_100
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.CANAL_LIFT, 6_400, 7) == 0,
+                "Older saves restart the retimed shots");
         require(LiveCutscene.resumePosition(LiveCutscene.Shot.GRISHA_WAIT, 3_100, 5) == 0
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.DENIS_DOOR, 1_500, 5) == 0,
                 "Updated dialogue plays from the beginning when loading an older timeline");
@@ -203,21 +236,21 @@ public final class LiveCutsceneCheck {
             }
             if (shot == LiveCutscene.Shot.CANAL_LIFT) {
                 require(new LiveCutscene(shot, 1_000).caption().contains("Ёрмунганд из God of War"), "Seryoga starts the encounter");
-                for (float t = 3.35f; t <= 8.25f; t += .10f) {
+                for (float t = 4.65f; t <= 9.55f; t += .10f) {
                     BirthdayStageData.Frame shove = data.sample(t);
                     float lift = actor(shove, 3).pose[1] - shove.hero.base[1];
                     require(scale(shove, 3) < .23f && Math.abs(actorDepth(shove, 3)) < .31f && lift > .68f && lift < 1.21f,
                             "The pocket must hold Seryoga during the lift and push at " + t);
                 }
-                require(new LiveCutscene(shot, 5_720).caption().contains("35 тонн"),
+                require(new LiveCutscene(shot, 7_020).caption().contains("35 тонн"),
                         "Seryoga tells Denis the weight after the push");
-                require(data.sample(9.22f).dogCount == 1
-                        && new LiveCutscene(shot, 9_220).speaker() == LiveCutscene.Speaker.MARK,
+                require(data.sample(10.52f).dogCount == 1
+                        && new LiveCutscene(shot, 10_520).speaker() == LiveCutscene.Speaker.MARK,
                         "Mark speaks after sniffing the serpent");
-                BirthdayStageData.Frame hint = data.sample(12.50f);
+                BirthdayStageData.Frame hint = data.sample(13.80f);
                 require(Math.abs(actorDepth(hint, 3) + .17f) < .05f
                         && actor(hint, 3).pose[1] - hint.hero.base[1] > .85f
-                        && new LiveCutscene(shot, 12_500).caption().contains("Стопроцентная тактика"),
+                        && new LiveCutscene(shot, 13_800).caption().contains("Стопроцентная тактика"),
                         "Seryoga gives the water hint from the pocket");
             }
             if (shot == LiveCutscene.Shot.CANAL_BUCKET || shot == LiveCutscene.Shot.CANAL_SNAKE) {

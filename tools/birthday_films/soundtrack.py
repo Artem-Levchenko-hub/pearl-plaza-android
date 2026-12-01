@@ -266,8 +266,9 @@ def soundtrack(shot, seconds):
         m.add(4.92,pour(m)[:round(.43*RATE)],.072,-.08)
     if shot == 'canal_lift':
         steps(m,.30,1.65,4,.074)
-        m.add(4.92,contact(m,.34),.20,-.16)
-        steps(m,6.25,7.92,4,.044)
+        dialogue_extension = max(0., seconds - 15.4)
+        m.add(4.92+dialogue_extension,contact(m,.34),.20,-.16)
+        steps(m,6.25+dialogue_extension,7.92+dialogue_extension,4,.044)
     if shot == 'canal_bucket':
         steps(m,.20,.86,3,.075)
         m.add(1.34,metal(m,.40),.181,-.21)

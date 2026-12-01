@@ -56,11 +56,11 @@ class HeroMotion(Hero):
 def post_credits(seconds):
     # The bowl and storefront come from the current district mesh and game props.
     x, rim, z = ASH_TRAY
-    drift = smooth(seconds, .0, 5.5)
+    drift = smooth(seconds, .0, staged.POST_CREDITS_DURATION - .25)
     eye = (x + .19 - .06 * drift, rim + .31 - .047 * drift, z + .51 - .056 * drift)
     target = (x + .012, rim + .174, z + .012)
     yaw = facing((x, rim, z), eye)
-    cheers = smooth(seconds, 1.35, 1.76) * (1. - smooth(seconds, 2.88, 3.35))
+    cheers = smooth(seconds, 1.35, 1.76) * (1. - smooth(seconds, 3.34, 3.86))
     actor = replace(ashtray_sergei(seconds, yaw=yaw, sorrow=.08),
                     at=(x + .019, rim - .016, z - .018), scale=.21,
                     arms=(.47, .86, .65 + .21 * cheers, 1.32 + .41 * cheers))
@@ -69,18 +69,15 @@ def post_credits(seconds):
     props = (Prop('cup', glass, (.031, .039, .031), '#79808e', shine=.72),
              Prop('torus', (glass[0], glass[1] + .0185, glass[2]),
                   (.032, .005, .032), '#c7bd9d', shine=.79))
-    caption = staged.line(seconds, (1.15, 'Чуть раньше, у КБ'),
-                          (3.44, 'Серёга\nДжинна встретите — скажите «пожалуйста».'),
-                          (5.75, 'Серёга\nНу что, до встречи во второй части!'))
     return Frame(Camera(eye, target, fov=45, near=.024), (actor,), props,
-                 night=.16, dusk=.56, subtitle=caption)
+                 night=.16, dusk=.56, subtitle=staged.post_credits_caption(seconds))
 
 
 def shots():
     result = {name: entry for name, entry in (staged.SHOTS | extra_shots.SHOTS).items()
               if name not in NATIVE_SHOTS}
     result['grisha_balcony'] = (balcony_shot.DURATION, balcony_shot.grisha_balcony)
-    result['post_credits'] = (5.75, post_credits)
+    result['post_credits'] = (staged.POST_CREDITS_DURATION, post_credits)
     return result
 
 

@@ -8,12 +8,12 @@ import android.os.SystemClock;
 import android.util.Log;
 import java.io.IOException;
 
-/** Optional local music and effects, with the game timeline as the playback clock. */
+/** Plays the local story tracks against their scene timelines. */
 final class BirthdayStageAudio {
     private final Context context;
     private LiveCutscene shot;
     private MediaPlayer track;
-    private boolean playing, seeking;
+    private boolean prepared, playing, seeking;
     private long nextSync;
 
     BirthdayStageAudio(Context context) {
@@ -25,8 +25,12 @@ final class BirthdayStageAudio {
             stop();
             return;
         }
-        if (shot != live && live.position() > 0) {
-            open(live);
+        if (shot != live) {
+            if (live.followsAudio() || live.position() > 0) open(live);
+        } else if (prepared && !playing && !seeking) {
+            startPrepared(live);
+        } else if (playing && !seeking && live.followsAudio()) {
+            live.setAudioPosition(track.getCurrentPosition());
         } else if (playing && !seeking && SystemClock.uptimeMillis() >= nextSync) {
             scheduleSync();
             int position = Math.min(live.position(), track.getDuration());
@@ -44,9 +48,8 @@ final class BirthdayStageAudio {
             track.setDataSource(asset.getFileDescriptor(), asset.getStartOffset(), asset.getLength());
             track.setOnPreparedListener(player -> {
                 if (track != player) return;
-                int position = Math.min(live.position(), player.getDuration());
-                if (position > 80) seek(position);
-                else play();
+                prepared = true;
+                startPrepared(live);
             });
             track.setOnSeekCompleteListener(player -> {
                 if (track != player) return;
@@ -54,17 +57,30 @@ final class BirthdayStageAudio {
                 if (!playing) play();
             });
             track.setOnCompletionListener(player -> {
-                if (track == player) releaseTrack();
+                if (track != player) return;
+                if (live.followsAudio()) live.setAudioPosition(Math.round(live.shot.duration * 1000f));
+                releaseTrack();
             });
             track.setOnErrorListener((player, what, extra) -> {
-                if (track == player) releaseTrack();
+                if (track == player) {
+                    live.continueWithoutAudio();
+                    releaseTrack();
+                }
                 return true;
             });
             track.prepareAsync();
         } catch (IOException | RuntimeException unavailable) {
             Log.w("PearlWalk", "Cannot play sound for " + live.shot.id, unavailable);
+            live.continueWithoutAudio();
             releaseTrack();
         }
+    }
+
+    private void startPrepared(LiveCutscene live) {
+        if (!live.readyToStartAudio()) return;
+        int position = Math.min(live.position(), track.getDuration());
+        if (position > 80) seek(position);
+        else play();
     }
 
     private void play() {
@@ -92,7 +108,7 @@ final class BirthdayStageAudio {
     private void releaseTrack() {
         MediaPlayer player = track;
         track = null;
-        playing = seeking = false;
+        prepared = playing = seeking = false;
         if (player != null) player.release();
     }
 }

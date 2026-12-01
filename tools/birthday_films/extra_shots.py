@@ -18,7 +18,8 @@ RAMP_EDGE_Z = 345.895
 RAMP_WADE = (-49.081, -3.920, 345.02)
 CANAL_CARRY_START = (-46.15, 0., 371.15)
 CANAL_CARRY_END = (-44.92, 0., 369.25)
-CANAL_LIFT_DURATION, CANAL_BUCKET_DURATION = 15.4, 10.25
+CANAL_LIFT_DIALOGUE_DELAY = 1.30
+CANAL_LIFT_DURATION, CANAL_BUCKET_DURATION = 15.4 + CANAL_LIFT_DIALOGUE_DELAY, 10.25
 SERPENT_RELEASE = 4.96
 
 
@@ -151,13 +152,15 @@ def _lift_camera(t, denis, tiny, head):
         aim = head(0., 1.099, -.739)
         eye = head(.053 - .041 * dolly, 1.166, -1.469 + .117 * dolly)
         return Camera(eye, aim, fov=44, near=.032)
-    dolly = smooth(t, 10.56, CANAL_LIFT_DURATION)
+    dolly = smooth(t, 10.56, CANAL_LIFT_DURATION - CANAL_LIFT_DIALOGUE_DELAY)
     eye = local(denis.at, denis.yaw, mix(-.82, -.56, dolly), mix(1.53, 1.42, dolly),
                 mix(-1.22, -.99, dolly))
     return Camera(eye, shift(tiny.at, .13, .12), fov=44, near=.035)
 
 
-def canal_lift(t):
+def canal_lift(seconds):
+    # Hold the approach longer for the introduction, then keep the original motion at its original pace.
+    t = seconds - CANAL_LIFT_DIALOGUE_DELAY * smooth(seconds, 2.30, 3.32 + CANAL_LIFT_DIALOGUE_DELAY)
     start = shift(CANAL, -.80, 0., 2.88)
     brace = shift(CANAL, -.80, 0., 1.15)
     first = smooth(t, 3.52, 3.75) * (1. - smooth(t, 3.88, 4.09))
@@ -183,10 +186,10 @@ def canal_lift(t):
         offset = .25 + .22 * (i / 7)
         dust = shift(brace, offset * cos(theta), .07 + .10 * (i % 4), offset * sin(theta))
         props.append(Prop('smoke', dust, (.09, .11, .014), '#c69578', yaw=.32 * sin(theta), alpha=.19 * skid))
-    text = line(t, (.18, ''), (3.25, 'Серёга\nЭто Ёрмунганд из God of War. Денис, попробуй его поднять.'),
-                (3.50, ''), (4.65, 'Денис\nРаз… два…'), (5.10, ''),
-                (7.76, 'Серёга\nХули ты думал? 35 тонн.'), (8.65, ''), (10.30, 'Марк\nЭто хуй!'),
-                (11.20, ''), (15.04, 'Серёга\nЧтобы его уменьшить, полей холодной водой. Стопроцентная тактика.'))
+    text = line(seconds, (.18, ''), (4.56, 'Серёга\nЭто Ёрмунганд из God of War. Денис, попробуй его поднять.'),
+                (4.80, ''), (5.95, 'Денис\nРаз… два…'), (6.40, ''),
+                (9.06, 'Серёга\nХули ты думал? 35 тонн.'), (9.95, ''), (11.60, 'Марк\nЭто хуй!'),
+                (12.50, ''), (16.34, 'Серёга\nЧтобы его уменьшить, полей холодной водой. Стопроцентная тактика.'))
     return Frame(_lift_camera(t, denis, tiny, head), (denis, tiny, grisha), props, dusk=.41, subtitle=text,
                  checklist=4, dogs=(mark,))
 
@@ -316,13 +319,13 @@ def canal_bucket(t):
         cam = Camera(eye,aim,fov=51,near=.039)
     props, hands = bucket_mesh(center,denis.yaw,tilt,filled=filled)
     denis = hold(denis,*hands,weight=grip)
-    tiny,rim = _lift_passenger(denis,t,pointing=4.3<t<5.59 or 6.63<=t<7.72)
+    tiny,rim = _lift_passenger(denis,t,pointing=4.3<t<5.59 or 6.63<=t<8.08)
     props.append(rim)
     props.extend(_ripples(t,center))
     if t >= 7.73:
         props.extend(serpent(t,1.27))
     text = line(t,(1.125,''),(2.375,'Денис\nСейчас наберу воды.'),(5.78,''),
-                (6.56,'Гриша\nДержи ровно.'),(6.63,''),(7.72,'Серёга\nТеперь обратно к змею.'))
+                (6.56,'Гриша\nДержи ровно.'),(6.63,''),(8.08,'Серёга\nТеперь обратно к змею.'))
     return Frame(cam,(denis,tiny,grisha),props,dusk=.41,subtitle=text,
                  tag='Матисов канал' if 2.44<=t<4.32 else '',checklist=4)
 

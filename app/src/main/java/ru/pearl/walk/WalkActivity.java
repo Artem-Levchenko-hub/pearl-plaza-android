@@ -744,6 +744,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         storeBirthdayProgress();
         stopVoice();
         LiveCutscene story=new LiveCutscene(shot,restoredCutscenePosition,scene.markRiding);
+        if(story.poursWater())story.followAudio();
         if(!story.inGameplay()){
             resetInteraction();
             scene.audio.pause();

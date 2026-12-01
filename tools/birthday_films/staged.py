@@ -24,6 +24,7 @@ CANAL = (-44., 0., 367.65)
 CANAL_BUCKET = (-54., 0., 367.65)
 ARTEM_WAKE_DURATION, DENIS_PARTY_DURATION = 13.2, 6.70
 EPILOGUE_DURATION, CREDITS_DURATION = 15.6, 9.45
+POST_CREDITS_DURATION = 7.0
 
 CREAM = '#f0e2c7'
 WALNUT = '#695143'
@@ -732,7 +733,7 @@ def epilogue(t):
     subtitle = line(t, (.44, ''), (2.93, 'Артём\nЯ же говорил, что я навайбкодю зелье.'),
                     (5.60, 'Денис\nПогоди. Ты его прямо сейчас сцеживаешь?'),
                     (7.94, 'Артём\nДа. Держи, Серёга, пока свежее.'), (10.63, ''),
-                    (13.12, 'Серёга\nО! Больше не надо жить в кармане.'),
+                    (13.12, 'Серёга\nДа мне и в кармане заебись было.'),
                     (15.51, 'Гриша\nНапёрсток-то ему оставьте.'))
     return Frame(epilogue_view(t, (-.30, 1.09, -.46)), (artem, seryoga, denis, grisha, liza),
                  tuple(props), world=False, dusk=.38, subtitle=subtitle, checklist=4, dogs=(mark,))
@@ -761,13 +762,18 @@ def credits(t):
     return replace(room, camera=view, actors=cast, subtitle=subtitle, checklist=None, dogs=(mark,))
 
 
+def post_credits_caption(t):
+    return line(t, (.10, ''), (1.20, 'Чуть раньше, у КБ'),
+                (3.86, 'Серёга\nДжинна встретите? Пошлите его нахуй!'),
+                (4.00, ''), (6.86, 'Серёга\nНу что, до встречи во второй части!'))
+
+
 def post_credits(t):
-    cam = camera(t, 4.8, shift(ASHTRAY, -.67, 1.404, .31), shift(ASHTRAY, -.56, 1.397, .25),
+    cam = camera(t, POST_CREDITS_DURATION, shift(ASHTRAY, -.67, 1.404, .31), shift(ASHTRAY, -.56, 1.397, .25),
                  shift(ASHTRAY, .025, 1.132, .000), fov=43, near=.022)
     tiny = ashtray_sergei(t, yaw=facing(ASHTRAY, cam.eye))
     props = (*ashtray_set(), *cigarette(tiny, t, cam))
-    subtitle = line(t, (.74, ''), (4.54, 'Серёга\nНу что, до встречи во второй части!'))
-    return Frame(cam, (tiny,), props, night=.16, dusk=.56, subtitle=subtitle)
+    return Frame(cam, (tiny,), props, night=.16, dusk=.56, subtitle=post_credits_caption(t))
 
 
 SHOTS = {
@@ -787,5 +793,5 @@ SHOTS = {
     'ending_fired': (FIRED_DURATION, ending_fired),
     'epilogue': (EPILOGUE_DURATION, epilogue),
     'credits': (CREDITS_DURATION, credits),
-    'post_credits': (4.8, post_credits),
+    'post_credits': (POST_CREDITS_DURATION, post_credits),
 }

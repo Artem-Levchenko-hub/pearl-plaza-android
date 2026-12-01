@@ -64,16 +64,16 @@ final class LiveCutscene {
         GRISHA_BALCONY("grisha_balcony", 14.1f, true,
                 new Cue(0f, 1.9583f, Speaker.NONE, "Адмирала Черокова, 22 · Подъезд 5 · 6-й этаж"),
                 new Cue(2.68f, 6.47f, Speaker.WOMAN, "Женщина: А-а-а!")),
-        CANAL_LIFT("canal_lift", 15.4f, true,
-                new Cue(.18f, 3.25f, Speaker.SERYOGA, "Серёга: Это Ёрмунганд из God of War. Денис, попробуй его поднять."),
-                new Cue(3.50f, 4.65f, Speaker.DENIS, "Денис: Раз… два…"),
-                new Cue(5.10f, 7.76f, Speaker.SERYOGA, "Серёга: Хули ты думал? 35 тонн."),
-                new Cue(8.65f, 10.30f, Speaker.MARK, "Марк: Это хуй!"),
-                new Cue(11.20f, 15.04f, Speaker.SERYOGA, "Серёга: Чтобы его уменьшить, полей холодной водой. Стопроцентная тактика.")),
+        CANAL_LIFT("canal_lift", 16.7f, true,
+                new Cue(.18f, 4.56f, Speaker.SERYOGA, "Серёга: Это Ёрмунганд из God of War. Денис, попробуй его поднять."),
+                new Cue(4.80f, 5.95f, Speaker.DENIS, "Денис: Раз… два…"),
+                new Cue(6.40f, 9.06f, Speaker.SERYOGA, "Серёга: Хули ты думал? 35 тонн."),
+                new Cue(9.95f, 11.60f, Speaker.MARK, "Марк: Это хуй!"),
+                new Cue(12.50f, 16.34f, Speaker.SERYOGA, "Серёга: Чтобы его уменьшить, полей холодной водой. Стопроцентная тактика.")),
         CANAL_BUCKET("canal_bucket", 10.25f, true,
                 new Cue(1.125f, 2.375f, Speaker.DENIS, "Денис: Сейчас наберу воды."),
                 new Cue(5.78f, 6.56f, Speaker.GRISHA, "Гриша: Держи ровно."),
-                new Cue(6.63f, 7.72f, Speaker.SERYOGA, "Серёга: Теперь обратно к змею.")),
+                new Cue(6.63f, 8.08f, Speaker.SERYOGA, "Серёга: Теперь обратно к змею.")),
         CANAL_SNAKE("canal_snake", 6.95f, true,
                 new Cue(.15f, 1.68f, Speaker.SERYOGA, "Серёга: Ведро наготове?"),
                 new Cue(2.11f, 3.49f, Speaker.DENIS, "Денис: Сейчас полью."),
@@ -100,15 +100,15 @@ final class LiveCutscene {
                 new Cue(0.4583f, 2.9583f, Speaker.ARTEM, "Артём: Я же говорил, что я навайбкодю зелье."),
                 new Cue(2.9583f, 5.625f, Speaker.DENIS, "Денис: Погоди. Ты его прямо сейчас сцеживаешь?"),
                 new Cue(5.625f, 7.9583f, Speaker.ARTEM, "Артём: Да. Держи, Серёга, пока свежее."),
-                new Cue(10.6667f, 13.125f, Speaker.SERYOGA, "Серёга: О! Больше не надо жить в кармане."),
+                new Cue(10.6667f, 13.125f, Speaker.SERYOGA, "Серёга: Да мне и в кармане заебись было."),
                 new Cue(13.125f, 15.5417f, Speaker.GRISHA, "Гриша: Напёрсток-то ему оставьте.")),
         CREDITS("credits", 9.45f, true,
                 new Cue(.10f, 2.42f, Speaker.NONE, "Жемчужная Плаза · Собрать пацанов"),
                 new Cue(6.45f, 9.41f, Speaker.NONE, "Денис, Марк, Серёга · Артём, Гриша и Лиза")),
-        POST_CREDITS("post_credits", 5.75f, true,
+        POST_CREDITS("post_credits", 7.0f, true,
                 new Cue(.10f, 1.20f, Speaker.NONE, "Чуть раньше, у КБ"),
-                new Cue(1.20f, 3.4583f, Speaker.SERYOGA, "Серёга: Джинна встретите — скажите «пожалуйста»."),
-                new Cue(3.4583f, 5.75f, Speaker.SERYOGA, "Серёга: Ну что, до встречи во второй части!"));
+                new Cue(1.20f, 3.86f, Speaker.SERYOGA, "Серёга: Джинна встретите? Пошлите его нахуй!"),
+                new Cue(4.00f, 6.86f, Speaker.SERYOGA, "Серёга: Ну что, до встречи во второй части!"));
 
         private static final Shot[] ALL = values();
         final String id;
@@ -147,11 +147,15 @@ final class LiveCutscene {
     }
 
     private static final float RETURN_SECONDS = .48f;
+    private static final float AUDIO_STALL_TIMEOUT = 3f;
     final Shot shot;
     private final boolean mountedPocketRoute;
     private volatile float time;
     private volatile boolean skipRequested, finished;
     private volatile float skipAge = -1f;
+    private volatile boolean followsAudio, firstFrameDrawn;
+    private volatile int audioPosition;
+    private float audioStall;
     private float skipWeight;
     private double cameraTurn = Double.NaN;
 
@@ -165,7 +169,7 @@ final class LiveCutscene {
         time = Math.max(0f, Math.min(shot.duration - .05f, positionMillis / 1000f));
     }
 
-    static final int TIMELINE_REVISION = 7;
+    static final int TIMELINE_REVISION = 8;
 
     static int resumePosition(Shot shot, int position, int timelineRevision) {
         if (shot == null || timelineRevision == 0 && (shot.authored || shot == Shot.SERYOGA)) return 0;
@@ -178,6 +182,7 @@ final class LiveCutscene {
         if (timelineRevision < 6 && (shot == Shot.GRISHA_WAIT || shot == Shot.DENIS_DOOR)) return 0;
         if (timelineRevision < 7 && (shot == Shot.CANAL_LIFT || shot == Shot.CANAL_BUCKET
                 || shot == Shot.CANAL_SNAKE || shot == Shot.DENIS_DOOR || shot == Shot.DENIS_PARTY)) return 0;
+        if (timelineRevision < 8 && (shot == Shot.CANAL_LIFT || shot == Shot.POST_CREDITS)) return 0;
         if (timelineRevision < 2) {
             switch (shot) {
                 case CREDITS:
@@ -205,6 +210,16 @@ final class LiveCutscene {
     boolean finishedForSave() { return finished || skipRequested; }
     void requestSkip() { skipRequested = true; }
 
+    void followAudio() {
+        audioPosition = position();
+        followsAudio = true;
+    }
+
+    boolean followsAudio() { return followsAudio; }
+    boolean readyToStartAudio() { return !followsAudio || firstFrameDrawn; }
+    void setAudioPosition(int position) { audioPosition = position; }
+    void continueWithoutAudio() { followsAudio = false; }
+
     float fade() {
         if (!shot.authored || inGameplay()) return 0f;
         if (skipAge >= 0f) return smooth(skipAge / RETURN_SECONDS);
@@ -219,10 +234,17 @@ final class LiveCutscene {
             skipAge = 0f;
         }
         if (skipAge >= 0f) skipAge += dt;
-        else time = Math.min(shot.duration, time + dt);
+        else if (followsAudio) {
+            float played = Math.min(shot.duration, audioPosition / 1000f);
+            if (played > time) {
+                time = played;
+                audioStall = 0f;
+            } else if ((audioStall += dt) >= AUDIO_STALL_TIMEOUT) continueWithoutAudio();
+        } else time = Math.min(shot.duration, time + dt);
     }
 
     void frameRendered() {
+        if (followsAudio) firstFrameDrawn = true;
         if (time >= shot.duration || skipAge >= RETURN_SECONDS) finished = true;
     }
 
