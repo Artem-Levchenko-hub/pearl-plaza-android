@@ -2,10 +2,12 @@ package ru.pearl.walk;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.EnumSet;
 
 /** Exercises scene timing, authored 3D playback and the cast against the shipped district. */
 public final class LiveCutsceneCheck {
     private static final float DT = 1f / 60f;
+    private static final int VLAD_CAST_SLOT = 13; // CAST_SLOT in export_live_cutscenes.py
 
     private static void require(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
@@ -49,6 +51,8 @@ public final class LiveCutsceneCheck {
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.VLAD_RETURN, 7_500, 2) == 0
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.POCKET_ROUTE, 5_900, 3) == 0
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.POCKET_ROUTE, 5_900, 4) == 5_900
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.ARTEM_WAKES, 10_500, 4) == 0
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.ARTEM_WAKES, 10_500, 5) == 10_500
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.VLAD_FIRST, 4_350, 2) == 4_350
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.EPILOGUE, 6_200, 1) == 6_200,
                 "Only changed scene timelines restart when coming from a previous release");
@@ -59,6 +63,11 @@ public final class LiveCutsceneCheck {
         require(bakery.caption().equals("Лиза: Артём снова ебало топит?"), "Liza recognises the errand");
         bakery.advance(2f);
         require(bakery.caption().equals("Денис: Да он уже в сиськи сопли напускал."), "Denis answers at the counter");
+        LiveCutscene wakes = new LiveCutscene(LiveCutscene.Shot.ARTEM_WAKES, 11_500);
+        LiveCutscene doorstep = new LiveCutscene(LiveCutscene.Shot.DENIS_DOOR, 1_500);
+        require(wakes.speaker() == LiveCutscene.Speaker.ARTEM && wakes.caption().contains("излечу")
+                        && doorstep.speaker() == LiveCutscene.Speaker.ARTEM && doorstep.caption().contains("опаздывает"),
+                "Artem promises the cure and is waiting outside Denis's birthday party");
         for (LiveCutscene.Shot scene : new LiveCutscene.Shot[]{LiveCutscene.Shot.GRISHA_CALL, LiveCutscene.Shot.GRISHA_WAIT,
                 LiveCutscene.Shot.GRISHA_HALL, LiveCutscene.Shot.GRISHA_BALCONY}) {
             for (LiveCutscene.Cue cue : scene.cues) require(cue.speaker != LiveCutscene.Speaker.MARK, "Mark waits silently");
@@ -124,6 +133,9 @@ public final class LiveCutsceneCheck {
 
     private static void checkAuthoredScenes() throws Exception {
         Path assets = Path.of("app/src/main/assets/story");
+        EnumSet<LiveCutscene.Shot> partySequence = EnumSet.of(LiveCutscene.Shot.DENIS_DOOR,
+                LiveCutscene.Shot.DENIS_PARTY, LiveCutscene.Shot.ENDING_DIRECTOR, LiveCutscene.Shot.ENDING_FIRED,
+                LiveCutscene.Shot.EPILOGUE, LiveCutscene.Shot.CREDITS, LiveCutscene.Shot.POST_CREDITS);
         int frameCount = 0, shots = 0;
         for (LiveCutscene.Shot shot : LiveCutscene.Shot.values()) {
             if (!shot.authored) continue;
@@ -131,9 +143,19 @@ public final class LiveCutsceneCheck {
             require(Math.abs(shot.duration - data.duration()) <= 1f / data.hz + .001f,
                     "Duration mismatch in " + shot.id);
             require(shot.cues.length > 0, "Dialogue missing in " + shot.id);
+            boolean withoutVlad = partySequence.contains(shot);
+            if (withoutVlad) {
+                for (LiveCutscene.Cue cue : shot.cues)
+                    require(cue.speaker != LiveCutscene.Speaker.VLAD && !cue.caption.contains("Влад"),
+                            "Vlad subtitle in " + shot.id);
+            }
             for (int frame = 0; frame < data.frameCount; frame++) {
                 BirthdayStageData.Frame view = data.sample((frame + .25f) / data.hz);
                 require(view.npcCount + view.dogCount > 0 || view.hero.present, "No cast in " + shot.id);
+                if (withoutVlad) {
+                    for (int i = 0; i < view.npcCount; i++)
+                        require(view.npcs[i].id >>> 4 != VLAD_CAST_SLOT, "Vlad cast slot in " + shot.id);
+                }
             }
             frameCount += data.frameCount;
             shots++;

@@ -379,9 +379,8 @@ final class BirthdayScenario {
                 break;
             case ARTEM_WAKE:
                 advance(Stage.GRISHA_CALL, Clip.ARTEM_WAKES,
-                        "Артём: Вот теперь проснулся.",
-                        "Артём: После медкомиссии привезу Серёге зелье.",
-                        "Артём: И скажи Лизе, что я помню.");
+                        "Артём: Пройду медкомиссию и навайбкодю зелье.",
+                        "Артём: На дне рождения излечу этого пиздюшка.");
                 break;
             case GRISHA_CALL:
                 advance(Stage.GRISHA_WAIT, Clip.GRISHA_CALL);

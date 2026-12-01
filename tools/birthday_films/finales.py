@@ -13,14 +13,12 @@ DIRECTOR_DURATION, FIRED_DURATION = 14.6, 15.0
 DIRECTOR_DIALOGUE = (
     (.20, 1.85, 'Все территории собраны'),
     (2.15, 5.78, 'Денис\nВсе точки наши. Я всё ещё директор «Яндекс Лавки»!'),
-    (7.16, 9.78, 'Влад\nМистер бизнес! Поднимем бокалы за Дениса.'),
     (11.12, 13.56, 'Лиза\nДеньги в сторону. Тут ещё полный стол!'),
 )
 
 FIRED_DIALOGUE = (
     (.20, 2.12, 'Территории собраны не все'),
     (2.34, 5.44, 'Денис\nМеня уволили. Из запасов батон и водка.'),
-    (6.40, 8.65, 'Влад\nЗа наше новоселье на картонке.'),
     (11.14, 14.20, 'Денис\nМарк! Я не про это занюхивать говорил.'),
 )
 
@@ -249,13 +247,7 @@ def desolate_blocking(t, origin, wake_hand):
     nape = actor_point(artem, (.026, 1.616, .123), t, head=True)
     palm, denis_glass = _drinking_glass(denis, t, sip)
     denis = replace(denis, hands=(wake_hand(denis, palm, 1.), wake_hand(denis, nape, grip)))
-
-    toast = envelope(t, 6.40, 6.94, 8.03, 8.43)
-    vlad = Actor('vlad', at(origin, -.064, .048, .045), -2.58, motion='crouch', drop=.36,
-                 arms=mix((.48, .91, .52, 1.18), (.48, .91, 1.04, 2.37), toast),
-                 head_pitch=.14, gaze=-.38 * turn)
-    vlad_hand = npc_hand(vlad, t, right=True)
-    return denis, vlad, artem, (*denis_glass, *glass(at(vlad_hand, 0., .023)))
+    return denis, artem, denis_glass
 
 
 def sniffing_mark(t, origin):
@@ -301,7 +293,7 @@ def _mark_reaction(t, dog):
 
 
 def fired_scene(t, origin, apartment_set, pocket, wake_hand, loaf):
-    denis, vlad, artem, cups = desolate_blocking(t, origin, wake_hand)
+    denis, artem, drink_props = desolate_blocking(t, origin, wake_hand)
     look = envelope(t, 11.52, 12.34, 13.76, 14.71)
     lift_arm = envelope(t, 10.86, 11.43, 12.68, 14.45)
     grisha = Actor('grisha', at(origin, 1.52, 0., .81), yaw=-.12,
@@ -336,6 +328,6 @@ def fired_scene(t, origin, apartment_set, pocket, wake_hand, loaf):
         eye = mix((.53, 1.33, 1.88), (.85, 1.27, 1.84), reaction)
         target = mix(at(origin, 1.77, 1.02, 1.21), head(.058, 1.086, -.70), .77 * reaction)
         camera = Camera(at(origin, *eye), target, fov=mix(48., 44., reaction), near=.038)
-    props = (*fired_set(origin, apartment_set, loaf), *cups, rim, *expression)
-    return Frame(camera, (denis, vlad, grisha, artem, tiny), props,
+    props = (*fired_set(origin, apartment_set, loaf), *drink_props, rim, *expression)
+    return Frame(camera, (denis, grisha, artem, tiny), props,
                  world=False, dusk=.57, subtitle=caption(t, FIRED_DIALOGUE), checklist=4, dogs=(dog,))

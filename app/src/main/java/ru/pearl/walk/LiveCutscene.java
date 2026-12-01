@@ -46,12 +46,12 @@ final class LiveCutscene {
         BAKERY_LIZA("bakery_liza", 6.7f, true,
                 new Cue(.75f, 2.54f, Speaker.LIZA, "Лиза: Артём снова ебало топит?"),
                 new Cue(2.70f, 5.47f, Speaker.DENIS, "Денис: Да он уже в сиськи сопли напускал.")),
-        ARTEM_WAKES("artem_wakes", 10.9f, true,
+        ARTEM_WAKES("artem_wakes", 13.2f, true,
                 new Cue(0.6667f, 2.375f, Speaker.DENIS, "Денис: Артём, я хлеб принёс."),
                 new Cue(2.53f, 5.03f, Speaker.ARTEM, "Артём: Поднимите мои сиськи."),
-                new Cue(5.09f, 6.49f, Speaker.ARTEM, "Артём: Вот. Теперь вижу."),
-                new Cue(6.85f, 8.88f, Speaker.ARTEM, "Артём: Пройду медкомиссию и навайбкодю зелье."),
-                new Cue(8.99f, 10.87f, Speaker.ARTEM, "Артём: На день рождения привезу его Серёге.")),
+                new Cue(5.09f, 6.53f, Speaker.ARTEM, "Артём: О, вот теперь и вижу."),
+                new Cue(6.85f, 10.69f, Speaker.ARTEM, "Артём: Пройду медкомиссию и навайбкодю зелье."),
+                new Cue(10.81f, 13.05f, Speaker.ARTEM, "Артём: На дне рождения излечу этого пиздюшка.")),
         GRISHA_CALL("grisha_call", 8.4f,
                 new Cue(.22f, 4.94f, Speaker.DENIS, "Денис: Гриш, я от поликлиники иду к тебе. Давай навстречу."),
                 new Cue(5.13f, 7.62f, Speaker.GRISHA, "Гриша: Сейчас выйду и пойду тебе навстречу.")),
@@ -79,36 +79,32 @@ final class LiveCutscene {
                 new Cue(2.11f, 3.49f, Speaker.DENIS, "Денис: Сейчас полью."),
                 new Cue(5.16f, 6.88f, Speaker.PASSERBY, "Рыбак: Теперь на удочку можно.")),
         DENIS_DOOR("denis_door", 7.95f, true,
+                new Cue(.28f, 3.13f, Speaker.ARTEM, "Артём: Этот пидор, блять, как всегда опаздывает нахуй."),
                 new Cue(3.25f, 4.7083f, Speaker.DENIS, "Денис: Ну вот, пришли."),
                 new Cue(5.80f, 6.97f, Speaker.MARK, "Марк: Все на месте?"),
                 new Cue(7.04f, 7.94f, Speaker.DENIS, "Денис: Заходите.")),
-        DENIS_PARTY("denis_party", 6.2f, true,
+        DENIS_PARTY("denis_party", 6.70f, true,
                 new Cue(0f, 1.7083f, Speaker.NONE, "Квартира Дениса"),
                 new Cue(1.7083f, 3.4583f, Speaker.DENIS, "Денис: Все собрались. Начинаем!"),
                 new Cue(3.4583f, 5.2083f, Speaker.GRISHA, "Гриша: Я даже уши не задел в дверях."),
-                new Cue(5.19f, 6.19f, Speaker.NONE, "Все: С днём рождения!")),
+                new Cue(5.2083f, 6.67f, Speaker.NONE, "Все: С днём рождения!")),
         ENDING_DIRECTOR("ending_director", 14.6f, true,
                 new Cue(.20f, 1.85f, Speaker.NONE, "Все территории собраны"),
                 new Cue(2.15f, 5.78f, Speaker.DENIS, "Денис: Все точки наши. Я всё ещё директор «Яндекс Лавки»!"),
-                new Cue(7.16f, 9.78f, Speaker.VLAD, "Влад: Мистер бизнес! Поднимем бокалы за Дениса."),
                 new Cue(11.12f, 13.56f, Speaker.LIZA, "Лиза: Деньги в сторону. Тут ещё полный стол!")),
         ENDING_FIRED("ending_fired", 15f, true,
                 new Cue(.20f, 2.12f, Speaker.NONE, "Территории собраны не все"),
                 new Cue(2.34f, 5.44f, Speaker.DENIS, "Денис: Меня уволили. Из запасов батон и водка."),
-                new Cue(6.40f, 8.65f, Speaker.VLAD, "Влад: За наше новоселье на картонке."),
                 new Cue(11.14f, 14.20f, Speaker.DENIS, "Денис: Марк! Я не про это занюхивать говорил.")),
         EPILOGUE("epilogue", 15.6f, true,
-                new Cue(0.4583f, 2.9583f, Speaker.ARTEM, "Артём: Я же говорил, что навайбкодю зелье."),
+                new Cue(0.4583f, 2.9583f, Speaker.ARTEM, "Артём: Я же говорил, что я навайбкодю зелье."),
                 new Cue(2.9583f, 5.625f, Speaker.DENIS, "Денис: Погоди. Ты его прямо сейчас сцеживаешь?"),
                 new Cue(5.625f, 7.9583f, Speaker.ARTEM, "Артём: Да. Держи, Серёга, пока свежее."),
                 new Cue(10.6667f, 13.125f, Speaker.SERYOGA, "Серёга: О! Больше не надо жить в кармане."),
                 new Cue(13.125f, 15.5417f, Speaker.GRISHA, "Гриша: Напёрсток-то ему оставьте.")),
         CREDITS("credits", 9.45f, true,
                 new Cue(.10f, 2.42f, Speaker.NONE, "Жемчужная Плаза · Собрать пацанов"),
-                new Cue(2.60f, 3.70f, Speaker.NONE, "Хор: Король свитипса!"),
-                new Cue(3.88f, 5.00f, Speaker.NONE, "Хор: Мясная дубина!"),
-                new Cue(5.18f, 6.30f, Speaker.NONE, "Хор: Мистер бизнес!"),
-                new Cue(6.45f, 9.41f, Speaker.NONE, "Денис, Влад, Марк, Серёга · Артём, Гриша и Лиза")),
+                new Cue(6.45f, 9.41f, Speaker.NONE, "Денис, Марк, Серёга · Артём, Гриша и Лиза")),
         POST_CREDITS("post_credits", 5.75f, true,
                 new Cue(.10f, 1.20f, Speaker.NONE, "Чуть раньше, у КБ"),
                 new Cue(1.20f, 3.4583f, Speaker.SERYOGA, "Серёга: Джинна встретите — скажите «пожалуйста»."),
@@ -163,7 +159,7 @@ final class LiveCutscene {
         time = Math.max(0f, Math.min(shot.duration - .05f, positionMillis / 1000f));
     }
 
-    static final int TIMELINE_REVISION = 4;
+    static final int TIMELINE_REVISION = 5;
 
     static int resumePosition(Shot shot, int position, int timelineRevision) {
         if (shot == null || timelineRevision == 0 && (shot.authored || shot == Shot.SERYOGA)) return 0;
@@ -171,6 +167,8 @@ final class LiveCutscene {
                 || shot == Shot.GRISHA_CALL || shot == Shot.GRISHA_HALL || shot == Shot.CANAL_LIFT)) return 0;
         if (timelineRevision < 4 && (shot == Shot.SERYOGA || shot == Shot.POCKET_ROUTE
                 || shot == Shot.CLINIC_BENCH || shot == Shot.ARTEM_WAKES || shot == Shot.GRISHA_WAIT)) return 0;
+        if (timelineRevision < 5 && (shot == Shot.ARTEM_WAKES || shot == Shot.DENIS_DOOR
+                || shot == Shot.DENIS_PARTY)) return 0;
         if (timelineRevision < 2) {
             switch (shot) {
                 case CREDITS:

@@ -22,6 +22,8 @@ DENIS_ENTRY = (55., 0., 219.35)
 DENIS_HOME = (55., 8.4, 213.05)
 CANAL = (-44., 0., 367.65)
 CANAL_BUCKET = (-54., 0., 367.65)
+ARTEM_WAKE_DURATION, DENIS_PARTY_DURATION = 13.2, 6.70
+EPILOGUE_DURATION, CREDITS_DURATION = 15.6, 9.45
 
 CREAM = '#f0e2c7'
 WALNUT = '#695143'
@@ -257,17 +259,17 @@ def artem_wakes(t):
     elif t < 6.31:
         view = artem_closeup()
     else:
-        view = camera(t-6.31,4.59,shift(CLINIC,2.58,1.55,1.53),shift(CLINIC,2.32,1.58,1.31),
+        view = camera(t-6.31,ARTEM_WAKE_DURATION-6.31,shift(CLINIC,2.58,1.55,1.53),shift(CLINIC,2.32,1.58,1.31),
                       shift(CLINIC, .11, .98, .42),shift(CLINIC, .23,1.08,.31),fov=47)
-    subtitle = line(t,(.66,''),(2.36,'Денис\nАртём, я хлеб принёс.'),(2.53,''),
-                    (5.03,'Артём\nПоднимите мои сиськи.'),(5.36,''),
-                    (6.30,'Артём\nВот. Теперь вижу.'),(7.68,''),
-                    (9.10,'Артём\nПройду медкомиссию и навайбкодю зелье.'),
-                    (10.82,'Артём\nНа день рождения привезу его Серёге.'))
-    tiny,rim = pocket(denis,t,pointing=t>=9.09)
+    subtitle = line(t,(.6667,''),(2.375,'Денис\nАртём, я хлеб принёс.'),(2.53,''),
+                    (5.03,'Артём\nПоднимите мои сиськи.'),(5.09,''),
+                    (6.53,'Артём\nО, вот теперь и вижу.'),(6.85,''),
+                    (10.69,'Артём\nПройду медкомиссию и навайбкодю зелье.'),(10.81,''),
+                    (13.05,'Артём\nНа дне рождения излечу этого пиздюшка.'))
+    tiny,rim = pocket(denis,t,pointing=t>=10.81)
     bread_turn = mix(heading-.30,pi/2,smooth(t,3.21,3.86))
     return Frame(view,(denis,artem,tiny),(*clinic_set(),*loaf(bread,yaw=bread_turn,scale=.83),rim),
-                 subtitle=subtitle,checklist=2 if t<10.30 else 3)
+                 subtitle=subtitle,checklist=2 if t<13.05 else 3)
 
 
 def grisha_call(t):
@@ -561,19 +563,19 @@ def apartment_set(*, full=True, dessert=True):
 def party_cast(t, *, full=True, dance=False):
     center = shift(DENIS_HOME, 0., 0., -.75)
     slots = (
-        ('denis', -1.95, -.07), ('grisha', .71, -1.83),
-        ('mark', -1.48, -2.01), ('vlad', 2.17, -.69),
-        ('artem', -.35, -1.91), ('liza', -1.92, 1.00),
+        ('denis', -1.95, -.07, 0), ('grisha', .71, -1.83, 1),
+        ('mark', -1.48, -2.01, 2),
+        ('artem', -.35, -1.91, 4), ('liza', -1.92, 1.00, 5),
     )
     cast = []
-    for i, (name, x, z) in enumerate(slots):
+    for name, x, z, phase_offset in slots:
         if name == ('mark' if full else 'liza'):
             continue
         at = shift(DENIS_HOME, x, 0., z)
-        if dance and name in ('vlad', 'liza'):
-            cast.append(looked(name, at, center, motion='dance', phase=t * 6.5 + i * .41, power=.73))
+        if dance and name == 'liza':
+            cast.append(looked(name, at, center, motion='dance', phase=t * 6.5 + phase_offset * .41, power=.73))
         else:
-            cast.append(looked(name, at, center, gaze=.15 * sin(t * 1.5 + i),
+            cast.append(looked(name, at, center, gaze=.15 * sin(t * 1.5 + phase_offset),
                                arms=(-.85, -.55, -.35, -.78) if name == 'denis' else None))
     return tuple(cast)
 
@@ -588,22 +590,20 @@ def party_dog(t):
 def denis_party(t):
     if t < 1.69:
         denis = walk('denis', shift(DENIS_ENTRY, -.78, 0., 3.47), DENIS_ENTRY, t, .05, 1.65)
-        vlad = walk('vlad', shift(DENIS_ENTRY, .99, 0., 4.03), shift(DENIS_ENTRY, .92, 0., .21),
-                    t, .05, 1.65)
         start = shift(DENIS_ENTRY, -.22, 0., 4.56)
         door = shift(DENIS_ENTRY, -.04, 0., 1.02)
         mark = DogActor(mix(start, door, progress(t, .05, 1.65)), facing(start, door),
                         'Walk', t*1.21, blend=smooth(t, .05, .24)*(1.-smooth(t, 1.45, 1.65)))
         cam = camera(t, 1.69, shift(DENIS_ENTRY, 2.68, 1.90, 7.22), shift(DENIS_ENTRY, 2., 1.72, 6.82),
                      shift(DENIS_ENTRY, .07, 1.61, -.64), fov=51)
-        return Frame(cam, (denis, vlad), dusk=.68, subtitle='Квартира Дениса', checklist=4,
+        return Frame(cam, (denis,), dusk=.68, subtitle='Квартира Дениса', checklist=4,
                      dogs=(mark,))
     cast = party_cast(t, dance=True)
     tiny, rim = pocket(cast[0], t)
     cam = camera(t - 1.69, 4.51, shift(DENIS_HOME, -2.67, 1.64, 3.08), shift(DENIS_HOME, -1.25, 1.69, 2.63),
                  shift(DENIS_HOME, .04, 1.18, -.87), shift(DENIS_HOME, -.28, 1.22, -.67), fov=57)
-    subtitle = line(t, (3.44, 'Денис\nВсе собрались. Теперь можно праздновать!'),
-                    (5.19, 'Гриша\nЯ даже уши не задел в дверях.'), (6.02, 'Все\nС днём рождения!'))
+    subtitle = line(t, (3.4583, 'Денис\nВсе собрались. Начинаем!'),
+                    (5.2083, 'Гриша\nЯ даже уши не задел в дверях.'), (6.67, 'Все\nС днём рождения!'))
     return Frame(cam, (*cast, tiny), (*apartment_set(), rim), dusk=.38, subtitle=subtitle, checklist=4,
                  dogs=(party_dog(t),))
 
@@ -671,7 +671,7 @@ def epilogue_view(t, group):
     close = smooth(t, 1.78, 2.73)
     transfer = smooth(t, 5.22, 6.58)
     wide = smooth(t, 8.93, 10.57)
-    end = smooth(t, 10.58, 15.6)
+    end = smooth(t, 10.58, EPILOGUE_DURATION)
     eye = mix((-1.36, 1.54, 1.56), (-1.54, 1.49, .88), close)
     eye = mix(eye, (-.58, 1.48, .93), transfer)
     target = mix((-1.52, 1.30, -.33), (-1.59, 1.24, -.28), close)
@@ -714,8 +714,6 @@ def epilogue(t):
                    head_pitch=.23 * reaction, arms=(.26, .66, .48 + .28 * reaction, .89 + .41 * reaction))
     grisha = looked('grisha', shift(DENIS_HOME, -.04, 0., -1.64), seryoga.at,
                     arms=mix((.05, .18, .10, .22), (.37, .82, .44, .91), proud))
-    vlad = looked('vlad', shift(DENIS_HOME, 1.92, 0., -.54), seryoga.at, motion='dance',
-                  phase=t * 6.5, power=.60 * proud)
     liza = looked('liza', shift(DENIS_HOME, -2.37, 0., -.95), seryoga.at, arms=(.41, 1.16, .41, 1.16))
     bread = local(liza.at, liza.yaw, .01, 1.10, -.34)
     props.extend(loaf(bread, yaw=liza.yaw, scale=.78))
@@ -724,24 +722,36 @@ def epilogue(t):
     mark_at = shift(DENIS_HOME, 1.66, 0., 1.13)
     mark = DogActor(mark_at, facing(mark_at, seryoga.at), clock=t * .74,
                     head_yaw=.10 * sin(t * 3.4), head_pitch=-.12 * proud)
-    subtitle = line(t, (.44, ''), (2.93, 'Артём\nЯ же говорил, что навайбкодю зелье.'),
+    subtitle = line(t, (.44, ''), (2.93, 'Артём\nЯ же говорил, что я навайбкодю зелье.'),
                     (5.60, 'Денис\nПогоди. Ты его прямо сейчас сцеживаешь?'),
                     (7.94, 'Артём\nДа. Держи, Серёга, пока свежее.'), (10.63, ''),
                     (13.12, 'Серёга\nО! Больше не надо жить в кармане.'),
                     (15.51, 'Гриша\nНапёрсток-то ему оставьте.'))
-    return Frame(epilogue_view(t, (-.30, 1.09, -.46)), (artem, seryoga, denis, grisha, vlad, liza),
+    return Frame(epilogue_view(t, (-.30, 1.09, -.46)), (artem, seryoga, denis, grisha, liza),
                  tuple(props), world=False, dusk=.38, subtitle=subtitle, checklist=4, dogs=(mark,))
 
 
 def credits(t):
-    cast = (Actor('vlad', VLAD, yaw=.12, motion='dance', phase=t * 6.35), *vlad_group(t))
-    view = camera(t, 9.45, shift(VLAD, 1.21, 1.84, -5.44), shift(VLAD, -1.68, 2.34, -6.41),
-                  shift(VLAD, .05, 1.23, .64), shift(VLAD, .03, 1.31, .88), fov=53)
-    subtitle = line(t, (2.42, 'Жемчужная Плаза\nСобрать пацанов'),
-                    (3.70, 'Хор\nКороль свитипса!'), (5.00, 'Хор\nМясная дубина!'),
-                    (6.30, 'Хор\nМистер бизнес!'),
-                    (9.41, 'Денис, Влад, Марк, Серёга\nАртём, Гриша и Лиза'))
-    return Frame(view, cast, dusk=.75, subtitle=subtitle)
+    # Continue from the group shot after Серёга has returned to full size.
+    room = epilogue(EPILOGUE_DURATION + t)
+    drift = smooth(t, 0., CREDITS_DURATION)
+    view = replace(room.camera,
+                   eye=mix(room.camera.eye, shift(DENIS_HOME, .15, 1.80, 3.21), drift),
+                   target=mix(room.camera.target, shift(DENIS_HOME, .03, 1.02, -.47), drift),
+                   fov=mix(room.camera.fov, 58., drift))
+    turn = .54 * smooth(t, .30, 2.65)
+
+    def look_toward_camera(at, yaw):
+        difference = facing(at, view.eye) - yaw
+        return turn * ((difference + pi) % tau - pi)
+
+    cast = tuple(replace(actor, gaze=actor.gaze + look_toward_camera(actor.at, actor.yaw))
+                 for actor in room.actors)
+    mark, = room.dogs
+    mark = replace(mark, head_yaw=mark.head_yaw + look_toward_camera(mark.at, mark.yaw))
+    subtitle = line(t, (.10, ''), (2.42, 'Жемчужная Плаза\nСобрать пацанов'), (6.45, ''),
+                    (9.41, 'Денис, Марк, Серёга\nАртём, Гриша и Лиза'))
+    return replace(room, camera=view, actors=cast, subtitle=subtitle, checklist=None, dogs=(mark,))
 
 
 def post_credits(t):
@@ -759,16 +769,16 @@ SHOTS = {
     'pocket_route': (POCKET_ROUTE_DURATION, pocket_route),
     'clinic_bench': (CLINIC_BENCH_DURATION, clinic_bench),
     'bakery_liza': (6.7, bakery_liza),
-    'artem_wakes': (10.9, artem_wakes),
+    'artem_wakes': (ARTEM_WAKE_DURATION, artem_wakes),
     'grisha_call': (7.65, grisha_call),
     'grisha_wait': (GRISHA_WAIT_DURATION, grisha_wait),
     'grisha_hall': (6.8, grisha_hall),
     'vlad_again': (5.9, vlad_again),
     'canal_snake': (6.95, canal_snake),
-    'denis_party': (6.2, denis_party),
+    'denis_party': (DENIS_PARTY_DURATION, denis_party),
     'ending_director': (DIRECTOR_DURATION, ending_director),
     'ending_fired': (FIRED_DURATION, ending_fired),
-    'epilogue': (15.6, epilogue),
-    'credits': (9.45, credits),
+    'epilogue': (EPILOGUE_DURATION, epilogue),
+    'credits': (CREDITS_DURATION, credits),
     'post_credits': (4.8, post_credits),
 }
