@@ -111,17 +111,22 @@ def vlad_dance(t):
     return Frame(cam, (hero, vlad, *vlad_group(t)), subtitle=subtitle, checklist=0)
 
 
+POCKET_ROUTE_DURATION = 8.96
+CLINIC_BENCH_DURATION = 6.64
+GRISHA_WAIT_DURATION = 7.27
+
+
 def pocket_route(t):
     start = (-15.15, 0., 182.10)
     end = (-16.33, 0., 188.1)
-    denis = walk('denis', start, end, t, .08, 5.95)
+    denis = walk('denis', start, end, t, .08, 6.75)
     tiny, rim = pocket(denis, t, pointing=1.0 < t < 4.4)
-    eye = local(denis.at, denis.yaw, -.77 - .45 * smooth(t, 2.9, 5.7), 1.38, -1.64)
+    eye = local(denis.at, denis.yaw, -.77 - .45 * smooth(t, 2.9, 6.51), 1.38, -1.64)
     aim = local(denis.at, denis.yaw, -.10, 1.22, -.15)
-    subtitle = line(t, (2.19, 'Серёга\nЗахвати все «ВкусВиллы» и «Ozon Fresh».'),
-                    (3.27, 'Денис\nА если не захвачу?'),
-                    (5.23, 'Серёга\nУволят. И меня из кармана вытряхнут.'),
-                    (6.2, 'Серёга\nСтой, я перепутал поворот.'))
+    subtitle = line(t, (.06, ''), (2.28, 'Серёга\nЗахвати все «ВкусВиллы» и «Ozon Fresh».'),
+                    (2.35, ''), (3.55, 'Денис\nА если не захвачу?'), (3.63, ''),
+                    (6.43, 'Серёга\nУволят, и меня из кармана вытряхнут.'),
+                    (6.51, ''), (8.65, 'Серёга\nСтой-стой-стой-стой, я перепутал поворот.'))
     return Frame(Camera(eye, aim, fov=50, near=.024), (denis, tiny), (rim,), subtitle=subtitle, checklist=2)
 
 
@@ -159,13 +164,13 @@ def clinic_bench(t):
     if t >= 3.2:
         nurse = looked('nurse', nurse.at, CLINIC, arms=(-1.12, -1.05, -.23, -.50), gaze=.16)
     passer = looked('man', shift(CLINIC, 1.1, 0., 3.52), CLINIC, gaze=.16)
-    cam = camera(t, 5.8, shift(CLINIC, 4.65, 1.67, -2.43), shift(CLINIC, 3.67, 1.50, -2.02),
+    cam = camera(t, CLINIC_BENCH_DURATION, shift(CLINIC, 4.65, 1.67, -2.43), shift(CLINIC, 3.67, 1.50, -2.02),
                  shift(CLINIC, .39, .81, .56), fov=50)
     if t < 1.04:
         cam = artem_closeup()
-    subtitle = line(t, (1.01, ''), (2.41, 'Денис\nАртём? Ты меня слышишь?'),
-                    (3.81, 'Медсестра\nОн так всё утро лежит.'),
-                    (5.76, 'Серёга\nУ Хлебника возьми хлеб. На запах проснётся.'))
+    subtitle = line(t, (.83, ''), (2.52, 'Денис\nАртём? Ты меня слышишь?'),
+                    (2.61, ''), (3.58, 'Медсестра\nС утра лежит.'),
+                    (3.65, ''), (6.33, 'Серёга\nВозьми хлеб у Лизы. От запаха проснётся.'))
     return Frame(cam, (sleeping_artem(), denis, tiny, nurse, passer), (*clinic_set(), rim),
                  subtitle=subtitle, checklist=2)
 
@@ -254,8 +259,8 @@ def artem_wakes(t):
     else:
         view = camera(t-6.31,4.59,shift(CLINIC,2.58,1.55,1.53),shift(CLINIC,2.32,1.58,1.31),
                       shift(CLINIC, .11, .98, .42),shift(CLINIC, .23,1.08,.31),fov=47)
-    subtitle = line(t,(.66,''),(2.36,'Денис\nАртём, я хлеб принёс.'),(3.29,''),
-                    (4.07,'Артём\nПоднимите мои сиськи.'),(5.36,''),
+    subtitle = line(t,(.66,''),(2.36,'Денис\nАртём, я хлеб принёс.'),(2.53,''),
+                    (5.03,'Артём\nПоднимите мои сиськи.'),(5.36,''),
                     (6.30,'Артём\nВот. Теперь вижу.'),(7.68,''),
                     (9.10,'Артём\nПройду медкомиссию и навайбкодю зелье.'),
                     (10.82,'Артём\nНа день рождения привезу его Серёге.'))
@@ -293,11 +298,11 @@ def grisha_wait(t):
     if 2.0 < t < 4.25:
         senior = looked('elder', senior.at, GRISHA_HOME, motion='walk',
                         arms=(-.61, -1.02, -.41, -.33), phase=t * 4.8)
-    cam = camera(t, 6.5, shift(GRISHA_HOME, 2.13, 1.54, 4.24), shift(GRISHA_HOME, 1.35, 1.62, 3.04),
+    cam = camera(t, GRISHA_WAIT_DURATION, shift(GRISHA_HOME, 2.13, 1.54, 4.24), shift(GRISHA_HOME, 1.35, 1.62, 3.04),
                  shift(GRISHA_HOME, -.37, 1.07, .05), fov=50)
     subtitle = line(t, (1.49, '15 минут спустя'), (2.81, ''),
                     (4.67, 'Соседка\nОн так всю жизнь выходит.'),
-                    (6.46, 'Серёга\nПятый подъезд. Шестой этаж.'))
+                    (4.79, ''), (6.97, 'Серёга\nПятый подъезд, шестой этаж.'))
     return Frame(cam, (denis, senior), grisha_facade(), dusk=.28,
                  subtitle=subtitle, checklist=3, dogs=(mark,))
 
@@ -751,12 +756,12 @@ def post_credits(t):
 SHOTS = {
     'arrival': (5.0, arrival),
     'vlad_dance': (6.8, vlad_dance),
-    'pocket_route': (7.1, pocket_route),
-    'clinic_bench': (5.8, clinic_bench),
+    'pocket_route': (POCKET_ROUTE_DURATION, pocket_route),
+    'clinic_bench': (CLINIC_BENCH_DURATION, clinic_bench),
     'bakery_liza': (6.7, bakery_liza),
     'artem_wakes': (10.9, artem_wakes),
     'grisha_call': (7.65, grisha_call),
-    'grisha_wait': (6.5, grisha_wait),
+    'grisha_wait': (GRISHA_WAIT_DURATION, grisha_wait),
     'grisha_hall': (6.8, grisha_hall),
     'vlad_again': (5.9, vlad_again),
     'canal_snake': (6.95, canal_snake),

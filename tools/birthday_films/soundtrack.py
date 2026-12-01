@@ -217,7 +217,8 @@ def soundtrack(shot, seconds):
     if shot == 'arrival':
         steps(m,.77,4.72,8,.097)
     if shot == 'pocket_route':
-        steps(m,.22,5.79,6,.068)
+        stop, count = (6.61, 7) if seconds > 8 else (5.79, 6)
+        steps(m,.22,stop,count,.068)
     if shot == 'seryoga_ashtray':
         steps(m,.18,1.81,4,.047)
         m.add(2.50,metal(m),.25,.13)

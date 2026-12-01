@@ -36,7 +36,8 @@ public final class LiveCutsceneCheck {
             if (line != null && !text.contains(line)) { text += line + "\n"; lines++; }
         }
         require(lines >= 11 && text.contains("Да я джинна нахуй послал.") && text.contains("за удачу")
-                && text.contains("навайбкодит") && text.contains("медкомисси") && text.contains("карман"),
+                && text.contains("навайбкодит") && text.contains("медкомисси") && text.contains("Карман только")
+                && text.contains("Я тут, блять, сижу"),
                 "Seryoga tells the genie joke, toasts, and explains where to go next");
         require(new LiveCutscene(found, 15_110).seryogaToast() > .9f
                         && new LiveCutscene(found, 27_000).seryogaToast() == 0f,
@@ -46,9 +47,14 @@ public final class LiveCutsceneCheck {
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.EPILOGUE, 6_200, 0) == 0
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.OPENING, 4_350, 2) == 0
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.VLAD_RETURN, 7_500, 2) == 0
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.POCKET_ROUTE, 5_900, 3) == 0
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.POCKET_ROUTE, 5_900, 4) == 5_900
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.VLAD_FIRST, 4_350, 2) == 4_350
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.EPILOGUE, 6_200, 1) == 6_200,
                 "Only changed scene timelines restart when coming from a previous release");
+        LiveCutscene pocket = new LiveCutscene(LiveCutscene.Shot.POCKET_ROUTE, 7_850);
+        require(pocket.caption().contains("Стой-стой-стой-стой") && pocket.shot.duration > 8.65f,
+                "The repeated warning has time to play at its recorded pace");
         LiveCutscene bakery = new LiveCutscene(LiveCutscene.Shot.BAKERY_LIZA, 1_500);
         require(bakery.caption().equals("Лиза: Артём снова ебало топит?"), "Liza recognises the errand");
         bakery.advance(2f);

@@ -23,8 +23,8 @@ final class LiveCutscene {
                 new Cue(2.97f, 5.49f, Speaker.DENIS, "Денис: Молодец. Поедем вместе за Серёгой.")),
         SERYOGA("seryoga_ashtray", 34.5f,
                 new Cue(.80f, 2.95f, Speaker.NONE, "Улица Адмирала Трибуца, 7"),
-                new Cue(3.10f, 5.40f, Speaker.SERYOGA, "Серёга: Эй! Я тут вообще-то сижу!"),
-                new Cue(5.55f, 7.50f, Speaker.PASSERBY, "Прохожий: Пепельница разговаривает?.."),
+                new Cue(2.98f, 5.70f, Speaker.SERYOGA, "Серёга: Ну ёбаный в рот! Я тут, блять, сижу нахуй!"),
+                new Cue(5.76f, 7.71f, Speaker.PASSERBY, "Прохожий: Пепельница разговаривает?.."),
                 new Cue(7.80f, 9.63f, Speaker.DENIS, "Денис: Серёга? Ты куда пропал?"),
                 new Cue(9.80f, 13.30f, Speaker.SERYOGA, "Серёга: Да я джинна нахуй послал. Он меня и уменьшил."),
                 new Cue(13.52f, 15.33f, Speaker.SERYOGA, "Серёга: Ну, за удачу."),
@@ -32,33 +32,33 @@ final class LiveCutscene {
                 new Cue(18.49f, 21.99f, Speaker.SERYOGA, "Серёга: Артём навайбкодит зелье. Он у поликлиники."),
                 new Cue(22.19f, 25.83f, Speaker.SERYOGA, "Серёга: У него медкомиссия. Ищи у входа, возле лавочки."),
                 new Cue(26.07f, 28.87f, Speaker.DENIS, "Денис: Лезь в нагрудный карман. Вместе его найдём."),
-                new Cue(29.08f, 31.74f, Speaker.SERYOGA, "Серёга: Спроси меня, если собьёшься."),
-                new Cue(31.95f, 33.93f, Speaker.SERYOGA, "Серёга: Карман не застёгивай!")),
-        POCKET_ROUTE("pocket_route", 7.1f, true,
+                new Cue(29.08f, 31.74f, Speaker.SERYOGA, "Серёга: Меня спроси, если собьёшься."),
+                new Cue(31.95f, 33.93f, Speaker.SERYOGA, "Серёга: Карман только не застёгивай!")),
+        POCKET_ROUTE("pocket_route", 8.96f, true,
                 new Cue(.06f, 2.28f, Speaker.SERYOGA, "Серёга: Захвати все «ВкусВиллы» и «Ozon Fresh»."),
                 new Cue(2.35f, 3.55f, Speaker.DENIS, "Денис: А если не захвачу?"),
-                new Cue(3.63f, 5.65f, Speaker.SERYOGA, "Серёга: Уволят. И меня из кармана вытряхнут."),
-                new Cue(5.72f, 7.08f, Speaker.SERYOGA, "Серёга: Стой, я перепутал поворот.")),
-        CLINIC_BENCH("clinic_bench", 5.8f, true,
+                new Cue(3.63f, 6.43f, Speaker.SERYOGA, "Серёга: Уволят, и меня из кармана вытряхнут."),
+                new Cue(6.51f, 8.65f, Speaker.SERYOGA, "Серёга: Стой-стой-стой-стой, я перепутал поворот.")),
+        CLINIC_BENCH("clinic_bench", 6.64f, true,
                 new Cue(.83f, 2.52f, Speaker.DENIS, "Денис: Артём? Ты меня слышишь?"),
                 new Cue(2.61f, 3.58f, Speaker.PASSERBY, "Медсестра: С утра лежит."),
-                new Cue(3.65f, 5.79f, Speaker.SERYOGA, "Серёга: Возьми хлеб у Лизы. На запах проснётся.")),
+                new Cue(3.65f, 6.33f, Speaker.SERYOGA, "Серёга: Возьми хлеб у Лизы. От запаха проснётся.")),
         BAKERY_LIZA("bakery_liza", 6.7f, true,
                 new Cue(.75f, 2.54f, Speaker.LIZA, "Лиза: Артём снова ебало топит?"),
                 new Cue(2.70f, 5.47f, Speaker.DENIS, "Денис: Да он уже в сиськи сопли напускал.")),
         ARTEM_WAKES("artem_wakes", 10.9f, true,
                 new Cue(0.6667f, 2.375f, Speaker.DENIS, "Денис: Артём, я хлеб принёс."),
-                new Cue(3.10f, 4.28f, Speaker.ARTEM, "Артём: Поднимите мои сиськи."),
+                new Cue(2.53f, 5.03f, Speaker.ARTEM, "Артём: Поднимите мои сиськи."),
                 new Cue(5.09f, 6.49f, Speaker.ARTEM, "Артём: Вот. Теперь вижу."),
                 new Cue(6.85f, 8.88f, Speaker.ARTEM, "Артём: Пройду медкомиссию и навайбкодю зелье."),
                 new Cue(8.99f, 10.87f, Speaker.ARTEM, "Артём: На день рождения привезу его Серёге.")),
         GRISHA_CALL("grisha_call", 8.4f,
                 new Cue(.22f, 4.94f, Speaker.DENIS, "Денис: Гриш, я от поликлиники иду к тебе. Давай навстречу."),
                 new Cue(5.13f, 7.62f, Speaker.GRISHA, "Гриша: Сейчас выйду и пойду тебе навстречу.")),
-        GRISHA_WAIT("grisha_wait", 6.5f, true,
+        GRISHA_WAIT("grisha_wait", 7.27f, true,
                 new Cue(0f, 1.5f, Speaker.NONE, "15 минут спустя"),
                 new Cue(2.81f, 4.67f, Speaker.PASSERBY, "Соседка: Он так всю жизнь выходит."),
-                new Cue(4.79f, 6.46f, Speaker.SERYOGA, "Серёга: Пятый подъезд. Шестой этаж.")),
+                new Cue(4.79f, 6.97f, Speaker.SERYOGA, "Серёга: Пятый подъезд, шестой этаж.")),
         GRISHA_HALL("grisha_hall", 3.9f,
                 new Cue(.18f, 3.68f, Speaker.SERYOGA, "Серёга: Гриша девушек до паники боится. Разъеби их.")),
         GRISHA_BALCONY("grisha_balcony", 14.1f, true,
@@ -163,16 +163,16 @@ final class LiveCutscene {
         time = Math.max(0f, Math.min(shot.duration - .05f, positionMillis / 1000f));
     }
 
-    static final int TIMELINE_REVISION = 3;
+    static final int TIMELINE_REVISION = 4;
 
     static int resumePosition(Shot shot, int position, int timelineRevision) {
         if (shot == null || timelineRevision == 0 && (shot.authored || shot == Shot.SERYOGA)) return 0;
         if (timelineRevision < 3 && (shot == Shot.OPENING || shot == Shot.VLAD_RETURN
                 || shot == Shot.GRISHA_CALL || shot == Shot.GRISHA_HALL || shot == Shot.CANAL_LIFT)) return 0;
+        if (timelineRevision < 4 && (shot == Shot.SERYOGA || shot == Shot.POCKET_ROUTE
+                || shot == Shot.CLINIC_BENCH || shot == Shot.ARTEM_WAKES || shot == Shot.GRISHA_WAIT)) return 0;
         if (timelineRevision < 2) {
             switch (shot) {
-                case SERYOGA:
-                case POCKET_ROUTE:
                 case CREDITS:
                 case BAKERY_LIZA:
                 case GRISHA_BALCONY:
@@ -258,7 +258,7 @@ final class LiveCutscene {
 
     float seryogaTransfer() { return skipAge >= 0f ? 1f : smooth((time - 28.12f) / 2.78f); }
 
-    float seryogaStartled() { return span(time, 2.93f, 3.23f, 4.04f, 5.54f); }
+    float seryogaStartled() { return span(time, 2.93f, 3.23f, 4.19f, 5.70f); }
 
     float seryogaToast() { return span(time, 13.54f, 15.04f, 15.32f, 16.12f); }
 
