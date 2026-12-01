@@ -1,30 +1,61 @@
 """Verify the packaged 3D scenes and their local sound assets."""
 from pathlib import Path
+from struct import Struct
 import sys
 from zipfile import ZIP_STORED, ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1] / 'app/src/main/assets'
+EXTERIORS = {
+    'bakery-exterior.site': ('bakery_liza.bin',),
+    'grisha-exterior.site': ('grisha_wait.bin', 'grisha_balcony.bin'),
+}
+PCS_HEADER = Struct('<4sIII')
+PROP = Struct('<II22f')
+
+
+def read_scenery(path):
+    wire = path.read_bytes()
+    magic, _, frames, count = PCS_HEADER.unpack_from(wire)
+    if magic != b'PCS1' or len(wire) < PCS_HEADER.size + count * PROP.size:
+        raise ValueError(f'Invalid scenery records in {path.name}')
+    start = PCS_HEADER.size
+    return frames, set(PROP.iter_unpack(wire[start:start + count * PROP.size]))
+
+
+def check_exteriors(root):
+    for name, shots in EXTERIORS.items():
+        frames, exterior = read_scenery(root / 'story' / name)
+        if frames != 1 or not any(prop[1] == 1 for prop in exterior):
+            raise ValueError(f'{name} needs a static exterior with a sign')
+        for shot in shots:
+            _, scenery = read_scenery(root / 'story' / shot)
+            if not exterior <= scenery:
+                raise ValueError(f'{shot} has different scenery from gameplay at {name}')
 
 
 def check(apk):
+    check_exteriors(ROOT)
     stages = {p.stem for p in (ROOT / 'story').glob('*.bin')} - {'props'}
-    if len(stages) != 18:
-        raise ValueError(f'Expected 18 authored 3D scenes, got {len(stages)}')
-    native = {'arrival', 'vlad_dance', 'park_mark', 'mark_bond', 'vlad_again', 'seryoga_ashtray'}
+    if len(stages) != 17:
+        raise ValueError(f'Expected 17 3D sets, got {len(stages)}')
+    native = {'arrival', 'vlad_dance', 'park_mark', 'mark_bond', 'vlad_again', 'seryoga_ashtray', 'grisha_call'}
     audio = {f'story-audio/{name}.m4a' for name in stages | native}
     scenes = {f'story/{name}.bin' for name in stages | {'props'}} | {'story/ink.png', 'seryoga-thimble.bin'}
+    scenes.update(f'story/{name}' for name in EXTERIORS)
+    scenes.update({'mark-dog.bin', 'grisha-hall.json'})
+    music = 'story-audio/grisha_hall_fight.ogg'
 
     with ZipFile(apk) as archive:
         if any(name.lower().endswith('.mp4') for name in archive.namelist()):
             raise ValueError('An MP4 remains in the game package')
-        for name in sorted(scenes | audio):
+        for name in sorted(scenes | audio | {music}):
             info = archive.getinfo('assets/' + name)
-            if name in audio and info.compress_type != ZIP_STORED:
+            if (name in audio or name == music) and info.compress_type != ZIP_STORED:
                 raise ValueError(f'{name} needs an openable audio file descriptor')
             if archive.read(info) != (ROOT / name).read_bytes():
                 raise ValueError(f'{name} differs from its source asset')
-    print(f'{len(stages)} authored 3D scenes, {len(audio)} audio tracks and Seryoga’s thimble verified, no MP4 assets.')
+    print(f'{len(stages)} 3D sets, {len(audio)} voice tracks, the hallway score and both story façades verified.')
 
 
 if __name__ == '__main__':

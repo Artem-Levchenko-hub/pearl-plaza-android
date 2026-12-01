@@ -11,6 +11,8 @@ import java.util.Arrays;
 /** One authored camera, cast and props sequence from the packaged PCS1 assets. */
 final class BirthdayStageData {
     static final int WORLD = 1, CUTOUT = 2, HARD_CUT = 4;
+    static final int VLAD_GUEST_MODEL = 4;
+    static final int DOG_BRACE = 4;
     static final int MAX_STATIC_PROPS = 128, MAX_FRAME_PROPS = 256, MAX_MESHES = 32;
     private static final int MAX_NPCS = 16, MAX_DOGS = 4;
     private static final int MAX_BYTES = 24 * 1024 * 1024;
@@ -156,7 +158,7 @@ final class BirthdayStageData {
         frame.npcCount = readInt(data, 0, MAX_NPCS, "NPC count", check);
         for (int i = 0; i < frame.npcCount; i++) {
             Npc npc = frame.npcs[i];
-            npc.model = readInt(data, 0, 3, "NPC model", check);
+            npc.model = readInt(data, 0, VLAD_GUEST_MODEL, "NPC model", check);
             npc.id = readInt(data, 0, Integer.MAX_VALUE, "cast ID", check);
             if (check)
                 for (int earlier = 0; earlier < i; earlier++)
@@ -177,7 +179,7 @@ final class BirthdayStageData {
         frame.dogCount = readInt(data, 0, MAX_DOGS, "dog count", check);
         for (int i = 0; i < frame.dogCount; i++) {
             Dog dog = frame.dogs[i];
-            dog.clip = readInt(data, 0, 3, "dog animation", check);
+            dog.clip = readInt(data, 0, DOG_BRACE, "dog animation", check);
             readFloats(data, dog.pose, check);
         }
         frame.propCount = readInt(data, 0, MAX_FRAME_PROPS, "frame prop count", check);

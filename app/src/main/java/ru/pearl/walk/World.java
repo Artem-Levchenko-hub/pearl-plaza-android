@@ -23,7 +23,11 @@ final class World {
     final float spawnX, spawnZ, spawnYaw;
 
     World(Context context) throws Exception {
-        JSONObject scene = new JSONObject(text(context,"world.json"));
+        this(context, "world.json");
+    }
+
+    World(Context context, String asset) throws Exception {
+        JSONObject scene = new JSONObject(text(context, asset));
         waterData=scene.optJSONObject("water");
         JSONObject indoor = scene.optJSONObject("interior");
         interior = indoor==null?null:new IndoorSupport(indoor);

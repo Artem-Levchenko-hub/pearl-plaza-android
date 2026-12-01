@@ -50,6 +50,8 @@ final class NpcSystem {
     private static final float FALL_BODY_ANGLE = (float) Math.atan2(FALL_BODY_DEPTH, FALL_BODY_HEIGHT);
     private static final int FALL_PROBES = 15;
     private static final float VEHICLE_CONTACT_LEVEL = .84f;
+    private static final float MARK_CONTACT_LEVEL = .55f, MARK_HALF_LENGTH = 1.03f;
+    private static final float MARK_GALLOP_SPEED = 4.6f, MARK_HARD_CLOSING = 3.7f;
     private static final float VEHICLE_SWEEP_SPACING = .17f;
     private static final float VEHICLE_MOTION_SPACING = .11f;
     private static final float VEHICLE_DROP = 11.4f;
@@ -87,7 +89,7 @@ final class NpcSystem {
         float startle, guard, running, lookYaw, stepClearance, attackPose;
         float storyDance, storyCrouch, storyCheer;
         int storySpectator = -1;
-        boolean onBicycle, storyDog, storyDogMounted;
+        boolean onBicycle, storyDog, storyDogMounted, storyOnMark;
         float storyDogScale, storyDogAir;
         NpcRagdoll ragdoll;
         Cue cue = Cue.NONE;
@@ -104,7 +106,7 @@ final class NpcSystem {
         private float vehicleTilt, vehicleTwist, vehicleHeading, vehicleAnchorX, vehicleAnchorZ;
         private float recoveryX, recoveryZ;
         private boolean vehicleReturning;
-        private boolean scanning, relocated;
+        private boolean scanning, relocated, replacedByImpact;
         private int health, targetId, blockedTargetId;
         private float blockedX, blockedZ;
         private StreetRoute street;
@@ -250,7 +252,7 @@ final class NpcSystem {
         slot.progressZ = z;
         slot.closest = Float.POSITIVE_INFINITY;
         slot.detourSide = (slot.id & 1) == 0 ? 1 : -1;
-        slot.scanning = slot.relocated = false;
+        slot.scanning = slot.relocated = slot.replacedByImpact = false;
         slot.lastHeard = noiseRevision;
         slot.recoil = slot.fall = slot.kneel = slot.impactX = slot.impactZ = 0f;
         slot.fallExtent = 1f;
@@ -259,7 +261,7 @@ final class NpcSystem {
         slot.startle = slot.guard = slot.dangerMissing = slot.attackPose = 0f;
         slot.storyDance = slot.storyCrouch = slot.storyCheer = 0f;
         slot.storySpectator = -1;
-        slot.storyDog = slot.storyDogMounted = false;
+        slot.storyDog = slot.storyDogMounted = slot.storyOnMark = false;
         slot.storyDogScale = 1f;
         slot.storyDogAir = 0f;
         if (slot.ragdoll != null) slot.ragdoll.stop();
@@ -286,7 +288,7 @@ final class NpcSystem {
 
     Actor actorAt(int slot) {
         Actor actor = actors[slot];
-        return actor.id >= 0 ? actor : null;
+        return actor.id >= 0 && !actor.replacedByImpact ? actor : null;
     }
 
     Actor find(int id) {
@@ -390,6 +392,21 @@ final class NpcSystem {
     void vehicleSweep(float fromX, float fromY, float fromZ, float fromHeading,
                       float toX, float toY, float toZ, float toHeading,
                       float halfWidth, float halfLength, float dt) {
+        bodySweep(fromX, fromY, fromZ, fromHeading, toX, toY, toZ, toHeading,
+                halfWidth, halfLength, VEHICLE_CONTACT_LEVEL, dt, null);
+    }
+
+    /** Consumes Mark's committed movement using the mounted footprint. */
+    void markSweep(float fromX, float fromY, float fromZ, float fromHeading,
+                   float toX, float toY, float toZ, float toHeading, float dt, ImpactEffects effects) {
+        if (effects == null) return;
+        bodySweep(fromX, fromY, fromZ, fromHeading, toX, toY, toZ, toHeading,
+                Runner.MOUNT_RADIUS, MARK_HALF_LENGTH, MARK_CONTACT_LEVEL, dt, effects);
+    }
+
+    private void bodySweep(float fromX, float fromY, float fromZ, float fromHeading,
+                           float toX, float toY, float toZ, float toHeading,
+                           float halfWidth, float halfLength, float level, float dt, ImpactEffects markEffects) {
         if (!(dt > 0f && dt <= .25f) || !(halfWidth > 0f && halfWidth <= 3f)
                 || !(halfLength > 0f && halfLength <= 5f)
                 || !finite(fromHeading) || !finite(toHeading)) return;
@@ -403,36 +420,37 @@ final class NpcSystem {
         float margin = reach + RADIUS;
         float minX = Math.min(fromX, toX) - margin, maxX = Math.max(fromX, toX) + margin;
         float minZ = Math.min(fromZ, toZ) - margin, maxZ = Math.max(fromZ, toZ) + margin;
+        float minY = Math.min(fromY, toY) - level, maxY = Math.max(fromY, toY) + level;
         for (Actor a : actors) {
-            if (a.id < 0 || a.storyDogMounted || a.reactingToImpact() || a.state == State.STAGGER
+            if (a.id < 0 || a.storyDogMounted || a.storyOnMark || a.reactingToImpact() || a.state == State.STAGGER
                     || a.state == State.FALL || a.state == State.DOWN
+                    || markEffects != null && a.kind == Kind.STORY
                     || a.x < minX || a.x > maxX || a.z < minZ || a.z > maxZ
-                    || a.y < Math.min(fromY, toY) - VEHICLE_CONTACT_LEVEL
-                    || a.y > Math.max(fromY, toY) + VEHICLE_CONTACT_LEVEL) continue;
+                    || a.y < minY || a.y > maxY) continue;
             // If the body was already around this actor, its continued motion is
             // part of the old contact. Only a later entrance can apply another impulse.
-            if (vehicleContains(a, fromX, fromY, fromZ, angle, halfWidth, halfLength)) continue;
+            if (bodyContains(a, fromX, fromY, fromZ, angle, halfWidth, halfLength, level)) continue;
             for (int sample = 1; sample <= steps; sample++) {
                 float end = (float) sample / steps;
-                if (!vehicleContains(a, fromX + dx * end, fromY + dy * end, fromZ + dz * end,
-                        angle + turn * end, halfWidth, halfLength)) continue;
+                if (!bodyContains(a, fromX + dx * end, fromY + dy * end, fromZ + dz * end,
+                        angle + turn * end, halfWidth, halfLength, level)) continue;
                 float start = (float) (sample - 1) / steps;
                 for (int refine = 0; refine < 5; refine++) {
                     float mid = (start + end) * .5f;
-                    if (vehicleContains(a, fromX + dx * mid, fromY + dy * mid, fromZ + dz * mid,
-                            angle + turn * mid, halfWidth, halfLength)) end = mid;
+                    if (bodyContains(a, fromX + dx * mid, fromY + dy * mid, fromZ + dz * mid,
+                            angle + turn * mid, halfWidth, halfLength, level)) end = mid;
                     else start = mid;
                 }
-                vehicleContact(a, fromX + dx * end, fromY + dy * end, fromZ + dz * end,
-                        angle + turn * end, halfWidth, halfLength, dx, dz, turn, dt);
+                bodyContact(a, fromX + dx * end, fromY + dy * end, fromZ + dz * end,
+                        angle + turn * end, halfWidth, halfLength, dx, dz, turn, dt, markEffects);
                 break;
             }
         }
     }
 
-    private static boolean vehicleContains(Actor a, float x, float y, float z, float heading,
-                                           float halfWidth, float halfLength) {
-        if (Math.abs(a.y - y) > VEHICLE_CONTACT_LEVEL) return false;
+    private static boolean bodyContains(Actor a, float x, float y, float z, float heading,
+                                        float halfWidth, float halfLength, float level) {
+        if (Math.abs(a.y - y) > level) return false;
         float dx = a.x - x, dz = a.z - z;
         float c = cosine(heading), s = sine(heading);
         float across = Math.max(0f, Math.abs(c * dx + s * dz) - halfWidth);
@@ -448,7 +466,7 @@ final class NpcSystem {
         float vx = dx / dt, vz = dz / dt;
         float radius = Runner.RADIUS + RADIUS, response = 0f;
         for (Actor actor : actors) {
-            if (actor.id < 0 || actor.storyDog || actor.reactingToImpact() || actor.state == State.FALL
+            if (actor.id < 0 || actor.storyDog || actor.storyOnMark || actor.reactingToImpact() || actor.state == State.FALL
                     || actor.state == State.DOWN || actor.state == State.STAGGER
                     || Math.abs(actor.y - toY) > .44f) continue;
             float ax = fromX - actor.x, az = fromZ - actor.z;
@@ -476,8 +494,8 @@ final class NpcSystem {
         return response;
     }
 
-    private void vehicleContact(Actor a, float x, float y, float z, float heading, float halfWidth,
-                                float halfLength, float dx, float dz, float turn, float dt) {
+    private void bodyContact(Actor a, float x, float y, float z, float heading, float halfWidth,
+                             float halfLength, float dx, float dz, float turn, float dt, ImpactEffects markEffects) {
         float c = cosine(heading), s = sine(heading);
         float wx = a.x - x, wz = a.z - z;
         float across = Math.max(-halfWidth, Math.min(halfWidth, c * wx + s * wz));
@@ -489,13 +507,38 @@ final class NpcSystem {
         nx /= separation;
         nz /= separation;
         float vx = (dx - turn * edgeZ) / dt, vz = (dz + turn * edgeX) / dt;
-        // The footprint scales the animation for larger and smaller in-game rides.
-        float size = .52f + .48f * clampUnit((halfWidth * halfLength - .13f) / 1.33f);
-        float closing = (vx * nx + vz * nz) * size;
+        float closing = vx * nx + vz * nz;
+        boolean mounted = markEffects != null;
+        if (!mounted) {
+            // The footprint scales the animation for larger and smaller in-game rides.
+            closing *= .52f + .48f * clampUnit((halfWidth * halfLength - .13f) / 1.33f);
+        }
         if (closing < .75f || !finite(closing)) return;
-        if (!environment.lineClear(x + edgeX + .085f * nx, y + .58f, z + edgeZ + .085f * nz,
-                a.x, a.y + .58f, a.z)) return;
+        float sightX = mounted ? x : x + edgeX + .085f * nx;
+        float sightZ = mounted ? z : z + edgeZ + .085f * nz;
+        if (!environment.lineClear(sightX, y + .58f, sightZ, a.x, a.y + .58f, a.z)) return;
+        float gallopTravel = MARK_GALLOP_SPEED * dt;
+        if (mounted && closing >= MARK_HARD_CLOSING && dx * dx + dz * dz >= gallopTravel * gallopTravel) {
+            markEffects.pedestrianImpact(a.x, a.y, a.z, nx, nz, clampUnit((closing - MARK_HARD_CLOSING) / 3.4f));
+            replaceAfterMarkImpact(a);
+            return;
+        }
         beginImpact(a, nx, nz, vz * nx - vx * nz, clampUnit((closing - .75f) / 9.25f), false);
+    }
+
+    private static void replaceAfterMarkImpact(Actor a) {
+        if (a.kind == Kind.RIVAL) {
+            // Territory progress still needs this ID. A cyclist observes defeat and releases its bike.
+            a.contactsLeft = 0;
+            a.state = State.DOWN;
+            a.replacedByImpact = true;
+            return;
+        }
+        if (a.street != null) {
+            a.street.actor = -1;
+            a.street = null;
+        }
+        a.id = -1;
     }
 
     private void beginImpact(Actor a, float nx, float nz, float tangent, float strength, boolean player) {
@@ -667,11 +710,11 @@ final class NpcSystem {
         recordFootfall(dt, heroX, heroY, heroZ, heroTargetable, heroSpeed, heroPhase, heroGrounded);
         if (streets.length != 0 && finite(heroX) && finite(heroZ)) refreshStreets(dt, heroX, heroZ);
         for (Actor a : actors) {
-            if (a.id < 0) continue;
+            if (a.id < 0 || a.replacedByImpact) continue;
             a.elapsed += dt;
             if (a.elapsed >= 10f) a.elapsed -= 10f;
             a.cueAge += dt;
-            if (a.onBicycle) continue;
+            if (a.onBicycle || a.storyOnMark) continue;
             if (a.reactingToImpact()) {
                 tickVehicleContact(a, dt);
             } else if (!a.vehicleReturning || !returnAfterVehicle(a, dt, heroX, heroY, heroZ)) {
@@ -1520,7 +1563,8 @@ final class NpcSystem {
     private boolean occupied(Actor ignored, float x, float y, float z, float radius) {
         float gap = radius + RADIUS;
         for (Actor other : actors) {
-            if (other == ignored || other.id < 0 || (other.kind == Kind.HUMAN && other.state == State.DOWN)
+            if (other == ignored || other.id < 0 || other.replacedByImpact || other.storyOnMark
+                    || (other.kind == Kind.HUMAN && other.state == State.DOWN)
                     || Math.abs(other.y - y) >= 1.45f) continue;
             if (distance2(x, z, other.x, other.z) < gap * gap) return true;
         }

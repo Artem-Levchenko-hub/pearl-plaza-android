@@ -134,7 +134,7 @@ class Titles:
             draw.rounded_rectangle((margin,margin,margin + length + 22,margin+27), radius=6, fill=(11,14,20,198))
             draw.text((margin+11,margin+13), text, font=font, fill=(245,243,237), anchor='lm')
         if frame.checklist is not None:
-            font, text = self.small_font, f'Собрано: {frame.checklist}/5'
+            font, text = self.small_font, f'Собрано: {frame.checklist}/4'
             length = draw.textlength(text, font=font)
             x = width - margin - length - 29
             draw.rounded_rectangle((x,margin,width-margin,margin+27), radius=6, fill=(11,14,20,193))

@@ -15,6 +15,14 @@ public final class LiveCutsceneCheck {
         require(LiveCutscene.Shot.forClip("arrival") == LiveCutscene.Shot.OPENING, "opening uses the district renderer");
         require(LiveCutscene.Shot.forClip("vlad_dance") == LiveCutscene.Shot.VLAD_FIRST, "first Vlad encounter is live");
         require(LiveCutscene.Shot.forClip("vlad_again") == LiveCutscene.Shot.VLAD_RETURN, "return to Vlad is live");
+        LiveCutscene phone = new LiveCutscene(LiveCutscene.Shot.GRISHA_CALL, 2_200);
+        LiveCutscene advice = new LiveCutscene(LiveCutscene.Shot.GRISHA_HALL, 1_900);
+        require(phone.inGameplay() && phone.caption().contains("от поликлиники")
+                        && advice.inGameplay() && advice.caption().contains("до паники"),
+                "The moving phone call and hallway advice are timed dialogue during play");
+        phone.advance(3.6f);
+        require(phone.speaker() == LiveCutscene.Speaker.GRISHA && phone.caption().contains("навстречу"),
+                "Grisha agrees to meet Denis on the way");
         require(LiveCutscene.Shot.forClip("park_mark") == LiveCutscene.Shot.MARK_MEET
                         && LiveCutscene.Shot.forClip("mark_bond") == LiveCutscene.Shot.MARK_BOND,
                 "both Mark scenes use the district renderer");
@@ -36,7 +44,9 @@ public final class LiveCutsceneCheck {
         require(LiveCutscene.resumePosition(found, 12_400, 1) == 0
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.GRISHA_BALCONY, 6_200, 1) == 0
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.EPILOGUE, 6_200, 0) == 0
-                        && LiveCutscene.resumePosition(LiveCutscene.Shot.OPENING, 4_350, 0) == 4_350
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.OPENING, 4_350, 2) == 0
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.VLAD_RETURN, 7_500, 2) == 0
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.VLAD_FIRST, 4_350, 2) == 4_350
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.EPILOGUE, 6_200, 1) == 6_200,
                 "Only changed scene timelines restart when coming from a previous release");
         LiveCutscene bakery = new LiveCutscene(LiveCutscene.Shot.BAKERY_LIZA, 1_500);
@@ -73,10 +83,15 @@ public final class LiveCutsceneCheck {
         opening.frameRendered();
         require(opening.finished(), "completion waits for the last gameplay frame");
 
-        LiveCutscene returned = new LiveCutscene(LiveCutscene.Shot.VLAD_RETURN, 3900);
-        require(returned.speaker() == LiveCutscene.Speaker.GIRL && returned.caption().contains("Помогу"),
-                "a resumed encounter shows the correct part of the conversation");
-        for (int i = 0; i < 500; i++) returned.advance(DT);
+        LiveCutscene returned = new LiveCutscene(LiveCutscene.Shot.VLAD_RETURN, 2600);
+        require(returned.speaker() == LiveCutscene.Speaker.DENIS && returned.caption().contains("одолжи"),
+                "Denis makes the request before the guest says anything");
+        returned.advance(3.3f);
+        require(returned.speaker() == LiveCutscene.Speaker.VLAD, "Vlad addresses the guest after Denis asks");
+        returned.advance(2.6f);
+        require(returned.speaker() == LiveCutscene.Speaker.GIRL && returned.caption().contains("сяду за тобой"),
+                "the guest agrees to sit behind Denis");
+        returned.advance(LiveCutscene.Shot.VLAD_RETURN.duration);
         require(returned.cameraWeight() == 0f && returned.walk() == 0f, "the conversation hands back the native view");
         returned.frameRendered();
         require(returned.finished(), "the encounter finishes naturally");
@@ -131,10 +146,14 @@ public final class LiveCutsceneCheck {
             }
             if (shot == LiveCutscene.Shot.CANAL_LIFT) {
                 require(new LiveCutscene(shot, 1_000).caption().contains("Ёрмунганд из God of War"), "Seryoga starts the encounter");
-                BirthdayStageData.Frame flight = data.sample(5.72f);
-                require(scale(flight, 3) < .23f && actorDepth(flight, 3) > .45f
-                        && actor(flight, 3).pose[1] - flight.hero.base[1] > 1.4f,
-                        "Seryoga flies behind Denis during the push");
+                for (float t = 3.35f; t <= 8.25f; t += .10f) {
+                    BirthdayStageData.Frame shove = data.sample(t);
+                    float lift = actor(shove, 3).pose[1] - shove.hero.base[1];
+                    require(scale(shove, 3) < .23f && Math.abs(actorDepth(shove, 3)) < .31f && lift > .68f && lift < 1.21f,
+                            "The pocket must hold Seryoga during the lift and push at " + t);
+                }
+                require(new LiveCutscene(shot, 5_720).caption().contains("35 тонн"),
+                        "Seryoga tells Denis the weight after the push");
                 require(data.sample(9.22f).dogCount == 1
                         && new LiveCutscene(shot, 9_220).speaker() == LiveCutscene.Speaker.MARK,
                         "Mark speaks after sniffing the serpent");
@@ -153,7 +172,7 @@ public final class LiveCutsceneCheck {
                 require(scale(data.sample(13f), 3) > .95f, "Seryoga regains full height");
             }
         }
-        require(shots == 18 && LiveCutscene.Shot.values().length == 24, "The complete story is staged in 3D");
+        require(shots == 16 && LiveCutscene.Shot.values().length == 24, "The complete story stays in the game engine");
         System.out.println("All " + shots + " authored 3D scenes and " + frameCount + " keyframes read by the game.");
     }
 
@@ -191,7 +210,7 @@ public final class LiveCutsceneCheck {
         NpcSystem.Actor vlad = cast.find(cast.spawn(NpcSystem.Kind.STORY, place.x, place.z, 0, 0));
         require(vlad != null, "Vlad's actual position must be reachable");
         VladCrowd crowd = new VladCrowd(cast);
-        crowd.update(DT, player, vlad, true);
+        crowd.update(DT, player, vlad, true, false);
         for (int i = 0; i < 5; i++) {
             NpcSystem.Actor girl = crowd.girl(i);
             require(girl != null && girl.kind == NpcSystem.Kind.STORY,
@@ -206,7 +225,7 @@ public final class LiveCutsceneCheck {
         }
         int heard = 0;
         for (int i = 0; i < 1500; i++) {
-            crowd.update(DT, player, vlad, true);
+            crowd.update(DT, player, vlad, true, false);
             int caller = crowd.takeCall();
             if (caller < 0) continue;
             require(caller == heard % 5 && crowd.caption() != null,
@@ -215,7 +234,7 @@ public final class LiveCutsceneCheck {
         }
         require(heard >= 6, "the calls must repeat even while the player never starts the scene");
         player.z -= 80f;
-        crowd.update(DT, player, vlad, true);
+        crowd.update(DT, player, vlad, true, false);
         for (int i = 0; i < 5; i++) require(crowd.girl(i) == null, "a distant audience frees its actor slots");
         require(crowd.takeCall() == -1 && crowd.caption() == null, "the distant audience stays silent");
         System.out.println("Five mapped spectators, " + heard + " recurring individual calls, and range cleanup verified.");

@@ -40,6 +40,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private long nextVoiceCheck;
     private Scene scene;
     private BirthdayStageAudio birthdayAudio;
+    private HallMusic hallMusic;
     private Controls controls;
     private Button checkpointButton;
     private final DesktopInput.MouseDrag mouseDrag=new DesktopInput.MouseDrag();
@@ -68,6 +69,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         try{scene=new Scene(this,new World(this));}catch(Exception e){throw new IllegalStateException(e);}
         birthdayAudio=new BirthdayStageAudio(this);
+        hallMusic=new HallMusic(this);
         SharedPreferences saved=getPreferences(MODE_PRIVATE);
         int birthdayProgress=saved.getInt(BIRTHDAY_PROGRESS,0);
         scene.birthday.restoreState(state==null?birthdayProgress:state.getInt(BIRTHDAY_PROGRESS,birthdayProgress));
@@ -134,7 +136,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             }
             @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height){}
             @Override public void surfaceDestroyed(SurfaceHolder holder){
-                hasSurface=false;hintedFps=-1;birthdayAudio.stop();stopVoice();resetInteraction();nextFrame();
+                hasSurface=false;hintedFps=-1;birthdayAudio.stop();hallMusic.stop();stopVoice();resetInteraction();nextFrame();
             }
         });
         // Only the GL buffer is scaled. Input and the map use the entire window.
@@ -269,10 +271,12 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0)d.dismiss();
             return true;
         });
+        birthdayAudio.stop();hallMusic.stop();
         stopVoice();resetInteraction();applyProfile();nextFrame();
         dialog.setOnDismissListener(d->{
             if(panel!=dialog)return;
             panel=null;
+            scene.resetPresentationTime();
             nextVoiceCheck=0;
             resetInteraction();applyProfile();nextFrame();
             immersive();
@@ -496,7 +500,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             b.putInt("territoryProgress",scene.couriers.progress.snapshot());
             b.putBoolean("territoryMode",scene.territoryMode());
             if(!scene.ready)return;
-            Runner runner=scene.runner;
+            Runner runner=scene.locationForSave();
             FenceClimb climb=runner.climb;
             boolean climbing=climb.active();
             b.putFloat("x",climbing?climb.safeX():runner.x);
@@ -617,12 +621,13 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     private boolean inCutscene(){
-        return scene.liveCutscene!=null;
+        LiveCutscene live=scene.liveCutscene;
+        return live!=null&&!live.inGameplay();
     }
 
     private boolean skipCutscene(){
         LiveCutscene live=scene.liveCutscene;
-        if(live==null)return false;
+        if(live==null||live.inGameplay())return false;
         live.requestSkip();
         birthdayAudio.stop();
         scene.audio.stopVladVoice();
@@ -678,6 +683,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
     @Override protected void onPause(){
         birthdayAudio.stop();
+        hallMusic.stop();
         active=false;stopVoice();displayManager.unregisterDisplayListener(this);
         scene.encounters.setRemoteEnabled(false);
         if(stopThermal!=null){stopThermal.run();stopThermal=null;}
@@ -689,6 +695,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
     @Override protected void onDestroy(){
         if(birthdayAudio!=null)birthdayAudio.stop();
+        if(hallMusic!=null)hallMusic.stop();
         if(voiceInput!=null)voiceInput.close();
         if(scene!=null){scene.audio.release();scene.encounters.close();}
         keyWork.shutdown();
@@ -715,33 +722,36 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             if(!playing.finished())return false;
             scene.liveCutscene=null;
             if(checkpointButton!=null)checkpointButton.setVisibility(View.VISIBLE);
-            finishBirthdayCutscene();
-            return true;
+            finishBirthdayCutscene(!playing.inGameplay());
+            return !playing.inGameplay();
         }
         if(pendingCutscene==null)pendingCutscene=scene.birthday.pollClip();
         if(pendingCutscene==null)return false;
         LiveCutscene.Shot shot=LiveCutscene.Shot.forClip(pendingCutscene);
         if(!scene.ready)return false;
         if(shot==null){
-            finishBirthdayCutscene();
+            finishBirthdayCutscene(true);
             return true;
         }
         storeBirthdayProgress();
         stopVoice();
-        resetInteraction();
-        scene.audio.pause();
-        scene.liveCutscene=new LiveCutscene(shot,restoredCutscenePosition);
-        if(checkpointButton!=null)checkpointButton.setVisibility(View.GONE);
+        LiveCutscene story=new LiveCutscene(shot,restoredCutscenePosition);
+        if(!story.inGameplay()){
+            resetInteraction();
+            scene.audio.pause();
+            if(checkpointButton!=null)checkpointButton.setVisibility(View.GONE);
+        }
+        scene.liveCutscene=story;
         return false;
     }
 
-    private void finishBirthdayCutscene(){
+    private void finishBirthdayCutscene(boolean controlsWereBlocked){
         birthdayAudio.stop();
         scene.birthday.completeClip(pendingCutscene);
         pendingCutscene=null;
         restoredCutscenePosition=0;
         storeBirthdayProgress();
-        resumeAfterBirthdayCutscene();
+        if(controlsWereBlocked)resumeAfterBirthdayCutscene();
     }
 
     private void resumeAfterBirthdayCutscene(){
@@ -755,6 +765,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     @Override public void doFrame(long now){
         if(!active||!hasSurface||panel!=null||checkpointBusy||showBirthdayCutscene())return;
         birthdayAudio.update(scene.liveCutscene);
+        hallMusic.update(scene.insideGrishaHall(),scene.hallFighting);
         int birthdayProgress=scene.birthday.saveState();
         if(ordinaryRun==null&&birthdayProgress!=savedBirthdayProgress){
             savedBirthdayProgress=birthdayProgress;
@@ -831,7 +842,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 label(c,"Загружаем квартал…",w/2,h/2+27*d,13*d,0xffd1d9d2,false,true);return;
             }
             LiveCutscene live=scene.liveCutscene;
-            if(live!=null){
+            if(live!=null&&!live.inGameplay()){
                 drawCutscene(c,live,w,h,d);
                 return;
             }
@@ -952,13 +963,18 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         }
 
         private void drawBirthday(Canvas c,BirthdayScenario.Stage stage,float centre,float d){
-            String line=scene.birthday.subtitle();
-            if(line==null)line=scene.vladCrowd.caption();
+            LiveCutscene live=scene.liveCutscene;
+            String line=live!=null&&live.inGameplay()?live.caption():scene.birthday.subtitle();
+            if(line==null&&live==null)line=scene.vladCrowd.caption();
             float width=Math.min(centre-6*d,144*d);
             fill(0xca293b39);c.drawRoundRect(centre-width,66*d,centre+width,105*d,7*d,7*d,paint);
             label(c,stage.progress,centre,81*d,13*d,0xffffdd96,true,true);
-            label(c,stage.objective,centre,97*d,11*d,0xfff8f5e7,false,true);
-            if(line!=null){
+            int remaining=scene.hallRemaining;
+            String objective=remaining<0?stage.objective:remaining==0?"Выйди из подъезда":"Соперниц осталось "+remaining+" из 5";
+            label(c,objective,centre,97*d,11*d,0xfff8f5e7,false,true);
+            if(line!=null&&live!=null&&live.inGameplay()){
+                drawCutsceneCaption(c,line,2*centre,138*d,d);
+            }else if(line!=null){
                 paint.setTypeface(plain);paint.setTextSize(12*d);
                 float half=Math.min(centre-6*d,paint.measureText(line)/2+9*d);
                 fill(0xde203332);c.drawRoundRect(centre-half,112*d,centre+half,136*d,7*d,7*d,paint);

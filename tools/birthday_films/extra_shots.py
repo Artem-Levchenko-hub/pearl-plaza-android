@@ -56,7 +56,7 @@ def _lift_hero(t, start, brace, load, grip, recoil):
 
 
 def _lift_passenger(denis, t):
-    tiny, rim = pocket(denis, t, pointing=t < 3.25 or t > 11.2)
+    tiny, rim = pocket(denis, t, pointing=t < 3.25 or 5.10 <= t < 7.76 or t > 11.2)
     # Move the pocket with the bent jacket using the authored chest pose.
     drop, lean, _, _ = _poses(denis, t)
 
@@ -68,17 +68,7 @@ def _lift_passenger(denis, t):
 
     socket = chest(-.136, 1.073, -.170)
     rim = replace(rim, at=chest(-.136, 1.141, -.191), pitch=lean * smooth(1.141, .92, 1.36))
-    if not SERPENT_RELEASE < t < 7.48:
-        return replace(tiny, at=socket), rim
-
-    u = progress(t, SERPENT_RELEASE, 7.48)
-    orbit = smooth(u, 0., .41) * (1. - smooth(u, .70, 1.))
-    height = 1.14 * sin(pi * u) ** 1.26
-    at = local(socket, denis.yaw, -.72 * orbit, height, 1.50 * orbit)
-    spin = tau * smooth(u, 0., 1.)
-    return replace(tiny, at=at, yaw=tiny.yaw + spin, motion='air', shadow=False,
-                   arms=(.27 + 1.1 * orbit, 1.27, .92 - .39 * orbit, 1.62),
-                   roll=.61 * orbit * sin(tau * u), pitch=-.34 * orbit), rim
+    return replace(tiny, at=socket), rim
 
 
 @lru_cache(maxsize=1)
@@ -143,12 +133,11 @@ def _lift_camera(t, denis, tiny, head):
         return camera(t - 3.32, 1.38, shift(CANAL, 1.51, 1.54, 1.31), shift(CANAL, 1.18, 1.29, 1.71),
                       shift(CANAL, -.66, .69, .63), shift(CANAL, -.58, .74, .68), fov=53)
     if t < 7.30:
-        follow = .63 * smooth(t, SERPENT_RELEASE, 5.69) * (1. - smooth(t, 6.67, 7.29))
-        base = shift(CANAL, -.87, 1.07, 1.15)
-        aim = mix(base, shift(tiny.at, y=.18), follow)
-        eye = mix(shift(CANAL, -3.71, 1.64, 2.65), shift(CANAL, -3.75, 1.96, 2.26),
-                  smooth(t, 4.70, 6.47))
-        return Camera(eye, aim, fov=55, near=.039)
+        close = smooth(t, 5.07, 5.68)
+        near_eye = local(denis.at, denis.yaw, -.79, 1.47, -1.34)
+        eye = mix(shift(CANAL, -3.71, 1.64, 2.65), near_eye, close)
+        aim = mix(shift(CANAL, -.87, 1.07, 1.15), shift(tiny.at, .13, .13), close)
+        return Camera(eye, aim, fov=mix(55, 45, close), near=.039)
     if t < 8.52:
         return camera(t - 7.30, 1.22, shift(CANAL, 4.1, 1.64, 3.16), shift(CANAL, 4.02, 1.31, 2.38),
                       shift(CANAL, 1.48, .76, 1.04), shift(CANAL, 2.46, .88, .43), fov=49)
@@ -190,10 +179,11 @@ def canal_lift(t):
         dust = shift(brace, offset * cos(theta), .07 + .10 * (i % 4), offset * sin(theta))
         props.append(Prop('smoke', dust, (.09, .11, .014), '#c69578', yaw=.32 * sin(theta), alpha=.19 * skid))
     text = line(t, (.18, ''), (3.25, 'Серёга\nЭто Ёрмунганд из God of War. Денис, попробуй его поднять.'),
-                (3.50, ''), (4.65, 'Денис\nРаз… два…'), (8.65, ''), (10.30, 'Марк\nЭто хуй!'),
+                (3.50, ''), (4.65, 'Денис\nРаз… два…'), (5.10, ''),
+                (7.76, 'Серёга\nХули ты думал? 35 тонн.'), (8.65, ''), (10.30, 'Марк\nЭто хуй!'),
                 (11.20, ''), (15.04, 'Серёга\nЧтобы его уменьшить, полей холодной водой. Стопроцентная тактика.'))
     return Frame(_lift_camera(t, denis, tiny, head), (denis, tiny, grisha), props, dusk=.41, subtitle=text,
-                 checklist=5, dogs=(mark,))
+                 checklist=4, dogs=(mark,))
 
 
 def bucket_mesh(center, yaw, tilt, *, filled=0.):
@@ -299,7 +289,7 @@ def canal_bucket(t):
     text = line(t,(1.11,''),(2.34,'Денис\nСейчас наберу воды.'),(5.93,''),
                 (6.69,'Гриша\nДержи ровно.'),(7.67,'Серёга\nТеперь обратно к змею.'))
     return Frame(cam,(denis,tiny,grisha),props,dusk=.41,subtitle=text,
-                 tag='Матисов канал' if 2.44<=t<4.32 else '',checklist=5)
+                 tag='Матисов канал' if 2.44<=t<4.32 else '',checklist=4)
 
 
 def entry_set(opening, pressed):
@@ -381,7 +371,7 @@ def denis_door(t):
                      (55.15,1.21,217.81),(55.00,1.20,217.34),fov=51,near=.038)
     text = line(t,(3.22,''),(4.70,'Денис\nНу вот, пришли.'),(6.30,''),
                 (7.16,'Марк\nВсе на месте?'),(7.90,'Денис\nВсе. Заходите.'))
-    return Frame(cam,(denis,tiny,*friends),props,dusk=.66,subtitle=text,checklist=5)
+    return Frame(cam,(denis,tiny,*friends),props,dusk=.66,subtitle=text,checklist=4)
 
 
 SHOTS = {'canal_lift': (CANAL_LIFT_DURATION, canal_lift), 'canal_bucket': (7.73,canal_bucket),

@@ -6,7 +6,7 @@ import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import static android.opengl.GLES20.*;
 
-/** Draws the nearby fragments as a single batch of opaque 3D pieces. */
+/** Draws nearby fragments and ground stains in one batch. */
 final class ImpactRenderer {
     private static final String VERTEX =
             "attribute vec3 aPos,aColor;uniform mat4 uVP;uniform vec3 uEye;uniform float uLight;"
@@ -19,14 +19,21 @@ final class ImpactRenderer {
             .30f,-.45f,.71f, -.16f,.81f,.11f};
     private static final int[] TRIANGLES = {0,1,2, 0,3,1, 1,3,2, 2,3,0};
     private static final float[] FACE_LIGHT = {.59f,.81f,.94f,1.05f};
+    private static final float[] REMAINS_CORNERS = {-.65f,-1f,-1.11f, .59f,-1f,-.78f,
+            .52f,-1f,.85f, -.53f,-1f,1.22f, -.38f,.20f,-1.23f, .38f,.39f,-.61f,
+            .33f,.45f,.67f, -.43f,.18f,1.04f};
+    private static final int[] REMAINS_TRIANGLES = {0,1,2, 0,2,3, 0,4,5, 0,5,1, 1,5,6, 1,6,2,
+            2,6,7, 2,7,3, 3,7,4, 3,4,0, 4,7,6, 4,6,5};
+    private static final float[] REMAINS_LIGHT = {.5f,.5f,.79f,.79f,.96f,.96f,.64f,.64f,.86f,.86f,1.18f,1.07f};
+    private static final int MAX_VERTICES = Math.max(REMAINS_TRIANGLES.length, ImpactEffects.STAIN_POINTS * 3);
     private static final int STRIDE = 6 * Float.BYTES;
 
     private final FloatBuffer vertices;
-    private final float[] corners = new float[CORNERS.length];
+    private final float[] corners = new float[REMAINS_CORNERS.length];
     private int program, vp, eye, light, buffer, array;
 
     ImpactRenderer(int capacity) {
-        vertices = ByteBuffer.allocateDirect(capacity * TRIANGLES.length * STRIDE)
+        vertices = ByteBuffer.allocateDirect(capacity * MAX_VERTICES * STRIDE)
                 .order(ByteOrder.nativeOrder()).asFloatBuffer();
     }
 
@@ -87,26 +94,62 @@ final class ImpactRenderer {
     }
 
     private void append(ImpactEffects.Piece piece) {
+        if (piece.kind == ImpactEffects.PieceKind.STAIN) {
+            if (piece.resting) appendStain(piece);
+            return;
+        }
+        boolean remains = piece.kind == ImpactEffects.PieceKind.REMAINS;
+        boolean spray = piece.kind == ImpactEffects.PieceKind.SPRAY;
+        float[] geometry = remains ? REMAINS_CORNERS : CORNERS;
         float c = (float) Math.cos(piece.angle), s = (float) Math.sin(piece.angle);
-        float pitch = piece.angle * .73f + piece.radius * 42f;
+        float pitch = remains && piece.resting ? 0f : piece.angle * .73f + piece.radius * 42f;
         float leanCos = (float) Math.cos(pitch), leanSin = (float) Math.sin(pitch);
-        float size = piece.radius;
-        for (int i = 0; i < CORNERS.length; i += 3) {
-            float x = CORNERS[i];
-            float y = CORNERS[i + 1] * leanCos - CORNERS[i + 2] * leanSin;
-            float z = CORNERS[i + 1] * leanSin + CORNERS[i + 2] * leanCos;
+        float size = spray ? piece.radius * Math.min(1f, piece.life * 14f) : piece.radius;
+        for (int i = 0; i < geometry.length; i += 3) {
+            float x = geometry[i];
+            float localY = geometry[i + 1] * (spray ? 1.55f : 1f);
+            float y = localY * leanCos - geometry[i + 2] * leanSin;
+            float z = localY * leanSin + geometry[i + 2] * leanCos;
             corners[i] = piece.x + (x * c - z * s) * size;
             corners[i + 1] = piece.y + y * size;
             corners[i + 2] = piece.z + (x * s + z * c) * size;
         }
-        float red = piece.metal ? .43f : .69f;
-        float green = piece.metal ? .46f : .61f;
-        float blue = piece.metal ? .49f : .53f;
-        for (int i = 0; i < TRIANGLES.length; i++) {
-            int offset = TRIANGLES[i] * 3;
-            float shade = FACE_LIGHT[i / 3];
+        float red, green, blue;
+        if (spray) {
+            red = .87f;
+            green = .034f;
+            blue = .071f;
+        } else if (remains) {
+            red = .38f + piece.radius * .62f;
+            green = .038f;
+            blue = .061f;
+        } else {
+            red = piece.metal ? .43f : .69f;
+            green = piece.metal ? .46f : .61f;
+            blue = piece.metal ? .49f : .53f;
+        }
+        int[] triangles = remains ? REMAINS_TRIANGLES : TRIANGLES;
+        float[] faceLight = remains ? REMAINS_LIGHT : FACE_LIGHT;
+        for (int i = 0; i < triangles.length; i++) {
+            int offset = triangles[i] * 3;
+            float shade = faceLight[i / 3];
             vertices.put(corners[offset]).put(corners[offset + 1]).put(corners[offset + 2]);
             vertices.put(red * shade).put(green * shade).put(blue * shade);
         }
+    }
+
+    private void appendStain(ImpactEffects.Piece piece) {
+        for (int i = 0; i < ImpactEffects.STAIN_POINTS; i++) {
+            vertices.put(piece.x).put(piece.y).put(piece.z);
+            vertices.put(.31f).put(.014f).put(.026f);
+            appendStainEdge(piece.stainVertices, (i + 1) % ImpactEffects.STAIN_POINTS);
+            appendStainEdge(piece.stainVertices, i);
+        }
+    }
+
+    private void appendStainEdge(float[] outline, int point) {
+        int i = point * 3;
+        vertices.put(outline[i]).put(outline[i + 1]).put(outline[i + 2]);
+        vertices.put(.46f + (point % 3) * .027f).put(.023f).put(.043f);
     }
 }

@@ -1,11 +1,11 @@
 """The two branches of the birthday finale, staged in Denis's apartment."""
 from dataclasses import replace
 from functools import lru_cache
-from math import pi, sin, tau
+from math import cos, pi, sin, tau
 
-from cast import npc_hand
+from cast import _poses, actor_point, npc_hand
 from mark_dog import DogActor
-from stagekit import Actor, Camera, Frame, Prop, facing, local, mix, progress, smooth
+from stagekit import Actor, Camera, Frame, Prop, beam, facing, local, mix, progress, smooth
 
 
 DIRECTOR_DURATION, FIRED_DURATION = 14.6, 15.0
@@ -148,7 +148,7 @@ def director_scene(t, origin, apartment_set, cast, dog, pocket):
     props = (*director_set(origin, apartment_set), pocket_rim,
              *(prop for _, tray in extras for prop in tray), *confetti)
     return Frame(camera, (denis, *cast[1:], tiny, *(actor for actor, _ in extras)), props,
-                 world=False, dusk=.37, subtitle=caption(t, DIRECTOR_DIALOGUE), checklist=5, dogs=(dog,))
+                 world=False, dusk=.37, subtitle=caption(t, DIRECTOR_DIALOGUE), checklist=4, dogs=(dog,))
 
 
 @lru_cache(maxsize=2)
@@ -192,64 +192,150 @@ def fired_set(origin, apartment_set, loaf):
     return tuple(props)
 
 
-def desolate_blocking(t, origin, wake_hand):
-    sniff = envelope(t, 8.76, 9.23, 9.62, 10.24)
-    inhale = (.77 + .23 * sin(17.5 * t)) * sniff
-    drink = envelope(t, 5.46, 6.02, 6.32, 6.78)
-    denis_at = at(origin, -.91 + .04 * sniff, .053, .14 + .09 * sniff)
-    denis_yaw = mix(2.83, 1.44, sniff)
-    denis = Actor('denis', denis_at, denis_yaw, motion='sit', drop=.40,
-                  arms=(.44, 1.10, .37, .94), lean=.20 * sniff + .10 * inhale,
-                  head_pitch=.13 - .23 * drink - .11 * inhale, gaze=.16 * sniff)
-    hand = local(denis_at, denis_yaw, mix(.21, .018, drink), mix(.576, 1.161, drink),
-                 mix(-.27, -.182, drink))
-    steady = (0., 0., 0., 0.)
-    denis = replace(denis, hands=(wake_hand(denis, hand, .97), steady))
+def _denis_point(denis, t, x, y, z, *, head=False):
+    """Place a contact on the seated hero using the shader's chest and neck pivots."""
+    drop, lean, _, _ = _poses(denis, t)
+    if head:
+        neck = smooth(y, 1.505, 1.63)
+        tilt = (denis.head_pitch - .42 * lean) * neck
+        height = y - 1.59
+        y = 1.59 + cos(tilt) * height - sin(tilt) * z
+        z = sin(tilt) * height + cos(tilt) * z
+        turn = denis.gaze * neck
+        x, z = cos(turn) * x - sin(turn) * z, sin(turn) * x + cos(turn) * z
+    angle = lean * smooth(y, .92, 1.36)
+    return local(denis.at, denis.yaw, x, .90 - drop + cos(angle) * (y - .90) - sin(angle) * z,
+                 sin(angle) * (y - .90) + cos(angle) * z)
 
-    vlad_at = at(origin, .055 - .075 * sniff, .050, .08 - .080 * sniff)
-    second_drink = envelope(t, 8.04, 8.45, 8.68, 8.94)
-    toast = envelope(t, 6.40, 6.82, 8.02, 8.38)
-    vlad = Actor('vlad', vlad_at, mix(-2.27, -1.48, sniff), motion='crouch', drop=.36,
-                 arms=mix(mix((.48, .91, .53, 1.22), (.48, .91, 1.04, 2.47), toast),
-                          (.42, .96, 1.54, 3.65), second_drink),
-                 head_pitch=.13 - .19 * second_drink - .11 * inhale, gaze=.14 * sniff,
-                 lean=.20 * sniff + .09 * inhale, spread=1.11 * second_drink)
+
+def _drinking_glass(denis, t, sip):
+    tilt = 1.08 * sip
+    up = local((0., 0., 0.), denis.yaw, 0., cos(tilt), sin(tilt))
+    near_edge = local((0., 0., 0.), denis.yaw, 0., -sin(tilt), cos(tilt))
+    mouth = _denis_point(denis, t, .002, 1.633, -.106, head=True)
+    touch = tuple(lip - .048 * u - .040 * edge for lip, u, edge in zip(mouth, up, near_edge))
+    rest = local(denis.at, denis.yaw, .239, .647, -.365)
+    center = mix(rest, touch, sip)
+    palm = tuple(base - .019 * u for base, u in zip(local(center, denis.yaw, .043, 0., 0.), up))
+    rim = tuple(base + .047 * u for base, u in zip(center, up))
+    fill = tuple(base - .022 * u for base, u in zip(center, up))
+    return palm, (
+        Prop('cup', center, (.081, .096, .081), '#9bb7bc', axis=up, alpha=.76, shine=.90),
+        Prop('torus', rim, (.083, .010, .083), '#c2dbdf', axis=up, shine=.86),
+        Prop('cylinder', fill, (.065, .031 * (1. - .76 * smooth(t, 6.04, 6.44)), .065),
+             '#cedad6', axis=up, alpha=.67, shine=.47),
+    )
+
+
+def desolate_blocking(t, origin, wake_hand):
+    turn = envelope(t, 8.48, 9.12, 9.82, 10.51)
+    grip = envelope(t, 8.79, 9.16, 9.88, 10.31)
+    inhale = (.82 + .18 * sin((t - 9.22) * 22.)) * envelope(t, 9.14, 9.34, 9.81, 10.02)
+    sip = envelope(t, 5.45, 6.01, 6.33, 6.79)
+    denis_at = at(origin, -.91 - .098 * turn, .050, .147 + .070 * turn)
+    denis = Actor('denis', denis_at, mix(2.88, 4.67, turn), motion='sit', drop=.40, power=.35,
+                  arms=(.46, 1.13, .34, .91), lean=.29 * turn + .10 * inhale - .065 * sip,
+                  head_pitch=.04 + .23 * sip - .12 * inhale, gaze=.053 * turn)
+
+    start, place = (-2.31, 0., -.75), (-1.79, .042, .073)
+    step = smooth(t, 7.48, 8.62)
+    weight = envelope(t, 7.48, 7.78, 8.38, 8.62)
+    bow = envelope(t, 8.58, 9.12, 9.89, 10.98)
+    artem = Actor('artem', at(origin, *mix(start, place, step)),
+                  yaw=mix(facing(start, place), 2.17, smooth(t, 8.23, 9.05)),
+                  motion='walk', power=weight, phase=1.31 * tau * step,
+                  drop=.482 * bow, lean=.452 * bow, head_pitch=.09 + .18 * bow,
+                  arms=(.22 + .34 * bow, .53 + .45 * bow, .30 + .40 * bow, .50 + .45 * bow))
+    nape = actor_point(artem, (.026, 1.616, .123), t, head=True)
+    palm, denis_glass = _drinking_glass(denis, t, sip)
+    denis = replace(denis, hands=(wake_hand(denis, palm, 1.), wake_hand(denis, nape, grip)))
+
+    toast = envelope(t, 6.40, 6.94, 8.03, 8.43)
+    vlad = Actor('vlad', at(origin, -.064, .048, .045), -2.58, motion='crouch', drop=.36,
+                 arms=mix((.48, .91, .52, 1.18), (.48, .91, 1.04, 2.37), toast),
+                 head_pitch=.14, gaze=-.38 * turn)
     vlad_hand = npc_hand(vlad, t, right=True)
-    cups = (*glass(at(hand, 0., .022), (0., 1., -.40 * drink)),
-            *glass(at(vlad_hand, 0., .021), (.28 * second_drink, 1., -.24 * second_drink)))
-    return denis, vlad, cups
+    return denis, vlad, artem, (*denis_glass, *glass(at(vlad_hand, 0., .023)))
 
 
 def sniffing_mark(t, origin):
-    approach = smooth(t, 8.72, 10.94)
-    back_off = smooth(t, 12.87, 14.12)
-    sniff = envelope(t, 10.86, 11.19, 12.66, 13.02)
-    nose = .07 * (1. - sin(t * 19.0)) * sniff
-    position = at(origin, 1.80 + .67 * (1. - approach) + .21 * back_off, 0.,
-                  2.01 + .70 * (1. - approach) + .42 * back_off - nose)
-    spot = at(origin, 1.79, .85, 1.11)
-    moving = 1. - approach + back_off
-    yaw = facing(position, spot) - 1.52 * smooth(t, 13.06, 14.15)
-    return DogActor(position, yaw, 'Walk', clock=2.22 * approach + 1.37 * back_off,
-                    head_yaw=.084 * sniff * sin(t * 16.0), head_pitch=.07 + .06 * sniff * sin(t * 19.0),
-                    blend=min(1., .72 * moving))
+    start, brace = (2.79, 0., 2.11), (2.176, 0., 1.45)
+    approach = smooth(t, 9.47, 10.90)
+    back_off = smooth(t, 13.19, 14.26)
+    recoil = smooth(t, 12.30, 12.69)
+    sniff = envelope(t, 10.86, 11.45, 12.28, 12.59)
+    position = at(at(origin, *mix(start, brace, approach)), .23 * back_off, 0., .25 * back_off)
+    yaw = mix(facing(start, brace), -.97, smooth(t, 10.18, 10.90)) - .41 * back_off
+    head_yaw = (.26 + .070 * sin((t - 11.2) * 14.)) * sniff - .77 * recoil
+    head_pitch = .035 - (.60 + .060 * sin((t - 11.2) * 19.)) * sniff + .205 * recoil
+    if 10.86 <= t < 13.20:
+        paw_lift = envelope(t, 10.86, 11.43, 12.56, 13.20)
+        dog = DogActor(position, yaw, 'Brace', paw_lift, head_yaw, head_pitch)
+    else:
+        walk = max(envelope(t, 9.47, 9.80, 10.58, 10.86), envelope(t, 13.19, 13.49, 14.03, 14.26))
+        # Meet the authored brace on the same idle pose at both transitions.
+        clock = .25 + 1.58 * (approach - 1.) - .99 * back_off
+        dog = DogActor(position, yaw, 'Walk', clock, head_yaw, head_pitch, walk)
+    return dog
+
+
+def _mark_reaction(t, dog):
+    from extra_shots import _mark_head, _mark_round_eyes
+
+    head = _mark_head(dog)
+    crease = envelope(t, 11.31, 11.58, 12.45, 12.81)
+    wide = envelope(t, 12.46, 12.81, 14.28, 14.96)
+    props = list(_mark_round_eyes(head, wide))
+    for side in (-1., 1.):
+        if crease:
+            props.append(beam(head(side * .012, 1.088, -.772), head(side * .032, 1.098, -.741),
+                              .011 * crease, '#a06455', 'capsule', alpha=.86 * crease))
+        if crease or wide:
+            inside = head(side * .017, 1.149 - .016 * crease + .025 * wide, -.752)
+            arch = head(side * .041, 1.150 + .022 * wide, -.750 + .004 * wide)
+            outside = head(side * .066, 1.146 + .018 * wide, -.738 + .005 * wide)
+            width = .012 * max(crease, wide)
+            props.extend((beam(inside, arch, width, '#52332d', 'capsule'),
+                          beam(arch, outside, width * .84, '#52332d', 'capsule')))
+    return head, props
 
 
 def fired_scene(t, origin, apartment_set, pocket, wake_hand, loaf):
-    denis, vlad, cups = desolate_blocking(t, origin, wake_hand)
-    grisha = Actor('grisha', at(origin, 1.79, 0., 1.00), yaw=-.04,
-                   gaze=-.48 * envelope(t, 11.17, 11.76, 13.44, 14.65), head_pitch=.04)
-    artem = Actor('artem', at(origin, -2.13, .02, -1.47), yaw=pi - .22,
-                  motion='crouch', drop=.26, head_pitch=.19)
+    denis, vlad, artem, cups = desolate_blocking(t, origin, wake_hand)
+    look = envelope(t, 11.52, 12.34, 13.76, 14.71)
+    lift_arm = envelope(t, 10.86, 11.43, 12.68, 14.45)
+    grisha = Actor('grisha', at(origin, 1.52, 0., .81), yaw=-.12,
+                   gaze=.82 * look, head_pitch=.04 - .13 * look, ear_flap=.14 * look,
+                   arms=(-.045, .13, .31 * lift_arm, .13 + 1.17 * lift_arm))
     tiny, rim = pocket(denis, t)
+    tiny = replace(tiny, at=_denis_point(denis, t, -.136, 1.068, -.165))
+    rim = replace(rim, at=_denis_point(denis, t, -.136, 1.141, -.191))
     dog = sniffing_mark(t, origin)
+    head, expression = _mark_reaction(t, dog)
 
-    inspect = envelope(t, 9.65, 11.14, 13.29, 14.90)
-    slide = smooth(t, .34, 4.90)
-    wide_eye = (mix(-1.25, -.45, slide), mix(1.69, 1.52, slide), mix(2.63, 3.18, slide))
-    wide_target = (mix(-.28, -.44, slide), mix(1.22, .91, slide), mix(-.67, .60, slide))
-    eye = at(origin, *mix(wide_eye, (3.49, 1.16, 2.73), inspect))
-    target = at(origin, *mix(wide_target, (1.79, .99, 1.49), inspect))
-    camera = Camera(eye, target, fov=mix(mix(57., 53., slide), 47., inspect))
-    return Frame(camera, (denis, vlad, grisha, artem, tiny), (*fired_set(origin, apartment_set, loaf), *cups, rim),
-                 world=False, dusk=.57, subtitle=caption(t, FIRED_DIALOGUE), checklist=5, dogs=(dog,))
+    if t < 10.56:
+        slide = smooth(t, .34, 4.90)
+        wide_eye = mix((-1.25, 1.69, 2.63), (-.45, 1.57, 2.94), slide)
+        wide_target = mix((-.28, 1.22, -.67), (-.44, .92, .48), slide)
+        drink_view = envelope(t, 5.15, 5.89, 6.43, 7.13)
+        sniff_view = smooth(t, 8.36, 8.98)
+        eye = mix(wide_eye, (-1.56, 1.41, 1.44), drink_view)
+        target = mix(wide_target, (-.89, 1.087, .30), drink_view)
+        lens = mix(mix(57., 53., slide), 43., drink_view)
+        camera = Camera(at(origin, *mix(eye, (-2.78, 1.53, 1.46), sniff_view)),
+                        at(origin, *mix(target, (-1.45, 1.12, .23), sniff_view)),
+                        fov=mix(lens, 44., sniff_view))
+    elif t < 12.46:
+        # Stay on the side of the raised paw so the audience sees it reach the hip.
+        move = smooth(t, 10.56, 12.42)
+        eye = mix((2.86, 1.27, .33), (2.60, 1.26, .32), move)
+        camera = Camera(at(origin, *eye), at(origin, 1.75, 1.015, 1.11), fov=mix(52., 49., move))
+    else:
+        # Mark turns to this camera as he lets go and backs away.
+        reaction = smooth(t, 12.46, 13.15)
+        eye = mix((.53, 1.33, 1.88), (.85, 1.27, 1.84), reaction)
+        target = mix(at(origin, 1.77, 1.02, 1.21), head(.058, 1.086, -.70), .77 * reaction)
+        camera = Camera(at(origin, *eye), target, fov=mix(48., 44., reaction), near=.038)
+    props = (*fired_set(origin, apartment_set, loaf), *cups, rim, *expression)
+    return Frame(camera, (denis, vlad, grisha, artem, tiny), props,
+                 world=False, dusk=.57, subtitle=caption(t, FIRED_DIALOGUE), checklist=4, dogs=(dog,))

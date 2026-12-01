@@ -10,7 +10,9 @@ enum BirthdayCheckpoint {
     BENCH("Лавочка у поликлиники", BirthdayScenario.Stage.CLINIC_BENCH),
     BAKERY("Хлебник", BirthdayScenario.Stage.BAKERY_LIZA),
     ARTEM("Разбуди Артёма хлебом", BirthdayScenario.Stage.ARTEM_WAKE),
+    GRISHA_PHONE("Звонок Грише", BirthdayScenario.Stage.GRISHA_CALL),
     GRISHA_YARD("Двор Гриши", BirthdayScenario.Stage.GRISHA_WAIT),
+    GRISHA_ENTRANCE("Подъезд Гриши", BirthdayScenario.Stage.GRISHA_HALL),
     GRISHA_BALCONY("Гриша на балконе", BirthdayScenario.Stage.GRISHA_BALCONY),
     SNAKE("Змей у канала", BirthdayScenario.Stage.CANAL_SNAKE),
     BUCKET("Взять ведро", BirthdayScenario.Stage.CANAL_BUCKET),
@@ -35,6 +37,7 @@ enum BirthdayCheckpoint {
     }
 
     Runner approach(World world, RideSystem rides, WaterSystem water, BirthdayScenario story) {
+        if (stage.phoneAction()) return new Runner(world);
         return approach(world, rides, water, stage, story, this == VLAD || this == VLAD_RETURN ? 8 : 0);
     }
 

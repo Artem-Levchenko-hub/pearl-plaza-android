@@ -1,6 +1,8 @@
 package ru.pearl.walk;
 
 import android.opengl.GLES30;
+import android.util.Log;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import static android.opengl.GLES20.*;
@@ -17,6 +19,8 @@ final class BirthdaySiteRenderer {
             "void main(){gl_FragColor=vec4(vColor,1.);}";
 
     private Prop ashtray, ember, bench, bucket, snake;
+    private final Facade bakery = new Facade("story/bakery-exterior.site", BirthdayScenario.Stage.BAKERY_LIZA);
+    private final Facade grisha = new Facade("story/grisha-exterior.site", BirthdayScenario.Stage.GRISHA_HALL);
     private int program, position, color, vp, daylight, buffer, vertexArray;
 
     void load(Scene scene, boolean useVao) {
@@ -106,6 +110,45 @@ final class BirthdaySiteRenderer {
             glDisableVertexAttribArray(color);
         }
         glBindBuffer(GL_ARRAY_BUFFER, 0);
+    }
+
+    void drawFacades(Scene scene, float eyeX, float eyeY, float eyeZ, float[] lighting) {
+        bakery.draw(scene, eyeX, eyeY, eyeZ, lighting);
+        grisha.draw(scene, eyeX, eyeY, eyeZ, lighting);
+    }
+
+    private static final class Facade {
+        private static final float DRAW_RANGE = 52f;
+        private final String asset;
+        private final BirthdayScenario.Stage approach;
+        private BirthdayStageData scenery;
+        private BirthdayStageData.Frame frame;
+        private boolean unavailable;
+
+        Facade(String asset, BirthdayScenario.Stage approach) {
+            this.asset = asset;
+            this.approach = approach;
+        }
+
+        void draw(Scene scene, float eyeX, float eyeY, float eyeZ, float[] lighting) {
+            float dx = eyeX - approach.x, dz = eyeZ - approach.z;
+            if (unavailable || dx * dx + dz * dz > DRAW_RANGE * DRAW_RANGE) return;
+            // Both street-level facades extend at most three metres from their story markers.
+            if (!Mesh.visible(scene.planes, approach.x - 3f, approach.y - .05f, approach.z - 3f,
+                    approach.x + 3f, approach.y + 3f, approach.z + 3f)) return;
+            try {
+                if (scenery == null) {
+                    scenery = BirthdayStageData.read(scene.context.getAssets().open(asset));
+                    frame = scenery.sample(0f);
+                }
+                BirthdayStageProps props = scene.authoredProps();
+                props.draw(scene.vp, lighting, eyeX, eyeY, eyeZ, scenery, frame, false);
+                props.draw(scene.vp, lighting, eyeX, eyeY, eyeZ, scenery, frame, true);
+            } catch (IOException failure) {
+                unavailable = true;
+                Log.e("PearlWalk", "Cannot load " + asset, failure);
+            }
+        }
     }
 
     private void attributes() {

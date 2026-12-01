@@ -88,7 +88,7 @@ final class NpcRenderer {
     private final float[] ragdollPose = new float[NpcRagdoll.TRANSFORM_FLOATS];
     private final int[] glassSlots = new int[NpcSystem.CAPACITY];
     private int program, matrix, poseUniform, paletteUniform, lightingUniform, sunUniform, eyeUniform;
-    private int ragdollUniform, ragdollWeightUniform;
+    private int ragdollUniform, ragdollWeightUniform, markSeatUniform;
     private int seryogaIndices, thimbleIndices, seryogaFaceUniform, seryogaGripUniform;
     private int storyPoseUniform, storyHeadLiftUniform, grishaEarUniform;
     private int humanIndices, rivalIndices, grishaIndices, grishaGlassIndices, artemIndices;
@@ -116,6 +116,7 @@ final class NpcRenderer {
             poseUniform = glGetUniformLocation(program, "uPose[0]");
             ragdollUniform = glGetUniformLocation(program, "uFallParts[0]");
             ragdollWeightUniform = glGetUniformLocation(program, "uFallWeight");
+            markSeatUniform = glGetUniformLocation(program, "uMarkSeat");
             seryogaFaceUniform = glGetUniformLocation(program, "uSeryogaFace");
             seryogaGripUniform = glGetUniformLocation(program, "uSeryogaGrip");
             storyPoseUniform = glGetUniformLocation(program, "uStoryPose");
@@ -293,7 +294,7 @@ final class NpcRenderer {
                 glUniform3f(eyeUniform, eyeX, eyeY, eyeZ);
                 bindMesh(vao[0], buffers);
             }
-            boolean indoors = scene.world.interiorAt(a.x, a.z);
+            boolean indoors = scene.insideGrishaHall() || scene.world.interiorAt(a.x, a.z);
             int zone = indoors ? 1 : 0;
             if (zone != lightingZone) {
                 uploadLighting(lighting, indoors);
@@ -313,7 +314,8 @@ final class NpcRenderer {
             Style style = grisha ? GRISHA : artem ? ARTEM : detailedPedestrian
                     ? (spectator ? SPECTATORS[a.storySpectator] : PEDESTRIAN_STYLE)
                     : styles[index < 0 ? index + styles.length : index];
-            uploadPose(scene, a, rival, style);
+            float seat = scene.birthday.mark.guestSeat(a);
+            uploadPose(scene, a, rival, style, seat);
             glUniform3fv(paletteUniform, 4, style.palette, 0);
             int first = grisha ? humanIndices + rivalIndices : rival ? humanIndices : 0;
             int count = grisha ? grishaIndices - grishaGlassIndices : rival ? rivalIndices : humanIndices;
@@ -333,8 +335,10 @@ final class NpcRenderer {
                 glBindTexture(GL_TEXTURE_2D, texture);
             }
             try {
+                if (seat > 0f) glUniform1f(markSeatUniform, seat);
                 glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
             } finally {
+                if (seat > 0f) glUniform1f(markSeatUniform, 0f);
                 if (texture != 0) glBindTexture(GL_TEXTURE_2D, bodyTexture);
             }
         }
@@ -443,6 +447,14 @@ final class NpcRenderer {
             case 3:
                 count = seryogaIndices;
                 break;
+            case BirthdayStageData.VLAD_GUEST_MODEL:
+                int pedestrian = VladCrowd.model(VladCrowd.GUEST);
+                if (pedestrianCounts[pedestrian] > 0) {
+                    first = pedestrianStarts[pedestrian];
+                    count = pedestrianCounts[pedestrian];
+                    palette = SPECTATORS[VladCrowd.GUEST].palette;
+                }
+                break;
             default:
                 return;
         }
@@ -500,10 +512,11 @@ final class NpcRenderer {
         }
     }
 
-    private void uploadPose(Scene scene, NpcSystem.Actor actor, boolean rival, Style style) {
+    private void uploadPose(Scene scene, NpcSystem.Actor actor, boolean rival, Style style, float markSeat) {
         setPose(actor, rival, style.height, style.width);
         RideSystem.Vehicle bicycle = scene.couriers.bicycleFor(actor);
         if (bicycle != null) setBicyclePose(bicycle, scene.world, style);
+        if (markSeat > 0f) setMarkSeat(style, markSeat);
         glUniform4fv(poseUniform, 8, pose, 0);
         NpcRagdoll ragdoll = actor.ragdoll;
         float weight = ragdoll == null || bicycle != null ? 0f : ragdoll.weight();
@@ -529,7 +542,7 @@ final class NpcRenderer {
             for (int i = 0; i < count; i++) {
                 NpcSystem.Actor actor = npcs.actorAt(glassSlots[i]);
                 uploadLighting(lighting, scene.world.interiorAt(actor.x, actor.z));
-                uploadPose(scene, actor, false, GRISHA);
+                uploadPose(scene, actor, false, GRISHA, 0f);
                 glDrawElements(GL_TRIANGLES, grishaGlassIndices, GL_UNSIGNED_SHORT, start);
             }
         } finally {
@@ -647,6 +660,25 @@ final class NpcRenderer {
             solveLimb(16 + side * 4, forward, down, SHOULDER - ELBOW, .271f, -1f);
         }
         rotation(30, 0f);
+    }
+
+    private void setMarkSeat(Style style, float blend) {
+        pose[5] += (HIP - 1.20f / style.height - pose[5]) * blend;
+        blendRotation(6, -.28f, blend);
+        blendRotation(8, 1.03f, blend);
+        blendRotation(10, -.42f, blend);
+        blendRotation(12, .95f, blend);
+        blendRotation(14, -.46f, blend);
+        blendRotation(16, .65f, blend);
+        blendRotation(18, 1.67f, blend);
+        blendRotation(20, .73f, blend);
+        blendRotation(22, 1.57f, blend);
+        blendRotation(30, 0f, blend);
+    }
+
+    private void blendRotation(int at, float target, float weight) {
+        float current = (float) Math.atan2(pose[at + 1], pose[at]);
+        rotation(at, current + (target - current) * weight);
     }
 
     private void rotation(int at, float angle) {
@@ -1231,7 +1263,7 @@ final class NpcRenderer {
             "uniform mat4 uVP;uniform vec4 uPose[8];uniform vec3 uPalette[4],uLighting,uSun,uEye;\n" +
             "uniform vec2 uSeryogaFace;uniform float uSeryogaGrip;\n" +
             "uniform vec4 uStoryPose;uniform float uStoryHeadLift;\n" +
-            "uniform float uGrishaEarAngle;\n" +
+            "uniform float uGrishaEarAngle,uMarkSeat;\n" +
             "uniform vec4 uFallParts[36];uniform float uFallWeight;\n" +
             "varying lowp vec3 vPaint;\n" +
             PORTRAIT_VARYINGS +
@@ -1242,6 +1274,7 @@ final class NpcRenderer {
             "  vec3 p=aPos,n=aUv.xyz;float part=floor(aUv.w*127.+.5);\n" +
             "  vec2 loweredHip=vec2(hip-uPose[1].y,0.);\n" +
             "  if(part>=1.&&part<=6.){\n" +
+            "    p.x+=(part<=3.?-1.:1.)*.23*uMarkSeat*clamp((hip-p.y)*2.28,0.,1.);\n" +
             "    vec4 legs=part<=3.?uPose[2]:uPose[3];\n" +
             "    float section=part<=3.?part:part-3.;\n" +
             "    vec2 kneecap=loweredHip+rot(vec2(knee-hip,0.),legs.xy);\n" +

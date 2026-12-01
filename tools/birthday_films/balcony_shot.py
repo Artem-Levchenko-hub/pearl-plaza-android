@@ -6,6 +6,7 @@ from math import atan2, cos, pi, sin, tau
 from cast import _leg_ik, actor_point
 from mark_dog import DogActor
 from stagekit import Actor, Camera, Frame, Prop, facing, local, mix, progress, smooth
+from story_sites import grisha_facade
 
 
 # 22 Admiral Cherokova Street. Actual game coordinates for way 258783197.
@@ -126,7 +127,7 @@ def held_woman(t):
     windup = smooth(t, .50, 1.72)
     unload = smooth(t, 1.88, RELEASE)
     # The upper body, then the hips, rest against the two hands during the arc.
-    pose = Actor('woman2', (0., 0., 0.), yaw=DENIS_YAW - 1.47 + 1.30 * windup + .02 * unload,
+    pose = Actor('vlad_guest', (0., 0., 0.), yaw=DENIS_YAW - 1.47 + 1.30 * windup + .02 * unload,
                  motion='air', pitch=1.47 + .21 * windup - .23 * unload,
                  roll=-.12 + .35 * windup - .16 * unload,
                  arms=(.46,.88,.56,.92), legs=(.14,-.37,.24,-.51), spread=.12,
@@ -298,6 +299,6 @@ def grisha_balcony(t):
                     head_yaw=-.16*watching,head_pitch=-watching)
     caption = ('Адмирала Черокова, 22\nПодъезд 5 · 6-й этаж' if t < 1.94 else
                'Женщина\nА-а-а!' if 2.68 < t < 6.47 else '')
-    check = (4 if t < GRISHA_TOUCH else 5) if t < HANDOFF else None
-    return Frame(eye,(arriving,flying,denis),(*balcony_set(),*mouth),subtitle=caption,checklist=check,
+    check = (3 if t < GRISHA_TOUCH else 4) if t < HANDOFF else None
+    return Frame(eye,(arriving,flying,denis),(*grisha_facade(),*balcony_set(),*mouth),subtitle=caption,checklist=check,
                  cutout=CUTOUT,sun=(0.,1.),dogs=(mark,))

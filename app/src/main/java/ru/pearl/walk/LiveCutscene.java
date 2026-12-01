@@ -6,15 +6,15 @@ final class LiveCutscene {
 
     enum Shot {
         OPENING("arrival", 8.6f,
-                new Cue(.8f, 4.5f, Speaker.NONE, "У Дениса день рождения. До праздника нужно собрать пятерых друзей."),
-                new Cue(4.65f, 7.85f, Speaker.NONE, "Первый в списке — Влад. Он у заднего входа Плазы.")),
+                new Cue(.8f, 4.5f, Speaker.NONE, "У Дениса день рождения. Нужно собрать четверых друзей."),
+                new Cue(4.65f, 8.13f, Speaker.NONE, "Влад у заднего входа Плазы. Он подскажет, где искать Марка.")),
         VLAD_FIRST("vlad_dance", 9.2f,
                 new Cue(2.25f, 4.45f, Speaker.DENIS, "Денис: Ты не знаешь, где пацаны?"),
                 new Cue(4.65f, 8.15f, Speaker.VLAD, "Влад: В парке много собак. Посмотри, не затерялся ли там Марк.")),
-        VLAD_RETURN("vlad_again", 8.8f,
-                new Cue(1.25f, 3.2f, Speaker.DENIS, "Денис: Кто поможет выманить Гришу?"),
-                new Cue(3.4f, 5.55f, Speaker.GIRL, "Подруга Влада: Помогу. Покажи, где балкон."),
-                new Cue(5.75f, 7.85f, Speaker.VLAD, "Влад: Удачи, я держу ритм!")),
+        VLAD_RETURN("vlad_again", 12.5f,
+                new Cue(1.38f, 4.94f, Speaker.DENIS, "Денис: Влад, одолжи мне одну девушку. Надо выманить Гришу."),
+                new Cue(5.07f, 7.46f, Speaker.VLAD, "Влад: Съезди с Денисом. Он покажет балкон."),
+                new Cue(7.59f, 10.07f, Speaker.GIRL, "Подруга Влада: Хорошо, Денис. На Марке сяду за тобой.")),
         MARK_MEET("park_mark", 4.3f,
                 new Cue(.36f, 2.15f, Speaker.DENIS, "Денис: Марк? Иди сюда!"),
                 new Cue(2.24f, 4.23f, Speaker.DENIS, "Денис: Опять рванёт. За ним!")),
@@ -52,26 +52,22 @@ final class LiveCutscene {
                 new Cue(5.09f, 6.49f, Speaker.ARTEM, "Артём: Вот. Теперь вижу."),
                 new Cue(6.85f, 8.88f, Speaker.ARTEM, "Артём: Пройду медкомиссию и навайбкодю зелье."),
                 new Cue(8.99f, 10.87f, Speaker.ARTEM, "Артём: На день рождения привезу его Серёге.")),
-        GRISHA_CALL("grisha_call", 7.65f, true,
-                new Cue(.09f, 1.16f, Speaker.DENIS, "Денис: Гриша, ты где?"),
-                new Cue(1.29f, 5.27f, Speaker.GRISHA, "Гриша: Черокова, 22. Подъезд 5, этаж 6."),
-                new Cue(5.43f, 7.52f, Speaker.SERYOGA, "Серёга: Выходи быстрее. Ветер уши раздует!")),
+        GRISHA_CALL("grisha_call", 8.4f,
+                new Cue(.22f, 4.94f, Speaker.DENIS, "Денис: Гриш, я от поликлиники иду к тебе. Давай навстречу."),
+                new Cue(5.13f, 7.62f, Speaker.GRISHA, "Гриша: Сейчас выйду и пойду тебе навстречу.")),
         GRISHA_WAIT("grisha_wait", 6.5f, true,
                 new Cue(0f, 1.5f, Speaker.NONE, "15 минут спустя"),
                 new Cue(2.81f, 4.67f, Speaker.PASSERBY, "Соседка: Он так всю жизнь выходит."),
                 new Cue(4.79f, 6.46f, Speaker.SERYOGA, "Серёга: Пятый подъезд. Шестой этаж.")),
-        GRISHA_HALL("grisha_hall", 6.8f, true,
-                new Cue(0f, 1.5f, Speaker.SERYOGA, "Серёга: Может, он из-за них не выходит?"),
-                new Cue(1.51f, 3.06f, Speaker.DENIS, "Денис: Девушки, можно пройти?"),
-                new Cue(4.1667f, 4.875f, Speaker.DENIS, "Денис: Гриш?"),
-                new Cue(4.875f, 5.5f, Speaker.NONE, "[За дверью грохот]"),
-                new Cue(5.5f, 6.75f, Speaker.SERYOGA, "Серёга: Кажется, нам снова к Владу.")),
+        GRISHA_HALL("grisha_hall", 3.9f,
+                new Cue(.18f, 3.68f, Speaker.SERYOGA, "Серёга: Гриша девушек до паники боится. Разъеби их.")),
         GRISHA_BALCONY("grisha_balcony", 14.1f, true,
                 new Cue(0f, 1.9583f, Speaker.NONE, "Адмирала Черокова, 22 · Подъезд 5 · 6-й этаж"),
                 new Cue(2.68f, 6.47f, Speaker.WOMAN, "Женщина: А-а-а!")),
         CANAL_LIFT("canal_lift", 15.4f, true,
                 new Cue(.18f, 3.25f, Speaker.SERYOGA, "Серёга: Это Ёрмунганд из God of War. Денис, попробуй его поднять."),
                 new Cue(3.50f, 4.65f, Speaker.DENIS, "Денис: Раз… два…"),
+                new Cue(5.10f, 7.76f, Speaker.SERYOGA, "Серёга: Хули ты думал? 35 тонн."),
                 new Cue(8.65f, 10.30f, Speaker.MARK, "Марк: Это хуй!"),
                 new Cue(11.20f, 15.04f, Speaker.SERYOGA, "Серёга: Чтобы его уменьшить, полей холодной водой. Стопроцентная тактика.")),
         CANAL_BUCKET("canal_bucket", 7.73f, true,
@@ -167,19 +163,19 @@ final class LiveCutscene {
         time = Math.max(0f, Math.min(shot.duration - .05f, positionMillis / 1000f));
     }
 
-    static final int TIMELINE_REVISION = 2;
+    static final int TIMELINE_REVISION = 3;
 
     static int resumePosition(Shot shot, int position, int timelineRevision) {
         if (shot == null || timelineRevision == 0 && (shot.authored || shot == Shot.SERYOGA)) return 0;
-        if (timelineRevision < TIMELINE_REVISION) {
+        if (timelineRevision < 3 && (shot == Shot.OPENING || shot == Shot.VLAD_RETURN
+                || shot == Shot.GRISHA_CALL || shot == Shot.GRISHA_HALL || shot == Shot.CANAL_LIFT)) return 0;
+        if (timelineRevision < 2) {
             switch (shot) {
                 case SERYOGA:
                 case POCKET_ROUTE:
-                case GRISHA_CALL:
                 case CREDITS:
                 case BAKERY_LIZA:
                 case GRISHA_BALCONY:
-                case CANAL_LIFT:
                 case ENDING_DIRECTOR:
                 case ENDING_FIRED:
                     return 0;
@@ -193,6 +189,7 @@ final class LiveCutscene {
     boolean atVlad() { return shot == Shot.VLAD_FIRST || shot == Shot.VLAD_RETURN; }
     boolean atMark() { return shot == Shot.MARK_MEET || shot == Shot.MARK_BOND; }
     boolean atSeryoga() { return shot == Shot.SERYOGA; }
+    boolean inGameplay() { return shot == Shot.GRISHA_CALL || shot == Shot.GRISHA_HALL; }
     float seconds() { return time; }
     boolean allowsCrowd() { return atVlad() && !skipRequested && time < 1.35f; }
     int position() { return Math.round(time * 1000f); }
@@ -237,7 +234,7 @@ final class LiveCutscene {
     float dance() {
         float t = time;
         if (shot == Shot.VLAD_FIRST) return 1f - .96f * smooth((t - 2f) / .72f);
-        return 1f - .72f * smooth((t - 1.1f) / .65f) * (1f - smooth((t - 7.55f) / .45f));
+        return 1f - .72f * smooth((t - 1.1f) / .65f) * (1f - smooth((t - 9.8f) / .45f));
     }
 
     float markTrust() {

@@ -186,13 +186,16 @@ def balcony_cry(mix, seconds, pitch=1.):
 
 # Individual event times are in seconds in their own clip. They match the
 # contact and motion times in render/hero_shots.py and staging/staged.py.
-ROOMS = {'grisha_hall','ending_director','ending_fired','epilogue'}
+ROOMS = {'ending_director','ending_fired','epilogue'}
 DANCE = {'sample','vlad_dance','vlad_again','credits'}
 CANAL = {'canal_lift','canal_bucket','canal_snake'}
 
 
 def soundtrack(shot, seconds):
     m = Mix(shot, seconds)
+    # These voices play over the sound of the active district.
+    if shot in ('grisha_call', 'grisha_hall'):
+        return m.finish()
     if shot == 'denis_party':
         m.ambient('city',end=min(seconds,1.74))
         if seconds > 1.69:
@@ -215,12 +218,6 @@ def soundtrack(shot, seconds):
         steps(m,.77,4.72,8,.097)
     if shot == 'pocket_route':
         steps(m,.22,5.79,6,.068)
-    if shot == 'grisha_hall':
-        steps(m,.21,1.16,3,.058)
-        steps(m,2.64,4.18,4,.063)
-        rumble = contact(m,.37)
-        m.add(4.91,rumble,.42,-.09)
-        m.add(5.00,rumble,.16,.19)
     if shot == 'seryoga_ashtray':
         steps(m,.18,1.81,4,.047)
         m.add(2.50,metal(m),.25,.13)
@@ -269,7 +266,6 @@ def soundtrack(shot, seconds):
     if shot == 'canal_lift':
         steps(m,.30,1.65,4,.074)
         m.add(4.92,contact(m,.34),.20,-.16)
-        m.add(4.98,swish(m,.49),.13,.13)
         steps(m,6.25,7.92,4,.044)
     if shot == 'canal_bucket':
         steps(m,.20,.86,3,.075)

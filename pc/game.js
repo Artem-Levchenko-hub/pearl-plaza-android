@@ -109,6 +109,7 @@
 
     function showPause() {
       mode = "pause";
+      syncSceneAudio();
       hud.hidden = true;
       stopPointer();
       save();
@@ -128,6 +129,8 @@
       if (story.clip()) {
         openScene();
       } else {
+        activeScene = null;
+        sceneAudio.stop();
         runCamera();
         lockPointer();
       }
@@ -139,6 +142,14 @@
       story.takeDialogue();
       lines = [];
       lineEnds = 0;
+      if (shot.gameplay) {
+        activeScene = {shot};
+        cutscene.hidden = true;
+        sceneAudio.open(shot.audio, story.sceneTime(), 1, !story.scenePaused() && !document.hidden);
+        runCamera();
+        save();
+        return;
+      }
       activeScene = cutsceneWorld.begin(shot, player);
       mode = "scene";
       lastFrame = undefined;
@@ -180,8 +191,11 @@
     }
 
     function syncSceneAudio(input = false) {
-      if (mode === "scene")
-        sceneAudio.update(story.sceneTime(), sceneRate, !story.scenePaused() && !document.hidden, input);
+      const inline = activeScene?.shot.gameplay;
+      if (mode === "scene" || inline) {
+        const running = mode === "scene" || mode === "play";
+        sceneAudio.update(story.sceneTime(), inline ? 1 : sceneRate, running && !story.scenePaused() && !document.hidden, input);
+      }
     }
 
     function finishScene() {
@@ -300,7 +314,9 @@
 
     function available(distance) {
       const stage = story.current();
-      if (mode !== "play" || !stage.trigger || !story.canAct() || !grounded || distance > stage.trigger.radius
+      if (mode !== "play" || !stage.trigger || !story.canAct() || story.clip()) return false;
+      if (stage.trigger.kind === "anywhere") return true;
+      if (!targetPosition || !grounded || distance > stage.trigger.radius
           || Math.abs(markerFloor - player.y) > stage.trigger.levelTolerance) return false;
       const dx = targetPosition.x - player.x;
       const dz = targetPosition.z - player.z;
@@ -326,10 +342,9 @@
       if (automatic && !story.current().trigger?.autoApproach) return;
       refreshTarget();
       const target = targetPosition;
-      if (!target) return;
-      const distance = Math.hypot(target.x - player.x, target.z - player.z);
+      const distance = target ? Math.hypot(target.x - player.x, target.z - player.z) : Infinity;
       if (!available(distance)) {
-        if (automatic || !canAskSeryoga()) return;
+        if (!target || automatic || !canAskSeryoga()) return;
         followAfterLanding();
         const angle = targetDirection(target);
         const offset = Math.abs(angle);
@@ -377,6 +392,10 @@
       if (notice) {
         subtitle.textContent = notice.text;
         lineEnds = notice.until;
+      }
+      if (activeScene?.shot.gameplay) {
+        const seconds = story.sceneTime();
+        subtitle.textContent = activeScene.shot.cues.find(cue => cue.start <= seconds && seconds < cue.end)?.caption ?? "";
       }
       subtitle.hidden = !subtitle.textContent;
     }
@@ -548,6 +567,16 @@
         }
       } else if (mode === "play") {
         time += dt;
+        if (activeScene?.shot.gameplay) {
+          if (story.advanceScene(document.hidden ? 0 : elapsed)) {
+            story.finish(activeScene.shot.id);
+            activeScene = null;
+            sceneAudio.stop();
+            subtitle.textContent = "";
+            if (story.clip()) openScene();
+            save();
+          } else syncSceneAudio();
+        }
         // Keep collision and gravity steps short even when rendering misses a frame.
         const steps = Math.max(1, Math.ceil(dt / .05));
         for (let step = 0; step < steps; step++) {
@@ -573,7 +602,7 @@
     }
 
     for (const stage of data.stages) {
-      if (!stage.position && !stage.completion) continue;
+      if (!stage.trigger && !stage.completion) continue;
       const control = document.createElement("button");
       control.textContent = stage.id === "party_director" || stage.id === "party_fired"
         ? stage.objective + (stage.id === "party_director" ? " · директор" : " · новая глава")
@@ -652,6 +681,7 @@
         return;
       }
       if (mode !== "play") return;
+      if (activeScene?.shot.gameplay && !event.repeat) sceneAudio.onInput();
       if (movement.has(event.code) || ["Escape", "KeyE", "KeyG"].includes(event.code)) event.preventDefault();
       if (movement.has(event.code)) keys.add(event.code);
       if (event.repeat) return;
@@ -666,7 +696,7 @@
     });
     document.addEventListener("keyup", event => keys.delete(event.code));
     document.addEventListener("pointerdown", () => {
-      if (mode === "scene") sceneAudio.onInput();
+      if (mode === "scene" || activeScene?.shot.gameplay) sceneAudio.onInput();
     });
     document.addEventListener("pointerlockchange", () => {
       const locked = document.pointerLockElement === canvas;
@@ -695,7 +725,7 @@
     window.addEventListener("blur", releaseKeys);
     window.addEventListener("resize", resizeCanvas);
     window.addEventListener("pagehide", () => {
-      if (mode === "scene") sceneAudio.update(story.sceneTime(), sceneRate, false);
+      if (mode === "scene" || activeScene?.shot.gameplay) sceneAudio.update(story.sceneTime(), activeScene?.shot.gameplay ? 1 : sceneRate, false);
       save();
     });
     document.addEventListener("visibilitychange", () => {

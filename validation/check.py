@@ -15,7 +15,7 @@ sources.extend(root/'app/src/main/java/ru/pearl/walk'/name for name in (
     'FrameClock.java','RenderProfile.java','RideSystem.java','BikeRig.java','WaterSystem.java','SwimPose.java',
     'ChaseCamera.java','HeroVitals.java','ImpactEffects.java','ImpactAudio.java',
     'NpcSystem.java','NpcRagdoll.java','TerritorySystem.java','CourierCyclist.java','CourierTerritories.java','BirthdayScenario.java',
-    'LiveCutscene.java','BirthdayStageData.java','MarkEncounter.java','VladCrowd.java'))
+    'LiveCutscene.java','BirthdayStageData.java','BirthdayCheckpoint.java','MarkEncounter.java','VladCrowd.java','GrishaHall.java'))
 def jdk(tool):
     if os.environ.get('JAVA_HOME'):
         return str(Path(os.environ['JAVA_HOME'])/'bin'/(tool+'.exe' if os.name=='nt' else tool))
@@ -32,5 +32,5 @@ with tempfile.TemporaryDirectory() as tmp:
     for test in ('Check','MotionCheck','StrideCheck','MotionMetrics','FootCheck','GaitCheck','FrameClockCheck','RenderProfileCheck',
                  'RunReleaseCheck','RideCheck','RideWaterCheck','ImpactEffectsCheck','ImpactAudioCheck',
                  'CameraCheck','HeroVitalsCheck','InteriorCheck','RailContract','FenceClimbCheck',
-                 'TerritoryCheck','BirthdayScenarioCheck','LiveCutsceneCheck','NpcPhysicsCheck','StreetCrowdCheck','DistrictRoutes'):
+                 'TerritoryCheck','BirthdayScenarioCheck','LiveCutsceneCheck','GrishaHallCheck','NpcPhysicsCheck','StreetCrowdCheck','DistrictRoutes'):
         subprocess.run([jdk('java'),'-cp',str(tmp)+os.pathsep+str(jar),'ru.pearl.walk.'+test],cwd=root,check=True)

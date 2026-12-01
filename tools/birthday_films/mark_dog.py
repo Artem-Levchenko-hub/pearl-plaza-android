@@ -15,6 +15,7 @@ from glscene import ARRAY_BUFFER, BYTE, ELEMENT_ARRAY_BUFFER, FLOAT, U, UNSIGNED
 
 
 CLIPS = ('Idle', 'Walk', 'Run', 'Attack')
+STORY_CLIPS = (*CLIPS, 'Brace')
 HEADER = struct.Struct('<4s6I')
 VERTEX = np.dtype([('xyz', '<f4', 3), ('normal', 'i1', 3), ('padding', 'u1'),
                    ('uv', '<f4', 2), ('color', 'u1', 4), ('joints', 'u1', 4), ('weights', 'u1', 4)])
@@ -376,6 +377,66 @@ def coat_atlas(upstream):
     return Image.fromarray(pixels)
 
 
+def _retarget(matrix, old_anchor, new_anchor, turn):
+    result = turn @ matrix
+    result[:, 3] += new_anchor - turn @ old_anchor
+    return result
+
+
+def _aim_segment(source, destination):
+    source, destination = unit(source), unit(destination)
+    cross = np.cross(source, destination)
+    cosine = np.dot(source, destination)
+    if cosine < -.99999:
+        reference = np.eye(3)[np.argmin(np.abs(source))]
+        axis = unit(np.cross(source, reference))
+        return 2. * np.outer(axis, axis) - np.eye(3)
+    x, y, z = cross
+    skew = np.array([[0., -z, y], [z, 0., -x], [-y, x, 0.]])
+    return np.eye(3) + skew + skew @ skew / (1. + cosine)
+
+
+def _brace_frames(rig, body, used, neck):
+    """Bake Mark raising one forepaw with the other three paws planted."""
+    idle = rig.matrices('Idle', .25)
+    joints = dict(zip(rig.joint_names, range(len(rig.joints))))
+    upper, lower, wrist, paw = (joints[name] for name in (
+        'FrontUpperLeg.R', 'FrontLowerLeg.R', 'IKFrontLeg.R', 'FF.R'))
+    output_bones = np.r_[used, neck]
+    floor = skin_points(body, idle[used])[:, 1].min()
+    idle[:, 1, 3] -= floor
+
+    def pivot(bone):
+        bind = rig.vertices_to_bind @ np.linalg.inv(rig.inverse_bind[bone])[:, 3]
+        return idle[bone] @ bind
+
+    shoulder, elbow, foot = (pivot(bone) for bone in (upper, lower, paw))
+    original_upper, original_lower = elbow - shoulder, foot - elbow
+    first, second = np.linalg.norm(original_upper), np.linalg.norm(original_lower)
+    original_axis = unit(foot - shoulder)
+    original_pole = unit(original_upper - original_axis * np.dot(original_upper, original_axis))
+    for amount in np.linspace(0., 1., 25):
+        pose = idle.copy()
+        target = foot + (np.array([.170, .759, -.696]) - foot) * amount
+        # Arc forward and out, then gently turn the pad onto the cloth.
+        target += np.array([.034, .096, -.048]) * math.sin(math.pi * amount)
+        direction = unit(target - shoulder)
+        reach = min(np.linalg.norm(target - shoulder), first + second - .0001)
+        along = (first**2 - second**2 + reach**2) / (2. * reach)
+        outward = original_pole * (1. - amount) + np.array([.80, -.60, .23]) * amount
+        outward = unit(outward - direction * np.dot(outward, direction))
+        knee = shoulder + direction * along + outward * math.sqrt(max(0., first**2 - along**2))
+        foot_at = shoulder + direction * reach
+        arm = _aim_segment(original_upper, knee - shoulder)
+        shin = _aim_segment(original_lower, foot_at - knee)
+        pad = rotation((math.sin(.54 * amount), 0., 0., math.cos(.54 * amount)))
+        pose[upper] = _retarget(idle[upper], shoulder, shoulder, arm)
+        pose[lower] = _retarget(idle[lower], elbow, knee, shin)
+        pose[wrist] = _retarget(idle[wrist], elbow, knee, shin)
+        pose[paw] = _retarget(idle[paw], foot, foot_at, pad)
+        yield pose[output_bones]
+
+
 def bake(rig, dest):
     dest.mkdir(parents=True, exist_ok=True)
     body, triangles, used = source_body(rig)
@@ -392,7 +453,7 @@ def bake(rig, dest):
         raise ValueError('Mark Dog exceeds the index budget or lacks required clips')
     with (dest / 'mark-dog.bin').open('wb') as out:
         out.write(HEADER.pack(b'MDG1', len(vertices), len(indices), len(body), len(triangles),
-                              head_bone + 1, len(CLIPS)))
+                              head_bone + 1, len(STORY_CLIPS)))
         out.write(vertices.tobytes())
         out.write(indices.tobytes())
         for clip in CLIPS:
@@ -412,6 +473,9 @@ def bake(rig, dest):
                 if clip == 'Idle' or floor < -.004:
                     joints[:, 1, 3] -= floor
                 out.write(joints.astype('<f4').tobytes())
+        brace = np.array(list(_brace_frames(rig, body, used, neck)), dtype='<f4')
+        out.write(struct.pack('<If', len(brace), 1.))
+        out.write(brace.tobytes())
     (dest / 'mark-dog.vert').write_text(VERT)
     (dest / 'mark-dog.frag').write_text(FRAG)
     print(f'Mark Dog: {len(body)} body vertices, {len(head)} portrait vertices, '
@@ -422,7 +486,8 @@ class DogAsset:
     def __init__(self, directory):
         data = (directory / 'mark-dog.bin').read_bytes()
         magic, nvertices, nindices, self.head_vertex, self.body_indices, self.bones, clips = HEADER.unpack_from(data)
-        if magic != b'MDG1' or clips != len(CLIPS) or not 1 <= self.bones <= 40 or not 0 < nvertices < 65536:
+        if (magic != b'MDG1' or not len(CLIPS) <= clips <= len(STORY_CLIPS)
+                or not 1 <= self.bones <= 40 or not 0 < nvertices < 65536):
             raise ValueError('Invalid Mark Dog asset header')
         self.head_bone = self.bones - 1
         start = HEADER.size
@@ -431,7 +496,7 @@ class DogAsset:
         self.indices = np.frombuffer(data, dtype='<u2', count=nindices, offset=start)
         start += self.indices.nbytes
         self.poses, self.duration = [], []
-        for _ in CLIPS:
+        for _ in range(clips):
             count, duration = struct.unpack_from('<If', data, start)
             start += 8
             poses = np.frombuffer(data, dtype='<f4', count=count*self.bones*12, offset=start)
@@ -442,10 +507,12 @@ class DogAsset:
             raise ValueError('Invalid Mark Dog asset length')
 
     def pose(self, name, time):
-        clip = CLIPS.index(name)
+        clip = STORY_CLIPS.index(name)
+        if clip >= len(self.poses):
+            return self.pose('Idle', time)
         duration = self.duration[clip]
         poses = self.poses[clip]
-        time = min(duration, max(0., time)) if name == 'Attack' else time % duration
+        time = min(duration, max(0., time)) if name in ('Attack', 'Brace') else time % duration
         position = (len(poses)-1) * time / duration
         i = min(len(poses)-2, int(position))
         return poses[i] + (position-i) * (poses[i+1]-poses[i])

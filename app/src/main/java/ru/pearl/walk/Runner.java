@@ -11,6 +11,7 @@ package ru.pearl.walk;
 final class Runner {
     static final float RADIUS=.28f;
     static final float MOUNT_RADIUS=.51f,MOUNT_HEIGHT=2.37f;
+    private static final float MOUNT_TROT=2.415f,MOUNT_TOP_SPEED=40f/3.6f;
     private static final float STEP_UP=.17f,SNAP_DOWN=.18f;
     private static final float GRAVITY=9.81f,JUMP_SPEED=4.8f,MAX_DT=1f/120;
     private static final float COYOTE_TIME=.10f,JUMP_BUFFER=.14f,JUMP_DEBOUNCE=.16f;
@@ -113,12 +114,11 @@ final class Runner {
         float raw=(float)Math.hypot(dx,dz),amount=Math.min(1,raw);
         if(amount>.045f){
             amount=(amount-.045f)/.955f;
-            float walkSpeed=backwards?BACKWARD_WALK_SPEED:1.75f;
-            float runRange=backwards?BACKWARD_RUN_SPEED-BACKWARD_WALK_SPEED:3.35f;
+            float walkSpeed=mounted?MOUNT_TROT:backwards?BACKWARD_WALK_SPEED:1.75f;
+            float runRange=mounted?MOUNT_TOP_SPEED-MOUNT_TROT:backwards?BACKWARD_RUN_SPEED-BACKWARD_WALK_SPEED:3.35f;
             float desiredSpeed=amount<=.68f?walkSpeed*amount/.68f:
                 walkSpeed+runRange*smooth((amount-.68f)/.32f);
-            float scale=mounted?1.38f:1f;
-            dx=dx/raw*desiredSpeed*scale;dz=dz/raw*desiredSpeed*scale;
+            dx=dx/raw*desiredSpeed;dz=dz/raw*desiredSpeed;
         }else {dx=0;dz=0;}
         // Like the upstream example, substeps prevent crossing a thin wall in a
         // slow frame. A time-based ceiling gives identical 60 and 120 Hz steps.
@@ -127,10 +127,10 @@ final class Runner {
         float sub=dt/count;
         float radius=mounted?MOUNT_RADIUS:RADIUS;
         float height=mounted?MOUNT_HEIGHT:STANDING_HEIGHT;
-        for(int i=0;i<count;i++)integrate(dx,dz,backwards,sub,radius,height);
+        for(int i=0;i<count;i++)integrate(dx,dz,backwards,sub,radius,height,mounted);
     }
 
-    private void integrate(float desiredX,float desiredZ,boolean backwards,float dt,float radius,float height){
+    private void integrate(float desiredX,float desiredZ,boolean backwards,float dt,float radius,float height,boolean mounted){
         if(climb.active()){
             climb.advance(this,dt);
             speed=(float)Math.hypot(vx,vz);
@@ -205,7 +205,7 @@ final class Runner {
             if(inward<0){vx-=bodyNX*inward;vz-=bodyNZ*inward;}
             if(bodyNX*bodyNX+bodyNZ*bodyNZ<.5f){vx*=.25f;vz*=.25f;}
         }
-        stumbleOnImpact(hit,hitNX,hitNZ);
+        if(!mounted)stumbleOnImpact(hit,hitNX,hitNZ);
 
         // Only a surface the sole can reach belongs to this step or landing.
         // The legacy exterior still supplies its single terrain height.

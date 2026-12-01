@@ -3,16 +3,28 @@ package ru.pearl.walk;
 import java.util.Arrays;
 import java.util.IdentityHashMap;
 
-/** Scene-local deformation and a small pool of independent collision fragments. */
+/** Scene-local deformation and bounded pools of collision effects. */
 final class ImpactEffects {
     enum Surface { CAR, FIXTURE, FACADE }
 
     static final int DRAW_DENTS = 3;
     private static final int DENT_CAPACITY = 40;
-    private static final int PIECE_CAPACITY = 36;
+    private static final int SPRAY_START = 36, REMAINS_START = SPRAY_START + 32;
+    private static final int STAIN_START = REMAINS_START + 36, PIECE_CAPACITY = STAIN_START + 12;
     private static final float DENT_DISTANCE = 62f;
     private static final float PIECE_SECONDS = 5f;
     private static final float MIN_DENT_SPEED = 3.8f;
+    private static final float[] STAIN_OUTLINE = {.98f,.02f, .49f,.51f, .06f,1f, -.34f,.61f, -.89f,.38f,
+            -.71f,-.26f, -.35f,-.81f, .16f,-.62f, .73f,-.68f};
+    static final int STAIN_POINTS = STAIN_OUTLINE.length / 2;
+
+    enum PieceKind {
+        DEBRIS(0, SPRAY_START), SPRAY(SPRAY_START, REMAINS_START),
+        REMAINS(REMAINS_START, STAIN_START), STAIN(STAIN_START, PIECE_CAPACITY);
+
+        final int first, end;
+        PieceKind(int first, int end) { this.first = first; this.end = end; }
+    }
 
     final float[] dents = new float[DRAW_DENTS * 4];
     final float[] surface = new float[DRAW_DENTS * 4];
@@ -21,18 +33,29 @@ final class ImpactEffects {
     private final IdentityHashMap<RideSystem.Vehicle, BodyDent> carDents = new IdentityHashMap<>();
     private final float[] nearest = new float[DRAW_DENTS];
     private final World.Contact groundContact = new World.Contact();
-    private int nextMark, nextPiece, markCount, livePieces, serial;
+    private final int[] nextPiece = new int[PieceKind.values().length];
+    private int nextMark, markCount, livePieces, serial;
     private float shake, shakeAge;
 
     ImpactEffects() {
-        for (int i = 0; i < pieces.length; i++) pieces[i] = new Piece();
+        for (PieceKind kind : PieceKind.values()) {
+            nextPiece[kind.ordinal()] = kind.first;
+            for (int i = kind.first; i < kind.end; i++) pieces[i] = new Piece(kind);
+        }
         for (int i = 0; i < marks.length; i++) marks[i] = new Dent();
     }
 
     static final class Piece {
+        final PieceKind kind;
+        final float[] stainVertices;
         float x, y, z, radius, angle, life;
         float vx, vy, vz, spin, touchDelay;
         boolean metal, resting;
+
+        Piece(PieceKind kind) {
+            this.kind = kind;
+            stainVertices = kind == PieceKind.STAIN ? new float[STAIN_POINTS * 3] : null;
+        }
     }
 
     private static final class Dent {
@@ -152,9 +175,7 @@ final class ImpactEffects {
         int number = 3 + (int) (force * 6f);
         int seed = serial++ * 37;
         for (int i = 0; i < number; i++) {
-            Piece p = pieces[nextPiece];
-            nextPiece = (nextPiece + 1) % pieces.length;
-            if (p.life <= 0f) livePieces++;
+            Piece p = acquire(PieceKind.DEBRIS, PIECE_SECONDS);
             float spread = variation(seed + i * 13) - .5f;
             float away = .6f + force * (1.15f + 2.5f * variation(seed + i * 7 + 3));
             p.radius = .035f + variation(seed + i * 29 + 11) * (.035f + .06f * force);
@@ -166,11 +187,60 @@ final class ImpactEffects {
             p.vy = .8f + force * (1.2f + 2.6f * variation(seed + i * 23 + 1));
             p.spin = spread * (13f + 15f * force);
             p.angle = spread * 5f;
-            p.life = PIECE_SECONDS;
             p.touchDelay = .16f;
             p.metal = metal;
-            p.resting = false;
         }
+    }
+
+    void pedestrianImpact(float x, float y, float z, float nx, float nz, float force) {
+        int seed = serial++ * 37;
+        Piece stain = acquire(PieceKind.STAIN, Float.POSITIVE_INFINITY);
+        stain.x = x;
+        stain.y = y;
+        stain.z = z;
+        stain.radius = .49f + .16f * force;
+        stain.angle = variation(seed + 19) * 6.28f;
+
+        for (int i = 0; i < 15; i++) {
+            float scatter = variation(seed + i * 23);
+            float side = (variation(seed + i * 17 + 8) - .5f) * (3.2f + 1.6f * force);
+            float forward = 1.05f + scatter * (2.35f + 1.4f * force);
+            Piece p = acquire(PieceKind.SPRAY, .34f + scatter * .40f);
+            p.radius = .031f + variation(seed + i * 11 + 1) * .046f;
+            p.x = x + nz * side * .055f;
+            p.y = y + .45f + variation(seed + i * 2 + 7) * .69f;
+            p.z = z - nx * side * .055f;
+            p.vx = nx * forward + nz * side;
+            p.vz = nz * forward - nx * side;
+            p.vy = .85f + variation(seed + i * 7 + 13) * (2.9f + .55f * force);
+            p.spin = side * 5f;
+            p.angle = side;
+        }
+        for (int i = 0; i < 3; i++) {
+            float scatter = variation(seed + i * 29 + 9);
+            float side = (i - 1) * (.64f + scatter * .72f);
+            float forward = .88f + scatter * 1.15f + .52f * force;
+            Piece p = acquire(PieceKind.REMAINS, Float.POSITIVE_INFINITY);
+            p.radius = i == 1 ? .21f + scatter * .04f : .12f + scatter * .06f;
+            p.x = x;
+            p.y = y + .60f + scatter * .29f;
+            p.z = z;
+            p.vx = nx * forward + nz * side;
+            p.vz = nz * forward - nx * side;
+            p.vy = .68f + scatter * 1.50f;
+            p.spin = (scatter - .5f) * 12f + side * 4f;
+            p.angle = scatter * 6.28f;
+        }
+    }
+
+    private Piece acquire(PieceKind kind, float life) {
+        int lane = kind.ordinal();
+        Piece p = pieces[nextPiece[lane]++];
+        if (nextPiece[lane] == kind.end) nextPiece[lane] = kind.first;
+        if (p.life <= 0f) livePieces++;
+        p.life = life;
+        p.resting = false;
+        return p;
     }
 
     private static float variation(int index) {
@@ -189,6 +259,8 @@ final class ImpactEffects {
             shake *= (float) Math.exp(-6.5f * dt);
         }
         if (!hasPieces()) return;
+        int steps = Math.max(1, (int) Math.ceil(dt * 120f));
+        float step = dt / steps;
         for (Piece p : pieces) {
             if (p.life <= 0f) continue;
             p.life = Math.max(0f, p.life - dt);
@@ -198,9 +270,41 @@ final class ImpactEffects {
             }
             p.touchDelay = Math.max(0f, p.touchDelay - dt);
             if (p.resting) continue;
-            int steps = Math.max(1, (int) Math.ceil(dt * 120f));
-            for (int i = 0; i < steps && !p.resting; i++) advancePiece(world, p, dt / steps);
+            if (p.kind == PieceKind.STAIN) {
+                settleStain(world, p);
+                continue;
+            }
+            for (int i = 0; i < steps && !p.resting; i++) advancePiece(world, p, step);
         }
+    }
+
+    private void settleStain(World world, Piece p) {
+        float floor = world.floorBelow(p.x, p.z, p.y + .13f);
+        if (!Float.isFinite(floor) || Math.abs(floor - p.y) > .15f) {
+            p.life = 0f;
+            livePieces--;
+            return;
+        }
+        float offset = .018f;
+        p.y = floor + offset;
+        float c = (float) Math.cos(p.angle), s = (float) Math.sin(p.angle);
+        for (int i = 0; i < STAIN_POINTS; i++) {
+            float across = STAIN_OUTLINE[i * 2] * p.radius;
+            float along = STAIN_OUTLINE[i * 2 + 1] * p.radius;
+            float x = p.x + c * across - s * along;
+            float z = p.z + s * across + c * along;
+            float support = world.floorBelow(x, z, floor + .13f);
+            if (!Float.isFinite(support) || Math.abs(support - floor) > .14f
+                    || world.contactHeight(x, z, .028f, support + offset, support + offset, support + .08f, groundContact)) {
+                x = p.x;
+                z = p.z;
+                support = floor;
+            }
+            p.stainVertices[i * 3] = x;
+            p.stainVertices[i * 3 + 1] = support + offset;
+            p.stainVertices[i * 3 + 2] = z;
+        }
+        p.resting = true;
     }
 
     private void advancePiece(World world, Piece p, float dt) {
@@ -239,7 +343,8 @@ final class ImpactEffects {
         float speed = (float) Math.hypot(vx, vz);
         if (speed < 1.25f) return;
         float scale = Math.min(.56f, 5.5f / speed);
-        for (Piece p : pieces) {
+        for (int i = 0; i < SPRAY_START; i++) {
+            Piece p = pieces[i];
             if (p.life <= 0f || p.touchDelay > 0f || p.y < Math.min(ride.y, fromY) - .12f
                     || p.y > Math.max(ride.y, fromY) + .95f || ride.gap2(p.x, p.z) > p.radius * p.radius) continue;
             p.resting = false;

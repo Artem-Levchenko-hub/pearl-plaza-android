@@ -131,10 +131,10 @@ for (const director of [false, true]) {
   story = finishAll(story, seen);
   assert.deepEqual(seen, ["arrival"]);
   let visited = 0, parkPlayer;
-  while (story.current().position) {
+  while (story.current().trigger) {
     const stage = story.current();
     actions.push(stage.code);
-    for (const point of [stage.approach, collision.approach(stage.position)]) {
+    for (const point of stage.position ? [stage.approach, collision.approach(stage.position)] : []) {
       assert(point && collision.walkable(point.x, point.z), stage.id);
       const distance = Math.hypot(point.x - stage.position.x, point.z - stage.position.z);
       assert(distance >= 1 && distance <= 1.7, stage.id);

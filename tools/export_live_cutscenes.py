@@ -22,15 +22,17 @@ import extra_shots
 import staged
 from cast import CAST, Hero, _npc_pose, accessories, npc_hand, style_for
 from hero_shots import ashtray_sergei
-from mark_dog import CLIPS as DOG_CLIPS, DogActor
+from mark_dog import STORY_CLIPS as DOG_CLIPS, DogActor
 from props import _ink, shape
 from stagekit import Camera, Frame, Prop, facing, local, rgb, smooth, transform
+from story_sites import EXTERIORS
 
 
 RATE = 24
-NATIVE_SHOTS = {'arrival', 'vlad_dance', 'vlad_again'}
-ACTOR_MODEL = {'grisha': 1, 'artem': 2, 'seryoga': 3}
-CAST_SLOT = {name: i + 1 for i, name in enumerate(sorted(CAST))}
+NATIVE_SHOTS = {'arrival', 'vlad_dance', 'vlad_again', 'grisha_call'}
+ACTOR_MODEL = {'grisha': 1, 'artem': 2, 'seryoga': 3, 'vlad_guest': 4}
+CAST_SLOT = {name: i + 1 for i, name in enumerate(sorted(CAST.keys() - {'vlad_guest'}))}
+CAST_SLOT['vlad_guest'] = max(CAST_SLOT.values()) + 1
 PROP_MATERIAL = {'shadow': 2, 'smoke': 3, 'ear': 4}
 # These records match BirthdayStageData and BirthdayStageProps on Android.
 INT = Struct('<I')
@@ -233,7 +235,7 @@ def dynamic_records(records, reused):
     return dynamic
 
 
-def write_scene(name, duration, pose, kinds, ink, motion, output):
+def write_scene(name, duration, pose, kinds, ink, motion, output, *, suffix='.bin'):
     samples = [(time, frame, tuple(prop_record(prop, kinds, ink)
                                   for prop in scene_props(frame, time) if usable(prop)))
                for time, frame in sampled_frames(duration, pose)]
@@ -244,7 +246,7 @@ def write_scene(name, duration, pose, kinds, ink, motion, output):
             break
     static_props = tuple(common.elements())
     previous = None
-    with (output / f'{name}.bin').open('wb') as stream:
+    with (output / f'{name}{suffix}').open('wb') as stream:
         stream.write(HEADER.pack(b'PCS1', RATE, len(samples), len(static_props)))
         stream.writelines(static_props)
         for time, frame, props in samples:
@@ -254,6 +256,15 @@ def write_scene(name, duration, pose, kinds, ink, motion, output):
             stream.writelines(dynamic)
             previous = frame
     return samples
+
+
+def write_exteriors(kinds, ink, motion, output):
+    for name, build in EXTERIORS.items():
+        props = build()
+        sign = next(prop for prop in props if prop.text)
+        camera = Camera(local(sign.at, sign.yaw, z=-4.), sign.at)
+        frame = Frame(camera, props=props)
+        write_scene(name, 0., lambda _: frame, kinds, ink, motion, output, suffix='.site')
 
 
 def dialogue_intervals(duration, samples):
@@ -289,6 +300,7 @@ def main():
                 cues.append(f'{name}\t{duration:g}\t{start:.4f}\t{end:.4f}\t{text}')
             size = (scratch / f'{name}.bin').stat().st_size
             print(f'{name}: {len(samples)} keyframes at {RATE} Hz, {size:,} bytes')
+        write_exteriors(kind_indices, ink, motion, scratch)
         args.out.mkdir(exist_ok=True)
         for asset in scratch.iterdir():
             asset.replace(args.out / asset.name)

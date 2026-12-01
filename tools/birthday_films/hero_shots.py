@@ -232,7 +232,7 @@ def seryoga_ashtray(t):
                     (8.76,'Серёга\nПросроченный энергетик. Вот и уменьшился.'),(9.09,''),
                     (11.78,'Серёга\nАртём у поликлиники. Он навайбкодит зелье.'),
                     (12.12,''),(14.09,'Денис\nЗалезай. Пойдём к Артёму.'),(15.,''))
-    return Frame(cam,actors,props,dusk=.13,subtitle=subtitle,checklist=2 if t<14.40 else 3)
+    return Frame(cam,actors,props,dusk=.13,subtitle=subtitle,checklist=1 if t<14.40 else 2)
 
 
 SHOTS = {'seryoga_ashtray': (15.0, seryoga_ashtray), 'grisha_balcony': (BALCONY_DURATION, grisha_balcony)}

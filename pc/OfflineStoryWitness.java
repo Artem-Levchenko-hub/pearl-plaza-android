@@ -79,7 +79,10 @@ public final class OfflineStoryWitness {
                 "pocketSeryoga", stage.hasPocketSeryoga(),
                 "objective", stage.objective, "marker", stage.marker, "action", stage.action,
                 "position", null, "approach", null, "trigger", null, "edges", new JSONArray(), "completion", null);
-        if (stage.hasMarker()) {
+        if (stage.phoneAction()) {
+            result.put("trigger", object("kind", "anywhere", "grounded", false));
+            result.put("edges", new JSONArray().put(edge(stage, true).put("when", "always")));
+        } else if (stage.hasMarker()) {
             BirthdayScenario inactive = fresh(stage.saveCode);
             Runner runner = new Runner(world);
             if (stage.chasingMark()) {
@@ -121,11 +124,14 @@ public final class OfflineStoryWitness {
     private JSONObject edge(BirthdayScenario.Stage from, boolean director) throws Exception {
         BirthdayScenario story = fresh(from.saveCode);
         Runner runner = new Runner(world);
-        stand(story, runner, from, true);
+        if (!from.phoneAction()) stand(story, runner, from, true);
         story.setDirectorEnding(director);
-        require(story.interact(runner, true) && story.stage() != from, "Blocked story action " + from);
-        String[] lines = (String[]) dialogue.get(story);
+        require(story.interact(runner, true), "Blocked story action " + from);
         List<String> first = takeAll(story);
+        // The portable story preview completes the corridor encounter through its stage action.
+        if (from == BirthdayScenario.Stage.GRISHA_HALL) require(story.finishHall(), "Blocked hall completion");
+        require(story.stage() != from, "Unchanged story stage " + from);
+        String[] lines = (String[]) dialogue.get(story);
         int after = story.saveState();
         story.restoreState(after);
         require(story.pollClip() == null, "Claimed clips replayed in " + from);
@@ -152,7 +158,9 @@ public final class OfflineStoryWitness {
             require(Integer.bitCount(bit) == 1 && (bit & used) == 0, "Overlapping serialized film bits " + id);
             used |= bit;
             story.restoreState(saved);
-            require(id.equals(story.pollClip()) && story.pollClip() == null, "Bad film round trip " + id);
+            String expected = "grisha_hall".equals(id) ? null : id;
+            require(java.util.Objects.equals(expected, story.pollClip()) && story.pollClip() == null,
+                    "Bad film round trip " + id);
             clips.put(timeline(id).put("id", id).put("bit", bit)
                     .put("stage", stage < 0 ? JSONObject.NULL : stage)
                     .put("legacyStage", legacyStage < 0 ? JSONObject.NULL : legacyStage));
@@ -168,7 +176,7 @@ public final class OfflineStoryWitness {
                 int stage = browserLiveStage(id);
                 if (stage >= 0 && stage != context && browserLegacyLiveStage(id) != context) continue;
                 queueClip.invoke(queued, clip);
-                expected.add(id);
+                if (!"grisha_hall".equals(id)) expected.add(id);
             }
             queued.restoreState(queued.saveState());
             require(takeAll(queued).equals(expected), "Restored film priority changed at " + context);
@@ -219,7 +227,7 @@ public final class OfflineStoryWitness {
             cues.put(object("start", cue.start, "end", cue.end,
                     "speaker", cue.speaker.name().toLowerCase(Locale.ROOT), "caption", cue.caption));
         }
-        return object("duration", shot.duration, "cues", cues);
+        return object("duration", shot.duration, "cues", cues, "gameplay", new LiveCutscene(shot, 0).inGameplay());
     }
 
     private JSONObject arrival() {
@@ -325,23 +333,26 @@ public final class OfflineStoryWitness {
         JSONArray actions = new JSONArray(), clips = new JSONArray();
         story.queueArrival();
         playPending(story, clips);
-        for (int count = 0; story.stage().hasMarker(); count++) {
+        for (int count = 0; story.stage().hasMarker() || story.stage().phoneAction(); count++) {
             require(count < BirthdayScenario.Stage.values().length, "Cyclic birthday action route");
             BirthdayScenario.Stage from = story.stage();
-            stand(story, runner, from, true);
-            NpcSystem.Actor chased = from.chasingMark() ? story.mark.actor() : null;
-            if (chased == null) approach(story, runner, from.x, from.y, from.z, true);
-            else approach(story, runner, chased.x, chased.y, chased.z, true);
+            if (!from.phoneAction()) {
+                stand(story, runner, from, true);
+                NpcSystem.Actor chased = from.chasingMark() ? story.mark.actor() : null;
+                if (chased == null) approach(story, runner, from.x, from.y, from.z, true);
+                else approach(story, runner, chased.x, chased.y, chased.z, true);
+                runner.grounded = false;
+                require(!story.interact(runner, true), "Action while airborne " + from);
+                runner.grounded = true;
+            }
             require(!story.interact(runner, false), "Action from vehicle " + from);
-            runner.grounded = false;
-            require(!story.interact(runner, true), "Action while airborne " + from);
-            runner.grounded = true;
             story.setDirectorEnding(territory.hasBirthdayTerritories());
             require(story.interact(runner, true), "Ending witness cannot use " + from);
             actions.put(from.saveCode);
             playPending(story, clips);
+            if (from == BirthdayScenario.Stage.GRISHA_HALL) require(story.finishHall(), "Corridor objective did not clear");
         }
-        require(story.stage().collected == 5 && finishesWith.get(story.stage()) == null,
+        require(story.stage().collected == 4 && finishesWith.get(story.stage()) == null,
                 "Birthday ended before the credits were complete");
         return object("actions", actions, "clips", clips, "final", story.stage().saveCode,
                 "finalSave", story.saveState(), "territorySave", territory.snapshot());

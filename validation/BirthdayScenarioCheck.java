@@ -58,7 +58,7 @@ public final class BirthdayScenarioCheck {
         });
         BirthdayScenario story = new BirthdayScenario(cast);
         Runner runner = new Runner(world);
-        require(story.stage().collected == 0 && story.stage() == BirthdayScenario.Stage.VLAD, "New save must start at 0/5");
+        require(story.stage().collected == 0 && story.stage() == BirthdayScenario.Stage.VLAD, "New save must start at 0/4");
         story.update(DT, runner, true);
         require(story.action(runner, true) == null && !story.interact(runner, true), "Vlad was reachable from the spawn");
 
@@ -71,7 +71,8 @@ public final class BirthdayScenarioCheck {
         runner.y += 4f;
         require(!story.interact(runner, true), "The conversation jumped between floors");
         runner.y -= 4f;
-        require(story.interact(runner, true) && story.stage().collected == 1, "Vlad did not give the park objective");
+        require(story.interact(runner, true) && story.stage().collected == 0 && !story.checklist().contains("Влад"),
+                "Vlad must give the park objective without joining the four friends");
         require(!story.interact(runner, true), "Vlad's interaction counted twice");
 
         BirthdayScenario.Stage park = BirthdayScenario.Stage.MARK;
@@ -85,16 +86,17 @@ public final class BirthdayScenarioCheck {
         take(story, "park_mark");
         require(story.pollClip() == null, "Calling Mark queued obsolete footage");
         checkMarkChase(world, cast, story, runner, mark);
-        require(story.stage() == BirthdayScenario.Stage.SERYOGA && story.stage().collected == 2,
-                "The park should open the ashtray objective at 2/5");
+        require(story.stage() == BirthdayScenario.Stage.SERYOGA && story.stage().collected == 1,
+                "The park should open the ashtray objective at 1/4");
         require(!story.interact(runner, true), "The ashtray objective completed without finding it");
         int saved = story.saveState();
         story.restoreState(-99);
         require(story.stage() == BirthdayScenario.Stage.VLAD, "An unknown save must return to the opening");
         story.restoreState(saved);
-        require(story.stage() == BirthdayScenario.Stage.SERYOGA && story.stage().collected == 2,
+        require(story.stage() == BirthdayScenario.Stage.SERYOGA && story.stage().collected == 1,
                 "Restoring the story lost a friend or repeated a scene");
         require(story.hasTamedMark() && story.pollClip() == null, "The park episode repeated or lost Mark on load");
+        checkMountedSpeed(world);
         checkArrivalAndLegacy(story);
         checkPublishedFinales(story);
         checkGrishaAddress(world, cast, story);
@@ -104,7 +106,70 @@ public final class BirthdayScenarioCheck {
         story.restoreState(BirthdayScenario.Stage.DENIS_HOME.saveCode);
         checkEnding(world, runner, story, false);
         checkQueuedCanal(world, runner, story);
+        checkVladDeparture(world, cast, story);
         System.out.println("Birthday scenario passed: both player-driven park chases, Mark's ride, legacy saves, and both endings.");
+    }
+
+    private static void checkMountedSpeed(World world) {
+        float top = 0f;
+        for (int direction = 0; direction < 8; direction++) {
+            Runner rider = new Runner(world);
+            float heading = direction * (float) Math.PI / 4f;
+            float dx = (float) Math.sin(heading), dz = (float) -Math.cos(heading);
+            for (int frame = 0; frame < 210; frame++) {
+                rider.stepMounted(dx, dz, DT);
+                if (rider.grounded && !rider.fallen) top = Math.max(top, rider.speed * 3.6f);
+            }
+        }
+        require(top > 39.7f && top < 40.1f, "A full stick on clear ground must reach 40 km/h, got " + top);
+        System.out.printf("Mark's mounted speed on the shipped plaza: %.2f km/h.%n", top);
+    }
+
+    private static void checkVladDeparture(World world, NpcSystem cast, BirthdayScenario story) throws Exception {
+        story.restoreState(BirthdayScenario.Stage.VLAD_AGAIN.saveCode);
+        RideSystem rides = new RideSystem(world);
+        WaterSystem water = new WaterSystem(world, world.waterData, rides::overlapsVehicles);
+        Runner denis = BirthdayCheckpoint.VLAD_RETURN.approach(world, rides, water, story);
+        require(denis != null, "The repeat visit has a clear approach");
+        VladCrowd crowd = new VladCrowd(cast);
+        story.update(DT, denis, true);
+        crowd.update(DT, denis, story.vladActor(), true, false);
+        NpcSystem.Actor guest = crowd.girl(VladCrowd.GUEST);
+        require(guest != null && story.interact(denis, true), "The audience has a guest to take on the ride");
+        take(story, "vlad_again");
+        for (int i = 0; i < 144; i++) story.mark.prepareDeparture(denis, rides, water, DT);
+        story.mark.takeGuest(crowd.takeGuest());
+        crowd.update(DT, denis, story.vladActor(), false, true);
+        require(story.mark.guest() == guest && crowd.girl(VladCrowd.GUEST) == null,
+                "The chosen guest leaves the audience as the same live actor");
+        for (int i = 0; i < 180 && !story.mark.riding(); i++) {
+            story.mark.prepareDeparture(denis, rides, water, DT);
+            story.mark.mount(denis, rides, water);
+        }
+        require(story.mark.riding() && guest.storyOnMark, "Both characters can board together by the plaza");
+        for (int i = 0; i < 64; i++) story.mark.updateGuest(denis, rides, water, DT, false);
+        require(story.mark.guestSeat(guest) == 1f && Math.abs(Math.hypot(guest.x-denis.x, guest.z-denis.z)-.64f) < .02f,
+                "The rear seat remains distinct from Denis while the guest settles");
+        denis.jump();
+        for (int i = 0; i < 17; i++) {
+            story.mark.stepRiding(denis, rides, water, 0f, 0f, DT);
+            story.mark.updateGuest(denis, rides, water, DT, false);
+        }
+        require(!denis.grounded && Math.abs(guest.y-denis.y) < .08f, "The guest travels with Mark's jump");
+        for (int i = 0; i < 85; i++) {
+            story.mark.stepRiding(denis, rides, water, 0f, 0f, DT);
+            story.mark.updateGuest(denis, rides, water, DT, false);
+        }
+        require(story.mark.dismount(denis, rides, water) && !guest.storyOnMark
+                        && Math.hypot(guest.x-denis.x, guest.z-denis.z) > .75,
+                "Both riders step onto separate clear ground");
+        story.restoreState(story.saveState());
+        story.update(DT, denis, true);
+        story.mark.updateGuest(denis, rides, water, DT, true);
+        require(story.stage() == BirthdayScenario.Stage.GRISHA_BALCONY && story.mark.guest() != null
+                        && story.mark.guest().storySpectator == VladCrowd.GUEST,
+                "Resuming the journey restores the same guest appearance and objective");
+        System.out.println("Vlad's original guest boards, jumps, dismounts safely, and reappears on the saved journey.");
     }
 
     private static void checkMarkChase(World world, NpcSystem cast, BirthdayScenario story, Runner runner,
@@ -112,7 +177,7 @@ public final class BirthdayScenarioCheck {
         require(!story.interact(runner, true), "Pressing E again caught Mark without a chase");
         float startX = mark.x, startZ = mark.z;
         for (int i = 0; i < 720; i++) tick(cast, story, runner);
-        require(story.stage().collected == 1 && story.action(runner, true) == null
+        require(story.stage().collected == 0 && story.action(runner, true) == null
                         && Math.hypot(mark.x - startX, mark.z - startZ) > 4f,
                 "Waiting did not leave an active pursuit to play");
         float[] parkSave = story.saveMarkChase();
@@ -254,8 +319,12 @@ public final class BirthdayScenarioCheck {
             require(stop.action.equals(story.action(runner, true)) && story.interact(runner, true),
                     "Grisha's action was blocked at " + stop);
             take(story, clips[i]);
+            if (stop == BirthdayScenario.Stage.GRISHA_HALL) {
+                require(story.stage() == stop, "The hallway advice must leave the fight objective active");
+                require(story.finishHall(), "The completed hallway encounter must restore the plaza objective");
+            }
         }
-        require(story.stage() == BirthdayScenario.Stage.CANAL_SNAKE && story.stage().collected == 5,
+        require(story.stage() == BirthdayScenario.Stage.CANAL_SNAKE && story.stage().collected == 4,
                 "Grisha's landing did not advance the story towards the canal");
         story.update(DT, runner, true);
         NpcSystem.Actor grisha = findStoryActor(cast, NpcSystem.GRISHA_APPEARANCE);
@@ -286,7 +355,7 @@ public final class BirthdayScenarioCheck {
         require(!story.stage().hasPocketSeryoga() && story.stage().pocketHint(runner.x, runner.z, 0) == null,
                 "Seryoga was in the pocket before being found");
         reach(world, runner, story, BirthdayScenario.Stage.SERYOGA);
-        require(story.stage().collected == 2 && !story.stage().hasPocketSeryoga(),
+        require(story.stage().collected == 1 && !story.stage().hasPocketSeryoga(),
                 "Seryoga must still be in the ashtray as the live conversation starts");
         story.restoreState(story.saveState());
         take(story, "seryoga_ashtray");
@@ -294,7 +363,7 @@ public final class BirthdayScenarioCheck {
         require((afterSkip & 31) == BirthdayScenario.Stage.POCKET_ROUTE.saveCode,
                 "Saving during a skip must record Seryoga in Denis's pocket");
         story.completeClip("seryoga_ashtray");
-        require(story.stage().collected == 3, "Pocket navigator did not count as 3/5");
+        require(story.stage().collected == 2, "Pocket navigator did not count as 2/4");
         story.restoreState(story.saveState());
         BirthdayScenario.Stage route = story.stage();
         require(route.hasPocketSeryoga() && route.pocketHint(route.x, route.z + 11, 0).endsWith("11 м прямо."),
@@ -308,24 +377,29 @@ public final class BirthdayScenarioCheck {
         take(story, "pocket_route");
         reach(world, runner, story, BirthdayScenario.Stage.CLINIC_BENCH);
         take(story, "clinic_bench");
-        require(story.stage().collected == 3, "Sleeping Artem was counted before the bread");
+        require(story.stage().collected == 2, "Sleeping Artem was counted before the bread");
         reach(world, runner, story, BirthdayScenario.Stage.BAKERY_LIZA);
         take(story, "bakery_liza");
         story.restoreState(story.saveState());
         reach(world, runner, story, BirthdayScenario.Stage.ARTEM_WAKE);
         take(story, "artem_wakes");
-        require(story.stage().collected == 4, "Awake Artem did not count as 4/5");
-        reach(world, runner, story, BirthdayScenario.Stage.GRISHA_CALL);
+        require(story.stage().collected == 3, "Awake Artem did not count as 3/4");
+        Runner calling = new Runner(world);
+        calling.grounded = false;
+        require(!story.stage().hasMarker() && "Позвонить Грише".equals(story.action(calling, true))
+                        && story.interact(calling, true), "The call must work away from the clinic while Denis moves");
         take(story, "grisha_call");
         reach(world, runner, story, BirthdayScenario.Stage.GRISHA_WAIT);
         take(story, "grisha_wait");
         reach(world, runner, story, BirthdayScenario.Stage.GRISHA_HALL);
         take(story, "grisha_hall");
+        require(story.stage() == BirthdayScenario.Stage.GRISHA_HALL && story.finishHall(),
+                "The encounter, not the spoken line, opens the next objective");
         reach(world, runner, story, BirthdayScenario.Stage.VLAD_AGAIN);
         take(story, "vlad_again");
         reach(world, runner, story, BirthdayScenario.Stage.GRISHA_BALCONY);
         take(story, "grisha_balcony");
-        require(story.stage().collected == 5, "The balcony scene did not count Grisha");
+        require(story.stage().collected == 4, "The balcony scene did not count Grisha");
         reach(world, runner, story, BirthdayScenario.Stage.CANAL_SNAKE);
         story.restoreState(story.saveState());
         take(story, "canal_lift");
@@ -336,7 +410,7 @@ public final class BirthdayScenarioCheck {
         require(story.pollClip() == null, "Using the bucket was skipped");
         reach(world, runner, story, BirthdayScenario.Stage.CANAL_DOUSE);
         take(story, "canal_snake");
-        require(story.checklist().contains("Собрано: 5/5"), "Checklist dropped a friend");
+        require(story.checklist().contains("Собрано: 4/4"), "Checklist dropped a friend");
     }
 
     private static void checkQueuedCanal(World world, Runner runner, BirthdayScenario story) {

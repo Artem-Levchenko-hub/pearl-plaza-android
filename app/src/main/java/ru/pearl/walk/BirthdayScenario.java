@@ -28,7 +28,7 @@ final class BirthdayScenario {
     // The balcony, corridor and apartment scenes use the playable outdoor approaches.
     private static final float SNAKE_X = -44f, SNAKE_Z = 367.65f;
     private static final String[] FRIENDS = {
-            "Влад · задний вход Плазы", "Марк · парк", "Серёга · пепельница у КБ",
+            "Марк · парк", "Серёга · пепельница у КБ",
             "Артём · поликлиника", "Гриша · Черокова, 22"
     };
     // Declaration order is playback order. Bit 8 is only a tame shot at the new stage 25.
@@ -79,25 +79,25 @@ final class BirthdayScenario {
         MARK(1, "Найди Марка в парке", "Позвать Марка", MarkEncounter.ROUTES[0][0]),
         MARK_CHASE(2, "Догони Марка в парке", "Поймать Марка", MarkEncounter.ROUTES[0][0]),
         MARK_CHASE_LAST(26, "Догони Марка ещё раз", "Приручить Марка", MarkEncounter.ROUTES[1][0]),
-        MARK_TAME(25, 1, "Марк начинает доверять Денису", "", null,
+        MARK_TAME(25, 0, "Марк начинает доверять Денису", "", null,
                 MarkEncounter.bondPlace()[0], MarkEncounter.bondPlace()[1], 0f, Clip.MARK_BOND),
-        SERYOGA(3, 2, "Найди Серёгу у КБ на Трибуца, 7", "КБ · Трибуца, 7", "Заглянуть в пепельницу", ASHTRAY_X, ASHTRAY_Z),
-        SERYOGA_REVEAL(27, 2, "Поговори с Серёгой", "", null, ASHTRAY_X, ASHTRAY_Z, 0f, Clip.SERYOGA_ASH_TRAY),
-        POCKET_ROUTE(4, 3, "Сверь путь к поликлинике", "Путь к поликлинике", "Спросить дорогу", -10.17f, 191.00f),
-        CLINIC_BENCH(5, 3, "Найди Артёма у поликлиники", "Лавочка", "Попробовать разбудить", CLINIC_X, CLINIC_Z),
-        BAKERY_LIZA(6, 3, "Зайди к Лизе за хлебом", "Хлебник", "Купить хлеб у Лизы", -88.35f, 185.10f),
-        ARTEM_WAKE(7, 3, "Разбуди Артёма хлебом", "Лавочка", "Поднести хлеб", CLINIC_X, CLINIC_Z),
-        GRISHA_CALL(8, 4, "Позвони Грише по дороге", "Звонок Грише", "Позвонить", -91.84f, -258.30f),
-        GRISHA_WAIT(9, 4, "Дождись Гришу во дворе на Черокова, 22", "Двор Гриши", "Подождать", GRISHA_YARD_X, GRISHA_YARD_Z),
-        GRISHA_HALL(10, 4, "Подойди к пятому подъезду", "Подъезд 5 · Черокова, 22", "Поговорить в коридоре",
+        SERYOGA(3, 1, "Найди Серёгу у КБ на Трибуца, 7", "КБ · Трибуца, 7", "Заглянуть в пепельницу", ASHTRAY_X, ASHTRAY_Z),
+        SERYOGA_REVEAL(27, 1, "Поговори с Серёгой", "", null, ASHTRAY_X, ASHTRAY_Z, 0f, Clip.SERYOGA_ASH_TRAY),
+        POCKET_ROUTE(4, 2, "Сверь путь к поликлинике", "Путь к поликлинике", "Спросить дорогу", -10.17f, 191.00f),
+        CLINIC_BENCH(5, 2, "Найди Артёма у поликлиники", "Лавочка", "Попробовать разбудить", CLINIC_X, CLINIC_Z),
+        BAKERY_LIZA(6, 2, "Зайди к Лизе за хлебом", "Хлебник", "Купить хлеб у Лизы", -88.35f, 185.10f),
+        ARTEM_WAKE(7, 2, "Разбуди Артёма хлебом", "Лавочка", "Поднести хлеб", CLINIC_X, CLINIC_Z),
+        GRISHA_CALL(8, 3, "Позвони Грише", "", "Позвонить Грише", 0f, 0f),
+        GRISHA_WAIT(9, 3, "Дождись Гришу во дворе на Черокова, 22", "Двор Гриши", "Подождать", GRISHA_YARD_X, GRISHA_YARD_Z),
+        GRISHA_HALL(10, 3, "Зайди в пятый подъезд", "Подъезд 5 · Черокова, 22", "Войти в подъезд",
                     GRISHA_ENTRY_X, GRISHA_ENTRY_Z),
-        VLAD_AGAIN(11, 4, "Попроси Влада помочь", "Влад", "Попросить помощи", VLAD_X, VLAD_Z),
-        GRISHA_BALCONY(12, 4, "Подойди под балкон Гриши", "Балкон · 6-й этаж", "Отправить приглашение",
+        VLAD_AGAIN(11, 3, "Попроси Влада одолжить одну девушку", "Влад", "Поговорить с Владом", VLAD_X, VLAD_Z),
+        GRISHA_BALCONY(12, 3, "Отвези подругу Влада к балкону Гриши", "Балкон · 6-й этаж", "Отправить приглашение",
                        GRISHA_BALCONY_APPROACH_X, GRISHA_BALCONY_APPROACH_Z),
-        CANAL_SNAKE(13, 5, "Подойди к змею у канала", "Змей у канала", "Попробовать поднять", SNAKE_X, SNAKE_Z),
-        CANAL_BUCKET(14, 5, "Возьми ведро с водой", "Ведро", "Взять ведро", -54f, 367.65f),
-        CANAL_DOUSE(15, 5, "Полей змея холодной водой", "Змей у канала", "Полить водой", SNAKE_X, SNAKE_Z),
-        DENIS_HOME(16, 5, "Пора домой на праздник", "Дом Дениса", "Начать праздник", 55f, 219.35f),
+        CANAL_SNAKE(13, 4, "Подойди к змею у канала", "Змей у канала", "Попробовать поднять", SNAKE_X, SNAKE_Z),
+        CANAL_BUCKET(14, 4, "Возьми ведро с водой", "Ведро", "Взять ведро", -54f, 367.65f),
+        CANAL_DOUSE(15, 4, "Полей змея холодной водой", "Змей у канала", "Полить водой", SNAKE_X, SNAKE_Z),
+        DENIS_HOME(16, 4, "Пора домой на праздник", "Дом Дениса", "Начать праздник", 55f, 219.35f),
         PARTY_DIRECTOR(17, "Праздник начался", Clip.DENIS_PARTY),
         PARTY_FIRED(18, "Праздник начался", Clip.DENIS_PARTY),
         ENDING_DIRECTOR(19, "Денис остаётся директором", Clip.ENDING_DIRECTOR),
@@ -117,18 +117,18 @@ final class BirthdayScenario {
         }
 
         Stage(int saveCode, String objective, String action, float[] point) {
-            this(saveCode, 1, objective, "Марк", action, point[0], point[1]);
+            this(saveCode, 0, objective, "Марк", action, point[0], point[1]);
         }
 
         Stage(int saveCode, String objective, Clip finishesWith) {
-            this(saveCode, 5, objective, "", null, 0f, 0f, 0f, finishesWith);
+            this(saveCode, FRIENDS.length, objective, "", null, 0f, 0f, 0f, finishesWith);
         }
 
         Stage(int saveCode, int collected, String objective, String marker, String action,
               float x, float z, float y, Clip finishesWith) {
             this.saveCode = saveCode;
             this.collected = collected;
-            progress = "Собрано: " + collected + "/5";
+            progress = "Собрано: " + collected + "/" + FRIENDS.length;
             this.objective = objective;
             this.marker = marker;
             this.action = action;
@@ -138,7 +138,8 @@ final class BirthdayScenario {
             this.finishesWith = finishesWith;
         }
 
-        boolean hasMarker() { return action != null; }
+        boolean hasMarker() { return action != null && !phoneAction(); }
+        boolean phoneAction() { return this == GRISHA_CALL; }
         boolean chasingMark() { return this == MARK_CHASE || this == MARK_CHASE_LAST; }
         int chaseLeg() { return this == MARK_CHASE_LAST ? 1 : 0; }
 
@@ -179,12 +180,13 @@ final class BirthdayScenario {
     Stage stage() { return stage; }
     String subtitle() { return subtitle; }
     NpcSystem.Actor vladActor() { return cast.find(vlad); }
-    boolean hasTamedMark() { return stage.collected >= 2; }
+    boolean hasTamedMark() { return stage.collected >= 1; }
 
     String restorableClip(String id) {
         if ((Clip.PARK_MARK.id.equals(id) && stage != Stage.MARK_CHASE)
                 || (Clip.MARK_BOND.id.equals(id) && stage != Stage.MARK_TAME)
-                || (Clip.SERYOGA_ASH_TRAY.id.equals(id) && stage != Stage.SERYOGA_REVEAL && stage != Stage.POCKET_ROUTE))
+                || (Clip.SERYOGA_ASH_TRAY.id.equals(id) && stage != Stage.SERYOGA_REVEAL && stage != Stage.POCKET_ROUTE)
+                || Clip.GRISHA_HALL.id.equals(id))
             return null;
         for (Clip clip : CLIPS) if (clip.id.equals(id)) return id;
         return null;
@@ -226,7 +228,7 @@ final class BirthdayScenario {
             if (candidate.saveCode != code) continue;
             stage = candidate;
             if (hasClipState) {
-                pendingClips = saved & CLIP_MASK;
+                pendingClips = saved & CLIP_MASK & ~Clip.GRISHA_HALL.bit;
                 if (candidate != Stage.MARK_TAME) pendingClips &= ~Clip.MARK_BOND.bit;
                 if (candidate != Stage.MARK_CHASE) pendingClips &= ~Clip.PARK_MARK.bit;
                 if (candidate != Stage.SERYOGA_REVEAL && candidate != Stage.POCKET_ROUTE)
@@ -309,7 +311,7 @@ final class BirthdayScenario {
         else if (stage.chasingMark()) mark.pursue(dt, runner, stage.chaseLeg(), onFoot);
         else if (stage == Stage.MARK_TAME) mark.bond(runner);
         else if (hasTamedMark()) mark.follow(dt, runner, onFoot);
-        if (grisha < 0 && stage.collected == 5 && near(runner, GRISHA_LANDING_X, GRISHA_LANDING_Z, ACTOR_RANGE)) {
+        if (grisha < 0 && stage.collected == FRIENDS.length && near(runner, GRISHA_LANDING_X, GRISHA_LANDING_Z, ACTOR_RANGE)) {
             grisha = cast.spawn(NpcSystem.Kind.STORY, GRISHA_LANDING_X, GRISHA_LANDING_Z,
                                 GRISHA_LANDING_HEADING, NpcSystem.GRISHA_APPEARANCE);
         }
@@ -382,10 +384,7 @@ final class BirthdayScenario {
                         "Артём: И скажи Лизе, что я помню.");
                 break;
             case GRISHA_CALL:
-                advance(Stage.GRISHA_WAIT, Clip.GRISHA_CALL,
-                        "Гриша: Я дома, улица Адмирала Черокова, 22.",
-                        "Гриша: Пятый подъезд, шестой этаж. Я сейчас выйду.",
-                        "Серёга: Ага. С шестого этажа. Ушами.");
+                advance(Stage.GRISHA_WAIT, Clip.GRISHA_CALL);
                 break;
             case GRISHA_WAIT:
                 advance(Stage.GRISHA_HALL, Clip.GRISHA_WAIT,
@@ -393,10 +392,7 @@ final class BirthdayScenario {
                         "Денис: Пойду постучу.");
                 break;
             case GRISHA_HALL:
-                advance(Stage.VLAD_AGAIN, Clip.GRISHA_HALL,
-                        "Денис уговорил троих гостей освободить коридор.",
-                        "Серёга: У двери шумно, Гриша явно занят.",
-                        "Серёга: Попроси Влада передать приглашение на балкон.");
+                queue(Clip.GRISHA_HALL);
                 break;
             case VLAD_AGAIN:
                 advance(Stage.GRISHA_BALCONY, Clip.VLAD_AGAIN);
@@ -432,6 +428,7 @@ final class BirthdayScenario {
     }
 
     private boolean canInteract(Runner runner, boolean available) {
+        if (stage.phoneAction()) return available;
         if (!available || !runner.grounded || runner.fallen || runner.climb.active() || !stage.hasMarker()) return false;
         switch (stage) {
             case VLAD:
@@ -444,6 +441,13 @@ final class BirthdayScenario {
             default:
                 return markerInReach(runner, stage);
         }
+    }
+
+    synchronized boolean finishHall() {
+        if (stage != Stage.GRISHA_HALL) return false;
+        pendingClips &= ~Clip.GRISHA_HALL.bit;
+        advance(Stage.VLAD_AGAIN, null, "Серёга: Попроси Влада помочь выманить Гришу.");
+        return true;
     }
 
     private NpcSystem.Actor speaker() {

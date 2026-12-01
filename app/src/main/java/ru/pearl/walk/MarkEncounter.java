@@ -11,21 +11,29 @@ final class MarkEncounter {
     static final String MOUNT = "Сесть на Марка", DISMOUNT = "Слезть с Марка";
     private static final float CATCH_DISTANCE = 1.6f, MOUNT_DISTANCE = 1.85f;
     private static final float MOUNT_SCALE = 1.52f;
+    private static final float REAR_SEAT = .64f, BOARD_SECONDS = .96f;
     private static final float[] FOOTPRINT = {-.72f, .68f};
     private static final float[] SIDE_ANGLES = {(float) Math.PI / 2f, -(float) Math.PI / 2f, (float) Math.PI};
 
     private final NpcSystem cast;
     private final World.Contact collision = new World.Contact();
     private final float[] riderPose = new float[32];
-    private int markId = -1, nextPoint = 1;
+    private int markId = -1, guestId = -1, nextPoint = 1;
     private boolean riding;
+    private float boardTime, boardX, boardY, boardZ, boardHeading;
 
     MarkEncounter(NpcSystem cast) { this.cast = cast; }
 
     NpcSystem.Actor actor() { return cast.find(markId); }
+    NpcSystem.Actor guest() { return cast.find(guestId); }
     boolean riding() { return riding; }
 
+    float guestSeat(NpcSystem.Actor actor) {
+        return riding && actor.id == guestId ? ease(boardTime / BOARD_SECONDS) : 0f;
+    }
+
     void reset() {
+        releaseGuest();
         cast.removeStoryActor(markId);
         markId = -1;
         nextPoint = 1;
@@ -35,6 +43,9 @@ final class MarkEncounter {
     void startNextRun() { nextPoint = 1; }
     void stopRiding() {
         riding = false;
+        boardTime = 0f;
+        NpcSystem.Actor guest = guest();
+        if (guest != null) guest.storyOnMark = false;
         NpcSystem.Actor dog = actor();
         if (dog != null) {
             dog.storyDogMounted = false;
@@ -129,6 +140,92 @@ final class MarkEncounter {
         if (dog != null) dog.storyDogScale = MOUNT_SCALE;
     }
 
+    void takeGuest(NpcSystem.Actor guest) {
+        if (guest != null && guestId < 0) guestId = guest.id;
+    }
+
+    void releaseGuest() {
+        cast.removeStoryActor(guestId);
+        guestId = -1;
+        boardTime = 0f;
+    }
+
+    void prepareDeparture(Runner runner, RideSystem rides, WaterSystem water, float dt) {
+        if (riding) return;
+        NpcSystem.Actor dog = actor();
+        if (!canMount(runner) || !clearRide(runner.world, rides, water, dog.x, dog.y, dog.z, dog.heading)) {
+            for (float side : SIDE_ANGLES) {
+                float direction = runner.heading + side;
+                float x = runner.x + 1.32f * (float) Math.sin(direction);
+                float z = runner.z - 1.32f * (float) Math.cos(direction);
+                float y = runner.world.floorNear(x, z, runner.y);
+                if (Math.abs(y - runner.y) > .18f || !clearRide(runner.world, rides, water, x, y, z, runner.heading)
+                        || !clearTransfer(runner, rides, water, x, y, z)) continue;
+                if (dog == null) dog = spawn(x, z, runner.heading);
+                else cast.moveStoryActor(dog, x, z, 2.6f, dt, runner);
+                if (dog != null) break;
+            }
+        }
+        if (dog != null) {
+            dog.storyDogScale = MOUNT_SCALE;
+            NpcSystem.Actor guest = guest();
+            if (guest != null) approachSaddle(guest, dog, runner, dt);
+        }
+    }
+
+    void updateGuest(Runner runner, RideSystem rides, WaterSystem water, float dt, boolean follow) {
+        NpcSystem.Actor guest = guest();
+        if (riding) {
+            if (guest == null || !guest.storyOnMark) return;
+            boardTime = Math.min(BOARD_SECONDS, boardTime + dt);
+            float blend = guestSeat(guest);
+            float s = (float) Math.sin(runner.heading), c = (float) Math.cos(runner.heading);
+            guest.x = boardX + (runner.x - s * REAR_SEAT - boardX) * blend;
+            guest.y = boardY + (runner.y + saddleBounce(runner) - boardY) * blend
+                    + .25f * (float) Math.sin(Math.PI * blend);
+            guest.z = boardZ + (runner.z + c * REAR_SEAT - boardZ) * blend;
+            guest.heading = boardHeading + (float) Math.IEEEremainder(runner.heading - boardHeading, 2 * Math.PI) * blend;
+            return;
+        }
+        if (!follow || !runner.grounded || runner.fallen) return;
+        if (guest != null && (distance(runner, guest) > 28f || Math.abs(runner.y - guest.y) > 1.6f)) {
+            releaseGuest();
+            guest = null;
+        }
+        if (guest == null) {
+            for (float side : SIDE_ANGLES) {
+                float direction = runner.heading + side;
+                float x = runner.x + 1.65f * (float) Math.sin(direction);
+                float z = runner.z - 1.65f * (float) Math.cos(direction);
+                float y = runner.world.floorNear(x, z, runner.y);
+                if (Math.abs(y - runner.y) > .25f || !clearTransfer(runner, rides, water, x, y, z)) continue;
+                guestId = cast.spawn(NpcSystem.Kind.STORY, x, z, runner.heading, 0);
+                guest = guest();
+                if (guest != null) {
+                    guest.storySpectator = VladCrowd.GUEST;
+                    break;
+                }
+            }
+        }
+        if (guest == null) return;
+        NpcSystem.Actor dog = actor();
+        if (dog != null && distance(runner, dog) < 2.65f) {
+            approachSaddle(guest, dog, runner, dt);
+            return;
+        }
+        float behindX = runner.x - 1.42f * (float) Math.sin(runner.heading);
+        float behindZ = runner.z + 1.42f * (float) Math.cos(runner.heading);
+        cast.moveStoryActor(guest, behindX, behindZ, Math.max(1.8f, runner.speed + .36f), dt, runner);
+    }
+
+    private void approachSaddle(NpcSystem.Actor guest, NpcSystem.Actor dog, Runner runner, float dt) {
+        float s = (float) Math.sin(dog.heading), c = (float) Math.cos(dog.heading);
+        float side = (guest.x - dog.x) * c + (guest.z - dog.z) * s >= 0f ? 1f : -1f;
+        float x = dog.x - .41f * s + side * .95f * c;
+        float z = dog.z + .41f * c + side * .95f * s;
+        cast.moveStoryActor(guest, x, z, 2.28f, dt, runner);
+    }
+
     void follow(float dt, Runner runner, boolean onFoot) {
         if (riding || !onFoot) return;
         NpcSystem.Actor dog = actor();
@@ -166,6 +263,20 @@ final class MarkEncounter {
         NpcSystem.Actor dog = actor();
         if (!clearTransfer(runner, rides, water, dog.x, dog.y, dog.z)
                 || !clearRide(runner.world, rides, water, dog.x, dog.y, dog.z, dog.heading)) return false;
+        NpcSystem.Actor guest = guest();
+        if (guest != null) {
+            if (Math.abs(guest.y - dog.y) > .25f || Math.hypot(guest.x - dog.x, guest.z - dog.z) > 1.82f
+                    || guest.reactingToImpact() || !clearTransfer(runner.world, rides, water,
+                    guest.x, guest.y, guest.z, dog.x, dog.y, dog.z)) return false;
+            cast.stopStoryActor(guest);
+            guest.storyCheer = 0f;
+            guest.storyOnMark = true;
+            boardTime = 0f;
+            boardX = guest.x;
+            boardY = guest.y;
+            boardZ = guest.z;
+            boardHeading = guest.heading;
+        }
         place(runner, dog.x, dog.y, dog.z);
         runner.heading = dog.heading;
         runner.resetBackwardRun();
@@ -185,9 +296,25 @@ final class MarkEncounter {
             float z = runner.z - 1.16f * (float) Math.cos(direction);
             float y = runner.world.floorNear(x, z, runner.y);
             if (Math.abs(y - runner.y) > .26f || !clearTransfer(runner, rides, water, x, y, z)) continue;
+            if (!landGuest(runner, rides, water, x, z)) continue;
             place(runner, x, y, z);
             stopRiding();
             return true;
+        }
+        return false;
+    }
+
+    private boolean landGuest(Runner runner, RideSystem rides, WaterSystem water, float playerX, float playerZ) {
+        NpcSystem.Actor guest = guest();
+        if (guest == null) return true;
+        for (float side : SIDE_ANGLES) {
+            float direction = runner.heading + side;
+            float x = runner.x + 1.23f * (float) Math.sin(direction);
+            float z = runner.z - 1.23f * (float) Math.cos(direction);
+            if (Math.hypot(x - playerX, z - playerZ) < .75f) continue;
+            float y = runner.world.floorNear(x, z, runner.y);
+            if (Math.abs(y - runner.y) <= .26f && clearTransfer(runner, rides, water, x, y, z)
+                    && cast.placeStoryActor(guest, x, z, runner.heading)) return true;
         }
         return false;
     }
@@ -219,10 +346,8 @@ final class MarkEncounter {
     }
 
     float[] pose(Runner runner) {
-        NpcSystem.Actor dog = actor();
         float gallop = Math.min(1f, runner.speed / 4f);
-        float swing = dog == null ? 0f : (float) Math.sin(dog.phase * (float) (2 * Math.PI));
-        float body = .062f * gallop * swing - .063f * Math.min(1f, runner.compression);
+        float body = saddleBounce(runner);
         float lean = -.22f - .11f * gallop;
         float roll = .030f * Math.max(-1f, Math.min(1f, runner.turnRate / 3f));
         riderPose[9] = .34f + body;
@@ -243,6 +368,16 @@ final class MarkEncounter {
         return riderPose;
     }
 
+    private float saddleBounce(Runner runner) {
+        NpcSystem.Actor dog = actor();
+        float swing = dog == null ? 0f : (float) Math.sin(dog.phase * (float) (2 * Math.PI));
+        return .062f * Math.min(1f, runner.speed / 4f) * swing - .063f * Math.min(1f, runner.compression);
+    }
+
+    private static float ease(float t) {
+        return t * t * (3f - 2f * t);
+    }
+
     private boolean clearRide(World world, RideSystem rides, WaterSystem water,
                               float x, float y, float z, float heading) {
         if (!clear(world, rides, water, x, y, z, Runner.MOUNT_RADIUS, Runner.MOUNT_HEIGHT)) return false;
@@ -254,14 +389,19 @@ final class MarkEncounter {
     }
 
     private boolean clearTransfer(Runner runner, RideSystem rides, WaterSystem water, float x, float y, float z) {
-        float dx = x - runner.x, dz = z - runner.z, dy = y - runner.y;
+        return clearTransfer(runner.world, rides, water, runner.x, runner.y, runner.z, x, y, z);
+    }
+
+    private boolean clearTransfer(World world, RideSystem rides, WaterSystem water, float fromX, float fromY, float fromZ,
+                                  float x, float y, float z) {
+        float dx = x - fromX, dz = z - fromZ, dy = y - fromY;
         int samples = Math.max(1, (int) Math.ceil(Math.hypot(dx, dz) / .12f));
-        float previousY = runner.y;
+        float previousY = fromY;
         for (int i = 1; i <= samples; i++) {
             float t = (float) i / samples;
-            float px = runner.x + dx * t, pz = runner.z + dz * t;
-            float floor = runner.world.floorNear(px, pz, runner.y + dy * t);
-            if (Math.abs(floor - previousY) > .17f || !clear(runner.world, rides, water, px, floor, pz,
+            float px = fromX + dx * t, pz = fromZ + dz * t;
+            float floor = world.floorNear(px, pz, fromY + dy * t);
+            if (Math.abs(floor - previousY) > .17f || !clear(world, rides, water, px, floor, pz,
                     Runner.RADIUS, Runner.STANDING_HEIGHT)) return false;
             previousY = floor;
         }

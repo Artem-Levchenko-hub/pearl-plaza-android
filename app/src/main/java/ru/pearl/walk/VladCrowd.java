@@ -5,6 +5,7 @@ import java.util.Arrays;
 /** The five spectators share Vlad's playable location, gestures and local voice cues. */
 final class VladCrowd {
     static final int COUNT = 5;
+    static final int GUEST = 1;
     private static final float[] SIDE = {-2.27f, -1.22f, -.25f, 1.04f, 2.07f};
     private static final float[] BACK = {.88f, 1.13f, 1.49f, 1.17f, .53f};
     private static final int[] MODELS = {1, 3, 5, 1, 3}; // The women in pedestrians.bin.
@@ -30,13 +31,27 @@ final class VladCrowd {
     NpcSystem.Actor girl(int index) { return cast.find(ids[index]); }
     String caption() { return caption; }
 
+    NpcSystem.Actor takeGuest() {
+        NpcSystem.Actor guest = girl(GUEST);
+        if (guest == null) return null;
+        ids[GUEST] = -1;
+        guest.storyCheer = 0f;
+        if (pending == GUEST) pending = -1;
+        if (speaker == GUEST) {
+            speaker = -1;
+            callTime = 0f;
+            caption = null;
+        }
+        return guest;
+    }
+
     int takeCall() {
         int call = pending;
         pending = -1;
         return call;
     }
 
-    void update(float dt, Runner listener, NpcSystem.Actor vlad, boolean allowCalls) {
+    void update(float dt, Runner listener, NpcSystem.Actor vlad, boolean allowCalls, boolean guestAway) {
         float distance = vlad == null ? Float.POSITIVE_INFINITY : distanceSquared(listener, vlad);
         if (distance > LOAD_RANGE * LOAD_RANGE) {
             if (owner >= 0) clear();
@@ -46,7 +61,7 @@ final class VladCrowd {
             clear();
             owner = vlad.id;
         }
-        spawnAudience(vlad);
+        spawnAudience(vlad, guestAway);
         boolean audible = allowCalls && distance <= HEAR_RANGE * HEAR_RANGE && Math.abs(listener.y - vlad.y) <= .45f;
         callTime = audible ? Math.max(0f, callTime - dt) : 0f;
         if (!audible) {
@@ -65,10 +80,10 @@ final class VladCrowd {
         }
     }
 
-    private void spawnAudience(NpcSystem.Actor vlad) {
+    private void spawnAudience(NpcSystem.Actor vlad, boolean guestAway) {
         BirthdayScenario.Stage place = BirthdayScenario.Stage.VLAD;
         for (int i = 0; i < COUNT; i++) {
-            if (girl(i) != null) continue;
+            if (i == GUEST && guestAway || girl(i) != null) continue;
             float x = place.x + SIDE[i], z = place.z + BACK[i];
             float heading = (float) Math.atan2(vlad.x - x, z - vlad.z);
             int id = cast.spawn(NpcSystem.Kind.STORY, x, z, heading, 0);

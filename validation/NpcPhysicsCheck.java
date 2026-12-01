@@ -28,7 +28,7 @@ public final class NpcPhysicsCheck {
         npcs.playerSweep(0, y, 1.00f, 0, y, end, (1f - end) / speed);
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         Ground open = new Ground(Float.POSITIVE_INFINITY);
         NpcSystem npcs = new NpcSystem(open);
         NpcSystem.Actor target = pedestrian(npcs, 0, 0);
@@ -89,6 +89,10 @@ public final class NpcPhysicsCheck {
                 "The articulated fall returned to the bicycle after a safe dismount");
         checkStorySupport();
         checkContinuousArm(open);
+        checkMarkSweep(open);
+        checkMarkPassenger(open);
+        checkMarkEffects(open);
+        checkMarkCyclist(open);
         System.out.printf("NPC physics: %.2f m travel, %.2f m hip peak, independent limbs, terrain, shared vehicle contact and recovery.%n", launch, hipPeak);
     }
 
@@ -123,5 +127,108 @@ public final class NpcPhysicsCheck {
             a = b;
             b = previous;
         }
+    }
+
+    private static void markSweep(NpcSystem npcs, float x, float y, float z, float dt, ImpactEffects impacts) {
+        npcs.markSweep(x, y, z + 1.58f, 0f, x, y, z + 1.19f, 0f, dt, impacts);
+    }
+
+    private static void checkMarkSweep(Ground open) {
+        ImpactEffects impacts = new ImpactEffects();
+        NpcSystem npcs = new NpcSystem(open);
+        NpcSystem.Actor target = pedestrian(npcs, 0f, 0f);
+        int id = target.id;
+        markSweep(npcs, 0f, 1f, 0f, .06f, impacts);
+        require(npcs.find(id) == target && !target.reactingToImpact(), "Mark hit a pedestrian on another level");
+
+        NpcSystem behindWall = new NpcSystem(new Ground(.39f));
+        NpcSystem.Actor blocked = pedestrian(behindWall, 0f, 0f);
+        markSweep(behindWall, 0f, 0f, 0f, .06f, impacts);
+        require(blocked.livingHuman() && !blocked.reactingToImpact(), "Mark hit through a wall");
+
+        npcs.markSweep(0f, 0f, 1.19f, 0f, 0f, 0f, 1.19f, 0f, DT, impacts);
+        markSweep(npcs, 0f, 0f, 0f, .24f, impacts);
+        require(npcs.find(id) == target && !impacts.hasPieces(), "A stationary or slow mounted contact removed a pedestrian");
+
+        NpcSystem story = new NpcSystem(open);
+        NpcSystem.Actor character = story.find(story.spawn(NpcSystem.Kind.STORY, 0f, 0f, 0f, 0));
+        NpcSystem.Actor mount = story.find(story.spawn(NpcSystem.Kind.STORY, .64f, 0f, 0f, 0));
+        mount.storyDog = mount.storyDogMounted = true;
+        markSweep(story, 0f, 0f, 0f, .06f, impacts);
+        require(story.find(character.id) == character && !character.reactingToImpact()
+                && story.find(mount.id) == mount && !mount.reactingToImpact() && !impacts.hasPieces(),
+                "A mounted sweep displaced the story cast or Mark");
+    }
+
+    private static void checkMarkEffects(Ground open) throws Exception {
+        World world = RideCheck.fixture("");
+        NpcSystem npcs = new NpcSystem(open);
+        ImpactEffects impacts = new ImpactEffects();
+        int id = pedestrian(npcs, 0f, 0f).id;
+        markSweep(npcs, 0f, 0f, 0f, .06f, impacts);
+        require(npcs.find(id) == null, "A direct gallop contact left the pedestrian model in place");
+        int remains = 0, stains = 0, spray = 0;
+        for (ImpactEffects.Piece piece : impacts.pieces) {
+            if (piece.life <= 0f) continue;
+            if (piece.kind == ImpactEffects.PieceKind.REMAINS) remains++;
+            if (piece.kind == ImpactEffects.PieceKind.STAIN) stains++;
+            if (piece.kind == ImpactEffects.PieceKind.SPRAY) spray++;
+        }
+        require(remains >= 2 && stains == 1 && spray > remains, "A gallop impact should leave chunks, a stain and spray");
+
+        for (int i = 0; i < 480; i++) impacts.advance(world, DT);
+        for (int i = 0; i < 20; i++) impacts.contact(null, false, 2f, .55f, -5f, 0f, 1f, 9f, false);
+        for (ImpactEffects.Piece piece : impacts.pieces) {
+            if (piece.life <= 0f) continue;
+            require(piece.kind != ImpactEffects.PieceKind.SPRAY, "Blood spray stayed visible after the burst");
+            if (piece.kind == ImpactEffects.PieceKind.REMAINS) {
+                float floor = world.floor(piece.x, piece.z);
+                require(piece.resting && Math.abs(piece.y - floor - piece.radius) < .004f,
+                        "A persistent piece did not settle on the ground");
+                remains--;
+            }
+            if (piece.kind == ImpactEffects.PieceKind.STAIN) {
+                require(piece.resting && Math.abs(piece.y - world.floor(piece.x, piece.z)) < .04f,
+                        "The persistent blood stain left its impact floor");
+                stains--;
+            }
+        }
+        require(remains == 0 && stains == 0, "Time or unrelated debris erased the mounted impact effects");
+    }
+
+    private static void checkMarkPassenger(Ground open) {
+        NpcSystem npcs = new NpcSystem(open);
+        NpcSystem.Actor passenger = npcs.find(npcs.spawn(NpcSystem.Kind.STORY, 0f, 0f, 0f, 0));
+        passenger.storyOnMark = true;
+        sweep(npcs, 0f, .50f, 5f);
+        npcs.vehicleSweep(0, 0, 2.3f, 0, 0, 0, .75f, 0, .8f, 1f, .12f);
+        require(!passenger.reactingToImpact(), "An attached passenger was knocked out of the mounted pose");
+        npcs.removeStoryActor(passenger.id);
+        NpcSystem.Actor next = npcs.find(npcs.spawn(NpcSystem.Kind.STORY, 0f, 0f, 0f, 0));
+        require(next == passenger && !next.storyOnMark, "The mounted attachment leaked into a recycled actor slot");
+    }
+
+    private static void checkMarkCyclist(Ground open) throws Exception {
+        World world = RideCheck.fixture("");
+        RideSystem rides = new RideSystem(world);
+        NpcSystem npcs = new NpcSystem(open);
+        RideSystem.Vehicle bike = rides.vehicles[0];
+        int id = npcs.spawn(NpcSystem.Kind.RIVAL, bike.x - 2f, bike.z, 0f, 0);
+        NpcSystem.Actor courier = npcs.find(id);
+        CourierCyclist cyclist = new CourierCyclist(world, rides, npcs, open);
+        require(cyclist.mount(courier, bike.x, bike.z), "The test courier did not board the bike");
+        markSweep(npcs, bike.x, bike.y, bike.z, .06f, new ImpactEffects());
+        require(npcs.find(id) == courier && courier.defeated(), "The mounted hit lost territory defeat progress");
+        for (int i = 0; i < NpcSystem.CAPACITY; i++) {
+            require(npcs.actorAt(i) != courier, "A defeated courier model is still rendered beside its remains");
+        }
+        Runner hero = new Runner(world);
+        hero.x = bike.x;
+        hero.z = bike.z + 1.19f;
+        cyclist.step(DT, hero, false, null);
+        require(!courier.onBicycle && !bike.courier && cyclist.bicycleFor(courier) == null,
+                "The mounted hit left a reserved bicycle behind");
+        require(npcs.spawn(NpcSystem.Kind.HUMAN, courier.x, courier.z, 0f, 0) >= 0,
+                "The replaced model still blocks other actors");
     }
 }

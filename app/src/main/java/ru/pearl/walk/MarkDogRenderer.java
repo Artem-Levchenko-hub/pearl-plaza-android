@@ -14,7 +14,7 @@ import static android.opengl.GLES20.*;
 final class MarkDogRenderer {
     private static final String ASSET = "mark-dog.bin";
     private static final int STRIDE = 36, TEXTURE_UNIT = 2;
-    private static final int IDLE = 0, WALK = 1, RUN = 2, LEAP = 3, CLIP_COUNT = 4;
+    private static final int IDLE = 0, WALK = 1, RUN = 2, LEAP = 3, GAME_CLIPS = 4;
     private static final String[] ATTRIBUTES = {"aPos", "aNormal", "aUv", "aJoints", "aColor", "aWeights"};
     private static final int[] SIZES = {3, 3, 2, 4, 4, 4};
     private static final int[] TYPES = {GL_FLOAT, GL_BYTE, GL_FLOAT, GL_UNSIGNED_BYTE, GL_UNSIGNED_BYTE, GL_UNSIGNED_BYTE};
@@ -108,8 +108,10 @@ final class MarkDogRenderer {
                    float[] lighting, int bodyTexture) {
         if (!available()) return;
         float seconds = sample[4], weight = sample[5];
-        Clip animation = clips[clip];
-        animation.sample(seconds / animation.duration, pose, clip != LEAP);
+        int availableClip = clip < clips.length ? clip : IDLE;
+        Clip animation = clips[availableClip];
+        boolean loop = availableClip != LEAP && availableClip != BirthdayStageData.DOG_BRACE;
+        animation.sample(seconds / animation.duration, pose, loop);
         if (weight < 1f) {
             clips[IDLE].sample(seconds / clips[IDLE].duration, walk);
             for (int i = 0; i < pose.length; i++) pose[i] = walk[i] + weight * (pose[i] - walk[i]);
@@ -241,7 +243,7 @@ final class MarkDogRenderer {
                 int bones = littleInt(input), count = littleInt(input);
                 if (vertices <= 0 || vertices > 65535 || indices <= 0 || indices > 95000 || indices % 3 != 0
                         || bodyVertices <= 0 || bodyVertices >= vertices || bodyIndices <= 0 || bodyIndices >= indices
-                        || bones <= 0 || bones > 40 || count != CLIP_COUNT)
+                        || bones <= 0 || bones > 40 || count < GAME_CLIPS || count > BirthdayStageData.DOG_BRACE + 1)
                     throw new IOException("Invalid Mark Dog mesh counts");
                 ByteBuffer vertexBuffer = readDirect(input, vertices * STRIDE);
                 ByteBuffer indexBuffer = readDirect(input, indices * Short.BYTES);

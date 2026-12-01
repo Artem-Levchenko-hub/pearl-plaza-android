@@ -35,6 +35,7 @@ CAST = {
     'woman3': Style(('4b746b','424851','d2ad99','583e30'), .96, .88, 'human', 'long'),
     'woman4': Style(('6d596f','3a3a51','ba8f7b','352e28'), 1., .83, 'human', 'bun'),
     'woman5': Style(('a65355','3c4d60','c29c86','574136'), .95, .89, 'human', 'long'),
+    'vlad_guest': Style(('947146','3d414c','b78870','3d3129'), .99, 1.02, 'human', 'long'),
     'elder': Style(('8a8882','4c4a43','c3a28b','777473'), .91, .92, 'human', 'scarf'),
     'man': Style(('6a6261','424650','a78570','3e3b36'), 1.025, 1.02),
     'fisher': Style(('616552','3b4038','c2a492','403d36'), .99, 1.04, 'human', 'beanie'),
