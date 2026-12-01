@@ -33,7 +33,7 @@ final class Scene implements GLSurfaceView.Renderer {
     private final ChaseCamera.Solid hallWalls=(x,z,r,y)->hall.blocks(x,z,r,y);
     private final ChaseCamera.Floor hallFloor=(x,z)->hall.world.floor(x,z);
     volatile int hallRemaining=-1;
-    volatile boolean hallFighting;
+    volatile boolean hallFighting,hallGrabbed;
     private BirthdayStageData stageData;
     private BirthdayStageProps stageProps;
     private boolean stagePropsLoaded, stageCutoutActive;
@@ -60,9 +60,11 @@ final class Scene implements GLSurfaceView.Renderer {
     private final BirthdaySiteRenderer birthdayProps=new BirthdaySiteRenderer();
     private final TerritoryRenderer territoryRenderer=new TerritoryRenderer();
     private final HeroCombat combat=new HeroCombat();
+    private final HeroMelee melee=new HeroMelee();
     private final NpcSystem npcs;
     private final HeroCombat.FantasyContact fantasyContact;
     private final HeroCombat.BladeOcclusion bladeOcclusion;
+    private final HeroMelee.Contact streetMelee;
     private final NpcSystem.HeroDamage rivalDamage=this::hitFromRival;
     private WaterRenderer waterRenderer;
     volatile RideSystem.Kind riding,nearRide;
@@ -73,7 +75,8 @@ final class Scene implements GLSurfaceView.Renderer {
     volatile boolean inWater,paddling,attackAvailable,markRiding;
     volatile float markGoalX=Float.NaN,markGoalZ=Float.NaN;
     volatile float swimStamina=1f;
-    private boolean interactRequested,interactHeld,attackRequested,combatCancelRequested;
+    private boolean interactRequested,interactHeld,guardHeld,combatCancelRequested;
+    private int attackPresses;
     private final DesktopInput desktopInput=new DesktopInput();
     volatile int rideInputGeneration;
     private boolean respawnRequested,paintAction;
@@ -179,6 +182,8 @@ final class Scene implements GLSurfaceView.Renderer {
             int id=npcs.findRingContact(hx,hy,hz,rx,ry,rz,radius);
             return id>=0&&npcs.applyContact(id,hx,hz);
         };
+        combat.setEnabled(true);
+        streetMelee=npcs::punchRival;
         couriers=new CourierTerritories(w,npcs,rides,npcGround);
         npcKeys=new NpcKeyStore(c);
         encounters=new NpcEncounters(npcs,new NpcDialogue(npcKeys),this::npcLineClear);
@@ -225,7 +230,8 @@ final class Scene implements GLSurfaceView.Renderer {
     }
     synchronized void interact(){interactRequested=interactHeld=true;}
     synchronized void endInteraction(){interactHeld=false;}
-    synchronized void attack(){attackRequested=true;}
+    synchronized void attack(){attackPresses=Math.min(2,attackPresses+1);}
+    synchronized void guard(boolean held){guardHeld=held;}
     synchronized void requestRespawn(){respawnRequested=true;}
     synchronized void queueVoicePhrase(String phrase){
         if(voiceNearby)voicePhrase=phrase;
@@ -240,7 +246,8 @@ final class Scene implements GLSurfaceView.Renderer {
     synchronized void release(){
         desktopInput.reset();
         stickX=stickY=lookX=lookY=0;
-        jumpRequested=climbOnlyJump=interactRequested=interactHeld=attackRequested=false;
+        jumpRequested=climbOnlyJump=interactRequested=interactHeld=guardHeld=false;
+        attackPresses=0;
         combatCancelRequested=true;
         voicePhrase=null;
         previous=requestedFrame=0;
@@ -435,7 +442,8 @@ final class Scene implements GLSurfaceView.Renderer {
 
     @Override public void onDrawFrame(GL10 gl){
         long now;float dt,elapsed,cutsceneElapsed;
-        float sx,sy;boolean pressedJump,climbOnly,interact,holdAction,attack,cancelCombat,brake,respawn;
+        int attacks;
+        float sx,sy;boolean pressedJump,climbOnly,interact,holdAction,guard,cancelCombat,brake,respawn;
         String utterance;
         synchronized(this){
             // Coalesced GL draws consume the latest display timestamp once.
@@ -455,7 +463,8 @@ final class Scene implements GLSurfaceView.Renderer {
             jumpRequested=climbOnlyJump=false;
             interact=interactRequested;interactRequested=false;
             holdAction=interactHeld||desktopInput.interacting();
-            attack=attackRequested;attackRequested=false;
+            attacks=attackPresses;attackPresses=0;
+            guard=guardHeld||desktopInput.guarding();
             brake=driving&&desktopInput.braking();
             cancelCombat=combatCancelRequested;combatCancelRequested=false;
             respawn=respawnRequested;respawnRequested=false;
@@ -484,23 +493,24 @@ final class Scene implements GLSurfaceView.Renderer {
             }
             sx=0f;
             sy=live.walk();
-            pressedJump=climbOnly=interact=holdAction=attack=brake=respawn=false;
+            pressedJump=climbOnly=interact=holdAction=guard=brake=respawn=false;
+            attacks=0;
             utterance=null;
         }
         if(pouring||birthday.stage()==BirthdayScenario.Stage.CANAL_POUR){
             sx=sy=0f;
-            pressedJump=climbOnly=interact=holdAction=attack=brake=respawn=false;
+            pressedJump=climbOnly=interact=holdAction=guard=brake=respawn=false;
+            attacks=0;
         }
-        if(cancelCombat)combat.cancelAttack();
+        if(cancelCombat)cancelFight();
         if(insideGrishaHall()){
-            playHallFrame(now,dt,sx,sy,pressedJump,attack,interact,respawn,timed);
+            playHallFrame(now,dt,sx,sy,pressedJump,attacks,guard,interact,respawn,timed);
             return;
         }
         if(!holdAction||interact)paintAction=false;
         vitals.advance(dt);
         day.advance(elapsed);day.sampleLighting(lighting);
         boolean scenario=territoryMode;
-        if(combat.isEnabled()!=scenario)combat.setEnabled(scenario);
         float sn=(float)Math.sin(yaw),cs=(float)Math.cos(yaw);
         float dx=sx*cs+sy*sn,dz=sx*sn-sy*cs;
         if(live!=null&&live.shot==LiveCutscene.Shot.OPENING){
@@ -520,7 +530,8 @@ final class Scene implements GLSurfaceView.Renderer {
         boolean mounted;
         synchronized(rides){
             if(!vitals.alive()){
-                pressedJump=interact=attack=brake=false;
+                pressedJump=interact=brake=false;
+                attacks=0;
                 sx=sy=dx=dz=0;
                 if(respawn){
                     respawnAtStart();
@@ -532,7 +543,7 @@ final class Scene implements GLSurfaceView.Renderer {
                 boolean wasPaddling=water.riding(),wasMounted=birthday.mark.riding();
                 interactInWorld();
                 if(insideGrishaHall()){
-                    playHallFrame(now,0f,0f,0f,false,false,false,false,timed);
+                    playHallFrame(now,0f,0f,0f,false,0,false,false,false,timed);
                     return;
                 }
                 if(previousRide!=rides.active||wasPaddling!=water.riding()||wasMounted!=birthday.mark.riding()){
@@ -574,8 +585,8 @@ final class Scene implements GLSurfaceView.Renderer {
                 water.dryOnLand(dt);
             }else{
                 boolean movingInWater=water.ownsRunner();
-                if(attack)combat.requestAttack(inventory,canAttack());
-                if(pressedJump&&!movingInWater&&!combat.isAttacking()&&
+                fightInput(attacks>0,guard,live==null&&canAttack());
+                if(pressedJump&&!movingInWater&&!combat.isAttacking()&&!melee.attacking()&&!melee.guarding()&&
                         !runner.beginFenceClimb(dx,dz,climbObstruction)&&!climbOnly)runner.jump(dx,dz);
                 for(int i=0;i<steps;i++){
                     float step=dt/steps;
@@ -590,7 +601,7 @@ final class Scene implements GLSurfaceView.Renderer {
                     movingInWater=false;
                     float startX=runner.x,startY=runner.y,startZ=runner.z;
                     boolean onGround=runner.grounded&&!runner.fallen;
-                    float scale=combat.movementScale();
+                    float scale=combat.movementScale()*melee.movementScale();
                     runner.stepOnFoot(dx*scale,dz*scale,sx,sy,step);
                     if(runner.climb.active())water.dryOnLand(step);
                     else{
@@ -603,7 +614,7 @@ final class Scene implements GLSurfaceView.Renderer {
                     skeleton.update(world,runner,step);
                 }
             }
-            advanceBlades(dt,canAttack(),bladeOcclusion,fantasyContact);
+            advanceFight(dt,live==null&&canAttack(),bladeOcclusion,fantasyContact,streetMelee);
             boolean targetsHero=live==null&&!pouring&&vehicle==null&&!mounted&&!water.ownsRunner()&&vitals.alive()&&runner.grounded&&!runner.fallen;
             couriers.update(dt,runner,scenario,targetsHero,rivalDamage);
         }
@@ -709,8 +720,9 @@ final class Scene implements GLSurfaceView.Renderer {
             hands[2]=hands[6]=-.50f;
             hands[3]=hands[7]=1f;
         }
-        boolean holding=paintProgress==0f&&!climbing&&npcOnFoot&&scenario&&inventory.isEquipped()&&!carryingBucket&&!pouring;
+        boolean holding=paintProgress==0f&&!climbing&&npcOnFoot&&inventory.isEquipped()&&!carryingBucket&&!pouring;
         combat.applyPose(skeleton.uniforms,combatPose,holding);
+        melee.applyPose(combatPose);
         if(paintProgress>0f){
             combatPose[16]=1.09f+.13f*(float)Math.sin(paintProgress*14f);
             combatPose[17]=.72f;
@@ -811,7 +823,7 @@ final class Scene implements GLSurfaceView.Renderer {
         markGoalX=chasingMark?mark.x:Float.NaN;
         markGoalZ=chasingMark?mark.z:Float.NaN;
         inWater=water.ownsRunner();paddling=water.riding();swimStamina=water.stamina();
-        attackAvailable=scenario&&paintProgress==0f&&inventory.isEquipped()&&canAttack();
+        attackAvailable=live==null&&!pouring&&paintProgress==0f&&canAttack();
         actionLabel=pouring?null:interactionLabel(vehicle,nearby);
         atEdge=!World.inside(world.boundary,runner.x+dx*1.4f,runner.z+dz*1.4f);
         if(++frames==2)Log.i("PearlWalk","first frames, GL error="+glGetError());
@@ -837,12 +849,14 @@ final class Scene implements GLSurfaceView.Renderer {
             return;
         }
         if(!birthday.interact(runner,vitals.alive()))return;
+        if(inventory.receiveBlades()){
+            rideNotice="Приливные клинки экипированы";noticeTime=2.6f;
+        }
         hallReturn=runner;
         runner=hall.enter();
         hallRemaining=hall.remaining();
-        hallFighting=false;
-        combat.cancelAttack();
-        combat.setEnabled(true);
+        hallFighting=hallGrabbed=false;
+        cancelFight();
         skeleton.afterRide();
         yaw=runner.heading;
         pitch=.38f;
@@ -856,9 +870,9 @@ final class Scene implements GLSurfaceView.Renderer {
     }
 
     private void abandonGrishaHall(){
-        if(insideGrishaHall())combat.cancelAttack();
+        if(insideGrishaHall())cancelFight();
         hallReturn=null;
-        hallFighting=false;
+        hallFighting=hallGrabbed=false;
         hallRemaining=-1;
     }
 
@@ -872,8 +886,8 @@ final class Scene implements GLSurfaceView.Renderer {
         resetBirthdayView(outside.heading,.035f,3.85f);
     }
 
-    private void playHallFrame(long now,float dt,float sx,float sy,boolean jump,boolean attack,
-                               boolean interact,boolean respawn,LiveCutscene timed){
+    private void playHallFrame(long now,float dt,float sx,float sy,boolean jump,int attacks,
+                               boolean guard,boolean interact,boolean respawn,LiveCutscene timed){
         synchronized(rides){
             if(!vitals.alive()&&respawn){
                 leaveGrishaHall(true,timed);
@@ -885,33 +899,54 @@ final class Scene implements GLSurfaceView.Renderer {
             }
             float s=(float)Math.sin(yaw),c=(float)Math.cos(yaw);
             float dx=vitals.alive()?sx*c+sy*s:0f,dz=vitals.alive()?sx*s-sy*c:0f;
-            boolean armed=inventory.isEquipped();
-            if(armed&&attack)combat.requestAttack(inventory,hallRemaining>0&&canAttack());
-            if(jump&&vitals.alive()&&!combat.isAttacking())runner.jump(dx,dz);
+            boolean struggle=hall.struggle(attacks);
+            fightInput(!struggle&&attacks>0,guard,!hall.grabbed()&&hallRemaining>0&&canAttack());
+            if(jump&&!hall.grabbed()&&vitals.alive()&&!combat.isAttacking()&&!melee.attacking()&&!melee.guarding())
+                runner.jump(dx,dz);
             int steps=Math.max(1,(int)Math.ceil(dt*120));
             float step=dt/steps;
-            float scale=combat.movementScale();
+            float scale=hall.grabbed()?.24f:combat.movementScale()*melee.movementScale();
             for(int i=0;i<steps;i++){
                 runner.stepOnFoot(dx*scale,dz*scale,sx,sy,step);
                 skeleton.update(hall.world,runner,step);
             }
-            hall.step(dt,runner,attack,armed,vitals);
-            advanceBlades(dt,hallRemaining>0&&canAttack(),hall.bladeOcclusion,hall.bladeContact);
+            int health=vitals.health();
+            hall.step(dt,runner,vitals,melee);
+            if(vitals.health()<health)audio.meleeContact();
+            hallGrabbed=hall.grabbed();
+            advanceFight(dt,!hallGrabbed&&hall.remaining()>0&&canAttack(),hall.bladeOcclusion,hall.bladeContact,hall.meleeContact);
             hallRemaining=hall.remaining();
             hallFighting=hall.fighting()&&vitals.alive();
+            noticeTime=Math.max(0,noticeTime-dt);
+            if(noticeTime==0)rideNotice=null;
             attackAvailable=vitals.alive()&&hallRemaining>0;
             actionLabel=hall.nearExit(runner)&&vitals.alive()?"Выйти из подъезда":null;
             hudX=runner.x;hudZ=runner.z;hudHeading=runner.heading;hudYaw=yaw;
-            drawHall(now,dt,s,c,armed&&vitals.alive());
+            drawHall(now,dt,s,c,inventory.isEquipped()&&vitals.alive());
         }
         frames++;
         if(timed!=null)timed.frameRendered();
     }
 
-    private void advanceBlades(float dt,boolean eligible,HeroCombat.BladeOcclusion occlusion,
-                               HeroCombat.FantasyContact contact){
-        combat.advance(dt,inventory,eligible,runner.x,runner.y,runner.z,runner.heading,
-                runner.tip,skeleton.uniforms,occlusion,contact);
+    private void fightInput(boolean attack,boolean guard,boolean eligible){
+        melee.guard(guard&&eligible);
+        if(melee.guarding()&&combat.isAttacking())combat.cancelAttack();
+        if(!attack||!eligible||melee.guarding())return;
+        if(inventory.isEquipped())combat.requestAttack(inventory,true);
+        else melee.attack();
+    }
+
+    private void cancelFight(){
+        combat.cancelAttack();
+        melee.cancel();
+    }
+
+    private void advanceFight(float dt,boolean eligible,HeroCombat.BladeOcclusion occlusion,
+                              HeroCombat.FantasyContact bladeContact,HeroMelee.Contact meleeContact){
+        if(!eligible)melee.guard(false);
+        combat.advance(dt,inventory,eligible&&!melee.guarding(),runner.x,runner.y,runner.z,runner.heading,
+                runner.tip,skeleton.uniforms,occlusion,bladeContact);
+        if(melee.advance(dt,eligible&&!inventory.isEquipped(),runner,meleeContact))audio.meleeContact();
         int sweep=combat.takeSweepCue();
         if(sweep!=0)audio.bladeSweep(sweep==2);
         if(combat.takeContactCue())audio.bladeContact();
@@ -944,7 +979,8 @@ final class Scene implements GLSurfaceView.Renderer {
         heroPose.base[3]=runner.heading;heroPose.base[4]=runner.tip;heroPose.base[5]=heroPose.base[6]=1f;
         heroPose.pocket=true;
         combat.applyPose(skeleton.uniforms,heroPose.rig,holding);
-        if(!holding)hall.applyPose(heroPose.rig);
+        melee.applyPose(heroPose.rig);
+        hall.applyGrabPose(heroPose.rig);
         drawAuthoredHero(heroPose,room.lighting,ex,ey,ez,true);
         npcRenderer.draw(this,hall.cast,ex,ey,ez,room.lighting);
         if(holding){
@@ -1251,10 +1287,10 @@ final class Scene implements GLSurfaceView.Renderer {
     }
 
     private void hitFromRival(int amount,float x,float z){
-        if(!vitals.damage(amount))return;
+        if(melee.blocks(runner,x,z)||!vitals.damage(amount))return;
         runner.compression=Math.max(runner.compression,.24f);
         if(!vitals.alive()){
-            combat.cancelAttack();
+            cancelFight();
             runner.collapseAwayFrom(x,z);
         }
     }
@@ -1362,7 +1398,7 @@ final class Scene implements GLSurfaceView.Renderer {
 
     private void resetBirthdayView(float viewYaw,float viewPitch,float distance){
         release();
-        combat.cancelAttack();
+        cancelFight();
         respawnRequested=paintAction=false;
         couriers.progress.cancelPaint();
         changeRide(rides.active);
@@ -1468,7 +1504,7 @@ final class Scene implements GLSurfaceView.Renderer {
         if(rides.active==null){
             boolean onBoard=water.riding();
             if(water.interact(runner)){
-                combat.cancelAttack();
+                cancelFight();
                 skeleton.afterRide();
                 rideNotice=null;noticeTime=0;
                 return;
@@ -1491,7 +1527,7 @@ final class Scene implements GLSurfaceView.Renderer {
             boolean askingVlad=birthday.stage()==BirthdayScenario.Stage.VLAD_AGAIN;
             if(birthday.interact(runner,vitals.alive())){
                 if(askingVlad)vladDialoguePending=true;
-                combat.cancelAttack();
+                cancelFight();
                 rideNotice=null;noticeTime=0;
                 return;
             }
@@ -1499,7 +1535,7 @@ final class Scene implements GLSurfaceView.Renderer {
                 rideNotice="Краска найдена. Подойдите к вывеске";noticeTime=2.5f;
                 return;
             }
-            if(territoryMode&&couriers.paintingAt(runner)>=0){paintAction=true;combat.cancelAttack();return;}
+            if(territoryMode&&couriers.paintingAt(runner)>=0){paintAction=true;cancelFight();return;}
             if(inventory.tryPickup(runner.x,runner.y,runner.z)){
                 rideNotice="Приливные клинки экипированы";noticeTime=2f;
                 return;
@@ -1518,7 +1554,7 @@ final class Scene implements GLSurfaceView.Renderer {
             noticeTime=1.6f;
         }else if(canMountMark()){
             if(birthday.mark.mount(runner,rides,water)){
-                combat.cancelAttack();
+                cancelFight();
                 skeleton.afterRide();
                 rideNotice=null;noticeTime=0;
             }else{

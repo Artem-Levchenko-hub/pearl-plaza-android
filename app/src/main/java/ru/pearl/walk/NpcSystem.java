@@ -88,7 +88,7 @@ final class NpcSystem {
         float phase, swing, aggression, elapsed, recoil, fall, kneel;
         float impactX, impactZ;
         float startle, guard, running, lookYaw, stepClearance, attackPose;
-        float storyDance, storyCrouch, storyCheer;
+        float storyDance, storyCrouch, storyCheer, storyGrapple;
         int storySpectator = -1;
         boolean onBicycle, storyDog, storyDogMounted, storyOnMark;
         float storyDogScale, storyDogAir;
@@ -282,7 +282,7 @@ final class NpcSystem {
         slot.vehicleDuration = 0f;
         slot.vehicleReturning = false;
         slot.startle = slot.guard = slot.dangerMissing = slot.attackPose = 0f;
-        slot.storyDance = slot.storyCrouch = slot.storyCheer = 0f;
+        slot.storyDance = slot.storyCrouch = slot.storyCheer = slot.storyGrapple = 0f;
         slot.storySpectator = -1;
         slot.storyDog = slot.storyDogMounted = slot.storyOnMark = false;
         slot.storyDogScale = 1f;
@@ -1719,21 +1719,49 @@ final class NpcSystem {
         return horizontal * horizontal + vertical * vertical <= (double) radius * radius;
     }
 
+    static boolean inMeleeReach(Runner hero, Actor target, float reach) {
+        float dx = target.x - hero.x, dz = target.z - hero.z;
+        float distance = dx * dx + dz * dz;
+        return distance <= reach * reach && Math.abs(target.y - hero.y) <= .62f
+                && sine(hero.heading) * dx - cosine(hero.heading) * dz >= .49f * (float) Math.sqrt(distance);
+    }
+
+    boolean punchRival(Runner hero, float reach, int damage) {
+        float best = Float.POSITIVE_INFINITY;
+        Actor target = null;
+        for (Actor actor : actors) {
+            if (!canReact(actor) || !inMeleeReach(hero, actor, reach)) continue;
+            float distance = distance2(hero.x, hero.z, actor.x, actor.z);
+            if (distance >= best || !environment.lineClear(hero.x, hero.y + 1f, hero.z, actor.x, actor.y + 1f, actor.z)) continue;
+            best = distance;
+            target = actor;
+        }
+        if (target == null) return false;
+        boolean heavy = damage >= 15;
+        applyContact(target, hero.x, hero.z, heavy ? 2 : 1, heavy ? .35f : .21f);
+        return true;
+    }
+
     /** Applies the contact just selected by findRingContact. Civilian, stale and recovering IDs always fail. */
     boolean applyContact(int id, float sourceX, float sourceZ) {
         if (id < 0 || !finite(sourceX) || !finite(sourceZ)) return false;
         for (Actor a : actors) {
             if (a.id != id || !canReact(a)) continue;
-            setImpact(a, sourceX, sourceZ);
-            if (--a.contactsLeft == 0) {
-                beginFall(a);
-            } else {
-                a.state = State.STAGGER;
-                a.timer = STAGGER_SECONDS;
-            }
+            applyContact(a, sourceX, sourceZ, 1, STAGGER_SECONDS);
             return true;
         }
         return false;
+    }
+
+    private void applyContact(Actor actor, float sourceX, float sourceZ, int force, float stagger) {
+        setImpact(actor, sourceX, sourceZ);
+        actor.contactsLeft = Math.max(0, actor.contactsLeft - force);
+        if (actor.contactsLeft == 0) {
+            beginFall(actor);
+        } else {
+            actor.state = State.STAGGER;
+            actor.timer = stagger;
+        }
     }
 
     private static void setImpact(Actor a, float sourceX, float sourceZ) {

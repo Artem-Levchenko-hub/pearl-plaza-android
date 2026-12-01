@@ -54,6 +54,9 @@ final class GameAudio {
     void bladeContact(){
         play(BLADE_CONTACT,.61f,.61f,3,1f);
     }
+    void meleeContact(){
+        play(FIRST_IMPACT,.38f,.38f,3,1.38f);
+    }
     void vladVoice(int cue,float left,float right){
         stopVladVoice();
         vladStream=play(FIRST_VLAD_VOICE+cue,left,right,3,1f);

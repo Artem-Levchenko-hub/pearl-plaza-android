@@ -7,31 +7,31 @@ final class GrishaHall {
     static final float CENTER_X = -563.21f, FLOOR = 15.25f, CENTER_Z = 267.87f;
     private static final float[] START_X = {-.62f, .63f, -.95f, .88f, -.08f};
     private static final float[] START_Z = {-.30f, -.72f, -1.55f, -1.94f, -2.55f};
-    private static final int OPPONENT_HP = 20, HIT_DAMAGE = 10, LUNGE_DAMAGE = 5;
-    private static final float PUNCH_CONTACT = .15f, PUNCH_DURATION = .43f, PUNCH_REACH = 1.22f;
-    private static final float WINDUP = .29f, LUNGE = .38f, RECOVERY = .56f;
+    private static final int OPPONENT_HP = 36, BLADE_DAMAGE = 12, LUNGE_DAMAGE = 5;
+    private static final float WINDUP = .36f, LUNGE = .42f, RECOVERY = .49f;
     private static final float PUNCH_STAGGER = .23f, BLADE_STAGGER = .28f, DEFEAT = .36f;
-    private static final float LUNGE_RANGE = 1.43f, LUNGE_REACH = 1.00f, LUNGE_HEIGHT = .46f;
+    private static final float LUNGE_RANGE = 2.08f, LUNGE_REACH = .93f, LUNGE_HEIGHT = .55f;
+    private static final float GRAB_DURATION = 1.46f, GRAB_DAMAGE_INTERVAL = .68f;
 
-    private enum Motion { NEUTRAL, CHASE, WINDUP, LUNGE, RECOVER, HURT, DEFEATED }
+    private enum Motion { NEUTRAL, CHASE, WINDUP, LUNGE, GRAB, RECOVER, HURT, DEFEATED }
 
     private static final class Opponent {
         NpcSystem.Actor actor;
         Motion motion;
         int health;
         float age, cooldown, goalX, goalZ, directionX, directionZ, lift, fallExtent, hurtDuration;
-        boolean contact;
     }
 
     final World world;
     final NpcSystem cast;
     final HeroCombat.BladeOcclusion bladeOcclusion = this::blocks;
     final HeroCombat.FantasyContact bladeContact = this::landBlade;
+    final HeroMelee.Contact meleeContact = this::landPunch;
     private final Opponent[] opponents = new Opponent[START_X.length];
-    private Opponent attacker;
-    private int remaining;
-    private boolean provoked, leftPunch;
-    private float punchAge = PUNCH_DURATION;
+    private Opponent holding;
+    private int remaining, escapeTaps;
+    private boolean provoked;
+    private float attackSpacing, nextGrabHit;
 
     GrishaHall(Context context) throws Exception {
         world = new World(context, "grisha-hall.json");
@@ -67,15 +67,24 @@ final class GrishaHall {
             opponent.age = opponent.cooldown = 0f;
         }
         remaining = opponents.length;
-        provoked = leftPunch = false;
-        attacker = null;
-        punchAge = PUNCH_DURATION;
+        provoked = false;
+        holding = null;
+        escapeTaps = 0;
+        attackSpacing = 0f;
         return runner;
     }
 
     int remaining() { return remaining; }
 
     boolean fighting() { return provoked && remaining > 0; }
+    boolean grabbed() { return holding != null; }
+
+    boolean struggle(int presses) {
+        if (holding == null) return false;
+        escapeTaps += presses;
+        if (escapeTaps >= 2) recover(holding);
+        return true;
+    }
 
     boolean blocks(float x, float z, float radius, float y) {
         return !World.inside(world.boundary, x, z) || World.near(world.boundary, x, z, radius)
@@ -87,41 +96,33 @@ final class GrishaHall {
                 && runner.z >= CENTER_Z + 2.60f && Math.abs(runner.x - CENTER_X) < 1.04f;
     }
 
-    void step(float dt, Runner runner, boolean attackPressed, boolean bladesEquipped, HeroVitals vitals) {
+    void step(float dt, Runner runner, HeroVitals vitals, HeroMelee melee) {
         if (!(dt > 0f) || !Float.isFinite(dt) || runner.world != world) return;
         dt = Math.min(dt, .10f);
         vitals.advance(dt);
-        boolean canPunch = !bladesEquipped && vitals.alive() && !runner.fallen;
-        if (!canPunch) punchAge = PUNCH_DURATION;
-        if (canPunch && attackPressed && punchAge >= PUNCH_DURATION) {
-            punchAge = 0f;
-            leftPunch = !leftPunch;
-        }
-        float previousPunch = punchAge;
-        punchAge = Math.min(PUNCH_DURATION, punchAge + dt);
-        if (previousPunch < PUNCH_CONTACT && punchAge >= PUNCH_CONTACT) landPunch(runner);
-
+        attackSpacing = Math.max(0f, attackSpacing - dt);
         for (Opponent opponent : opponents) {
-            if (opponent.actor != null) update(opponent, runner, vitals, dt);
+            if (opponent.actor != null) update(opponent, runner, vitals, melee, dt);
         }
         cast.step(dt, runner.x, runner.y, runner.z, false);
     }
 
-    private void landPunch(Runner runner) {
-        float facingX = (float) Math.sin(runner.heading), facingZ = -(float) Math.cos(runner.heading);
-        float closest = PUNCH_REACH * PUNCH_REACH;
+    private boolean landPunch(Runner runner, float reach, int damage) {
+        float closest = Float.POSITIVE_INFINITY;
         Opponent target = null;
         for (Opponent opponent : opponents) {
-            if (opponent.health == 0) continue;
+            if (opponent.health == 0 || opponent.motion == Motion.HURT) continue;
             NpcSystem.Actor actor = opponent.actor;
+            if (!NpcSystem.inMeleeReach(runner, actor, reach)) continue;
             float dx = actor.x - runner.x, dz = actor.z - runner.z;
             float distance = dx * dx + dz * dz;
-            if (distance >= closest || Math.abs(actor.y - runner.y) > .63f) continue;
-            if (distance > .055f && facingX * dx + facingZ * dz < .50f * (float) Math.sqrt(distance)) continue;
+            if (distance >= closest) continue;
             closest = distance;
             target = opponent;
         }
-        if (target != null) strike(target, runner.x, runner.z, PUNCH_STAGGER);
+        if (target == null) return false;
+        strike(target, runner.x, runner.z, damage, PUNCH_STAGGER);
+        return true;
     }
 
     private boolean landBlade(float heroX, float heroY, float heroZ,
@@ -138,11 +139,11 @@ final class GrishaHall {
             target = opponent;
         }
         if (target == null) return false;
-        strike(target, heroX, heroZ, BLADE_STAGGER);
+        strike(target, heroX, heroZ, BLADE_DAMAGE, BLADE_STAGGER);
         return true;
     }
 
-    private void strike(Opponent target, float sourceX, float sourceZ, float hurtDuration) {
+    private void strike(Opponent target, float sourceX, float sourceZ, int damage, float hurtDuration) {
         if (!provoked) {
             provoked = true;
             for (Opponent opponent : opponents) {
@@ -153,12 +154,12 @@ final class GrishaHall {
         }
 
         NpcSystem.Actor struck = target.actor;
-        if (attacker == target) attacker = null;
+        if (holding == target) holding = null;
         cast.stopStoryActor(struck);
-        struck.attackPose = struck.storyCheer = 0f;
+        struck.attackPose = struck.storyCheer = struck.storyGrapple = 0f;
         target.age = 0f;
         target.lift = Math.max(0f, struck.y - FLOOR);
-        target.health -= HIT_DAMAGE;
+        target.health = Math.max(0, target.health - damage);
         if (target.health == 0) {
             remaining--;
             struck.state = NpcSystem.State.FALL;
@@ -171,7 +172,7 @@ final class GrishaHall {
         }
     }
 
-    private void update(Opponent opponent, Runner runner, HeroVitals vitals, float dt) {
+    private void update(Opponent opponent, Runner runner, HeroVitals vitals, HeroMelee melee, float dt) {
         NpcSystem.Actor actor = opponent.actor;
         opponent.age += dt;
         switch (opponent.motion) {
@@ -183,6 +184,7 @@ final class GrishaHall {
                 else cast.stopStoryActor(actor);
                 break;
             case WINDUP:
+                if (!vitals.alive()) { recover(opponent); break; }
                 cast.faceStoryActor(actor, runner);
                 float windup = ease(opponent.age / WINDUP);
                 actor.attackPose = -windup;
@@ -190,10 +192,14 @@ final class GrishaHall {
                 if (opponent.age >= WINDUP) launch(opponent, runner);
                 break;
             case LUNGE:
-                lunge(opponent, runner, vitals, dt);
+                lunge(opponent, runner, vitals, melee, dt);
+                break;
+            case GRAB:
+                cling(opponent, runner, vitals, dt);
                 break;
             case RECOVER:
                 float recover = 1f - ease(opponent.age / RECOVERY);
+                actor.y = FLOOR + opponent.lift * (1f - ease(opponent.age / .22f));
                 actor.attackPose = .30f * recover;
                 actor.storyCrouch = .28f * recover;
                 if (opponent.age >= RECOVERY) resume(opponent, .16f);
@@ -223,8 +229,9 @@ final class GrishaHall {
         NpcSystem.Actor actor = opponent.actor;
         opponent.cooldown = Math.max(0f, opponent.cooldown - dt);
         float distance = (float) Math.hypot(runner.x - actor.x, runner.z - actor.z);
-        if (attacker == null && opponent.cooldown == 0f && distance <= LUNGE_RANGE && !runner.fallen) {
-            attacker = opponent;
+        if (attackSpacing == 0f && opponent.cooldown == 0f && distance <= LUNGE_RANGE
+                && !runner.fallen && activeAttacks() < 2) {
+            attackSpacing = .18f;
             opponent.motion = Motion.WINDUP;
             opponent.age = 0f;
             actor.state = NpcSystem.State.WINDUP;
@@ -238,7 +245,7 @@ final class GrishaHall {
             return;
         }
         float beforeX = actor.x, beforeZ = actor.z;
-        cast.moveStoryActor(actor, runner.x, runner.z, 2.68f, dt, runner);
+        cast.moveStoryActor(actor, runner.x, runner.z, 3.05f, dt, runner);
         if (actor.x == beforeX && actor.z == beforeZ) {
             float side = (actor.storySpectator & 1) == 0 ? -.84f : .84f;
             float lane = clampRoomX(runner.x + side);
@@ -247,50 +254,98 @@ final class GrishaHall {
         }
     }
 
+    private int activeAttacks() {
+        int count = 0;
+        for (Opponent opponent : opponents) {
+            Motion motion = opponent.motion;
+            if (motion == Motion.WINDUP || motion == Motion.LUNGE || motion == Motion.GRAB) count++;
+        }
+        return count;
+    }
+
     private void launch(Opponent opponent, Runner runner) {
         NpcSystem.Actor actor = opponent.actor;
         float distance = (float) Math.hypot(runner.x - actor.x, runner.z - actor.z);
         opponent.directionX = (float) Math.sin(actor.heading);
         opponent.directionZ = -(float) Math.cos(actor.heading);
-        float stride = Math.max(.64f, Math.min(1.22f, distance - .26f));
+        float stride = Math.max(.55f, Math.min(1.72f, distance - .56f));
         opponent.goalX = actor.x + opponent.directionX * stride;
         opponent.goalZ = actor.z + opponent.directionZ * stride;
         opponent.age = 0f;
-        opponent.contact = false;
         opponent.motion = Motion.LUNGE;
-        actor.speed = 3.35f;
+        actor.speed = Math.min(4.4f, stride / LUNGE + .4f);
     }
 
-    private void lunge(Opponent opponent, Runner runner, HeroVitals vitals, float dt) {
+    private void lunge(Opponent opponent, Runner runner, HeroVitals vitals, HeroMelee melee, float dt) {
         NpcSystem.Actor actor = opponent.actor;
         float phase = Math.min(1f, opponent.age / LUNGE);
         float arc = 4f * phase * (1f - phase);
         // Reuse the walking footprint for horizontal contact, then lift the rendered pose.
         actor.y = FLOOR;
-        cast.moveStoryActor(actor, opponent.goalX, opponent.goalZ, 3.45f, dt, runner);
+        cast.moveStoryActor(actor, opponent.goalX, opponent.goalZ, 4.4f, dt, runner);
         actor.y = FLOOR + LUNGE_HEIGHT * arc;
-        actor.attackPose = .94f * arc;
-        actor.storyCheer = .44f * arc;
-        actor.storyCrouch = .30f * arc;
-        if (!opponent.contact && phase >= .46f && phase <= .94f && vitals.alive() && !runner.fallen) {
+        actor.attackPose = .75f * arc;
+        actor.storyGrapple = .81f * arc;
+        actor.storyCrouch = .32f * arc;
+        if (holding == null && phase >= .42f && vitals.alive() && runner.grounded && !runner.fallen) {
             float dx = runner.x - actor.x, dz = runner.z - actor.z;
             if (dx * dx + dz * dz <= LUNGE_REACH * LUNGE_REACH && Math.abs(runner.y - actor.y) <= .64f
                     && dx * opponent.directionX + dz * opponent.directionZ >= -.12f) {
-                opponent.contact = true;
-                if (vitals.damage(LUNGE_DAMAGE)) {
-                    runner.compression = Math.max(runner.compression, .24f);
-                    if (!vitals.alive()) runner.collapseAwayFrom(actor.x, actor.z);
+                if (melee.blocks(runner, actor.x, actor.z)) {
+                    recover(opponent);
+                    return;
+                }
+                if (damageHero(actor, runner, vitals) && vitals.alive()) {
+                    holding = opponent;
+                    escapeTaps = 0;
+                    nextGrabHit = GRAB_DAMAGE_INTERVAL;
+                    opponent.lift = actor.y - FLOOR;
+                    opponent.motion = Motion.GRAB;
+                    opponent.age = 0f;
+                    return;
                 }
             }
         }
-        if (phase >= 1f) {
-            attacker = null;
-            opponent.motion = Motion.RECOVER;
-            opponent.age = 0f;
-            actor.state = NpcSystem.State.RECOVERY;
-            actor.storyCheer = 0f;
-            cast.stopStoryActor(actor);
+        if (phase >= 1f || !vitals.alive()) recover(opponent);
+    }
+
+    private void cling(Opponent opponent, Runner runner, HeroVitals vitals, float dt) {
+        NpcSystem.Actor actor = opponent.actor;
+        if (!vitals.alive() || opponent.age >= GRAB_DURATION) {
+            recover(opponent);
+            return;
         }
+        actor.y = FLOOR;
+        cast.moveStoryActor(actor, runner.x - .65f * opponent.directionX,
+                runner.z - .65f * opponent.directionZ, 4.1f, dt, runner);
+        actor.y = FLOOR + opponent.lift * (1f - ease(opponent.age / .24f));
+        cast.faceStoryActor(actor, runner);
+        actor.storyCrouch = .25f;
+        actor.storyGrapple = .87f + .13f * (float) Math.sin(16f * opponent.age);
+        actor.attackPose = .54f;
+        if (opponent.age >= nextGrabHit) {
+            nextGrabHit += GRAB_DAMAGE_INTERVAL;
+            damageHero(actor, runner, vitals);
+            if (!vitals.alive()) recover(opponent);
+        }
+    }
+
+    private static boolean damageHero(NpcSystem.Actor actor, Runner runner, HeroVitals vitals) {
+        if (!vitals.damage(LUNGE_DAMAGE)) return false;
+        runner.compression = Math.max(runner.compression, .32f);
+        if (!vitals.alive()) runner.collapseAwayFrom(actor.x, actor.z);
+        return true;
+    }
+
+    private void recover(Opponent opponent) {
+        if (holding == opponent) holding = null;
+        opponent.motion = Motion.RECOVER;
+        opponent.age = 0f;
+        NpcSystem.Actor actor = opponent.actor;
+        opponent.lift = Math.max(0f, actor.y - FLOOR);
+        actor.state = NpcSystem.State.RECOVERY;
+        actor.storyGrapple = 0f;
+        cast.stopStoryActor(actor);
     }
 
     private static void resume(Opponent opponent, float cooldown) {
@@ -316,22 +371,14 @@ final class GrishaHall {
         return clear;
     }
 
-    void applyPose(float[] heroRig) {
-        if (punchAge >= PUNCH_DURATION) return;
-        float extension = ease(punchAge / PUNCH_CONTACT);
-        float weight = ease(punchAge / .07f) * (1f - ease((punchAge - .22f) / (PUNCH_DURATION - .22f)));
-        int arm = leftPunch ? 20 : 16, guard = leftPunch ? 16 : 20;
-        float side = leftPunch ? -1f : 1f;
-        float turn = .31f * side * extension * weight;
-        heroRig[12] += .18f * extension * weight;
-        heroRig[13] += turn;
-        heroRig[19] -= .58f * turn;
-        heroRig[arm] = blend(heroRig[arm], .36f + 1.16f * extension, weight);
-        heroRig[arm + 1] = blend(heroRig[arm + 1], 1.94f - 1.82f * extension, weight);
-        heroRig[arm + 2] = blend(heroRig[arm + 2], side * .10f, weight);
-        heroRig[guard] = blend(heroRig[guard], .51f, .82f * weight);
-        heroRig[guard + 1] = blend(heroRig[guard + 1], 1.74f, .82f * weight);
-        heroRig[guard + 2] = blend(heroRig[guard + 2], -side * .23f, .82f * weight);
+    void applyGrabPose(float[] rig) {
+        if (holding == null) return;
+        float struggle = .05f * (float) Math.sin(17f * holding.age);
+        rig[12] -= .19f;
+        rig[13] += struggle;
+        rig[16] = .71f + struggle;
+        rig[20] = .73f - struggle;
+        rig[17] = rig[21] = 1.40f;
     }
 
     private static float clampRoomX(float x) { return Math.max(CENTER_X - 1.22f, Math.min(CENTER_X + 1.22f, x)); }
@@ -341,5 +388,4 @@ final class GrishaHall {
         return t * t * (3f - 2f * t);
     }
 
-    private static float blend(float from, float to, float weight) { return from + (to - from) * weight; }
 }

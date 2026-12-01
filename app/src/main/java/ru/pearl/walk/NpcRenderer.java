@@ -592,6 +592,8 @@ final class NpcRenderer {
                 : -.02f - .045f * swing - .13f * run + .23f * a.startle - .08f * a.guard;
         lean += .11f * impactRecoil;
         if (gesturing) lean += .12f * rock - .36f * crouch;
+        float grab = a.storyGrapple * (1f - a.fall);
+        lean -= .34f * grab;
         rotation(6, (lean + breathing) * (1f - a.fall));
         float stance = .55f - .075f * run;
         // NpcSystem advances the phase by actual travel divided by this cycle length.
@@ -628,6 +630,9 @@ final class NpcRenderer {
         right += -1.56f * drawBack + .31f * extension;
         left -= .47f * impactRecoil;
         right -= .61f * impactRecoil;
+        left += (1.14f - left) * grab;
+        right += (1.27f - right) * grab;
+        elbow += (.52f - elbow) * grab;
         rotation(16, left);
         rotation(18, left + elbow + Math.max(0f, left * .14f));
         rotation(20, right);

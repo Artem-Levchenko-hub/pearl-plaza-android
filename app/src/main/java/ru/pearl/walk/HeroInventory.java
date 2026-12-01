@@ -32,7 +32,12 @@ final class HeroInventory {
     }
 
     boolean tryPickup(float x, float y, float z) {
-        if (!canPickUp(x, y, z)) return false;
+        return canPickUp(x, y, z) && receiveBlades();
+    }
+
+    /** Shares the pickup state with the story encounter, preserving a deliberate unequip. */
+    boolean receiveBlades() {
+        if (hasItem()) return false;
         state = OWNED | EQUIPPED;
         return true;
     }

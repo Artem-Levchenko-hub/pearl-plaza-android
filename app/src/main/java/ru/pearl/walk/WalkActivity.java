@@ -310,18 +310,21 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         openPanel(new AlertDialog.Builder(this).setTitle("Собрать пацанов")
                 .setMessage(scene.birthday.checklist()).setPositiveButton("К игре",null).create());
     }
+    private void toggleBlades(){
+        if(scene.inventory.setEquipped(!scene.inventory.isEquipped())&&ordinaryRun==null)
+            getPreferences(MODE_PRIVATE).edit().putInt("inventory",scene.inventory.saveState()).apply();
+    }
+
     private void showInventory(){
-        String item=scene.inventory.hasItem()?(scene.inventory.isEquipped()?"Приливные клинки · снять":"Приливные клинки · экипировать")
+        String item=scene.inventory.hasItem()?(scene.inventory.isEquipped()?"Рукопашный бой · убрать клинки":"Приливные клинки · экипировать")
                 :"Пусто · клинки в центральной галерее";
         String mode=scene.territoryMode()?"Захват территорий · включён":"Захват территорий · выключен";
         boolean online=getPreferences(MODE_PRIVATE).getBoolean("npcRemote",false);
         String voiceMode=voiceEnabled?"Голос рядом · автоматически":"Голос рядом · выключен";
         openPanel(new AlertDialog.Builder(this).setTitle("Денис · инвентарь")
             .setItems(new String[]{item,mode,online?"Реплики AITunnel · включены":"Реплики AITunnel · выключены",voiceMode,"Графика","Обновления игры"},(dialog,index)->{
-                if(index==0){
-                    scene.inventory.setEquipped(!scene.inventory.isEquipped());
-                    if(ordinaryRun==null)getPreferences(MODE_PRIVATE).edit().putInt("inventory",scene.inventory.saveState()).apply();
-                }else if(index==1){
+                if(index==0)toggleBlades();
+                else if(index==1){
                     scene.setTerritoryMode(!scene.territoryMode());
                     if(ordinaryRun==null)getPreferences(MODE_PRIVATE).edit().putBoolean("territoryMode",scene.territoryMode()).apply();
                 }else if(index==2)showNpcSettings();
@@ -569,6 +572,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 case KeyEvent.KEYCODE_F:
                     if(event.getRepeatCount()==0)scene.attack();
                     return true;
+                case KeyEvent.KEYCODE_R:
+                    if(event.getRepeatCount()==0)toggleBlades();
+                    return true;
                 case KeyEvent.KEYCODE_M:
                     if(event.getRepeatCount()==0)showMap();
                     return true;
@@ -724,7 +730,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         savedBirthdayProgress=scene.birthday.saveState();
         SharedPreferences.Editor edit=getPreferences(MODE_PRIVATE).edit().putInt(BIRTHDAY_PROGRESS,savedBirthdayProgress)
                 .putString(BIRTHDAY_CUTSCENE,pendingCutscene).putInt(CUTSCENE_POSITION,birthdayCutscenePosition())
-                .putInt(LIVE_TIMELINE,LiveCutscene.TIMELINE_REVISION);
+                .putInt(LIVE_TIMELINE,LiveCutscene.TIMELINE_REVISION).putInt("inventory",scene.inventory.saveState());
         if(LiveCutscene.Shot.forClip(pendingCutscene)==null)edit.remove(LIVE_POSE_CLIP);
         edit.apply();
     }
@@ -814,7 +820,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         final Path arrow=new Path();
         final float density;
         float baseX,baseY,kx,ky,lastX,lastY,stickRadius,jumpX,jumpY,jumpR;
-        int moveId=-1,lookId=-1,jumpId=-1,attackId=-1;
+        int moveId=-1,lookId=-1,jumpId=-1,attackId=-1,guardId=-1;
         int interactId=-1,pocketHintId=-1;
         int stickGeneration;
         int pinchId=-1;
@@ -828,7 +834,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         }
         void rest(){kx=ky=0;baseX=stickRadius*1.62f;baseY=getHeight()-stickRadius*1.42f;}
         void reset(){
-            moveId=lookId=jumpId=attackId=pinchId=interactId=pocketHintId=-1;
+            moveId=lookId=jumpId=attackId=guardId=pinchId=interactId=pocketHintId=-1;
             previousSpan=0;rest();scene.release();
         }
         void syncRideInput(){
@@ -839,6 +845,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         float actionX(){return getWidth()-2.10f*stickRadius;}
         float pocketHintY(){return actionY()-1.50f*jumpR;}
         float attackX(){return jumpX-2.16f*jumpR;}
+        float guardX(){return attackX()-2.16f*jumpR;}
         boolean actionHit(float x,float y,float centreY){
             return Math.abs(x-actionX())<=1.72f*jumpR&&Math.abs(y-centreY)<=.70f*jumpR;
         }
@@ -848,11 +855,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             c.drawRoundRect(x-1.67f*jumpR,y-.55f*jumpR,x+1.67f*jumpR,y+.55f*jumpR,.45f*jumpR,.45f*jumpR,paint);
             label(c,caption,x,y+3.5f*density,11*density,0xfffaf3dd,true,true);
         }
-        void drawAttack(Canvas c){
-            float x=attackX();
-            fill(attackId>=0?0xd28a7352:0xaf34433e);c.drawCircle(x,jumpY,jumpR,paint);
+        void drawFightButton(Canvas c,float x,String name,boolean held){
+            fill(held?0xd28a7352:0xaf34433e);c.drawCircle(x,jumpY,jumpR,paint);
             ring(c,x,jumpY,jumpR,0xa4f4edcf,1.2f*density);
-            label(c,"Удар",x,jumpY+3.4f*density,10*density,0xfffbf4df,true,true);
+            label(c,name,x,jumpY+3.4f*density,10*density,0xfffbf4df,true,true);
         }
         void fill(int color){paint.setStyle(Paint.Style.FILL);paint.setColor(color);}
         void ring(Canvas c,float x,float y,float r,int colour,float width){
@@ -916,7 +922,11 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             if(scene.markRiding)label(c,"Марк  ·  "+scene.rideKph+" км/ч",w/2,29*d,13*d,0xfffaf6e8,true,true);
             if(scene.inWater)
                 label(c,scene.paddling?"SUP":"Силы  "+Math.round(100*scene.swimStamina)+"%",w/2,29*d,13*d,0xfffaf6e8,true,true);
-            if(onFoot&&scene.attackAvailable)drawAttack(c);
+            if(onFoot&&scene.attackAvailable){
+                String attack=scene.hallGrabbed?"Вырваться":scene.inventory.isEquipped()?"Клинки":"Удар";
+                drawFightButton(c,attackX(),attack,attackId>=0);
+                if(!scene.hallGrabbed)drawFightButton(c,guardX(),"Блок",guardId>=0);
+            }
             NpcEncounters.Speech speech=scene.encounters.speech();
             if(speech!=null)drawSpeech(c,speech.caption,w,h,d);
             if(scene.mountedPocketHintAvailable())drawActionButton(c,Scene.ASK_SERYOGA,pocketHintY(),pocketHintId>=0);
@@ -995,7 +1005,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             fill(0xca293b39);c.drawRoundRect(centre-width,66*d,centre+width,105*d,7*d,7*d,paint);
             label(c,stage.progress,centre,81*d,13*d,0xffffdd96,true,true);
             int remaining=scene.hallRemaining;
-            String objective=remaining<0?stage.objective:remaining==0?"Выйди из подъезда":"Соперниц осталось "+remaining+" из 5";
+            String objective=scene.hallGrabbed?"Захват · дважды нажми «Вырваться»":remaining<0?stage.objective:
+                    remaining==0?"Выйди из подъезда":"Соперниц осталось "+remaining+" из 5";
             label(c,objective,centre,97*d,11*d,0xfff8f5e7,false,true);
             if(line!=null&&live!=null&&live.inGameplay()){
                 drawCutsceneCaption(c,line,2*centre,138*d,d);
@@ -1105,6 +1116,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 boolean onFoot=scene.riding==null&&!scene.inWater;
                 if(scene.actionLabel!=null&&actionHit(x,y,actionY())){
                     if(interactId<0){interactId=id;scene.interact();}
+                }else if(onFoot&&scene.attackAvailable&&!scene.hallGrabbed&&Math.hypot(x-guardX(),y-jumpY)<=jumpR*1.08f){
+                    if(guardId<0){guardId=id;scene.guard(true);}
                 }else if(onFoot&&scene.attackAvailable&&Math.hypot(x-attackX(),y-jumpY)<=jumpR*1.08f){
                     if(attackId<0){attackId=id;scene.attack();}
                 }else if(onFoot&&Math.hypot(x-jumpX,y-jumpY)<jumpR*1.24f&&jumpId==-1){jumpId=id;scene.jump();}
@@ -1139,6 +1152,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 if(id==pinchId)pinchId=-1;
                 if(id==jumpId)jumpId=-1;
                 if(id==attackId)attackId=-1;
+                if(id==guardId){guardId=-1;scene.guard(false);}
                 if(id==pocketHintId)pocketHintId=-1;
                 if(id==interactId){interactId=-1;scene.endInteraction();}
             }
