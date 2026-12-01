@@ -289,6 +289,7 @@ def publish_raw(github, apk, release, source_commit, raw_commit):
     if not release['draft']:
         return 'already-published'
     github.api(endpoint, method='PATCH', data={
+        'tag_name': apk.tag, 'target_commitish': source_commit,
         'draft': False, 'prerelease': True, 'make_latest': 'false', 'body': body,
     })
     published = release_state(github, github.api(endpoint), apk.tag, source_commit)
@@ -352,6 +353,7 @@ def publish(github, apk, commit, notes, raw_commit=None):
         check_asset(github, release_id, apk, visible=True)
         return 'already-published'
     github.api(f'releases/{release_id}', method='PATCH', data={
+        'tag_name': apk.tag, 'target_commitish': commit,
         'draft': False, 'prerelease': True, 'make_latest': 'false',
     })
     published = release_state(github, github.api(f'releases/{release_id}'), apk.tag, commit)
