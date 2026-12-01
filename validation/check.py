@@ -17,7 +17,7 @@ sources.extend(root/'app/src/main/java/ru/pearl/walk'/name for name in (
     'ChaseCamera.java','HeroVitals.java','ImpactEffects.java','ImpactAudio.java',
     'NpcSystem.java','NpcRagdoll.java','TerritorySystem.java','CourierCyclist.java','CourierTerritories.java','BirthdayScenario.java',
     'LiveCutscene.java','BirthdayStageData.java','BirthdayCheckpoint.java','MarkEncounter.java','VladCrowd.java','GrishaHall.java',
-    'HeroCombat.java','HeroInventory.java','TideBladeMesh.java','BladeTrail.java'))
+    'HeroCombat.java','HeroInventory.java','TideBladeMesh.java','BladeTrail.java','AndroidRelease.java'))
 def jdk(tool):
     if os.environ.get('JAVA_HOME'):
         return str(Path(os.environ['JAVA_HOME'])/'bin'/(tool+'.exe' if os.name=='nt' else tool))
@@ -35,5 +35,5 @@ with tempfile.TemporaryDirectory() as tmp:
                  'RunReleaseCheck','RideCheck','RideWaterCheck','ImpactEffectsCheck','ImpactAudioCheck',
                  'CameraCheck','HeroVitalsCheck','InteriorCheck','RailContract','FenceClimbCheck',
                  'TerritoryCheck','BirthdayScenarioCheck','LiveCutsceneCheck','GrishaHallCheck','HeroCombatSmoke',
-                 'NpcPhysicsCheck','StreetCrowdCheck','DistrictRoutes'):
+                 'NpcPhysicsCheck','StreetCrowdCheck','DistrictRoutes','AndroidReleaseCheck'):
         subprocess.run([jdk('java'),'-cp',str(tmp)+os.pathsep+str(jar),'ru.pearl.walk.'+test],cwd=root,check=True)

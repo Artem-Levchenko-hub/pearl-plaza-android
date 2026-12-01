@@ -40,6 +40,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private long nextVoiceCheck;
     private Scene scene;
     private BirthdayStageAudio birthdayAudio;
+    private GameUpdates updates;
     private HallMusic hallMusic;
     private Controls controls;
     private Button checkpointButton;
@@ -69,6 +70,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         try{scene=new Scene(this,new World(this));}catch(Exception e){throw new IllegalStateException(e);}
         birthdayAudio=new BirthdayStageAudio(this);
+        updates=new GameUpdates(this,this::openPanel);
         hallMusic=new HallMusic(this);
         SharedPreferences saved=getPreferences(MODE_PRIVATE);
         int birthdayProgress=saved.getInt(BIRTHDAY_PROGRESS,0);
@@ -315,7 +317,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         boolean online=getPreferences(MODE_PRIVATE).getBoolean("npcRemote",false);
         String voiceMode=voiceEnabled?"Голос рядом · автоматически":"Голос рядом · выключен";
         openPanel(new AlertDialog.Builder(this).setTitle("Денис · инвентарь")
-            .setItems(new String[]{item,mode,online?"Реплики AITunnel · включены":"Реплики AITunnel · выключены",voiceMode,"Графика"},(dialog,index)->{
+            .setItems(new String[]{item,mode,online?"Реплики AITunnel · включены":"Реплики AITunnel · выключены",voiceMode,"Графика","Обновления игры"},(dialog,index)->{
                 if(index==0){
                     scene.inventory.setEquipped(!scene.inventory.isEquipped());
                     if(ordinaryRun==null)getPreferences(MODE_PRIVATE).edit().putInt("inventory",scene.inventory.saveState()).apply();
@@ -324,7 +326,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                     if(ordinaryRun==null)getPreferences(MODE_PRIVATE).edit().putBoolean("territoryMode",scene.territoryMode()).apply();
                 }else if(index==2)showNpcSettings();
                 else if(index==3)showVoiceSettings();
-                else showGraphics();
+                else if(index==4)showGraphics();
+                else updates.checkManually();
             }).setPositiveButton("К игре",null).create());
     }
 
@@ -688,6 +691,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         scene.encounters.setRemoteEnabled(getPreferences(MODE_PRIVATE).getBoolean("npcRemote",false));
         if(Build.VERSION.SDK_INT>=29)stopThermal=ThermalApi29.start(this);
         refreshDisplay();applyProfile();nextFrame();
+        updates.onResume();
     }
     @Override protected void onPause(){
         birthdayAudio.stop();
@@ -704,6 +708,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     @Override protected void onDestroy(){
         if(birthdayAudio!=null)birthdayAudio.stop();
         if(hallMusic!=null)hallMusic.stop();
+        if(updates!=null)updates.close();
         if(voiceInput!=null)voiceInput.close();
         if(scene!=null){scene.audio.release();scene.encounters.close();}
         keyWork.shutdown();
@@ -773,6 +778,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
 
     @Override public void doFrame(long now){
         if(!active||!hasSurface||panel!=null||checkpointBusy||showBirthdayCutscene())return;
+        if(scene.ready&&ordinaryRun==null&&scene.liveCutscene==null&&pendingCutscene==null
+                &&!scene.insideGrishaHall()&&hasWindowFocus()&&updates.offerIfReady())return;
         birthdayAudio.update(scene.liveCutscene);
         hallMusic.update(scene.insideGrishaHall(),scene.hallFighting);
         int birthdayProgress=scene.birthday.saveState();
