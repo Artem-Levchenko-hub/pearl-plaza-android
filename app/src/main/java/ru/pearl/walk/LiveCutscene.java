@@ -239,7 +239,7 @@ final class LiveCutscene {
             if (played > time) {
                 time = played;
                 audioStall = 0f;
-            } else if ((audioStall += dt) >= AUDIO_STALL_TIMEOUT) continueWithoutAudio();
+            } else if ((audioStall += Math.min(dt, .25f)) >= AUDIO_STALL_TIMEOUT) continueWithoutAudio();
         } else time = Math.min(shot.duration, time + dt);
     }
 

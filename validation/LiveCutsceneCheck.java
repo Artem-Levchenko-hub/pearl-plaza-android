@@ -81,7 +81,7 @@ public final class LiveCutsceneCheck {
         openingPour.advance(1.29f);
         require(openingPour.position() == 450 && "Серёга: Ведро наготове?".equals(openingPour.caption()),
                 "A late render uses the audio clock and keeps the opening cue");
-        openingPour.advance(3f);
+        for (int i = 0; i < 12; i++) openingPour.advance(.25f);
         openingPour.advance(.10f);
         require(!openingPour.followsAudio() && openingPour.position() > 450,
                 "A stalled audio decoder still lets the player finish pouring");
