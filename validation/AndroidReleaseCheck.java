@@ -30,7 +30,36 @@ public final class AndroidReleaseCheck {
     public static void main(String[] args) throws Exception {
         AndroidRelease update = selectRelease();
         downloadAndVerify(update);
+        verifyRawArtifact();
         System.out.println("Android release lookup, HTTPS redirects, exact transfer, SHA-256 and atomic cache publication passed.");
+    }
+
+    private static void verifyRawArtifact() throws Exception {
+        String commit = "6270e07a0ee98a1f4a21cecfd16e0fd560c2b6c0";
+        String file = "Pearl-Plaza-0.7.20-Android.apk";
+        URI url = URI.create("https://raw.githubusercontent.com/Artem-Levchenko-hub/pearl-plaza-android/" + commit + "/" + file);
+        String marker = "<!-- pearl-android-apk " + commit + " " + APK.length + " " + HASH + " " + file + " -->";
+        JSONArray releases = new JSONArray()
+                .put(release(40).put("body", "Public download\r\n\r\n" + marker + "\r\n[url](https://elsewhere.invalid/file)"))
+                .put(release(41).put("body", marker + "\n" + marker))
+                .put(release(42).put("body", marker.replace(commit, "codex/android-updates")))
+                .put(release(43).put("body", marker.replace(" " + APK.length + " ", " 104857601 ")))
+                .put(release(44).put("body", marker.replace(file, "../" + file)))
+                .put(release(45).put("tag_name", "old-draft").put("body", marker));
+        byte[] feed = bytes(releases.toString());
+        AndroidRelease chosen = AndroidRelease.query(39, new Wire().body(API, 200, feed));
+        require(chosen != null && chosen.versionCode == 40 && chosen.apkUri.equals(url)
+                && chosen.size == APK.length && chosen.sha256.equals(HASH), "Select only the pinned artifact from our own repo");
+        require(AndroidRelease.query(40, new Wire().body(API, 200, feed)) == null, "Never update to the current raw artifact");
+        Path directory = Files.createTempDirectory("plaza-raw-check");
+        File local = directory.resolve(file).toFile();
+        try {
+            chosen.downloadTo(local, new Wire().body(url, 200, APK));
+            require(chosen.matches(local), "Pin the integrity of the raw update the same way as an attachment");
+        } finally {
+            Files.deleteIfExists(local.toPath());
+            Files.delete(directory);
+        }
     }
 
     private static AndroidRelease selectRelease() throws Exception {

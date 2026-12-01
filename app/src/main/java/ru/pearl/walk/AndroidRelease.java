@@ -35,8 +35,11 @@ final class AndroidRelease {
     private static final Pattern APK_NAME = Pattern.compile("Pearl-Plaza-(" + NUMBER + "[.]" + NUMBER + "[.]" + NUMBER
             + "(?:-" + PRERELEASE + "(?:[.]" + PRERELEASE + ")*)?(?:[+]" + BUILD + "(?:[.]" + BUILD + ")*)?)-Android[.]apk");
     private static final Pattern SHA256 = Pattern.compile("sha256:([0-9a-fA-F]{64})");
+    private static final Pattern RAW_APK = Pattern.compile("(?m)^<!-- pearl-android-apk ([0-9a-f]{40}) "
+            + "([1-9][0-9]{0,9}) ([0-9a-f]{64}) (Pearl-Plaza-[0-9A-Za-z.+-]+-Android[.]apk) -->$");
     private static final char[] HEX = "0123456789abcdef".toCharArray();
     private static final long MAX_APK_BYTES = 2L * 1024 * 1024 * 1024; // GitHub's individual release asset limit.
+    private static final long MAX_RAW_APK_BYTES = 100L * 1024 * 1024; // GitHub's Git blob limit.
     private static final int MAX_RELEASE_BYTES = 4 * 1024 * 1024;
     private static final int MAX_ASSET_REDIRECTS = 5;
     private static final int BUFFER_BYTES = 32 * 1024;
@@ -113,7 +116,7 @@ final class AndroidRelease {
             name = fileName;
             label = apk.group(1);
         }
-        if (upload == null) return null;
+        if (upload == null) return fromRawRelease(release.optString("body"), code);
         Object length = upload.opt("size");
         if (!(length instanceof Integer) && !(length instanceof Long)) return null;
         long size = ((Number) length).longValue();
@@ -123,6 +126,18 @@ final class AndroidRelease {
         URI expected = URI.create("https://github.com/" + REPO + "/releases/download/" + tag + "/" + name);
         if (!isOfficialReleaseUrl(upload.optString("browser_download_url"), expected)) return null;
         return new AndroidRelease(code, label, size, digest.group(1).toLowerCase(Locale.ROOT), expected);
+    }
+
+    private static AndroidRelease fromRawRelease(String body, long code) {
+        Matcher marker = RAW_APK.matcher(body);
+        if (!marker.find()) return null;
+        String commit = marker.group(1), digest = marker.group(3), name = marker.group(4);
+        long size = Long.parseLong(marker.group(2));
+        Matcher label = APK_NAME.matcher(name);
+        if (size > MAX_RAW_APK_BYTES || !label.matches() || marker.find()) return null;
+        // Release notes identify the immutable file. Its URL always stays in this repository.
+        URI apk = URI.create("https://raw.githubusercontent.com/" + REPO + "/" + commit + "/" + name);
+        return new AndroidRelease(code, label.group(1), size, digest, apk);
     }
 
     private static boolean isOfficialReleaseUrl(String value, URI expected) {
