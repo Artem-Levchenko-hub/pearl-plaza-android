@@ -237,7 +237,8 @@
       if (!target) return false;
       const clinicGoal = stage.id === "clinic_bench" || stage.id === "artem_wake";
       const frontOfBench = clinicGoal ? collision.approach(target, -Math.PI / 2 + .32) : null;
-      const point = frontOfBench ?? (stage.chase ? null : stage.approach) ?? collision.approach(target, player.yaw);
+      const point = frontOfBench ?? (stage.chase ? null : stage.approach) ??
+        collision.approach(target, player.yaw, stage.trigger?.radius);
       if (!point) {
         notice = {text: "Здесь не нашлось свободного места. Подойди к цели пешком.", until: time + 3};
         return false;

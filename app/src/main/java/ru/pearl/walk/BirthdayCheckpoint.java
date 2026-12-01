@@ -22,6 +22,7 @@ enum BirthdayCheckpoint {
     FIRED("Концовка · Дениса увольняют", BirthdayScenario.Stage.DENIS_HOME, false);
 
     private static final float[] APPROACH_DISTANCES = {1.35f, 1.10f, 1.65f};
+    private static final float[] BUCKET_APPROACH_DISTANCES = {.45f};
     final String label;
     final BirthdayScenario.Stage stage;
     final Boolean directorEnding;
@@ -49,7 +50,8 @@ enum BirthdayCheckpoint {
                                    BirthdayScenario story, int openSide) {
         Runner candidate = new Runner(world);
         // The offline JVM witness checks these same short, raised-level approaches.
-        for (float distance : APPROACH_DISTANCES) {
+        float[] distances = stage == BirthdayScenario.Stage.CANAL_DOUSE ? BUCKET_APPROACH_DISTANCES : APPROACH_DISTANCES;
+        for (float distance : distances) {
             for (int i = 0; i < 16; i++) {
                 // Approach the performer from the open side of his audience.
                 double angle = (i + openSide) * Math.PI / 8;

@@ -194,7 +194,7 @@ final class BirthdayStageProps {
     }
 
     private boolean drawable(BirthdayStageData.Prop prop) {
-        return prop.kind < counts.length && prop.rgba[3] > 0f;
+        return prop.kind < counts.length && prop.rgba[3] > .0001f;
     }
 
     private static boolean translucent(BirthdayStageData.Prop prop) {

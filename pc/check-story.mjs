@@ -134,10 +134,12 @@ for (const director of [false, true]) {
   while (story.current().trigger) {
     const stage = story.current();
     actions.push(stage.code);
-    for (const point of stage.position ? [stage.approach, collision.approach(stage.position)] : []) {
+    const reach = stage.trigger.radius;
+    const close = reach < 1;
+    for (const point of stage.position ? [stage.approach, collision.approach(stage.position, 0, reach)] : []) {
       assert(point && collision.walkable(point.x, point.z), stage.id);
       const distance = Math.hypot(point.x - stage.position.x, point.z - stage.position.z);
-      assert(distance >= 1 && distance <= 1.7, stage.id);
+      assert(distance >= (close ? .25 : 1) && distance <= (close ? reach : 1.7), stage.id);
     }
     if (stage.chase) parkPlayer = followMark(story, parkPlayer);
     const actorAtCatch = stage.chase && story.target();

@@ -10,6 +10,7 @@ EXTERIORS = {
     'bakery-exterior.site': ('bakery_liza.bin',),
     'grisha-exterior.site': ('grisha_wait.bin', 'grisha_balcony.bin'),
 }
+DENIS_ENTRANCE = 'denis-exterior.site'
 PCS_HEADER = Struct('<4sIII')
 PROP = Struct('<II22f')
 
@@ -32,6 +33,15 @@ def check_exteriors(root):
             _, scenery = read_scenery(root / 'story' / shot)
             if not exterior <= scenery:
                 raise ValueError(f'{shot} has different scenery from gameplay at {name}')
+    folder = root / 'story'
+    frames, exterior = read_scenery(folder / DENIS_ENTRANCE)
+    _, door = read_scenery(folder / 'denis_door.bin')
+    entrance = exterior & door
+    party = (folder / 'denis_party.bin').read_bytes()
+    if frames != 1 or len(entrance) < 2 or not any(prop[1] == 1 for prop in entrance):
+        raise ValueError('Denis needs the signed playable entrance in the door scene')
+    if any(PROP.pack(*prop) not in party for prop in entrance):
+        raise ValueError('The same entrance must appear in the opening of the party scene')
 
 
 def check(apk):
@@ -43,6 +53,7 @@ def check(apk):
     audio = {f'story-audio/{name}.m4a' for name in stages | native}
     scenes = {f'story/{name}.bin' for name in stages | {'props'}} | {'story/ink.png', 'seryoga-thimble.bin'}
     scenes.update(f'story/{name}' for name in EXTERIORS)
+    scenes.add(f'story/{DENIS_ENTRANCE}')
     scenes.update({'mark-dog.bin', 'grisha-hall.json'})
     music = 'story-audio/grisha_hall_fight.ogg'
 
@@ -55,7 +66,7 @@ def check(apk):
                 raise ValueError(f'{name} needs an openable audio file descriptor')
             if archive.read(info) != (ROOT / name).read_bytes():
                 raise ValueError(f'{name} differs from its source asset')
-    print(f'{len(stages)} 3D sets, {len(audio)} voice tracks, the hallway score and both story façades verified.')
+    print(f'{len(stages)} 3D sets, {len(audio)} voice tracks, the hallway score and three story façades verified.')
 
 
 if __name__ == '__main__':

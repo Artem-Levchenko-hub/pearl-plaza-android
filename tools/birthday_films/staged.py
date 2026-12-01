@@ -7,7 +7,8 @@ from finales import DIRECTOR_DURATION, FIRED_DURATION, director_scene, fired_sce
 from hero_shots import ASHTRAY, ashtray_sergei, ashtray_set, cigarette
 from mark_dog import DogActor
 from stagekit import Actor, Camera, Frame, Prop, beam, facing, local, mix, progress, smooth
-from story_sites import BAKERY, bakery_facade, grisha_facade, loaf
+from story_sites import (BAKERY, DENIS_PORCH, bakery_facade, denis_entry_frame, denis_entry_parts,
+                         denis_position, grisha_facade, loaf)
 
 
 FRONT = (-53., 0., 518.)
@@ -18,8 +19,7 @@ GRISHA_CALL = (-91.84, 0., -258.30)
 GRISHA_HOME = (-548.80, 0., 271.80)
 GRISHA_ENTRY = (-558.25, 0., 267.87)
 HALL = (-563.21, 15.25, 267.87)
-DENIS_ENTRY = (55., 0., 219.35)
-DENIS_HOME = (55., 8.4, 213.05)
+DENIS_HOME = denis_position(0., 8.4, -8.)
 CANAL = (-44., 0., 367.65)
 CANAL_BUCKET = (-54., 0., 367.65)
 ARTEM_WAKE_DURATION, DENIS_PARTY_DURATION = 13.2, 6.70
@@ -455,59 +455,58 @@ def serpent(t, scale):
 
 
 def canal_snake(t):
-    shrink = smooth(t, 4.78, 5.52)
-    coil_scale = mix(1.27, .125, shrink)
-    props = list(serpent(t, coil_scale))
-    mark_at = shift(CANAL, 2.57, 0., .97)
-    denis_at = shift(CANAL, -.73, 0., 1.25)
-    if t < 2.17:
-        denis = looked('denis', denis_at, CANAL_BUCKET, head_pitch=-.09, arms=(.13, .45, .08, .28))
-    else:
-        denis = looked('denis', denis_at, CANAL, arms=(-.45, -.77, -.21, -.49))
-    mark = looked('mark', mark_at, shift(CANAL, 2.44, .65, 0.), motion='crouch',
-                  drop=.08, lean=.62 * (1. - smooth(t, 3.02, 3.51)), head_pitch=.28)
+    from extra_shots import CANAL_CARRY_END, _lift_passenger, bucket_mesh, hold
+
+    yaw = facing(CANAL_CARRY_END, CANAL)
+    ready = smooth(t, .04, .56) * (1. - smooth(t, 2.95, 3.72))
+    lift = smooth(t, 2.11, 4.35) * (1. - smooth(t, 5.22, 6.22))
+    tip = smooth(t, 4.19, 4.80) * (1. - smooth(t, 5.14, 5.88))
+    lean = .055 + .138 * lift + .095 * tip
+    bucket = local(CANAL_CARRY_END, yaw, 0., .615 + .09 * ready + .53 * lift, -.50 - .085 * lift)
+    pitch = -1.34 * tip
+    volume = 1. - smooth(t, 4.52, 5.13)
+    bucket_parts, hands = bucket_mesh(bucket, yaw, pitch, filled=volume, bail_tilt=-.14 * tip)
+    denis = Actor('denis', CANAL_CARRY_END, yaw=yaw, lean=lean, drop=.06 * tip,
+                  head_pitch=.07 * ready + .20 * tip)
+    denis = hold(denis, *hands)
+    tiny, rim = _lift_passenger(denis, t, pointing=.15 <= t < 1.68)
+
+    shrink = smooth(t, 4.84, 5.60)
+    props = [*serpent(t, mix(1.27, .125, shrink)), *bucket_parts, rim]
+    rim_edge = local(bucket, yaw, 0., .224*cos(pitch) + .22*sin(pitch),
+                     .224*sin(pitch) - .22*cos(pitch))
+    impact = mix((-44.74, .966, 367.71), shift(CANAL, -.052, .131, .066), shrink)
+    flow = smooth(t, 4.48, 4.58) * (1. - smooth(t, 4.96, 5.15))
+    # Keep the water slots stable between keyframes so the hands and bail interpolate together.
+    path = []
+    fall_arc = min(.278, .91 * max(0., rim_edge[1] - impact[1]))
+    for i in range(8):
+        u = i / 7.
+        point = mix(rim_edge, impact, u)
+        path.append(shift(point, .012*sin(pi*u)*sin(27.*t + 4.*u), fall_arc*u*(1.-u)))
+    for i, (a, b) in enumerate(zip(path, path[1:])):
+        props.append(beam(a, b, (.062 - .004*i)*max(.01,flow), '#afd8e0', shine=.52,
+                          alpha=max(.00001,.66*flow)))
+    sparkle = smooth(t, 4.66, 4.79) * (1. - smooth(t, 5.23, 5.59))
+    for i in range(21):
+        a = i * 2.399
+        u = (5.6*t + .217*i) % 1.
+        radius = (.18 + .15*(i % 3))*u
+        drop = shift(impact, radius*cos(a), .025 + .27*u*(1.-u), radius*sin(a))
+        bead = (.012 + .008*(i % 4))*(1. - .55*u)
+        props.append(Prop('sphere', drop, (bead, bead*(1.25+1.6*u), bead),
+                          '#9fcbd5', shine=.58, alpha=max(.00001,sparkle*(1.-.70*u))))
+
     fisherman_at = shift(CANAL, 3.67, 0., -1.55)
     fisherman = looked('fisher', fisherman_at, CANAL, arms=(-.61, -.45, -.24, -.62))
     props.append(beam(shift(fisherman_at, -.18, 1., -.03), shift(fisherman_at, -.88, 1.95, -.82),
                       .020, '#52483d'))
-    other = looked('grisha', shift(CANAL, -2.36, 0., 1.44), CANAL)
-    vlad = looked('vlad', shift(CANAL, -3.36, 0., .88), CANAL)
-    if 3.55 <= t < 4.46:
-        denis = looked('denis', shift(CANAL_BUCKET, .49, 0., .64), CANAL, motion='crouch',
-                       drop=.25, lean=.34, arms=(-1.08, -.46, -.76, -.43))
-        bucket_at = shift(CANAL_BUCKET, 0., .25 + .64 * smooth(t, 3.79, 4.24), -.04)
-        cam = camera(t - 3.55, .91, shift(CANAL_BUCKET, -1.22, 1.20, 2.12),
-                     shift(CANAL_BUCKET, -1.06, 1.12, 1.78), shift(CANAL_BUCKET, .22, .77, .17), fov=45)
-    else:
-        bucket_at = shift(CANAL, -.30, .87 + .43 * smooth(t, 4.46, 4.81),
-                          1.34 - .63 * smooth(t, 4.46, 4.81)) if t >= 4.46 else shift(CANAL_BUCKET, 0., .25, 0.)
-        if t < 3.55:
-            cam = camera(t, 3.55, shift(CANAL, 1.85, 2.08, 7.52), shift(CANAL, 2.16, 1.87, 6.43),
-                         shift(CANAL, -.36, .83, .01), shift(CANAL, .46, .89, .03), fov=50)
-        elif t < 5.63:
-            cam = camera(t - 4.46, 1.17, shift(CANAL, 1.65, 1.80, 5.34), shift(CANAL, 1.34, 1.55, 4.53),
-                         shift(CANAL, .25, .59, .26), shift(CANAL, .16, .48, .16), fov=52)
-        else:
-            cam = camera(t - 5.63, 1.32, shift(CANAL, .95, .53, 1.71), shift(CANAL, .83, .39, 1.30),
-                         shift(CANAL, .10, .24, -.05), shift(CANAL, .07, .18, -.06), fov=45)
-    if t < 5.36:
-        tilt = .92 * smooth(t, 4.48, 4.87)
-        props.append(Prop('cylinder', bucket_at, (.44, .48, .44), '#557984', pitch=-tilt, shine=.38))
-        props.append(Prop('torus', shift(bucket_at, 0., .214), (.49, .061, .49), '#a1b0a3', pitch=-tilt))
-    if 4.55 < t < 5.21:
-        for i in range(16):
-            h = progress(t, 4.53 + .012 * i, 5.004 + .014 * i)
-            center = mix(bucket_at, shift(CANAL, sin(i * 3.1) * .41, .07, .25 + .34 * sin(i * 2.6)), h)
-            center = shift(center, 0., .41 * sin(pi * h))
-            size = .049 + .025 * (i % 4)
-            props.append(Prop('sphere', center, (size, size * 1.38, size), '#9bd1dd', shine=.45, alpha=.86))
-    tiny, rim = pocket(denis, t, pointing=t < .36)
-    props.append(rim)
+    cam = Camera(local(CANAL_CARRY_END, yaw + .58, 0., 1.89, 3.55),
+                 shift(CANAL_CARRY_END, y=1.1), fov=54)
     subtitle = line(t, (.15, ''), (1.68, 'Серёга\nВедро наготове?'),
                     (2.11, ''), (3.49, 'Денис\nСейчас полью.'), (5.16, ''),
                     (6.88, 'Рыбак\nТеперь на удочку можно.'))
-    return Frame(cam, (denis, tiny, mark, fisherman, other, vlad), tuple(props), dusk=.41,
-                 subtitle=subtitle, checklist=4)
+    return Frame(cam, (denis, tiny, fisherman), tuple(props), dusk=.41, subtitle=subtitle, checklist=4)
 
 
 def apartment_set(*, full=True, dessert=True):
@@ -596,22 +595,23 @@ def party_dog(t):
 
 def denis_party(t):
     if t < 1.69:
-        denis = walk('denis', shift(DENIS_ENTRY, -.78, 0., 3.47), DENIS_ENTRY, t, .05, 1.65)
-        start = shift(DENIS_ENTRY, -.22, 0., 4.56)
-        door = shift(DENIS_ENTRY, -.04, 0., 1.02)
+        denis = walk('denis', shift(DENIS_PORCH, -.78, 0., 3.47), DENIS_PORCH, t, .05, 1.65)
+        start = shift(DENIS_PORCH, -.22, 0., 4.56)
+        door = shift(DENIS_PORCH, -.04, 0., 1.02)
         mark = DogActor(mix(start, door, progress(t, .05, 1.65)), facing(start, door),
                         'Walk', t*1.21, blend=smooth(t, .05, .24)*(1.-smooth(t, 1.45, 1.65)))
-        cam = camera(t, 1.69, shift(DENIS_ENTRY, 2.68, 1.90, 7.22), shift(DENIS_ENTRY, 2., 1.72, 6.82),
-                     shift(DENIS_ENTRY, .07, 1.61, -.64), fov=51)
-        return Frame(cam, (denis,), dusk=.68, subtitle='Квартира Дениса', checklist=4,
-                     dogs=(mark,))
+        cam = camera(t, 1.69, shift(DENIS_PORCH, 2.68, 1.90, 7.22), shift(DENIS_PORCH, 2., 1.72, 6.82),
+                     shift(DENIS_PORCH, .07, 1.61, -.64), fov=51)
+        props, _ = denis_entry_parts(1.29, 0.)
+        return denis_entry_frame(Frame(cam, (denis,), props, dusk=.68, subtitle='Квартира Дениса', checklist=4,
+                                       dogs=(mark,)))
     cast = party_cast(t, dance=True)
     tiny, rim = pocket(cast[0], t)
     cam = camera(t - 1.69, 4.51, shift(DENIS_HOME, -2.67, 1.64, 3.08), shift(DENIS_HOME, -1.25, 1.69, 2.63),
                  shift(DENIS_HOME, .04, 1.18, -.87), shift(DENIS_HOME, -.28, 1.22, -.67), fov=57)
     subtitle = line(t, (3.4583, 'Денис\nВсе собрались. Начинаем!'),
                     (5.2083, 'Гриша\nЯ даже уши не задел в дверях.'), (6.67, 'Все\nС днём рождения!'))
-    return Frame(cam, (*cast, tiny), (*apartment_set(), rim), dusk=.38, subtitle=subtitle, checklist=4,
+    return Frame(cam, (*cast, tiny), (*apartment_set(), rim), world=False, dusk=.38, subtitle=subtitle, checklist=4,
                  dogs=(party_dog(t),))
 
 

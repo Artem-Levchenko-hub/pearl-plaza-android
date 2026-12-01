@@ -533,6 +533,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         return active&&hasSurface&&panel==null&&!inCutscene()&&!checkpointBusy&&hasWindowFocus();
     }
 
+    private void requestMountedPocketHint(){
+        surface.queueEvent(scene::askMountedPocketHint);
+    }
+
     private void showDesktopPause(){
         openPanel(new AlertDialog.Builder(this).setTitle("Пауза")
                 .setNeutralButton("Карта",(d,key)->showMap())
@@ -555,6 +559,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         if(acceptsDesktopInput()){
             if(scene.desktopKeyDown(keyCode,event.getRepeatCount()))return true;
             switch(keyCode){
+                case KeyEvent.KEYCODE_Q:
+                    if(!scene.mountedPocketHintAvailable())break;
+                    if(event.getRepeatCount()==0)requestMountedPocketHint();
+                    return true;
                 case KeyEvent.KEYCODE_F:
                     if(event.getRepeatCount()==0)scene.attack();
                     return true;
@@ -735,7 +743,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         }
         storeBirthdayProgress();
         stopVoice();
-        LiveCutscene story=new LiveCutscene(shot,restoredCutscenePosition);
+        LiveCutscene story=new LiveCutscene(shot,restoredCutscenePosition,scene.markRiding);
         if(!story.inGameplay()){
             resetInteraction();
             scene.audio.pause();
@@ -799,7 +807,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         final float density;
         float baseX,baseY,kx,ky,lastX,lastY,stickRadius,jumpX,jumpY,jumpR;
         int moveId=-1,lookId=-1,jumpId=-1,attackId=-1;
-        int interactId=-1;
+        int interactId=-1,pocketHintId=-1;
         int stickGeneration;
         int pinchId=-1;
         float previousSpan;
@@ -812,7 +820,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         }
         void rest(){kx=ky=0;baseX=stickRadius*1.62f;baseY=getHeight()-stickRadius*1.42f;}
         void reset(){
-            moveId=lookId=jumpId=attackId=pinchId=interactId=-1;
+            moveId=lookId=jumpId=attackId=pinchId=interactId=pocketHintId=-1;
             previousSpan=0;rest();scene.release();
         }
         void syncRideInput(){
@@ -821,7 +829,17 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         }
         float actionY(){return jumpY-2.0f*jumpR;}
         float actionX(){return getWidth()-2.10f*stickRadius;}
+        float pocketHintY(){return actionY()-1.50f*jumpR;}
         float attackX(){return jumpX-2.16f*jumpR;}
+        boolean actionHit(float x,float y,float centreY){
+            return Math.abs(x-actionX())<=1.72f*jumpR&&Math.abs(y-centreY)<=.70f*jumpR;
+        }
+        void drawActionButton(Canvas c,String caption,float y,boolean pressed){
+            float x=actionX();
+            fill(pressed?0xd28a7352:0xc3314945);
+            c.drawRoundRect(x-1.67f*jumpR,y-.55f*jumpR,x+1.67f*jumpR,y+.55f*jumpR,.45f*jumpR,.45f*jumpR,paint);
+            label(c,caption,x,y+3.5f*density,11*density,0xfffaf3dd,true,true);
+        }
         void drawAttack(Canvas c){
             float x=attackX();
             fill(attackId>=0?0xd28a7352:0xaf34433e);c.drawCircle(x,jumpY,jumpR,paint);
@@ -893,11 +911,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             if(onFoot&&scene.attackAvailable)drawAttack(c);
             NpcEncounters.Speech speech=scene.encounters.speech();
             if(speech!=null)drawSpeech(c,speech.caption,w,h,d);
+            if(scene.mountedPocketHintAvailable())drawActionButton(c,Scene.ASK_SERYOGA,pocketHintY(),pocketHintId>=0);
             if(actionLabel!=null){
                 float x=actionX(),y=actionY();
-                fill(interactId>=0?0xd28a7352:0xc3314945);
-                c.drawRoundRect(x-1.67f*jumpR,y-.55f*jumpR,x+1.67f*jumpR,y+.55f*jumpR,.45f*jumpR,.45f*jumpR,paint);
-                label(c,actionLabel,x,y+3.5f*d,11*d,0xfffaf3dd,true,true);
+                drawActionButton(c,actionLabel,y,interactId>=0);
                 float progress=scene.paintProgress;
                 if(progress>0f){
                     float left=x-1.35f*jumpR,right=x+1.35f*jumpR,top=y+.42f*jumpR;
@@ -1044,7 +1061,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         @Override public boolean onTouchEvent(MotionEvent e){
             int action=e.getActionMasked();
             if(action==MotionEvent.ACTION_CANCEL){reset();return true;}
-            if(scene.liveCutscene!=null){
+            LiveCutscene live=scene.liveCutscene;
+            if(live!=null&&!live.inGameplay()){
                 if(action==MotionEvent.ACTION_DOWN&&e.getX()>=getWidth()-115*density&&e.getY()<=52*density)
                     ((WalkActivity)getContext()).skipCutscene();
                 return true;
@@ -1060,6 +1078,13 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             int idx=e.getActionIndex(),id=e.getPointerId(idx);
             float x=e.getX(idx),y=e.getY(idx);
             if(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_POINTER_DOWN){
+                if(scene.mountedPocketHintAvailable()&&actionHit(x,y,pocketHintY())){
+                    if(pocketHintId<0){
+                        pocketHintId=id;
+                        ((WalkActivity)getContext()).requestMountedPocketHint();
+                    }
+                    return true;
+                }
                 float radarR=Math.min(40*density,getHeight()*.095f);
                 boolean mapTap=Math.hypot(x-radarR-13*density,y-radarR-12*density)<=radarR;
                 if(action==MotionEvent.ACTION_DOWN&&y>=66*density&&y<=105*density&&Math.abs(x-getWidth()/2f)<=144*density){
@@ -1070,7 +1095,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 }
                 if(action==MotionEvent.ACTION_DOWN&&(mapTap||x>getWidth()-125*density&&y<42*density)){reset();((WalkActivity)getContext()).showMap();return true;}
                 boolean onFoot=scene.riding==null&&!scene.inWater;
-                if(scene.actionLabel!=null&&Math.abs(x-actionX())<=1.72f*jumpR&&Math.abs(y-actionY())<=.70f*jumpR){
+                if(scene.actionLabel!=null&&actionHit(x,y,actionY())){
                     if(interactId<0){interactId=id;scene.interact();}
                 }else if(onFoot&&scene.attackAvailable&&Math.hypot(x-attackX(),y-jumpY)<=jumpR*1.08f){
                     if(attackId<0){attackId=id;scene.attack();}
@@ -1106,6 +1131,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 if(id==pinchId)pinchId=-1;
                 if(id==jumpId)jumpId=-1;
                 if(id==attackId)attackId=-1;
+                if(id==pocketHintId)pocketHintId=-1;
                 if(id==interactId){interactId=-1;scene.endInteraction();}
             }
             return true;

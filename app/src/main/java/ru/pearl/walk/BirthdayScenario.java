@@ -25,8 +25,13 @@ final class BirthdayScenario {
     static final float GRISHA_VIEW_PITCH = .035f;
     static final float GRISHA_VIEW_DISTANCE = 3.85f;
     static final float GRISHA_VIEW_HOUR = 12f;
+    static final String DENIS_ADDRESS = "Адмирала Трибуца, 10 · Подъезд 6";
+    // The entrance pin from Yandex Maps, outside the courtyard wall of OSM way 307078713.
+    private static final float DENIS_ENTRY_X = 344.537235f, DENIS_ENTRY_Z = 166.780770f;
     // The balcony, corridor and apartment scenes use the playable outdoor approaches.
     private static final float SNAKE_X = -44f, SNAKE_Z = 367.65f;
+    static final float CANAL_POUR_X = -44.92f, CANAL_POUR_Z = 369.25f;
+    static final float CANAL_POUR_YAW = .52183178f, CANAL_POUR_REACH = .65f;
     private static final String[] FRIENDS = {
             "Марк · парк", "Серёга · пепельница у КБ",
             "Артём · поликлиника", "Гриша · Черокова, 22"
@@ -96,8 +101,9 @@ final class BirthdayScenario {
                        GRISHA_BALCONY_APPROACH_X, GRISHA_BALCONY_APPROACH_Z),
         CANAL_SNAKE(13, 4, "Подойди к змею у канала", "Змей у канала", "Попробовать поднять", SNAKE_X, SNAKE_Z),
         CANAL_BUCKET(14, 4, "Возьми ведро с водой", "Ведро", "Взять ведро", -54f, 367.65f),
-        CANAL_DOUSE(15, 4, "Полей змея холодной водой", "Змей у канала", "Полить водой", SNAKE_X, SNAKE_Z),
-        DENIS_HOME(16, 4, "Пора домой на праздник", "Дом Дениса", "Начать праздник", 55f, 219.35f),
+        CANAL_DOUSE(15, 4, "Полей змея холодной водой", "Змей у канала", "Полить водой", CANAL_POUR_X, CANAL_POUR_Z),
+        CANAL_POUR(28, "Денис поливает змея", Clip.CANAL_SNAKE),
+        DENIS_HOME(16, 4, "Пора домой на праздник", DENIS_ADDRESS, "Начать праздник", DENIS_ENTRY_X, DENIS_ENTRY_Z),
         PARTY_DIRECTOR(17, "Праздник начался", Clip.DENIS_PARTY),
         PARTY_FIRED(18, "Праздник начался", Clip.DENIS_PARTY),
         ENDING_DIRECTOR(19, "Денис остаётся директором", Clip.ENDING_DIRECTOR),
@@ -144,11 +150,13 @@ final class BirthdayScenario {
         int chaseLeg() { return this == MARK_CHASE_LAST ? 1 : 0; }
 
         boolean hasPocketSeryoga() {
-            return saveCode >= POCKET_ROUTE.saveCode && saveCode <= EPILOGUE.saveCode;
+            return this == CANAL_POUR || saveCode >= POCKET_ROUTE.saveCode && saveCode <= EPILOGUE.saveCode;
         }
 
+        boolean hasPocketDestination() { return hasPocketSeryoga() && hasMarker(); }
+
         String pocketHint(float fromX, float fromZ, float yaw) {
-            if (!hasPocketSeryoga() || !hasMarker()) return null;
+            if (!hasPocketDestination()) return null;
             long distance = Math.round(Math.hypot(x - fromX, z - fromZ));
             String destination = "Серёга: «" + marker + "»";
             if (distance < 3) return destination + " рядом.";
@@ -265,6 +273,7 @@ final class BirthdayScenario {
         switch (stage) {
             case MARK_TAME: return Stage.SERYOGA;
             case SERYOGA_REVEAL: return Stage.POCKET_ROUTE;
+            case CANAL_POUR: return Stage.DENIS_HOME;
             case PARTY_DIRECTOR: return Stage.ENDING_DIRECTOR;
             case PARTY_FIRED: return Stage.ENDING_FIRED;
             case ENDING_DIRECTOR:
@@ -342,6 +351,14 @@ final class BirthdayScenario {
         return canInteract(runner, available) ? stage.action : null;
     }
 
+    synchronized String mountedPocketRouteAction(Runner runner, boolean available) {
+        return mark.riding() && stage == Stage.POCKET_ROUTE && canInteract(runner, available) ? stage.action : null;
+    }
+
+    String mountedPocketHint(Runner runner, float yaw, boolean available) {
+        return available && mark.riding() ? stage.pocketHint(runner.x, runner.z, yaw) : null;
+    }
+
     synchronized boolean interact(Runner runner, boolean available) {
         if (!canInteract(runner, available)) return false;
         NpcSystem.Actor actor = speaker();
@@ -408,9 +425,7 @@ final class BirthdayScenario {
                 advance(Stage.CANAL_DOUSE, Clip.CANAL_BUCKET, "Денис набрал холодную воду.");
                 break;
             case CANAL_DOUSE:
-                advance(Stage.DENIS_HOME, Clip.CANAL_SNAKE,
-                        "Змей сжался, освободив дорожку.",
-                        "Рыбак: Опять эти из ЖП.");
+                advance(Stage.CANAL_POUR, Clip.CANAL_SNAKE);
                 break;
             case DENIS_HOME:
                 advance(directorEnding ? Stage.PARTY_DIRECTOR : Stage.PARTY_FIRED, Clip.DENIS_DOOR);
@@ -461,7 +476,8 @@ final class BirthdayScenario {
     }
 
     private static boolean markerInReach(Runner runner, Stage target) {
-        if (!near(runner, target.x, target.z, TALK_RANGE)) return false;
+        float range = target == Stage.CANAL_DOUSE ? CANAL_POUR_REACH : TALK_RANGE;
+        if (!near(runner, target.x, target.z, range)) return false;
         World world = runner.world;
         float floor = world.floorNear(target.x, target.z, target.y);
         if (Math.abs(floor - runner.y) > LEVEL_RANGE || !world.walkable(target.x, target.z, floor)

@@ -278,6 +278,9 @@ def soundtrack(shot, seconds):
         m.add(5.53,pour(m)[:round(.79*RATE)],.144,-.17)
         m.add(6.02,metal(m,.31),.075,-.05)
         m.add(6.83,pour(m)[:round(.44*RATE)],.058,.06)
+        if seconds > 8.:
+            steps(m,7.98,9.73,5,.057)
+            m.add(9.96,metal(m,.22),.044,-.09)
     if shot == 'denis_door':
         steps(m,.25,4.26,9,.072)
         steps(m,.59,4.63,8,.040)

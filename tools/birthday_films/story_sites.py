@@ -1,6 +1,7 @@
 """Exterior props shared by the authored shots and the walkable district."""
+from dataclasses import replace
 from functools import lru_cache
-from math import atan2, pi
+from math import atan2, cos, pi, sin, tau
 
 from stagekit import Prop, local
 
@@ -9,6 +10,12 @@ BAKERY = (-89.40, 0., 185.10)
 # Courtyard wall of OSM way 258783197 at the story's fifth entrance.
 GRISHA_WALL = (-559.8464, 0., 267.87)
 GRISHA_OUT = (.9999763, .0068849)
+# Yandex Maps entrance 6, projected onto the courtyard wall of OSM way 307078713.
+DENIS_ADDRESS = 'Адмирала Трибуца, 10 · Подъезд 6'
+DENIS_WALL = (345.108628, 0., 166.778862)
+DENIS_ENTRY_YAW = atan2(.999994422, .003340041)
+# Street-level blocking retains the original distance from the door.
+DENIS_PORCH = (0., 0., 2.5512)
 
 
 def loaf(at, *, yaw=0, scale=1):
@@ -74,4 +81,67 @@ def grisha_facade():
     )
 
 
-EXTERIORS = {'bakery-exterior': bakery_facade, 'grisha-exterior': grisha_facade}
+def denis_position(x, y, z):
+    return local(DENIS_WALL, DENIS_ENTRY_YAW, x, y, z)
+
+
+def _denis_prop(prop):
+    axis = None if prop.axis is None else local((0., 0., 0.), DENIS_ENTRY_YAW, *prop.axis)
+    return replace(prop, at=denis_position(*prop.at), yaw=DENIS_ENTRY_YAW + prop.yaw, axis=axis)
+
+
+def denis_entry_frame(frame):
+    def person(actor):
+        return replace(actor, at=denis_position(*actor.at), yaw=DENIS_ENTRY_YAW + actor.yaw)
+
+    camera = replace(frame.camera, eye=denis_position(*frame.camera.eye),
+                     target=denis_position(*frame.camera.target))
+    return replace(frame, camera=camera, actors=tuple(map(person, frame.actors)),
+                   dogs=tuple(map(person, frame.dogs)), props=tuple(map(_denis_prop, frame.props)))
+
+
+def denis_entry_parts(opening, pressed):
+    dark, stone, metal = '#534843', '#a48c73', '#565b58'
+    parts = [
+        Prop('box', (.02, 1.19, .0382), (1.55, 2.34, .054), '#282e2b', shine=.04),
+        Prop('box', (.01, .036, .3612), (2.38, .077, .80), stone, shine=.06),
+        Prop('box', (.00, 2.41, .3012), (2.56, .159, .69), stone, shine=.10),
+        Prop('box', (.00, 2.315, .2012), (2.39, .041, .53), '#736854', shine=.09),
+        Prop('box', (-.675, 1.185, .1632), (.169, 2.34, .137), stone, shine=.11),
+        Prop('box', (.668, 1.185, .1632), (.169, 2.34, .137), stone, shine=.11),
+        Prop('box', (.013, 2.62, .630), (2.36, .263, .096), metal, shine=.15),
+        Prop('sign', (.01, 2.62, .686), (2.28, .221, .03), '#e5dbc6', yaw=pi, text=DENIS_ADDRESS),
+        Prop('box', (.807, 1.218, .1512), (.139, .259, .063), '#414946', shine=.24),
+        Prop('box', (.807, 1.270, .1882), (.096, .064, .020), '#7ac391' if pressed else '#51635e',
+             glow=.5 * pressed),
+        Prop('box', (.808, 1.186, .1892), (.086, .091, .016), '#818a83'),
+        Prop('box', (-.85, 2.100, .1452), (.168, .23, .137), '#5d5146', shine=.18),
+        Prop('box', (-.85, 2.119, .2192), (.115, .131, .037), '#f0c39c', glow=.59),
+    ]
+    for x in (-1.78, 1.73):
+        parts.append(Prop('cup', (x, .226, .5412), (.48, .45, .48), dark, shine=.09))
+        for i in range(4):
+            parts.append(Prop('sphere', (x + .096 * cos(i * tau / 4), .46 + .034 * (i % 2),
+                                         .5412 + .09 * sin(i * tau / 4)),
+                              (.26, .24, .22), '#657850', shine=.05))
+
+    def point(x, y, z):
+        return local((-.55, .992, .1572), opening, x, y, z)
+
+    parts.extend((
+        Prop('box', point(.545, .083, 0.), (1.09, 2.14, .067), metal, yaw=opening, shine=.22),
+        Prop('box', point(.545, .482, .041), (.89, .767, .026), '#809392', yaw=opening, shine=.54),
+        Prop('box', point(.545, -.301, .040), (.90, .76, .016), '#626b61', yaw=opening, shine=.14),
+        Prop('box', point(.868, -.069, .064), (.042, .245, .044), '#c3b1a0', yaw=opening, shine=.61),
+        Prop('box', point(.906, -.040, .042), (.081, .026, .063), '#b6a491', yaw=opening, shine=.48),
+    ))
+    return parts, point(.86, -.010, .081)
+
+
+@lru_cache(maxsize=1)
+def denis_facade():
+    props, _ = denis_entry_parts(0., 0.)
+    return tuple(map(_denis_prop, props))
+
+
+EXTERIORS = {'bakery-exterior': bakery_facade, 'grisha-exterior': grisha_facade, 'denis-exterior': denis_facade}

@@ -209,8 +209,9 @@
       return {...current};
     }
 
-    function approach(target, heading = 0) {
-      for (const distance of [1.35, 1.10, 1.65]) {
+    function approach(target, heading = 0, reach = 1.65) {
+      const distances = reach < 1 ? [reach * .69] : [1.35, 1.10, 1.65];
+      for (const distance of distances) {
         for (let i = 0; i < 16; i++) {
           const angle = heading + i * Math.PI / 8;
           const x = target.x - Math.sin(angle) * distance;

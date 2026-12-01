@@ -100,6 +100,7 @@ public final class BirthdayScenarioCheck {
         checkArrivalAndLegacy(story);
         checkPublishedFinales(story);
         checkGrishaAddress(world, cast, story);
+        checkDenisEntrance(world, story);
         story.restoreState(3);
         checkRestOfStory(world, runner, story);
         checkEnding(world, runner, story, true);
@@ -107,6 +108,7 @@ public final class BirthdayScenarioCheck {
         checkEnding(world, runner, story, false);
         checkQueuedCanal(world, runner, story);
         checkVladDeparture(world, cast, story);
+        checkMountedPocketRoute(world, story);
         System.out.println("Birthday scenario passed: both player-driven park chases, Mark's ride, legacy saves, and both endings.");
     }
 
@@ -123,6 +125,56 @@ public final class BirthdayScenarioCheck {
         }
         require(top > 39.7f && top < 40.1f, "A full stick on clear ground must reach 40 km/h, got " + top);
         System.out.printf("Mark's mounted speed on the shipped plaza: %.2f km/h.%n", top);
+    }
+
+    private static void checkMountedPocketRoute(World world, BirthdayScenario story) throws Exception {
+        BirthdayScenario.Stage route = BirthdayScenario.Stage.POCKET_ROUTE;
+        story.restoreState(route.saveCode);
+        RideSystem rides = new RideSystem(world);
+        WaterSystem water = new WaterSystem(world, world.waterData, rides::overlapsVehicles);
+        Runner denis = BirthdayCheckpoint.cutsceneApproach(world, rides, water, route);
+        require(denis != null && story.action(denis, true) != null && story.mountedPocketRouteAction(denis, true) == null,
+                "The regular route action must still be available on foot");
+        require(story.mountedPocketHint(denis, 0f, true) == null,
+                "The separate mounted hint is unavailable on foot");
+        for (int i = 0; i < 90 && !story.mark.riding(); i++) {
+            story.mark.prepareDeparture(denis, rides, water, DT);
+            story.mark.mount(denis, rides, water);
+        }
+        require(story.mark.riding(), "Mark must have a clear mounted approach to the route marker");
+        require(story.mountedPocketRouteAction(new Runner(world), true) == null
+                        && story.mountedPocketRouteAction(denis, false) == null,
+                "Mounted story progress still requires the marker and a live rider");
+        require(story.mountedPocketHint(denis, 0f, true) != null && story.stage() == route && story.pollClip() == null,
+                "The separate navigation hint must leave the authored route interaction pending");
+        require("Спросить дорогу".equals(story.mountedPocketRouteAction(denis, true)) && story.interact(denis, true),
+                "The pocket route interaction should be reachable from the saddle");
+        require(story.mark.riding() && story.stage() == BirthdayScenario.Stage.CLINIC_BENCH,
+                "Asking for directions should advance the route without dismounting");
+        take(story, "pocket_route");
+        require(story.mountedPocketRouteAction(denis, true) == null && story.pollClip() == null,
+                "The mounted story action should only queue the directions once");
+
+        BirthdayScenario.Stage bench = BirthdayScenario.Stage.CLINIC_BENCH;
+        denis.x = bench.x;
+        denis.z = bench.z + 11f;
+        denis.speed = 0f;
+        require("Серёга: «Лавочка» — 11 м прямо.".equals(story.mountedPocketHint(denis, 0f, true)),
+                "An idle rider should get the current destination and camera-relative direction");
+        denis.speed = 4f;
+        require("Серёга: «Лавочка» — 11 м позади.".equals(story.mountedPocketHint(denis, (float) Math.PI, true)),
+                "A moving rider should get the same directions relative to the turned camera");
+        require(story.mountedPocketHint(denis, 0f, false) == null,
+                "A downed rider should not get a navigation hint");
+        require(story.mark.riding() && denis.speed == 4f && story.stage() == bench && story.pollClip() == null,
+                "A pocket hint should preserve speed, mount and story state");
+
+        BirthdayScenario.Stage call = BirthdayScenario.Stage.GRISHA_CALL;
+        require(!call.hasPocketDestination() && call.pocketHint(denis.x, denis.z, 0f) == null,
+                "Calling Grisha should not display a destination for an objective without a marker");
+        require(BirthdayScenario.Stage.CANAL_DOUSE.hasPocketDestination()
+                        && BirthdayScenario.Stage.DENIS_HOME.hasPocketDestination(),
+                "Late story destinations should still be eligible for pocket hints");
     }
 
     private static void checkVladDeparture(World world, NpcSystem cast, BirthdayScenario story) throws Exception {
@@ -408,8 +460,16 @@ public final class BirthdayScenarioCheck {
         story.restoreState(story.saveState());
         take(story, "canal_bucket");
         require(story.pollClip() == null, "Using the bucket was skipped");
+        require(!story.approach(runner, true), "Approaching with the bucket must not pour it");
         reach(world, runner, story, BirthdayScenario.Stage.CANAL_DOUSE);
         take(story, "canal_snake");
+        require(story.stage().saveCode == 28 && story.stage().hasPocketSeryoga()
+                        && story.action(runner, true) == null,
+                "The pour is a single gameplay action with Seryoga still in the pocket");
+        story.restoreState(story.saveState());
+        story.completeClip("canal_snake");
+        require(story.stage() == BirthdayScenario.Stage.DENIS_HOME,
+                "The home objective follows the completed pour, including after loading the action");
         require(story.checklist().contains("Собрано: 4/4"), "Checklist dropped a friend");
     }
 
@@ -418,13 +478,37 @@ public final class BirthdayScenarioCheck {
         reach(world, runner, story, BirthdayScenario.Stage.CANAL_SNAKE);
         reach(world, runner, story, BirthdayScenario.Stage.CANAL_BUCKET);
         reach(world, runner, story, BirthdayScenario.Stage.CANAL_DOUSE);
-        require(story.saveState() == 0x5c0c0010, "Canal clips or the arrival flag use the wrong save bits");
-        story.restoreState(0x5c0c0010);
+        require(story.saveState() == 0x5c0c001c, "Canal clips or the arrival flag use the wrong save bits");
+        story.restoreState(story.saveState());
         take(story, "grisha_balcony");
         take(story, "canal_lift");
         take(story, "canal_bucket");
         take(story, "canal_snake");
+        story.completeClip("canal_snake");
         require(story.pollClip() == null, "Canal clips were duplicated after load");
+    }
+
+    private static void checkDenisEntrance(World world, BirthdayScenario story) throws Exception {
+        BirthdayScenario.Stage home = BirthdayScenario.Stage.DENIS_HOME;
+        require(home.marker.equals("Адмирала Трибуца, 10 · Подъезд 6")
+                        && Math.hypot(home.x - 344.537235f, home.z - 166.78077f) < .01f,
+                "Denis's marker did not land on the mapped entrance 6");
+        require(world.solidAt(345.25f, home.z, .1f, 1.2f), "The baked east wing must wall off the apartment");
+        Runner approach = new Runner(world);
+        stand(world, approach, 337f, 166.806f);
+        RideSystem rides = new RideSystem(world);
+        WaterSystem water = new WaterSystem(world, world.waterData, rides::overlapsVehicles);
+        for (int tick = 0; approach.x < 342.90f && tick < 360; tick++) {
+            float x = approach.x, z = approach.z;
+            require(!water.step(approach, .60f, -.002f, DT), "Courtyard approach entered water");
+            approach.step(.60f, -.002f, DT);
+            rides.guardWalker(approach, x, z);
+        }
+        story.restoreState(0x44000010);
+        require(story.saveState() == 0x44000010 && approach.x >= 342.90f
+                        && approach.grounded && Math.abs(approach.y) < .05f
+                        && home.action.equals(story.action(approach, true)),
+                "The original home save cannot open the party from the new courtyard");
     }
 
     private static void checkEnding(World world, Runner runner, BirthdayScenario story, boolean director) {

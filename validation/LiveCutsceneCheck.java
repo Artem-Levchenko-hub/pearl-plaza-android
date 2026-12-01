@@ -59,6 +59,19 @@ public final class LiveCutsceneCheck {
         LiveCutscene pocket = new LiveCutscene(LiveCutscene.Shot.POCKET_ROUTE, 7_850);
         require(pocket.caption().contains("Стой-стой-стой-стой") && pocket.shot.duration > 8.65f,
                 "The repeated warning has time to play at its recorded pace");
+        LiveCutscene mountedPocket = new LiveCutscene(LiveCutscene.Shot.POCKET_ROUTE, 7_850, true);
+        require(!pocket.inGameplay() && mountedPocket.inGameplay() && mountedPocket.cameraWeight() == 0f
+                        && mountedPocket.fade() == 0f && pocket.caption().equals(mountedPocket.caption())
+                        && mountedPocket.speaker() == LiveCutscene.Speaker.SERYOGA,
+                "Mounted directions should use the same dialogue over the player's riding camera");
+        mountedPocket.advance(2f);
+        mountedPocket.frameRendered();
+        require(mountedPocket.finished(), "Mounted route audio must naturally complete like the cinematic");
+        LiveCutscene pour = new LiveCutscene(LiveCutscene.Shot.CANAL_SNAKE, 4_700);
+        require(pour.inGameplay() && pour.cameraWeight() == 0f && pour.fade() == 0f,
+                "Bucket action must render at the normal gameplay camera without a fade");
+        require(LiveCutscene.Shot.CANAL_BUCKET.duration >= 10f && !new LiveCutscene(LiveCutscene.Shot.CANAL_BUCKET, 0).inGameplay(),
+                "The bucket pickup film includes the walk to the gameplay handoff");
         LiveCutscene bakery = new LiveCutscene(LiveCutscene.Shot.BAKERY_LIZA, 1_500);
         require(bakery.caption().equals("Лиза: Артём снова ебало топит?"), "Liza recognises the errand");
         bakery.advance(2f);
@@ -206,6 +219,21 @@ public final class LiveCutsceneCheck {
                         && actor(hint, 3).pose[1] - hint.hero.base[1] > .85f
                         && new LiveCutscene(shot, 12_500).caption().contains("Стопроцентная тактика"),
                         "Seryoga gives the water hint from the pocket");
+            }
+            if (shot == LiveCutscene.Shot.CANAL_BUCKET || shot == LiveCutscene.Shot.CANAL_SNAKE) {
+                float first = shot == LiveCutscene.Shot.CANAL_BUCKET ? 10.20f : 0f;
+                for (float t = first; t < shot.duration; t += .11f) {
+                    BirthdayStageData.Frame pose = data.sample(t);
+                    float[] root = pose.hero.base;
+                    require(pose.hero.present && Math.abs(root[0] - BirthdayScenario.CANAL_POUR_X) < .025f
+                                    && Math.abs(root[2] - BirthdayScenario.CANAL_POUR_Z) < .025f
+                                    && Math.abs(root[3] - BirthdayScenario.CANAL_POUR_YAW) < .025f
+                                    && pose.hero.hands[3] > .95f && pose.hero.hands[7] > .95f,
+                            "The carry and the gameplay pour meet at the same stance with both palms on the bail");
+                    require(scale(pose, 3) < .23f && Math.abs(actorDepth(pose, 3) + .17f) < .067f
+                                    && actor(pose, 3).pose[1] - root[1] > .95f,
+                            "Seryoga must follow the pocket from the carry through the water action");
+                }
             }
             if (shot == LiveCutscene.Shot.EPILOGUE) {
                 BirthdayStageData.Frame before = data.sample(1.2f);

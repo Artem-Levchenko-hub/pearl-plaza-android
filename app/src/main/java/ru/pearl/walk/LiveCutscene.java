@@ -70,7 +70,7 @@ final class LiveCutscene {
                 new Cue(5.10f, 7.76f, Speaker.SERYOGA, "Серёга: Хули ты думал? 35 тонн."),
                 new Cue(8.65f, 10.30f, Speaker.MARK, "Марк: Это хуй!"),
                 new Cue(11.20f, 15.04f, Speaker.SERYOGA, "Серёга: Чтобы его уменьшить, полей холодной водой. Стопроцентная тактика.")),
-        CANAL_BUCKET("canal_bucket", 7.73f, true,
+        CANAL_BUCKET("canal_bucket", 10.25f, true,
                 new Cue(1.125f, 2.375f, Speaker.DENIS, "Денис: Сейчас наберу воды."),
                 new Cue(5.78f, 6.56f, Speaker.GRISHA, "Гриша: Держи ровно."),
                 new Cue(6.63f, 7.72f, Speaker.SERYOGA, "Серёга: Теперь обратно к змею.")),
@@ -79,6 +79,7 @@ final class LiveCutscene {
                 new Cue(2.11f, 3.49f, Speaker.DENIS, "Денис: Сейчас полью."),
                 new Cue(5.16f, 6.88f, Speaker.PASSERBY, "Рыбак: Теперь на удочку можно.")),
         DENIS_DOOR("denis_door", 7.95f, true,
+                new Cue(0f, 3.25f, Speaker.NONE, BirthdayScenario.DENIS_ADDRESS),
                 new Cue(3.25f, 4.7083f, Speaker.DENIS, "Денис: Ну вот, пришли."),
                 new Cue(5.80f, 6.97f, Speaker.MARK, "Марк: Все на месте?"),
                 new Cue(7.04f, 7.94f, Speaker.DENIS, "Денис: Заходите.")),
@@ -147,6 +148,7 @@ final class LiveCutscene {
 
     private static final float RETURN_SECONDS = .48f;
     final Shot shot;
+    private final boolean mountedPocketRoute;
     private volatile float time;
     private volatile boolean skipRequested, finished;
     private volatile float skipAge = -1f;
@@ -154,11 +156,16 @@ final class LiveCutscene {
     private double cameraTurn = Double.NaN;
 
     LiveCutscene(Shot shot, int positionMillis) {
+        this(shot, positionMillis, false);
+    }
+
+    LiveCutscene(Shot shot, int positionMillis, boolean markRiding) {
         this.shot = shot;
+        mountedPocketRoute = markRiding && shot == Shot.POCKET_ROUTE;
         time = Math.max(0f, Math.min(shot.duration - .05f, positionMillis / 1000f));
     }
 
-    static final int TIMELINE_REVISION = 6;
+    static final int TIMELINE_REVISION = 7;
 
     static int resumePosition(Shot shot, int position, int timelineRevision) {
         if (shot == null || timelineRevision == 0 && (shot.authored || shot == Shot.SERYOGA)) return 0;
@@ -169,6 +176,8 @@ final class LiveCutscene {
         if (timelineRevision < 5 && (shot == Shot.ARTEM_WAKES || shot == Shot.DENIS_DOOR
                 || shot == Shot.DENIS_PARTY)) return 0;
         if (timelineRevision < 6 && (shot == Shot.GRISHA_WAIT || shot == Shot.DENIS_DOOR)) return 0;
+        if (timelineRevision < 7 && (shot == Shot.CANAL_LIFT || shot == Shot.CANAL_BUCKET
+                || shot == Shot.CANAL_SNAKE || shot == Shot.DENIS_DOOR || shot == Shot.DENIS_PARTY)) return 0;
         if (timelineRevision < 2) {
             switch (shot) {
                 case CREDITS:
@@ -187,7 +196,8 @@ final class LiveCutscene {
     boolean atVlad() { return shot == Shot.VLAD_FIRST || shot == Shot.VLAD_RETURN; }
     boolean atMark() { return shot == Shot.MARK_MEET || shot == Shot.MARK_BOND; }
     boolean atSeryoga() { return shot == Shot.SERYOGA; }
-    boolean inGameplay() { return shot == Shot.GRISHA_CALL || shot == Shot.GRISHA_HALL; }
+    boolean poursWater() { return shot == Shot.CANAL_SNAKE; }
+    boolean inGameplay() { return mountedPocketRoute || poursWater() || shot == Shot.GRISHA_CALL || shot == Shot.GRISHA_HALL; }
     float seconds() { return time; }
     boolean allowsCrowd() { return atVlad() && !skipRequested && time < 1.35f; }
     int position() { return Math.round(time * 1000f); }
@@ -196,7 +206,7 @@ final class LiveCutscene {
     void requestSkip() { skipRequested = true; }
 
     float fade() {
-        if (!shot.authored) return 0f;
+        if (!shot.authored || inGameplay()) return 0f;
         if (skipAge >= 0f) return smooth(skipAge / RETURN_SECONDS);
         float entrance = 1f - smooth(time / .22f);
         float exit = shot == Shot.GRISHA_BALCONY ? 0f : smooth((time - shot.duration + .30f) / .30f);
@@ -217,6 +227,7 @@ final class LiveCutscene {
     }
 
     float cameraWeight() {
+        if (inGameplay()) return 0f;
         if (shot.authored) return 1f;
         if (skipAge >= 0f) return skipWeight * (1f - smooth(skipAge / RETURN_SECONDS));
         float t = time;

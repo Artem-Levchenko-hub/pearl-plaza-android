@@ -1,6 +1,7 @@
 package ru.pearl.walk;
 
 import android.opengl.GLES30;
+import android.opengl.Matrix;
 import android.util.Log;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -19,8 +20,11 @@ final class BirthdaySiteRenderer {
             "void main(){gl_FragColor=vec4(vColor,1.);}";
 
     private Prop ashtray, ember, bench, bucket, snake;
+    private final float[] placed = new float[16];
+    private float bucketFloor, snakeFloor;
     private final Facade bakery = new Facade("story/bakery-exterior.site", BirthdayScenario.Stage.BAKERY_LIZA);
     private final Facade grisha = new Facade("story/grisha-exterior.site", BirthdayScenario.Stage.GRISHA_HALL);
+    private final Facade denis = new Facade("story/denis-exterior.site", BirthdayScenario.Stage.DENIS_HOME);
     private int program, position, color, vp, daylight, buffer, vertexArray;
 
     void load(Scene scene, boolean useVao) {
@@ -41,9 +45,11 @@ final class BirthdaySiteRenderer {
         buildBench(geometry);
         bench = geometry.finish(45f);
         geometry.begin(scene.world, BirthdayScenario.Stage.CANAL_SNAKE);
+        snakeFloor = geometry.y;
         buildSnake(geometry);
         snake = geometry.finish(58f);
         geometry.begin(scene.world, BirthdayScenario.Stage.CANAL_BUCKET);
+        bucketFloor = geometry.y;
         buildBucket(geometry);
         bucket = geometry.finish(28f);
 
@@ -90,19 +96,49 @@ final class BirthdaySiteRenderer {
         boolean emberVisible = ashtrayVisible && (stage == BirthdayScenario.Stage.SERYOGA
                 || live != null && live.atSeryoga() && live.seryogaTransfer() < 1f)
                 && ember.visible(scene.planes, eyeX, eyeZ);
+        boolean smallSnake = stage.collected == 4 && stage.saveCode >= BirthdayScenario.Stage.DENIS_HOME.saveCode
+                && stage.saveCode <= BirthdayScenario.Stage.COMPLETE.saveCode && (live == null || !live.poursWater());
+        if (smallSnake) primary = snake;
         boolean mainVisible = primary != null && primary.visible(scene.planes, eyeX, eyeZ);
         boolean nearbyVisible = nearby != null && nearby.visible(scene.planes, eyeX, eyeZ);
         if (!ashtrayVisible && !mainVisible && !nearbyVisible) return;
 
+        begin(scene.vp, lighting);
+        if (ashtrayVisible) ashtray.draw();
+        if (emberVisible) ember.draw();
+        if (nearbyVisible) nearby.draw();
+        if (mainVisible) {
+            if (smallSnake) {
+                BirthdayScenario.Stage anchor = BirthdayScenario.Stage.CANAL_SNAKE;
+                Matrix.translateM(placed, 0, scene.vp, 0, anchor.x, snakeFloor, anchor.z);
+                Matrix.scaleM(placed, 0, .0984f, .0984f, .0984f);
+                Matrix.translateM(placed, 0, -anchor.x, -snakeFloor, -anchor.z);
+                glUniformMatrix4fv(vp, 1, false, placed, 0);
+            }
+            primary.draw();
+        }
+        end();
+    }
+
+    void drawCarriedBucket(Scene scene, Runner runner, float[] lighting) {
+        BirthdayScenario.Stage pickup = BirthdayScenario.Stage.CANAL_BUCKET;
+        Matrix.translateM(placed, 0, scene.vp, 0, runner.x, runner.y + .380f, runner.z);
+        Matrix.rotateM(placed, 0, (float) -Math.toDegrees(runner.heading), 0f, 1f, 0f);
+        Matrix.translateM(placed, 0, -pickup.x, -bucketFloor, -.50f - pickup.z);
+        begin(placed, lighting);
+        bucket.draw();
+        end();
+    }
+
+    private void begin(float[] viewProjection, float[] lighting) {
         glUseProgram(program);
-        glUniformMatrix4fv(vp, 1, false, scene.vp, 0);
+        glUniformMatrix4fv(vp, 1, false, viewProjection, 0);
         glUniform1f(daylight, Math.max(.36f, 1f - .68f * lighting[0]));
         if (vertexArray != 0) GLES30.glBindVertexArray(vertexArray);
         else attributes();
-        if (ashtrayVisible) ashtray.draw();
-        if (emberVisible) ember.draw();
-        if (mainVisible) primary.draw();
-        if (nearbyVisible) nearby.draw();
+    }
+
+    private void end() {
         if (vertexArray != 0) {
             GLES30.glBindVertexArray(0);
         } else {
@@ -115,6 +151,7 @@ final class BirthdaySiteRenderer {
     void drawFacades(Scene scene, float eyeX, float eyeY, float eyeZ, float[] lighting) {
         bakery.draw(scene, eyeX, eyeY, eyeZ, lighting);
         grisha.draw(scene, eyeX, eyeY, eyeZ, lighting);
+        denis.draw(scene, eyeX, eyeY, eyeZ, lighting);
     }
 
     private static final class Facade {
@@ -133,7 +170,7 @@ final class BirthdaySiteRenderer {
         void draw(Scene scene, float eyeX, float eyeY, float eyeZ, float[] lighting) {
             float dx = eyeX - approach.x, dz = eyeZ - approach.z;
             if (unavailable || dx * dx + dz * dz > DRAW_RANGE * DRAW_RANGE) return;
-            // Both street-level facades extend at most three metres from their story markers.
+            // The street-level facades extend at most three metres from their story markers.
             if (!Mesh.visible(scene.planes, approach.x - 3f, approach.y - .05f, approach.z - 3f,
                     approach.x + 3f, approach.y + 3f, approach.z + 3f)) return;
             try {
@@ -198,37 +235,38 @@ final class BirthdaySiteRenderer {
     }
 
     private static void buildBucket(Geometry g) {
-        g.ring(0f, .159f, .425f, .209f, 0x557984);
-        g.ring(.425f, .209f, .452f, .222f, 0xA1B0A3);
-        g.ring(.452f, .222f, .452f, .195f, 0xA1B0A3);
-        g.ring(.452f, .195f, .361f, .183f, 0x3E6067);
-        g.disk(.379f, .185f, 0x84AFB4);
+        g.ring(0f, .173f, .451f, .226f, 0x557984);
+        g.ring(.451f, .226f, .470f, .238f, 0xA1B0A3);
+        g.ring(.470f, .238f, .449f, .217f, 0xA1B0A3);
+        g.ring(.449f, .217f, .403f, .195f, 0x3E6067);
+        g.disk(.391f, .196f, 0x719EA6);
         for (int i = 0; i < 10; i++) {
             double a = Math.PI * i / 10, b = Math.PI * (i + 1) / 10;
             Point outerA = handle(a, .014f, -.010f), outerB = handle(b, .014f, -.010f);
             Point innerA = handle(a, -.014f, -.010f), innerB = handle(b, -.014f, -.010f);
             Point frontA = handle(a, .014f, .010f), frontB = handle(b, .014f, .010f);
             Point frontInnerA = handle(a, -.014f, .010f), frontInnerB = handle(b, -.014f, .010f);
-            g.quad(outerA, innerA, innerB, outerB, 0xA1B0A3);
-            g.quad(outerA, outerB, frontB, frontA, 0xA1B0A3);
-            g.quad(frontA, frontB, frontInnerB, frontInnerA, 0xA1B0A3);
-            g.quad(innerA, frontInnerA, frontInnerB, innerB, 0xA1B0A3);
+            int finish = i >= 3 && i <= 6 ? 0x344C4D : 0xA1B0A3;
+            g.quad(outerA, innerA, innerB, outerB, finish);
+            g.quad(outerA, outerB, frontB, frontA, finish);
+            g.quad(frontA, frontB, frontInnerB, frontInnerA, finish);
+            g.quad(innerA, frontInnerA, frontInnerB, innerB, finish);
         }
     }
 
     private static Point handle(double angle, float width, float z) {
-        return new Point((.211f + width) * (float) Math.cos(angle),
-                .333f + (.268f + width) * (float) Math.sin(angle), z);
+        return new Point((.233f + width) * (float) Math.cos(angle),
+                .398f + (.295f + width) * (float) Math.sin(angle), z);
     }
 
     private static void buildSnake(Geometry g) {
-        // Set the river creature back from the interaction point so the path stays clear.
+        // The parked coil follows the same centre line used by the animated pour.
         float[][] sections = {
-                {-4.8f, .07f, -2.18f, .03f}, {-4.2f, .15f, -1.95f, .14f},
-                {-3.5f, .24f, -1.68f, .25f}, {-2.55f, .36f, -1.55f, .41f},
-                {-1.55f, .44f, -1.69f, .50f}, {-.55f, .49f, -2.06f, .53f},
-                {.42f, .54f, -2.29f, .55f}, {1.28f, .65f, -2.16f, .53f},
-                {2.02f, .79f, -1.78f, .46f}
+                {-5.51f, .148f, -1.09f, .10f}, {-4.98f, .250f, -.70f, .20f},
+                {-4.47f, .313f, -.05f, .30f}, {-3.71f, .377f, .55f, .38f},
+                {-2.71f, .440f, .70f, .48f}, {-1.74f, .478f, .30f, .60f},
+                {-.91f, .567f, -.37f, .65f}, {.17f, .694f, -.76f, .69f},
+                {1.28f, .770f, -.74f, .70f}, {2.16f, .885f, -.32f, .65f}
         };
         for (int i = 1; i < sections.length; i++) {
             float[] previous = sections[i - 1], next = sections[i];
@@ -244,13 +282,13 @@ final class BirthdaySiteRenderer {
                 g.triangle(new Point(x + .11f, y, z - .14f), tip, new Point(x - .27f, y, z), 0x9DB383, 0);
             }
         }
-        g.ellipsoid(2.12f, .805f, -1.72f, .68f, .437f, .47f, 0x5D8068, 0);
-        g.ellipsoid(2.47f, .646f, -1.64f, .51f, .16f, .38f, 0xC9B777, 0);
-        g.ellipsoid(2.49f, .79f, -1.64f, .53f, .25f, .39f, 0x88A479, 0);
+        g.ellipsoid(2.68f, 1.075f, -.05f, .79f, .55f, .56f, 0x5D8068, 0);
+        g.ellipsoid(3.16f, .740f, .08f, .60f, .18f, .39f, 0xC9B777, 0);
+        g.ellipsoid(3.15f, .936f, .07f, .61f, .29f, .42f, 0x88A479, 0);
         for (int side : new int[] {-1, 1}) {
-            float z = -1.68f + side * .407f;
-            g.ellipsoid(2.34f, .95f, z, .114f, .109f, .061f, 0xE2CC75, 0);
-            g.ellipsoid(2.369f, .947f, z + side * .054f, .029f, .069f, .017f, 0x223429, 0);
+            float z = side * .407f;
+            g.ellipsoid(2.82f, 1.28f, z, .198f, .168f, .095f, 0xE2CC75, 0);
+            g.ellipsoid(2.90f, 1.29f, z + side * .054f, .058f, .115f, .032f, 0x223429, 0);
         }
     }
 

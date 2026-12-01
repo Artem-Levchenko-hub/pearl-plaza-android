@@ -6,17 +6,19 @@ from pathlib import Path
 
 from cast import _poses
 from mark_dog import DogActor, DogAsset
-from staged import CANAL, CANAL_BUCKET, DENIS_ENTRY, camera, line, looked, pocket, serpent, shift
+from staged import CANAL, CANAL_BUCKET, camera, line, looked, pocket, serpent, shift
 from stagekit import Actor, Camera, Frame, Prop, beam, facing, local, mix, progress, smooth
+from story_sites import DENIS_ADDRESS, DENIS_PORCH, denis_entry_frame, denis_entry_parts
 
-# The baked slipway meets the water between the dry landing and the submerged ramp.
+# The baked slipway meets the water just ahead of the lower dry landing.
 CANAL_WATER_Y = -3.84
-RAMP_TOP = (-49.079, -3.514, 351.16)
-RAMP_LANDING = (-49.079, -3.65, 347.26)
-RAMP_TOE = (-49.079, -3.65, 346.09)
-# The facade at this world position is z=216.7988 metres. The vestibule is film set dressing.
-DOOR_HINGE = (54.45, .992, 216.956)
-CANAL_LIFT_DURATION = 15.4
+RAMP_TOP = (-49.079, -3.65, 349.35)
+RAMP_LANDING = (-49.079, -3.65, 346.30)
+RAMP_EDGE_Z = 345.895
+RAMP_WADE = (-49.081, -3.920, 345.02)
+CANAL_CARRY_START = (-46.15, 0., 371.15)
+CANAL_CARRY_END = (-44.92, 0., 369.25)
+CANAL_LIFT_DURATION, CANAL_BUCKET_DURATION = 15.4, 10.25
 SERPENT_RELEASE = 4.96
 
 
@@ -55,8 +57,10 @@ def _lift_hero(t, start, brace, load, grip, recoil):
     return hold(pose, left, right, weight=grip * .99)
 
 
-def _lift_passenger(denis, t):
-    tiny, rim = pocket(denis, t, pointing=t < 3.25 or 5.10 <= t < 7.76 or t > 11.2)
+def _lift_passenger(denis, t, *, pointing=None):
+    if pointing is None:
+        pointing = t < 3.25 or 5.10 <= t < 7.76 or t > 11.2
+    tiny, rim = pocket(denis, t, pointing=pointing)
     # Move the pocket with the bent jacket using the authored chest pose.
     drop, lean, _, _ = _poses(denis, t)
 
@@ -78,7 +82,8 @@ def _mark_asset():
 
 def _mark_nose(t):
     start = shift(CANAL, .35, 0., 2.55)
-    stop = shift(CANAL, 2.35, 0., 1.38)
+    # The skinned muzzle projects ahead of the dog's root as it dips.
+    stop = shift(CANAL, 2.62, 0., 1.68)
     take = smooth(t, 6.27, 8.00)
     sniff = smooth(t, 7.70, 8.16) * (1. - smooth(t, 8.32, 8.59))
     recoil = smooth(t, 8.33, 8.65)
@@ -139,8 +144,8 @@ def _lift_camera(t, denis, tiny, head):
         aim = mix(shift(CANAL, -.87, 1.07, 1.15), shift(tiny.at, .13, .13), close)
         return Camera(eye, aim, fov=mix(55, 45, close), near=.039)
     if t < 8.52:
-        return camera(t - 7.30, 1.22, shift(CANAL, 4.1, 1.64, 3.16), shift(CANAL, 4.02, 1.31, 2.38),
-                      shift(CANAL, 1.48, .76, 1.04), shift(CANAL, 2.46, .88, .43), fov=49)
+        return camera(t - 7.30, 1.22, shift(CANAL, 5.03, 1.61, 1.61), shift(CANAL, 5.40, 1.49, .75),
+                      shift(CANAL, 1.72, .79, 1.07), shift(CANAL, 2.49, .85, .75), fov=49)
     if t < 10.56:
         dolly = smooth(t, 8.52, 10.56)
         aim = head(0., 1.099, -.739)
@@ -186,7 +191,7 @@ def canal_lift(t):
                  checklist=4, dogs=(mark,))
 
 
-def bucket_mesh(center, yaw, tilt, *, filled=0.):
+def bucket_mesh(center, yaw, tilt, *, filled=0., bail_tilt=None):
     """A hollow enamel pail with a swinging wire bail and visible water."""
     def place(x,y,z):
         c,s = cos(tilt),sin(tilt)
@@ -198,15 +203,18 @@ def bucket_mesh(center, yaw, tilt, *, filled=0.):
     for x in (-.232,.232):
         parts.append(Prop('sphere',place(x,.166,0.),(.047,.065,.049),'#7d8e8e',shine=.45))
     count = 12
-    points = [place(.233*cos(i*pi/count),.163+.295*sin(i*pi/count),0.) for i in range(count+1)]
+    bail = tilt if bail_tilt is None else bail_tilt
+    pivot = place(0.,.163,0.)
+    points = [local(pivot, yaw, .233*cos(i*pi/count), .295*sin(i*pi/count)*cos(bail),
+                    .295*sin(i*pi/count)*sin(bail)) for i in range(count+1)]
     for i,(a,b) in enumerate(zip(points,points[1:])):
         rubber = 4 <= i <= 7
         parts.append(beam(a,b,.026 if rubber else .015,'#344c4d' if rubber else '#b1b1a6',shine=.54))
-    if filled>.02:
-        water = place(0.,mix(-.114,.168,filled),0.)
-        parts.append(Prop('cylinder',water,(.316+.075*filled,.013,.316+.075*filled),
-                          '#719ea6',yaw=yaw,pitch=tilt*.84,shine=.68))
-    return parts,points[count//2]
+    water = place(0.,mix(-.114,.168,filled),0.)
+    parts.append(Prop('cylinder',water,(.316+.075*filled,.013,.316+.075*filled),
+                      '#719ea6',yaw=yaw,pitch=tilt*.84,shine=.68,alpha=max(.00001,min(1.,filled/.06))))
+    # Both palm targets sit on the actual rubber-covered bail segments.
+    return parts, (mix(points[4],points[5],.40), mix(points[7],points[8],.60))
 
 
 def _ripples(t, center):
@@ -230,114 +238,104 @@ def _ripples(t, center):
     return parts
 
 
+def _bucket_carry_pose(denis):
+    stride = denis.power if denis.motion == 'walk' else 0.
+    center = local(denis.at,denis.yaw,.012*stride*sin(denis.phase),
+                   .615+stride*(.022+.006*sin(2.*denis.phase)),
+                   -.50+stride*(.011+.005*cos(denis.phase)))
+    return center, .024*stride*sin(denis.phase)
+
+
 def canal_bucket(t):
+    grip, filled = 1., 0.
     if t < 2.44:
         empty = shift(CANAL_BUCKET,y=.235)
         start,end = shift(CANAL_BUCKET,.79,0.,2.32),shift(CANAL_BUCKET,.11,0.,.60)
-        pickup = smooth(t,1.34,2.40)
-        lower = smooth(t,.82,1.35)*(1.-smooth(t,1.67,2.31))
+        pickup = smooth(t,1.34,2.36)
+        lower = smooth(t,.74,1.33)*(1.-smooth(t,1.67,2.31))
         if t < .96:
             denis = advance('denis',start,end,t,.08,.96)
         else:
-            denis = looked('denis',end,empty,drop=.29*lower,lean=.28*lower,
+            denis = looked('denis',end,empty,drop=.33*lower,lean=.058+.28*lower,
                            motion='crouch' if lower>.08 else 'idle',power=lower,head_pitch=.30*lower)
-        lifted = local(denis.at,denis.yaw,-.34,.56,-.22)
+        lifted, tilt = _bucket_carry_pose(denis)
         center = mix(empty,lifted,pickup)
-        props, handle = bucket_mesh(center,denis.yaw,.17*pickup)
-        denis = hold(denis,right=handle,weight=smooth(t,.94,1.36))
+        grip = smooth(t,.99,1.34)
         grisha_at = shift(CANAL_BUCKET,1.07,0.,1.17)
         grisha = looked('grisha',grisha_at,denis.at,head_pitch=.16,gaze=-.12)
-        cam = camera(t,2.44,shift(CANAL_BUCKET,-2.85,1.38,2.62),shift(CANAL_BUCKET,-2.18,1.11,2.02),
-                     shift(CANAL_BUCKET,.19,.83,.47),shift(CANAL_BUCKET,.26,.78,.52),fov=50)
+        cam = camera(t,2.44,shift(CANAL_BUCKET,-1.12,1.65,-2.55),shift(CANAL_BUCKET,-.77,1.47,-1.97),
+                     shift(CANAL_BUCKET,.15,.91,.70),shift(CANAL_BUCKET,.10,.83,.53),fov=46)
     elif t < 3.92:
-        denis = advance('denis',RAMP_TOP,RAMP_LANDING,t,2.45,3.92,head_pitch=.13)
-        grisha_start,grisha_end = shift(RAMP_TOP,-.51,.167,1.08),shift(RAMP_LANDING,-.58,0.,1.20)
+        denis = advance('denis',RAMP_TOP,RAMP_LANDING,t,2.45,3.92,lean=.06,head_pitch=.13)
+        grisha_start,grisha_end = shift(RAMP_TOP,-.51,0.,-.08),shift(RAMP_LANDING,-.58,0.,1.10)
         grisha = advance('grisha',grisha_start,grisha_end,t,2.67,3.92,head_pitch=.16)
-        center = local(denis.at,denis.yaw,-.333,.56,-.07+.072*sin(denis.phase))
-        props, handle = bucket_mesh(center,denis.yaw,.19*sin(denis.phase*.5))
-        denis = hold(denis,right=handle)
+        center, tilt = _bucket_carry_pose(denis)
         u = smooth(t,2.44,3.92)
-        cam = Camera(mix((-51.42,-1.49,353.08),(-51.83,-2.05,349.22),u),
-                     shift(denis.at,-.11,.97,-1.73),fov=59,roll=.029*(1.-u))
-    else:
-        walk = progress(t,3.92,4.44)
-        denis_at = mix(RAMP_LANDING,RAMP_TOE,walk)
-        dip = smooth(t,4.32,4.94)*(1.-smooth(t,5.42,6.12))
-        lean = .57*dip
+        cam = Camera(mix((-50.33,-2.12,346.70),(-50.64,-2.08,344.54),u),
+                     shift(denis.at,-.08,.94,-.12),fov=50,near=.042)
+    elif t < 7.73:
+        walk = progress(t,3.92,4.55)
+        x, _, z = mix(RAMP_LANDING,RAMP_WADE,walk)
+        # Follow the baked stone slope past its lip into ankle-deep water.
+        y = mix(RAMP_LANDING[1],RAMP_WADE[1],progress(z,RAMP_EDGE_Z,RAMP_WADE[2]))
+        denis_at = (x,y,z)
+        dip = smooth(t,4.47,4.99)*(1.-smooth(t,5.42,6.12))
         carry = smooth(t,5.41,6.82)
-        leave = smooth(t,6.76,7.73)
-        denis_at = shift(denis_at,.09*leave,0.,.81*leave)
-        denis = Actor('denis',denis_at,yaw=mix(.02,1.09,leave),
-                      motion='crouch' if dip>.18 else 'walk' if .01<walk<.99 or .01<leave<.99 else 'idle',
-                      phase=t*6.9,power=max(.28,dip),lean=lean,drop=.38*dip,head_pitch=.34*dip)
-        carried = local(denis.at,denis.yaw,-.29,.48,-.34)
-        under = (-49.39,CANAL_WATER_Y-.091,345.173)
-        center = mix(carried,under,dip)
-        props, handle = bucket_mesh(center,denis.yaw,mix(.045,.63,dip),filled=smooth(t,4.86,5.65))
-        denis = hold(denis,right=handle)
+        turn = smooth(t,6.61,7.53)
+        denis = Actor('denis',denis_at,yaw=-.21*turn,
+                      motion='crouch' if dip>.028 else 'walk' if .01<walk<.99 else 'idle',
+                      phase=walk*tau*1.04,power=min(1.,dip/.28) if dip>.028 else .70,
+                      lean=.058+.54*dip,drop=.57*dip,head_pitch=.36*dip)
+        carried, sway = _bucket_carry_pose(denis)
+        under = (-49.081,CANAL_WATER_Y-.079,344.03)
+        center, tilt = mix(carried,under,dip), mix(sway,.64,dip)
+        filled = smooth(t,4.86,5.65)
         grisha_at = shift(RAMP_LANDING,-1.11,0.,1.11)
         grisha = looked('grisha',grisha_at,denis.at,lean=.14+.11*dip,head_pitch=.16,
                         arms=(.23,.57,.24+.22*carry,.55+.39*carry))
-        cam = camera(t-3.92,3.81,(-51.48,-2.30,344.01),(-52.36,-2.09,344.87),
-                     (-49.16,-2.91,346.39),(-49.38,-2.70,346.47),fov=53,near=.028)
+        cam = camera(t-3.92,3.81,(-50.28,-2.06,342.97),(-50.43,-1.96,342.96),
+                     (-49.31,-2.76,346.29),(-49.43,-2.91,345.43),fov=51,near=.029)
         if 4.48 <= t < 5.82:
-            cam = camera(t-4.48,1.34,(-51.37,-2.63,344.42),(-51.20,-2.66,344.11),
-                         (-49.41,-3.39,345.63),(-49.37,-3.36,345.59),fov=54,near=.025)
-        props.extend(_ripples(t,center))
-    tiny,rim = pocket(denis,t,pointing=4.3<t<5.59)
+            cam = camera(t-4.48,1.34,(-50.25,-2.61,342.93),(-50.10,-2.49,342.90),
+                         (-49.08,-3.34,345.09),(-49.07,-3.25,345.10),fov=57,near=.026)
+    else:
+        walk = smooth(t,7.75,9.98)
+        turn = smooth(t,9.54,10.12)
+        pace = smooth(t,7.73,8.21)*(1.-smooth(t,9.56,10.01))
+        distance = hypot(CANAL_CARRY_END[0]-CANAL_CARRY_START[0], CANAL_CARRY_END[2]-CANAL_CARRY_START[2])
+        heading = mix(facing(CANAL_CARRY_START,CANAL_CARRY_END),facing(CANAL_CARRY_END,CANAL),turn)
+        denis = Actor('denis',mix(CANAL_CARRY_START,CANAL_CARRY_END,walk),yaw=heading,
+                      motion='walk' if pace>0. else 'idle',power=.90*pace,phase=walk*tau*distance/1.23,
+                      lean=.055+.042*pace,head_pitch=.13*(1.-turn))
+        center, tilt = _bucket_carry_pose(denis)
+        filled = 1.
+        grisha_at = shift(denis.at,-.94,0.,1.11)
+        grisha = replace(denis,name='grisha',at=grisha_at,head_pitch=.055,lean=.026)
+        eye = local(denis.at,heading,1.06,1.49,-2.34)
+        aim = local(denis.at,heading,-.11,.94,-.06)
+        cam = Camera(eye,aim,fov=51,near=.039)
+    props, hands = bucket_mesh(center,denis.yaw,tilt,filled=filled)
+    denis = hold(denis,*hands,weight=grip)
+    tiny,rim = _lift_passenger(denis,t,pointing=4.3<t<5.59 or 6.63<=t<7.72)
     props.append(rim)
-    text = line(t,(1.11,''),(2.34,'Денис\nСейчас наберу воды.'),(5.93,''),
-                (6.69,'Гриша\nДержи ровно.'),(7.67,'Серёга\nТеперь обратно к змею.'))
+    props.extend(_ripples(t,center))
+    if t >= 7.73:
+        props.extend(serpent(t,1.27))
+    text = line(t,(1.125,''),(2.375,'Денис\nСейчас наберу воды.'),(5.78,''),
+                (6.56,'Гриша\nДержи ровно.'),(6.63,''),(7.72,'Серёга\nТеперь обратно к змею.'))
     return Frame(cam,(denis,tiny,grisha),props,dusk=.41,subtitle=text,
                  tag='Матисов канал' if 2.44<=t<4.32 else '',checklist=4)
 
 
-def entry_set(opening, pressed):
-    dark, stone, metal = '#534843','#a48c73','#565b58'
-    parts = [
-        Prop('box',(55.02,1.19,216.837),(1.55,2.34,.054),'#282e2b',shine=.04),
-        Prop('box',(55.01,.036,217.16),(2.38,.077,.80),stone,shine=.06),
-        Prop('box',(55.00,2.41,217.10),(2.56,.159,.69),stone,shine=.10),
-        Prop('box',(55.00,2.315,217.0),(2.39,.041,.53),'#736854',shine=.09),
-        Prop('box',(54.325,1.185,216.962),(.169,2.34,.137),stone,shine=.11),
-        Prop('box',(55.668,1.185,216.962),(.169,2.34,.137),stone,shine=.11),
-        Prop('box',(55.013,2.192,216.975),(1.33,.306,.113),metal,shine=.15),
-        Prop('sign',(55.01,2.187,217.042),(1.18,.207,.03),'#e5dbc6',yaw=pi,text='ПОДЪЕЗД'),
-        Prop('box',(55.807,1.218,216.950),(.139,.259,.063),'#414946',shine=.24),
-        Prop('box',(55.807,1.270,216.987),(.096,.064,.020),'#7ac391' if pressed else '#51635e',glow=.5*pressed),
-        Prop('box',(55.808,1.186,216.988),(.086,.091,.016),'#818a83'),
-        Prop('box',(54.15,2.100,216.944),(.168,.23,.137),'#5d5146',shine=.18),
-        Prop('box',(54.15,2.119,217.018),(.115,.131,.037),'#f0c39c',glow=.59),
-    ]
-    for x in (53.22,56.73):
-        parts.append(Prop('cup',(x,.226,217.34),(.48,.45,.48),dark,shine=.09))
-        for i in range(4):
-            parts.append(Prop('sphere',(x+.096*cos(i*tau/4),.46+.034*(i%2),217.34+.09*sin(i*tau/4)),
-                              (.26,.24,.22),'#657850',shine=.05))
-    c,s = cos(opening),sin(opening)
-
-    def point(x,y,z):
-        return shift(DOOR_HINGE,c*x-s*z,y,s*x+c*z)
-
-    parts.extend((
-        Prop('box',point(.545,.083,0.),(1.09,2.14,.067),metal,yaw=opening,shine=.22),
-        Prop('box',point(.545,.482,.041),(.89,.767,.026),'#809392',yaw=opening,shine=.54),
-        Prop('box',point(.545,-.301,.040),(.90,.76,.016),'#626b61',yaw=opening,shine=.14),
-        Prop('box',point(.868,-.069,.064),(.042,.245,.044),'#c3b1a0',yaw=opening,shine=.61),
-        Prop('box',point(.906,-.040,.042),(.081,.026,.063),'#b6a491',yaw=opening,shine=.48),
-    ))
-    return parts,point(.86,-.010,.081)
-
-
 def denis_door(t):
-    at = DENIS_ENTRY
-    leader_start, entrance = shift(at,-.49,0.,5.06), (55.62,.01,217.69)
+    at = DENIS_PORCH
+    leader_start, entrance = shift(at,-.49,0.,5.06), (.62,.01,.8912)
     if t < 4.25:
         denis = advance('denis',leader_start,entrance,t,.10,4.25,head_pitch=-.06)
     else:
         press = smooth(t,4.28,4.86)*(1.-smooth(t,5.27,5.57))
         exit = smooth(t,6.21,7.48)
-        denis_at = mix(entrance,(54.82,.068,217.02),exit)
+        denis_at = mix(entrance,(-.18,.068,.2212),exit)
         denis = Actor('denis',denis_at,yaw=.28*(1.-exit),lean=.17*press,head_pitch=.14*press,
                       motion='walk' if .02<exit<.98 else 'idle',phase=exit*tau*.84)
     artem_at = shift(at, .94, 0., 2.70)
@@ -352,31 +350,31 @@ def denis_door(t):
         if t>4.78+i*.13:
             arr = looked(name,stop,entrance,gaze=.25*sin(2.1*t+i),arms=(.23,.40,.38,.78))
         if name=='grisha' and t>=6.42:
-            arr = advance(name,stop,(54.41,.02,218.04),t,6.42,7.5,gaze=.14)
+            arr = advance(name,stop,(-.59,.02,1.2412),t,6.42,7.5,gaze=.14)
             arr = replace(arr,yaw=mix(arr.yaw,-1.23,smooth(t,7.27,7.92)),head_pitch=.15)
         friends.append(arr)
     door_swing = 1.29*smooth(t,5.63,6.85)
     lit = smooth(t,4.63,4.87)*(1.-smooth(t,5.39,5.72))
-    props,grip = entry_set(door_swing,lit)
+    props,grip = denis_entry_parts(door_swing,lit)
     if 4.25<=t<5.56:
-        denis = hold(denis,right=(55.800,1.204,217.045),weight=lit)
+        denis = hold(denis,right=(.800,1.204,.2462),weight=lit)
     elif 5.56<=t<6.79:
         denis = hold(denis,left=grip,weight=smooth(t,5.56,5.83)*(1.-smooth(t,6.54,6.79)))
     tiny,rim = pocket(denis,t,pointing=t>6.55)
     props.append(rim)
     if t < 2.76:
-        cam = camera(t,2.76,(51.02,2.19,228.66),(51.77,1.92,225.93),
-                     (54.95,1.31,222.10),(55.04,1.36,219.56),fov=52)
+        cam = camera(t,2.76,(-3.98,2.19,11.8612),(-3.23,1.92,9.1312),
+                     (-.05,1.31,5.3012),(.04,1.36,2.7612),fov=52)
     elif t < 5.72:
-        cam = camera(t-2.76,2.96,(58.41,1.68,221.08),(57.67,1.58,220.24),
-                     (55.09,1.11,217.93),(55.50,1.17,217.52),fov=54,near=.032)
+        cam = camera(t-2.76,2.96,(3.41,1.68,4.2812),(2.67,1.58,3.4412),
+                     (.09,1.11,1.1312),(.50,1.17,.7212),fov=54,near=.032)
     else:
-        cam = camera(t-5.72,2.23,(52.64,1.23,219.96),(53.35,1.35,219.56),
-                     (55.15,1.21,217.81),(55.00,1.20,217.34),fov=51,near=.038)
-    text = line(t,(3.25,''),(4.7083,'Денис\nНу вот, пришли.'),(5.80,''),
+        cam = camera(t-5.72,2.23,(-2.36,1.23,3.1612),(-1.65,1.35,2.7612),
+                     (.15,1.21,1.0112),(.00,1.20,.5412),fov=51,near=.038)
+    text = line(t,(3.25,DENIS_ADDRESS),(4.7083,'Денис\nНу вот, пришли.'),(5.80,''),
                 (6.97,'Марк\nВсе на месте?'),(7.04,''),(7.94,'Денис\nЗаходите.'))
-    return Frame(cam,(denis,tiny,artem,*friends),props,dusk=.66,subtitle=text,checklist=4)
+    return denis_entry_frame(Frame(cam,(denis,tiny,artem,*friends),props,dusk=.66,subtitle=text,checklist=4))
 
 
-SHOTS = {'canal_lift': (CANAL_LIFT_DURATION, canal_lift), 'canal_bucket': (7.73,canal_bucket),
+SHOTS = {'canal_lift': (CANAL_LIFT_DURATION, canal_lift), 'canal_bucket': (CANAL_BUCKET_DURATION,canal_bucket),
          'denis_door': (7.95,denis_door)}

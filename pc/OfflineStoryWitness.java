@@ -105,6 +105,7 @@ public final class OfflineStoryWitness {
                     "appearance", actor == null ? null : actor.appearance, "grounded", true,
                     "autoApproach", inactive.approach(runner, true),
                     "radius", stage.chasingMark() ? floatField(MarkEncounter.class, "CATCH_DISTANCE")
+                            : stage == BirthdayScenario.Stage.CANAL_DOUSE ? BirthdayScenario.CANAL_POUR_REACH
                             : floatField(BirthdayScenario.class, "TALK_RANGE"),
                     "levelTolerance", floatField(BirthdayScenario.class, "LEVEL_RANGE")));
             result.put("edges", edges);
@@ -439,7 +440,9 @@ public final class OfflineStoryWitness {
 
     private JSONObject approach(BirthdayScenario story, Runner runner, float targetX, float targetY, float targetZ,
                                 boolean requireAction) {
-        for (float distance : new float[]{1.35f, 1.10f, 1.65f}) {
+        float[] distances = story.stage() == BirthdayScenario.Stage.CANAL_DOUSE
+                ? new float[]{.45f} : new float[]{1.35f, 1.10f, 1.65f};
+        for (float distance : distances) {
             for (int i = 0; i < 16; i++) {
                 double angle = i * Math.PI / 8;
                 float x = targetX - (float) Math.sin(angle) * distance;
