@@ -7,15 +7,17 @@ import android.os.SystemClock;
 
 /** The apartment door ambience and cues, driven by the hall simulation on the UI thread. */
 final class HallDoorAudio {
-    private static final int AMBIENCE = 0, KNOCK = 1, REPLY = 2;
+    private static final int AMBIENCE = 0, KNOCK = 1, GRISHA = 2, SERYOGA = 3;
     private static final int[] RESOURCES = {
-            R.raw.grisha_door_ambience, R.raw.grisha_door_knock, R.raw.grisha_door_reply
+            R.raw.grisha_door_ambience, R.raw.grisha_door_knock,
+            R.raw.grisha_door_reply, R.raw.seryoga_door_reply
     };
+    private static final int[] CUE_SAMPLES = {KNOCK, KNOCK, KNOCK, GRISHA, SERYOGA};
     private static final float[] KNOCK_RATES = {1.02f, .94f, .99f};
 
     private final Context context;
     private final int[] samples = new int[RESOURCES.length];
-    private final int[] streams = new int[GrishaHall.GRISHA_RESPONSE];
+    private final int[] streams = new int[CUE_SAMPLES.length];
     private SoundPool pool;
     private int loaded, settled, ambient, played;
     private long nextEffect;
@@ -43,12 +45,12 @@ final class HallDoorAudio {
 
         long now = SystemClock.uptimeMillis();
         if (played >= cue || played >= streams.length || now < nextEffect) return;
-        boolean reply = played == GrishaHall.GRISHA_RESPONSE - 1;
-        int sample = reply ? REPLY : KNOCK;
+        int sample = CUE_SAMPLES[played];
         if ((settled & (1 << sample)) == 0) return;
         if (ready(sample)) {
-            float gain = reply ? .91f : .73f;
-            streams[played] = pool.play(samples[sample], gain, gain, 2, 0, reply ? 1f : KNOCK_RATES[played]);
+            float gain = sample == KNOCK ? .73f : .91f;
+            float rate = sample == KNOCK ? KNOCK_RATES[played] : 1f;
+            streams[played] = pool.play(samples[sample], gain, gain, 2, 0, rate);
         }
         played++;
         // A delayed UI frame still plays distinct knocks in order.

@@ -11,12 +11,12 @@ final class GrishaHall {
     private static final float DOOR_REACH = 1.40f, DOOR_HEARING = 3.65f;
     private static final float KNOCK_STANCE_X = CENTER_X - .175f, KNOCK_STANCE_Z = DOOR_Z + .52f;
     private static final int KNOCKS_REQUIRED = 3;
-    static final int GRISHA_RESPONSE = KNOCKS_REQUIRED + 1;
+    static final int GRISHA_RESPONSE = KNOCKS_REQUIRED + 1, SERYOGA_RESPONSE = GRISHA_RESPONSE + 1;
     private static final float KNOCK_CONTACT = .23f, KNOCK_HOLD = .281f, KNOCK_END = .46f;
     private static final float RESPONSE_PAUSE = .43f;
-    private static final float GRISHA_SECONDS = 2.30f, SERYOGA_SECONDS = 4.25f;
+    private static final float GRISHA_SECONDS = 2.30f, SERYOGA_SECONDS = 3.20f;
     private static final String GRISHA_LINE = "Гриша: Отойди, я сру!";
-    private static final String SERYOGA_LINE = "Серёга: Я знаю, как его выкурить. Пойдём к Владосу за помощью";
+    private static final String SERYOGA_LINE = "Серёга: Я знаю, как его выкурить. Пойдём к Владосу.";
     private static final float[] START_X = {-.62f, .63f, -.95f, .88f, -.08f};
     private static final float[] START_Z = {-.30f, -.72f, -1.55f, -1.94f, -2.55f};
     private static final int OPPONENT_HP = 60, BLADE_DAMAGE = 12, LUNGE_DAMAGE = 5;
@@ -196,8 +196,8 @@ final class GrishaHall {
     }
 
     String doorCaption() {
-        if (doorCue != GRISHA_RESPONSE || doorFinished()) return null;
-        return dialogueTime < GRISHA_SECONDS ? GRISHA_LINE : SERYOGA_LINE;
+        if (doorCue == GRISHA_RESPONSE) return GRISHA_LINE;
+        return doorCue == SERYOGA_RESPONSE && !doorFinished() ? SERYOGA_LINE : null;
     }
 
     float doorAudioLevel(Runner runner) {
@@ -224,12 +224,17 @@ final class GrishaHall {
     }
 
     private boolean doorFinished() {
-        return doorCue == GRISHA_RESPONSE && dialogueTime >= GRISHA_SECONDS + SERYOGA_SECONDS;
+        return doorCue == SERYOGA_RESPONSE && dialogueTime >= SERYOGA_SECONDS;
     }
 
     private void advanceDoor(float dt) {
-        if (doorCue == GRISHA_RESPONSE) {
-            if (!doorFinished()) dialogueTime += dt;
+        if (doorCue >= GRISHA_RESPONSE) {
+            if (doorFinished()) return;
+            dialogueTime += dt;
+            if (doorCue == GRISHA_RESPONSE && dialogueTime >= GRISHA_SECONDS) {
+                dialogueTime = 0f;
+                doorCue = SERYOGA_RESPONSE;
+            }
             return;
         }
         if (doorCue == KNOCKS_REQUIRED) {

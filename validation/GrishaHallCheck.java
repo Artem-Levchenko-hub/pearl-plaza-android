@@ -279,9 +279,13 @@ public final class GrishaHallCheck {
         runner.z = 271.09f;
         require(!hall.nearExit(runner), "the entrance unlocked during Grisha's line");
         wait(hall, runner, vitals, melee, 288);
-        require("Серёга: Я знаю, как его выкурить. Пойдём к Владосу за помощью".equals(hall.doorCaption())
-                        && !hall.nearExit(runner), "Seryoga must finish his in-hall reply before the entrance unlocks");
-        wait(hall, runner, vitals, melee, 525);
+        require(hall.doorCue() == GrishaHall.SERYOGA_RESPONSE
+                        && "Серёга: Я знаю, как его выкурить. Пойдём к Владосу.".equals(hall.doorCaption())
+                        && !hall.nearExit(runner), "the recorded Seryoga reply and its subtitle must start together");
+        wait(hall, runner, vitals, melee, 300);
+        require(!hall.nearExit(runner) && hall.doorCue() == GrishaHall.SERYOGA_RESPONSE,
+                "the entrance unlocked before the new voice recording finished");
+        wait(hall, runner, vitals, melee, 95);
         require(hall.nearExit(runner) && hall.doorCaption() == null, "the entrance did not unlock after the dialogue");
         runner.grounded = false;
         require(!hall.nearExit(runner), "exit was active while the player was airborne");

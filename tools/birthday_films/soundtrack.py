@@ -13,6 +13,8 @@ import numpy as np
 RATE = 48_000
 TAU = 2*np.pi
 TEMPO = 123.2
+# The first 24 Hz frame with the vial at Seryoga's lips in staged.epilogue.
+EPILOGUE_SIP_AT = 8.125
 
 
 def clock(seconds):
@@ -117,6 +119,32 @@ def pour(mix):
     return (wave*(.56*froth+.38*churn)+bubble)*edge(t,.011,.070)
 
 
+def epilogue_sip(mix):
+    """Two close wet pulls and a small swallow as the vial empties."""
+    rng = np.random.default_rng(72383)
+    t = clock(.552)
+
+    def suction(start, end, flutter):
+        pressure = np.clip((t-start)/.018,0.,1.)*np.clip((end-t)/.062,0.,1.)
+        return pressure*(.69+.31*np.sin(TAU*flutter*(t-start))**2)
+
+    pulls = suction(.008,.178,12.)+.88*suction(.184,.402,17.)
+    lip = noise(rng,len(t),610.,3850.)*pulls
+    liquid = noise(rng,len(t),185.,1350.)*pulls
+    wet = .48*lip+.51*liquid
+    for start, frequency, level in ((.038,481.,.31),(.074,365.,.19),(.124,549.,.22),
+                                     (.198,640.,.29),(.252,398.,.22),(.293,520.,.28),(.347,720.,.19)):
+        local = np.maximum(0.,t-start)
+        wet += level*(1.-np.exp(-local/.0015))*np.exp(-local/.016)*np.sin(
+            TAU*(frequency*local+2100.*local*local))
+
+    tail = np.maximum(0.,t-.416)
+    swallow = (1.-np.exp(-tail/.006))*np.exp(-tail/.034)
+    throat = .51*np.sin(TAU*(113.*tail+1.7*(1.-np.exp(-23.*tail))))
+    throat += .36*noise(rng,len(t),166.,1080.)
+    mix.add(EPILOGUE_SIP_AT,(wet+swallow*throat)*edge(t,.005,.046),.205,.11)
+
+
 def steps(mix, start, end, count, gain):
     for i, at in enumerate(np.linspace(start,end,count)):
         mix.add(at,contact(mix,.16),gain*(1.-.13*(i%2)),(-.20,.22)[i%2])
@@ -213,6 +241,7 @@ def soundtrack(shot, seconds):
         m.add(3.58,pour(m),.093,.14)
         m.add(4.60,pour(m)[:round(.68*RATE)],.097,.14)
         m.add(7.40,metal(m,.22),.048,-.13)
+        epilogue_sip(m)
         m.add(9.42,contact(m,.18),.093,-.08)
     if shot == 'arrival':
         steps(m,.77,4.72,8,.097)
