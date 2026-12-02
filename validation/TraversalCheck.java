@@ -16,6 +16,7 @@ public final class TraversalCheck {
             testWindow(world,glass,web,i,false);
             testWindow(world,glass,web,i,true);
         }
+        testCoastingImpact(world,glass);
         testMountedLaunch(world,glass,false);
         testMountedLaunch(world,glass,true);
         testRoof(world);
@@ -78,6 +79,18 @@ public final class TraversalCheck {
         }
         require(!site.active()&&runner.grounded&&runner.x==RoofHaySite.HAY_X&&runner.z==RoofHaySite.HAY_Z
                 &&runner.y==site.hayFloor,"grounded inside hay with controls restored");
+    }
+
+    private static void testCoastingImpact(World world,FoodCourtGlass glass){
+        for(float speed:new float[]{2.90f,3.30f}){
+            glass.restore(0);
+            Runner runner=new Runner(world);
+            runner.x=-58f;runner.z=381f;runner.y=FoodCourtWindow.FLOOR_Y;runner.vz=-speed;
+            runner.jump();
+            for(int i=0;i<130&&!glass.learned();i++)runner.step(0f,0f,DT);
+            require(glass.panes[6].broken(),"coasting must break the glass after releasing the stick");
+            if(speed<3f)require(glass.learned(),"a coasting jump below the lintel must cross the pane");
+        }
     }
 
     private static void testMountedLaunch(World world,FoodCourtGlass glass,boolean atRest)throws Exception{

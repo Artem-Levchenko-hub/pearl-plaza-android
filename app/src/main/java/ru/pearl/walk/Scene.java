@@ -65,7 +65,7 @@ final class Scene implements GLSurfaceView.Renderer {
     private float motorElapsed;
     volatile float motorVolumeLeft,motorVolumeRight;
     private final WebSwing web;
-    private boolean webHeld;
+    private boolean webHeld,lastWebHeld;
     private float webNoticeTime,markWebAssist,hayEffectAge=-1f;
     volatile boolean webAvailable,webNotice;
     static final String WEB_UNLOCK="Новый вид перемещения — паутина";
@@ -220,13 +220,19 @@ final class Scene implements GLSurfaceView.Renderer {
             npcs.spawn(NpcSystem.Kind.HUMAN,-64.4f,420.5f,-1.4f,2);
             npcs.spawn(NpcSystem.Kind.HUMAN,-45.2f,466.0f,2.6f,3);
         }
-        bladeOcclusion=(x,z,radius,y)->w.solidAt(x,z,radius,y)||rides.carSolidAt(x,z,radius,y);
+        bladeOcclusion=(x,z,radius,y)->{
+            if(rides.carSolidAt(x,z,radius,y))return true;
+            if(!w.solidAt(x,z,radius,y))return false;
+            if(!breakFoodCourtPane(w.foodCourtGlass.bladeContact(x,y,z,radius)))return true;
+            audio.bladeContact();
+            return w.solidAt(x,z,radius,y);
+        };
         fantasyContact=(hx,hy,hz,rx,ry,rz,radius)->{
             int id=npcs.findRingContact(hx,hy,hz,rx,ry,rz,radius);
             return id>=0&&npcs.applyContact(id,hx,hz);
         };
         combat.setEnabled(true);
-        streetMelee=npcs::punchRival;
+        streetMelee=this::streetPunch;
         couriers=new CourierTerritories(w,npcs,rides,npcGround);
         npcKeys=new NpcKeyStore(c);
         encounters=new NpcEncounters(npcs,new NpcDialogue(npcKeys),this::npcLineClear);
@@ -617,7 +623,8 @@ final class Scene implements GLSurfaceView.Renderer {
         if(!holdAction||interact)paintAction=false;
         vitals.advance(dt);
         world.foodCourtGlass.advance(dt);
-        markWebAssist=Math.max(0f,markWebAssist-dt);
+        markWebAssist=!holdWeb&&lastWebHeld?0f:Math.max(0f,markWebAssist-dt);
+        lastWebHeld=holdWeb;
         webNoticeTime=Math.max(0f,webNoticeTime-dt);
         if(hayEffectAge>=0f&&!roofHay.active())hayEffectAge+=dt;
         day.advance(elapsed);day.sampleLighting(lighting);
@@ -722,10 +729,6 @@ final class Scene implements GLSurfaceView.Renderer {
                 water.dryOnLand(dt);
             }else{
                 boolean movingInWater=water.ownsRunner();
-                if(attacks>0&&windowBreakAvailable()){
-                    FoodCourtWindow pane=windowAhead(sn,-cs,true,false);
-                    if(pane!=null){breakFoodCourtPane(pane);attacks=0;}
-                }
                 fightInput(attacks>0,guard,live==null&&canAttack()&&!web.attached());
                 if(pressedJump&&!movingInWater&&!combat.isAttacking()&&!melee.attacking()&&!melee.guarding()&&
                         !runner.beginFenceClimb(dx,dz,climbObstruction)&&!climbOnly)jumpTowardWindow(dx,dz,sn,-cs);
@@ -1760,7 +1763,7 @@ final class Scene implements GLSurfaceView.Renderer {
 
     private void resetBirthdayView(float viewYaw,float viewPitch,float distance){
         release();
-        web.release();webAvailable=false;markWebAssist=0f;
+        web.release();webAvailable=false;lastWebHeld=false;markWebAssist=0f;
         roofHay.reset();hayEffectAge=-1f;
         cancelFight();
         respawnRequested=paintAction=false;
@@ -1879,10 +1882,17 @@ final class Scene implements GLSurfaceView.Renderer {
         else runner.jump(dx,dz);
     }
 
-    private void breakFoodCourtPane(FoodCourtWindow pane){
-        if(pane==null||!pane.breakPane())return;
-        cancelFight();
+    private boolean breakFoodCourtPane(FoodCourtWindow pane){
+        if(pane==null||!pane.breakPane())return false;
         rideNotice="Прыгни через окно";noticeTime=4f;
+        return true;
+    }
+
+    private boolean streetPunch(Runner hero,float reach,int damage){
+        float dx=(float)Math.sin(hero.heading),dz=-(float)Math.cos(hero.heading);
+        FoodCourtWindow pane=world.foodCourtGlass.findPane(hero.x,hero.y,hero.z,dx,dz,true,false);
+        if(pane!=null&&Float.isFinite(pane.aimX(hero.x,hero.z,dx,dz,reach))&&breakFoodCourtPane(pane))return true;
+        return npcs.punchRival(hero,reach,damage);
     }
 
     private boolean canSwingNow(){
@@ -1963,7 +1973,11 @@ final class Scene implements GLSurfaceView.Renderer {
 
     private void interactInWorld(){
         if(chalkCircle.trapped()||roofHay.active())return;
-        if(windowBreakAvailable()){breakFoodCourtPane(windowAhead(0f,0f,false,false));return;}
+        if(windowBreakAvailable()){
+            cancelFight();
+            breakFoodCourtPane(windowAhead(0f,0f,false,false));
+            return;
+        }
         if(interactWithRoof())return;
         if(hatShopReachable()){
             if(hatShop.request(runner,true)){cancelFight();rideNotice=null;noticeTime=0f;}

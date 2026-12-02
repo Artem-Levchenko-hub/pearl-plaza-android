@@ -35,6 +35,7 @@ final class Runner {
     int jumps,impacts;
     private float coyote=COYOTE_TIME,jumpBuffer,jumpDebounce;
     private float jumpAimX,jumpAimZ,takeoffFloor;
+    private float departureAimX,departureAimZ;
     private boolean explicitJump;
     boolean foodCourtDeparture;
     private boolean vaultRequested,mountedVault;
@@ -66,7 +67,8 @@ final class Runner {
     void jump(){jump(0,0);}
     void jump(float aimX,float aimZ){requestJump(aimX,aimZ,false);}
     void jumpMounted(float aimX,float aimZ){
-        requestJump(aimX,aimZ,world.foodCourtGlass.mountedApproach(this,aimX,aimZ));
+        boolean coasting=aimX*aimX+aimZ*aimZ<.01f;
+        requestJump(aimX,aimZ,world.foodCourtGlass.mountedApproach(this,coasting?vx:aimX,coasting?vz:aimZ));
     }
     private void requestJump(float aimX,float aimZ,boolean vault){
         if(fallen||climb.active()||jumpDebounce>0)return;
@@ -87,6 +89,8 @@ final class Runner {
             if(vaultRequested||vx*vx+vz*vz<2.96f){vx+=nx*push;vz+=nz*push;}
         }
         takeoffFloor=y;
+        departureAimX=input<.10f?vx:jumpAimX;
+        departureAimZ=input<.10f?vz:jumpAimZ;
         mountedVault=vaultRequested;
         vaultRequested=false;
         // Near a frame, take off from the collision sole. The gallop's
@@ -165,8 +169,10 @@ final class Runner {
         if(grounded&&!strideAir)coyote=COYOTE_TIME;else coyote=Math.max(0,coyote-dt);
         if(!fallen&&jumpBuffer>0&&(grounded?!strideAir:coyote>0))launchJump();
         FoodCourtGlass glazing=world.foodCourtGlass;
-        if(!fallen&&!grounded&&explicitJump)
-            glazing.airborneImpact(this,radius,height,mounted,jumpAimX,jumpAimZ);
+        if(!fallen&&!grounded&&explicitJump){
+            boolean moving=vx*vx+vz*vz>.24f;
+            glazing.airborneImpact(this,radius,height,mounted,moving?vx:departureAimX,moving?vz:departureAimZ);
+        }
 
         float oldX=x,oldZ=z,oldY=y,oldVX=vx,oldVZ=vz,oldSpeed=(float)Math.hypot(vx,vz);
         boolean wasGrounded=grounded;

@@ -44,6 +44,15 @@ final class FoodCourtGlass {
         return selected;
     }
 
+    FoodCourtWindow bladeContact(float x,float y,float z,float radius){
+        if(!near(x,y,z)||y<FoodCourtWindow.BOTTOM_Y)return null;
+        for(FoodCourtWindow pane:panes){
+            if(!pane.broken()&&pane.fitsWidth(x,radius*.45f)&&y<=pane.head(x)
+                    &&z>=pane.paneZ(x)-radius&&z<=pane.innerZ(x)+radius*1.06f+.028f)return pane;
+        }
+        return null;
+    }
+
     boolean wallHull(World.Solid solid){
         for(FoodCourtWindow pane:panes){
             float x=pane.center,z=.5f*(pane.outerCenter+pane.innerCenter);
