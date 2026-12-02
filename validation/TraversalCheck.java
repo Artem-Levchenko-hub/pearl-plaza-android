@@ -62,6 +62,16 @@ public final class TraversalCheck {
     private static void testRoof(World world){
         RoofHaySite site=new RoofHaySite(world);
         require(site.ready(),"door, roof support and hay must fit the baked building");
+        RoofHayLeap.Sample flight=new RoofHayLeap.Sample();
+        site.leap.sample(site.leap.impactTime*.55f,flight);
+        require(Math.hypot(flight.x-RoofHaySite.HAY_X,flight.z-RoofHaySite.HAY_Z)<.09f,
+                "the lower descent must start above the hay crown");
+        site.leap.sample(site.leap.impactTime-.001f,flight);
+        require(flight.x==RoofHaySite.HAY_X&&flight.z==RoofHaySite.HAY_Z&&flight.vx==0f&&flight.vz==0f
+                &&flight.pitch<-2.94f,"the final descent must be vertical and head-first at the center");
+        site.leap.sample(site.leap.settleTime+.17f,flight);
+        require(!flight.finished&&flight.grounded&&flight.lift<-.65f,
+                "the recovery must turn beneath the top of the hay before rising");
         Runner runner=new Runner(world);
         runner.x=RoofHaySite.ENTRY_X;runner.z=RoofHaySite.DOOR_Z;
         runner.y=world.floor(runner.x,runner.z);
@@ -78,7 +88,7 @@ public final class TraversalCheck {
         for(int i=0;i<750&&site.active();i++){
             site.step(runner,DT);
             if(site.leapAge()>=0f)require(!world.contactHeight(runner.x,runner.z,Runner.RADIUS,
-                    runner.y+.01f,runner.y,runner.y+Runner.STANDING_HEIGHT,contact),"clear ballistic path");
+                    runner.y+.01f,runner.y,runner.y+Runner.STANDING_HEIGHT,contact),"clear dive path");
             if(site.active()&&!runner.grounded){
                 site.applyPose(rig);
                 if(site.leapAge()>1f&&site.leapAge()<2.6f&&rig[18]-rig[22]>2f)openedArms=true;

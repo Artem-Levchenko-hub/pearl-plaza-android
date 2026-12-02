@@ -20,7 +20,7 @@ final class DenisStoryVoice {
     DenisStoryVoice(Context context) { this.context = context; }
 
     void update(String currentCaption, BoatDialogue.Line boat, float boatTime, PoliceWindow.Sound window) {
-        String clip = window != null ? PoliceWindow.CAPTION : currentCaption;
+        String clip = window != null ? PoliceWindow.PLAYBACK_KEY : currentCaption;
         if (Objects.equals(caption, clip)) {
             if (track != null && window != null) track.setVolume(window.left, window.right);
             if (paused && track != null) start();

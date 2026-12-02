@@ -1,16 +1,19 @@
 package ru.pearl.walk;
 
-/** Ballistic motion from a roof and a continuous stop in a metre-scale mound of hay. */
+/** An aimed dive with gravity and a continuous stop inside the hay. */
 final class RoofHayLeap {
     static final float HAY_HEIGHT = 1.60f;
-    private static final float GRAVITY = 9.81f, LAUNCH_UP = 2.1f, RECOVERY = .42f;
-    private static final float ENTRY_PITCH = -2.65f, FULL_TURN = (float) (-2.0 * Math.PI);
+    private static final float GRAVITY = 9.81f, LAUNCH_UP = 2.1f, RECOVERY = .50f;
+    private static final float ENTRY_PITCH = -3.02f, FULL_TURN = (float) (-2.0 * Math.PI);
+    // In the entry pose the top of Denis's head leads the actor origin by 11.5 cm.
+    private static final float ENTRY_HEIGHT = HAY_HEIGHT + .115f;
+    private static final float BURIED_LIFT = -.78f;
 
     /** Time in seconds from leaving the roof. Angles use the runner's radians convention. */
-    final float impactTime, settleTime, duration, heading, horizontalSpeed;
+    final float impactTime, settleTime, recoverTime, duration, heading, horizontalSpeed;
     final float impactX, impactZ;
-    private final float startX, startY, startZ, hayX, hayFloorY, hayZ;
-    private final float launchVX, launchVZ, impactSpeed, cushionTime, initialVerticalAcceleration;
+    private final float startY, hayFloorY, travelX, travelZ, aimTime;
+    private final float impactSpeed, cushionTime, initialVerticalAcceleration;
 
     static final class Sample {
         float x, y, z, vx, vy, vz, pitch, compression, impactAge;
@@ -24,33 +27,31 @@ final class RoofHayLeap {
                 throw new IllegalArgumentException("Leap positions must be finite");
             }
         }
-        float drop = startY - hayFloorY - HAY_HEIGHT;
+        float drop = startY - hayFloorY - ENTRY_HEIGHT;
         if (!(drop > 0f)) throw new IllegalArgumentException("Launch must be above the hay crown");
-        this.startX = startX;
         this.startY = startY;
-        this.startZ = startZ;
-        this.hayX = hayX;
         this.hayFloorY = hayFloorY;
-        this.hayZ = hayZ;
+        impactX = hayX;
+        impactZ = hayZ;
+        travelX = hayX - startX;
+        travelZ = hayZ - startZ;
 
         impactSpeed = (float) Math.sqrt(LAUNCH_UP * LAUNCH_UP + 2f * GRAVITY * drop);
         impactTime = (LAUNCH_UP + impactSpeed) / GRAVITY;
-        // The integral of the cushioning velocity must equal the pile height.
+        // The integral of the cushioning velocity must reach the ground under the crown.
         // In metres this is impactSpeed * T/3 + gravity * T^2/30.
         float linear = impactSpeed / 3f;
-        float discriminant = linear * linear + 4f * GRAVITY * HAY_HEIGHT / 30f;
-        cushionTime = 2f * HAY_HEIGHT / (linear + (float) Math.sqrt(discriminant));
+        float discriminant = linear * linear + 4f * GRAVITY * ENTRY_HEIGHT / 30f;
+        cushionTime = 2f * ENTRY_HEIGHT / (linear + (float) Math.sqrt(discriminant));
         initialVerticalAcceleration = GRAVITY * cushionTime / impactSpeed;
         settleTime = impactTime + cushionTime;
-        duration = settleTime + RECOVERY;
+        recoverTime = settleTime + .30f;
+        duration = recoverTime + RECOVERY;
 
-        float horizontalTime = impactTime + cushionTime / 3f;
-        launchVX = (hayX - startX) / horizontalTime;
-        launchVZ = (hayZ - startZ) / horizontalTime;
-        impactX = hayX - launchVX * cushionTime / 3f;
-        impactZ = hayZ - launchVZ * cushionTime / 3f;
-        horizontalSpeed = (float) Math.hypot(launchVX, launchVZ);
-        heading = (float) Math.atan2(launchVX, -launchVZ);
+        // Use the push from the ledge to move over the crown, then dive straight down.
+        aimTime = impactTime * .63f;
+        horizontalSpeed = 3f * (float) Math.hypot(travelX, travelZ) / aimTime;
+        heading = (float) Math.atan2(travelX, -travelZ);
     }
 
     void sample(float elapsed, Sample out) {
@@ -60,18 +61,21 @@ final class RoofHayLeap {
         out.finished = time >= duration;
         out.grounded = time >= settleTime;
         if (age < 0f) {
-            out.x = startX + launchVX * time;
+            float aimLeft = Math.max(0f, 1f - time / aimTime);
+            float progressLeft = aimLeft * aimLeft * aimLeft;
+            float horizontalRate = 3f * aimLeft * aimLeft / aimTime;
+            out.x = impactX - travelX * progressLeft;
             out.y = startY + time * (LAUNCH_UP - .5f * GRAVITY * time);
-            out.z = startZ + launchVZ * time;
-            out.vx = launchVX;
+            out.z = impactZ - travelZ * progressLeft;
+            out.vx = travelX * horizontalRate;
             out.vy = LAUNCH_UP - GRAVITY * time;
-            out.vz = launchVZ;
+            out.vz = travelZ * horizontalRate;
             float fall = time / impactTime;
             out.tuck = smooth((fall - .79f) / .18f);
             out.spread = smooth((fall - .035f) / .170f) * (1f - .83f * out.tuck);
             // Keep the feet close to the vault line until clear of the parapet.
             out.pitch = -.19f * smooth((fall - .028f) / .132f)
-                    - 1.43f * smooth((fall - .15f) / .46f) - 1.03f * out.tuck;
+                    - 1.43f * smooth((fall - .15f) / .46f) + (ENTRY_PITCH + 1.62f) * out.tuck;
             out.lift = -.052f * out.tuck;
             out.compression = 0f;
             return;
@@ -81,27 +85,24 @@ final class RoofHayLeap {
         // Velocity starts continuous and the vertical derivative initially matches gravity.
         float u = Math.min(1f, age / cushionTime);
         float q = 1f - u, q2 = q * q, q4 = q2 * q2;
-        float horizontalVelocity = q4 * (1f + 4f * u);
         float verticalVelocity = q4 * (1f + (4f + initialVerticalAcceleration) * u);
-        float horizontalRemaining = cushionTime * remainingTravel(q, q4, 0f);
         float verticalRemaining = cushionTime * remainingTravel(q, q4, initialVerticalAcceleration);
-        out.x = hayX - launchVX * horizontalRemaining;
+        out.x = impactX;
         out.y = hayFloorY + impactSpeed * verticalRemaining;
-        out.z = hayZ - launchVZ * horizontalRemaining;
-        out.vx = launchVX * horizontalVelocity;
+        out.z = impactZ;
+        out.vx = 0f;
         out.vy = -impactSpeed * verticalVelocity;
-        out.vz = launchVZ * horizontalVelocity;
+        out.vz = 0f;
 
-        float crouchPeak = cushionTime * .58f;
-        float recover = smooth((age - crouchPeak) / (cushionTime + RECOVERY - crouchPeak));
-        // The forward motion finishes in a roll below the straw. By the time the
-        // standing legs reappear, the hip pivot has come around to neutral.
-        float roll = smooth((age - .028f) / (cushionTime + RECOVERY - .097f));
+        float sink = smooth(u);
+        float recover = smooth((time - recoverTime) / RECOVERY);
+        // Stay head-first through the cushion. Turn upright only once under the surface.
+        float roll = smooth((time - settleTime - .025f) / .24f);
         out.pitch = out.finished ? 0f : ENTRY_PITCH + (FULL_TURN - ENTRY_PITCH) * roll;
         out.spread = .17f * (1f - smooth(age / .105f));
-        out.tuck = 1f - smooth((age - cushionTime - .025f) / (RECOVERY - .105f));
-        out.lift = -.052f * (1f - roll);
-        out.compression = out.finished ? 0f : .92f * smooth(age / crouchPeak) * (1f - recover);
+        out.tuck = 1f - recover;
+        out.lift = (-.052f + (BURIED_LIFT + .052f) * sink) * (1f - recover);
+        out.compression = .74f * sink * (1f - recover);
     }
 
     private static float remainingTravel(float q, float q4, float entryAcceleration) {

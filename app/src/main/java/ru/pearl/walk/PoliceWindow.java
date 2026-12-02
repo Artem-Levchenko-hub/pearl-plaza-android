@@ -3,8 +3,8 @@ package ru.pearl.walk;
 /** A short sound from the eastern recess of the baked police station (OSM way 1063403528). */
 final class PoliceWindow {
     static final float X = -214.70f, Y = 1.60f, Z = -215.38f;
-    static final String CAPTION = "Из окна: Тринадцатая колония отдыхает!";
-    static final float LINE_START = 1.62f, LINE_END = 4.22f, DURATION = 7.40f;
+    static final String PLAYBACK_KEY = "police_window";
+    static final float DURATION = 7.40f;
     private static final float START_RANGE = 8f, HEAR_RANGE = 11f;
 
     static final class Sound {
@@ -22,11 +22,6 @@ final class PoliceWindow {
     private volatile Sound sound;
 
     Sound sound() { return sound; }
-
-    String caption() {
-        Sound playing = sound;
-        return playing != null && playing.seconds >= LINE_START && playing.seconds < LINE_END ? CAPTION : null;
-    }
 
     void update(float elapsed, Runner runner, float yaw, boolean listen) {
         float dx = runner.x - X, dz = runner.z - Z;

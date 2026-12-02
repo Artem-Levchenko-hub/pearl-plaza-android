@@ -35,8 +35,10 @@ final class RoofHaySite {
     void reset(){age=-1f;}
 
     float cameraWeight(){
-        return active()?ease(age,.025f,.68f)*(1f-ease(leapAge(),leap.settleTime+.055f,leap.duration)):0f;
+        return active()?ease(age,.025f,.68f)*(1f-ease(leapAge(),leap.recoverTime+.085f,leap.duration)):0f;
     }
+
+    float landingFraming(float y){return active()?1f-ease(y-hayFloor,14f,32f):0f;}
 
     /** Render-only pitch and translation around the shader's hip pivot. */
     float visualPitch(){return active()&&leapAge()>=0f?sample.pitch:0f;}
@@ -117,7 +119,7 @@ final class RoofHaySite {
             float release=ease(age,RIM_TIME,VAULT_SECONDS);
             if(release>0f)flightPose(rig,0f,release);
         }else{
-            float recover=ease(elapsed,leap.settleTime+.085f,leap.duration);
+            float recover=ease(elapsed,leap.recoverTime,leap.duration);
             flightPose(rig,elapsed,1f-recover);
         }
     }

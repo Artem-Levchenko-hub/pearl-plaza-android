@@ -259,8 +259,7 @@ final class Scene implements GLSurfaceView.Renderer {
         if(line!=null)return line.speaker+": "+line.text;
         String clinicLine=clinic.caption();
         if(clinicLine!=null)return clinicLine;
-        String windowLine=policeWindow.caption();
-        return windowLine!=null?windowLine:elephant.caption();
+        return elephant.caption();
     }
     boolean territoryMode(){return territoryMode;}
     void setTerritoryMode(boolean enabled){territoryMode=enabled;}
@@ -872,6 +871,8 @@ final class Scene implements GLSurfaceView.Renderer {
         boolean inCar=vehicle!=null&&vehicle.kind==RideSystem.Kind.CAR;
         boolean diving=roofHay.active();
         float diveView=roofHay.cameraWeight();
+        float hayView=roofHay.landingFraming(runner.y);
+        float landingSpan=hayView*Math.min(20f,Math.max(0f,runner.y+.85f-roofHay.hayFloor-RoofHayLeap.HAY_HEIGHT));
         float flightSpeed=(float)Math.hypot(runner.vx,runner.vz);
         boolean swinging=web.attached();
         float swingView=swinging?.40f+.60f*Math.min(1f,flightSpeed/10f):0f;
@@ -894,7 +895,7 @@ final class Scene implements GLSurfaceView.Renderer {
         if(vehicle!=null)chasePitch+=impacts.cameraPitch();
         float swingPitch=.34f-.12f*Math.max(-1f,Math.min(1f,runner.vy/8f));
         chasePitch+=(swingPitch-chasePitch)*.85f*motionFollow;
-        chasePitch+=(.39f-chasePitch)*diveView;
+        chasePitch+=(.39f+.105f*hayView-chasePitch)*diveView;
         float horizontal=(float)Math.cos(chasePitch),vertical=(float)Math.sin(chasePitch);
         float leadResponse=(float)-Math.expm1(-5.8f*dt);
         float glance=desiredDistance<2.1f?0f:.112f;
@@ -911,14 +912,18 @@ final class Scene implements GLSurfaceView.Renderer {
         if(vehicle!=null)target=runner.y+(inCar?1.57f:1.22f);
         if(mounted)target=runner.y+1.50f;
         if(diving){
-            float diveTarget=runner.y+1.02f+Math.max(-.46f,runner.vy*.014f);
+            float bodyY=runner.y+1.02f+Math.max(-.46f,runner.vy*.014f);
+            // Open the shot toward the landing as both the crown and the body come into view.
+            float diveTarget=bodyY-.30f*landingSpan;
             target+=(diveTarget-target)*diveView;
         }
         cameraY+=(target-cameraY)*(float)-Math.expm1(-8.4f*dt);
         // Use the moving body as the focus, with a short lead into the flight path.
         float originY=cameraY+(target-cameraY)*Math.max(diveView,.89f*webCameraBlend);
-        float diveLeadX=.30f*(float)Math.sin(roofHay.leap.heading);
-        float diveLeadZ=-.30f*(float)Math.cos(roofHay.leap.heading);
+        float diveLeadX=.30f*(1f-hayView)*(float)Math.sin(roofHay.leap.heading)
+                +(RoofHaySite.HAY_X-runner.x)*hayView;
+        float diveLeadZ=-.30f*(1f-hayView)*(float)Math.cos(roofHay.leap.heading)
+                +(RoofHaySite.HAY_Z-runner.z)*hayView;
         float pivotX=runner.x+leadX+(diveLeadX-leadX)*diveView;
         float pivotZ=runner.z+leadZ+(diveLeadZ-leadZ)*diveView;
         if(cameraSolid(pivotX,pivotZ,.20f,Math.max(originY,cameraFloor(pivotX,pivotZ)+.25f))){
@@ -929,7 +934,7 @@ final class Scene implements GLSurfaceView.Renderer {
         float requested=vehicle==null?desiredDistance:Math.max(inCar?4.4f:2.5f,desiredDistance+(inCar?2.15f:.65f));
         if(mounted)requested=Math.max(4.35f,desiredDistance+.65f)+(birthday.mark.guest()!=null?.35f:0f);
         requested+=(.85f+Math.max(0f,4.45f-requested))*webCameraBlend;
-        requested+=(5.12f-requested)*diveView;
+        requested+=(5.12f+.76f*landingSpan-requested)*diveView;
         float backX=-viewSin*horizontal,backZ=viewCos*horizontal;
         camera.place(cameraObstacles,cameraSupport,pivotX,originY,pivotZ,backX,vertical,backZ,requested,dt);
         boolean directed=live!=null&&placeDirectedCamera(live,live.atMark()?mark:vlad,pivotX,pivotZ,dt);
@@ -943,7 +948,7 @@ final class Scene implements GLSurfaceView.Renderer {
         if(shown.distance>.001f)Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,focusX,shown.targetY,focusZ,0,1,0);
         else Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,eyeX-backX,eyeY-vertical,eyeZ-backZ,0,1,0);
         float lens=.53171f;
-        float widen=directed?0f:3.5f*diveView+6f*webCameraBlend;
+        float widen=directed?0f:(3.5f+3.5f*hayView)*diveView+6f*webCameraBlend;
         if(widen>.01f){
             float fov=56f+widen;
             Matrix.perspectiveM(travelProjection,0,fov,aspect,.075f,350);

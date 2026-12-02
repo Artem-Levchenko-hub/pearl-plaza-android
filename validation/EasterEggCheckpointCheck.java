@@ -85,17 +85,17 @@ public final class EasterEggCheckpointCheck {
             window.update(1f / 60f, runner, yaw, true);
         }
         PoliceWindow.Sound approach = window.sound();
-        require(approach != null && window.caption() == null && !window.pollCompleted(),
+        require(approach != null && approach.seconds == 0f && !window.pollCompleted(),
                 "Walking to the window starts its background audio before the shout");
         runner.x = PoliceWindow.X + 2f;
         window.update(1.75f, runner, 0f, true);
         PoliceWindow.Sound close = window.sound();
-        require(close.left > close.right && close.left > approach.left && close.right > 0f
-                        && "Из окна: Тринадцатая колония отдыхает!".equals(window.caption()),
+        require(close != null && close.seconds == 1.75f && close.left > close.right
+                        && close.left > approach.left && close.right > 0f,
                 "The shout should be louder nearby and balanced toward the window");
         window.update(3f, runner, yaw, true);
-        require(window.sound() != null && window.caption() == null && !window.pollCompleted(),
-                "The music and background cries continue past the caption");
+        require(window.sound() != null && window.sound().seconds == 4.75f && !window.pollCompleted(),
+                "The music and background cries continue after the shouted line");
         runner.x = approachX + 5f;
         window.update(.1f, runner, yaw, true);
         require(window.sound() == null && !window.pollCompleted(), "Leaving early should stop the audio without credit");
@@ -107,6 +107,6 @@ public final class EasterEggCheckpointCheck {
                 "The full clip should complete exactly once");
         window.update(.016f, runner, yaw, true);
         require(window.sound() == null, "Standing in place must not loop the encounter");
-        System.out.println("Police window: dry approach, stereo and distance, shout timing, early exit and completed visit.");
+        System.out.println("Police window: recording playback, stereo and distance, early exit and completed visit.");
     }
 }
