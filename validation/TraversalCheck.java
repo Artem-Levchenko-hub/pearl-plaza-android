@@ -19,8 +19,9 @@ public final class TraversalCheck {
         testCoastingImpact(world,glass);
         testMountedLaunch(world,glass,false);
         testMountedLaunch(world,glass,true);
+        testContinuousSwing(world,web);
         testRoof(world);
-        System.out.println("Traversal: 17 window impacts, 15 foot and mounted exits, web holds and clear roof landing passed.");
+        System.out.println("Traversal: window impacts, mounted exits, continuous web travel and clear roof landing passed.");
     }
 
     private static void testWindow(World world,FoodCourtGlass glass,WebSwing web,int index,boolean mounted){
@@ -72,13 +73,47 @@ public final class TraversalCheck {
         require(RoofHaySite.LEAP.equals(site.action(runner)),"step to the launch");
         site.begin(runner);
         World.Contact contact=new World.Contact();
+        float[] rig=new float[32];
+        boolean openedArms=false,tucked=false;
         for(int i=0;i<750&&site.active();i++){
             site.step(runner,DT);
             if(site.leapAge()>=0f)require(!world.contactHeight(runner.x,runner.z,Runner.RADIUS,
                     runner.y+.01f,runner.y,runner.y+Runner.STANDING_HEIGHT,contact),"clear ballistic path");
+            if(site.active()&&!runner.grounded){
+                site.applyPose(rig);
+                if(site.leapAge()>1f&&site.leapAge()<2.6f&&rig[18]-rig[22]>2f)openedArms=true;
+                if(site.leapAge()>2.8f&&site.visualPitch()<-2f&&rig[17]>.75f)tucked=true;
+            }
         }
+        require(openedArms&&tucked,"the fall must open the arms and then tuck before settling");
         require(!site.active()&&runner.grounded&&runner.x==RoofHaySite.HAY_X&&runner.z==RoofHaySite.HAY_Z
                 &&runner.y==site.hayFloor,"grounded inside hay with controls restored");
+    }
+
+    private static void testContinuousSwing(World world,WebSwing web){
+        Runner runner=new Runner(world);
+        runner.x=-125f;runner.z=479f;runner.y=world.floorNear(runner.x,runner.z,0f);
+        runner.heading=(float)(Math.PI*.5);
+        web.control(runner,false,1f,0f,DT);
+        int transfers=0;
+        float highest=runner.y;
+        for(int i=0;i<960;i++){
+            boolean swinging=web.attached()&&!runner.grounded;
+            float ax=web.anchorX,az=web.anchorZ,x=runner.x,y=runner.y,z=runner.z;
+            float vx=runner.vx,vy=runner.vy,vz=runner.vz;
+            web.control(runner,true,1f,0f,DT);
+            if(swinging&&web.attached()&&(ax!=web.anchorX||az!=web.anchorZ)){
+                transfers++;
+                require(x==runner.x&&y==runner.y&&z==runner.z&&vx==runner.vx&&vy==runner.vy&&vz==runner.vz,
+                        "changing anchors must keep position and momentum at the handoff");
+            }
+            web.steer(runner,1f,0f,DT);
+            runner.stepOnFoot(1f,0f,0f,1f,DT);
+            web.finishStep(runner,DT);
+            highest=Math.max(highest,runner.y);
+        }
+        require(transfers>=2&&runner.x>-68f&&highest>3f,"one hold must carry the runner along the promenade");
+        web.control(runner,false,1f,0f,DT);
     }
 
     private static void testCoastingImpact(World world,FoodCourtGlass glass){

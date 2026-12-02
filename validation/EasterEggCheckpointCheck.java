@@ -11,9 +11,9 @@ public final class EasterEggCheckpointCheck {
         RideSystem rides = new RideSystem(world);
         WaterSystem water = new WaterSystem(world, world.waterData, rides::overlapsVehicles);
         String[] labels = {"Поликлиника", "Папахи · Плаза, 3-й этаж", "Лодка у Плазы",
-                "Слон · школа №547", "Меловой круг · Decathlon", "Рыбак у канала", "Отдел полиции · окно"};
+                "Слон · школа №547", "Меловой круг · Decathlon", "Рыбак у канала", "Отдел полиции · окно", "Прыжок веры · Коновалова"};
         EasterEggCheckpoint[] checkpoints = EasterEggCheckpoint.values();
-        require(checkpoints.length == labels.length, "All seven preview destinations must be on the menu");
+        require(checkpoints.length == labels.length, "All eight preview destinations must be on the menu");
         for (EasterEggCheckpoint checkpoint : checkpoints) {
             Runner runner = checkpoint.approach(world, rides, water);
             require(labels[checkpoint.ordinal()].equals(checkpoint.label), "Wrong menu label");
@@ -63,7 +63,12 @@ public final class EasterEggCheckpointCheck {
         require(!water.ownsRunner() && Math.abs(water.boat().z - 338.10f) < .005f,
                 "The dry preview snapshot restores the original boat anchor");
         policeWindow(world, rides, water);
-        System.out.println("Easter previews: seven dry starts, hat and pier interaction prompts, elephant reply cleanup, chalk approach and boat anchor.");
+        Runner roof = EasterEggCheckpoint.ROOF_HAY.approach(world, rides, water);
+        RoofHaySite site = new RoofHaySite(world);
+        for (int frame=0; frame<120 && site.action(roof)==null; frame++) roof.step(.65f,0f,1f/60f);
+        require(site.ready() && RoofHaySite.UP.equals(site.action(roof)),
+                "The ordinary roof entrance is reachable on foot from the leap preview");
+        System.out.println("Easter previews: eight dry starts, live encounters and the roof entrance verified.");
     }
 
     private static void policeWindow(World world, RideSystem rides, WaterSystem water) {

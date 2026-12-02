@@ -45,7 +45,7 @@ final class Scene implements GLSurfaceView.Renderer {
     private BirthdayStageData stageData;
     private BirthdayStageProps stageProps;
     private boolean stagePropsLoaded;
-    private final float[] stageProjection=new float[16];
+    private final float[] stageProjection=new float[16],travelProjection=new float[16];
     final DayCycle day=new DayCycle();
     final HeroVitals vitals=new HeroVitals();
     final HeroInventory inventory=new HeroInventory(-47.7f,0f,445.1f);
@@ -66,6 +66,8 @@ final class Scene implements GLSurfaceView.Renderer {
     volatile float motorVolumeLeft,motorVolumeRight;
     private final WebSwing web;
     private boolean webHeld,lastWebHeld;
+    private float webCameraBlend,webGripBlend,webGripX,webGripY,webGripZ;
+    private final float[] webRestPalms=new float[6];
     private float webNoticeTime,markWebAssist,hayEffectAge=-1f;
     volatile boolean webAvailable,webNotice;
     static final String WEB_UNLOCK="Новый вид перемещения — паутина";
@@ -653,6 +655,8 @@ final class Scene implements GLSurfaceView.Renderer {
             dz=distance>0f?az*sy/distance:0f;
         }
         boolean knewWeb=world.foodCourtGlass.learned();
+        float webIntent=(float)Math.hypot(dx,dz);
+        float webAimX=webIntent>.12f?dx/webIntent:sn,webAimZ=webIntent>.12f?dz/webIntent:-cs;
         float priorSpeed=runner.speed;
         int steps=Math.max(1,(int)Math.ceil(dt*120));
         RideSystem.Vehicle vehicle;
@@ -684,7 +688,7 @@ final class Scene implements GLSurfaceView.Renderer {
             vehicle=rides.active;
             mounted=birthday.mark.riding();
             boolean canSwing=knewWeb&&timed==null&&canSwingNow();
-            web.control(runner,canSwing&&(holdWeb||markWebAssist>0f),sn,-cs,dt);
+            web.control(runner,canSwing&&(holdWeb||markWebAssist>0f),webAimX,webAimZ,dt);
             if(mounted&&web.attached())birthday.mark.beginWebCarry(runner);
             if(pressedJump&&!climbOnly&&sn<-.3f&&sideEncounterOnFoot()&&RoofHaySite.LEAP.equals(roofHay.action(runner))){
                 beginHayLeap();
@@ -693,7 +697,11 @@ final class Scene implements GLSurfaceView.Renderer {
                 web.release();
                 for(int i=0;i<steps;i++)rides.stepUnoccupied(dt/steps);
                 roofHay.step(runner,dt);
-                hayEffectAge=roofHay.active()?roofHay.leapAge():roofHay.leap.duration;
+                if(roofHay.active())hayEffectAge=roofHay.leapAge();
+                else{
+                    hayEffectAge=roofHay.leap.duration;
+                    easterEggs.complete(EasterEggProgress.Egg.ROOF_HAY);
+                }
                 water.dryOnLand(dt);
                 skeleton.update(world,runner,dt);
             }else if(mounted){
@@ -774,7 +782,7 @@ final class Scene implements GLSurfaceView.Renderer {
             rideNotice=null;noticeTime=0f;
             if(birthday.mark.riding()&&runner.foodCourtDeparture&&canSwingNow()){
                 markWebAssist=1.55f;
-                web.control(runner,true,sn,-cs,dt);
+                web.control(runner,true,webAimX,webAimZ,dt);
                 if(web.attached())birthday.mark.beginWebCarry(runner);
             }
         }
@@ -862,11 +870,36 @@ final class Scene implements GLSurfaceView.Renderer {
         turnWeight+=(turn-turnWeight)*response;driveWeight+=(drive-driveWeight)*response;
         if(npcOnFoot)audio.footsteps(runner,map);
         boolean inCar=vehicle!=null&&vehicle.kind==RideSystem.Kind.CAR;
+        boolean diving=roofHay.active();
+        float diveView=roofHay.cameraWeight();
+        float flightSpeed=(float)Math.hypot(runner.vx,runner.vz);
+        boolean swinging=web.attached();
+        float swingView=swinging?.40f+.60f*Math.min(1f,flightSpeed/10f):0f;
+        webCameraBlend+=(swingView-webCameraBlend)*(float)-Math.expm1(-5f*dt);
+        float motionFollow=webCameraBlend*(1f-Math.min(1f,lookHold*2.5f));
+        if(swinging&&flightSpeed>2.25f&&motionFollow>0f){
+            float flightYaw=(float)Math.atan2(runner.vx,-runner.vz);
+            float difference=flightYaw-yaw;
+            float angle=(float)Math.atan2(Math.sin(difference),Math.cos(difference));
+            yaw+=Math.max(-.78f,Math.min(.78f,angle))*(float)-Math.expm1(-1.55f*motionFollow*dt);
+        }
+        float gameplayYaw=yaw;
+        if(diveView>0f){
+            // Look across the fall from the open side of the facade.
+            float difference=roofHay.leap.heading+2.10f-yaw;
+            gameplayYaw+=(float)Math.atan2(Math.sin(difference),Math.cos(difference))*diveView;
+        }
+        float viewSin=(float)Math.sin(gameplayYaw),viewCos=(float)Math.cos(gameplayYaw);
         float chasePitch=pitch+(mounted?.17f:inCar?.13f:vehicle!=null?.065f:0);
         if(vehicle!=null)chasePitch+=impacts.cameraPitch();
+        float swingPitch=.34f-.12f*Math.max(-1f,Math.min(1f,runner.vy/8f));
+        chasePitch+=(swingPitch-chasePitch)*.85f*motionFollow;
+        chasePitch+=(.39f-chasePitch)*diveView;
         float horizontal=(float)Math.cos(chasePitch),vertical=(float)Math.sin(chasePitch);
         float leadResponse=(float)-Math.expm1(-5.8f*dt);
-        float glance=desiredDistance<2.1f?0:.112f;
+        float glance=desiredDistance<2.1f?0f:.112f;
+        float swingGlance=Math.min(.093f,1.18f/Math.max(1f,flightSpeed));
+        glance+=(swingGlance-glance)*webCameraBlend;
         leadX+=(runner.vx*glance-leadX)*leadResponse;
         leadZ+=(runner.vz*glance-leadZ)*leadResponse;
         float portrait=Math.max(0,Math.min(1,(2.6f-desiredDistance)/1.72f));
@@ -877,30 +910,48 @@ final class Scene implements GLSurfaceView.Renderer {
         if(afloat)target=water.level()+(water.riding()?1.0f:.58f)+.33f*portrait;
         if(vehicle!=null)target=runner.y+(inCar?1.57f:1.22f);
         if(mounted)target=runner.y+1.50f;
+        if(diving){
+            float diveTarget=runner.y+1.02f+Math.max(-.46f,runner.vy*.014f);
+            target+=(diveTarget-target)*diveView;
+        }
         cameraY+=(target-cameraY)*(float)-Math.expm1(-8.4f*dt);
-        float pivotX=runner.x+leadX,pivotZ=runner.z+leadZ;
-        if(cameraSolid(pivotX,pivotZ,.20f,Math.max(cameraY,cameraFloor(pivotX,pivotZ)+.25f))){
+        // Use the moving body as the focus, with a short lead into the flight path.
+        float originY=cameraY+(target-cameraY)*Math.max(diveView,.89f*webCameraBlend);
+        float diveLeadX=.30f*(float)Math.sin(roofHay.leap.heading);
+        float diveLeadZ=-.30f*(float)Math.cos(roofHay.leap.heading);
+        float pivotX=runner.x+leadX+(diveLeadX-leadX)*diveView;
+        float pivotZ=runner.z+leadZ+(diveLeadZ-leadZ)*diveView;
+        if(cameraSolid(pivotX,pivotZ,.20f,Math.max(originY,cameraFloor(pivotX,pivotZ)+.25f))){
             pivotX=runner.x;pivotZ=runner.z;
         }
-        float originY=cameraY;
         if(cameraSolid(pivotX,pivotZ,ChaseCamera.RADIUS,Math.max(originY,cameraFloor(pivotX,pivotZ)+.25f)))
             originY=runner.y+1.10f;
         float requested=vehicle==null?desiredDistance:Math.max(inCar?4.4f:2.5f,desiredDistance+(inCar?2.15f:.65f));
         if(mounted)requested=Math.max(4.35f,desiredDistance+.65f)+(birthday.mark.guest()!=null?.35f:0f);
-        float backX=-sn*horizontal,backZ=cs*horizontal;
+        requested+=(.85f+Math.max(0f,4.45f-requested))*webCameraBlend;
+        requested+=(5.12f-requested)*diveView;
+        float backX=-viewSin*horizontal,backZ=viewCos*horizontal;
         camera.place(cameraObstacles,cameraSupport,pivotX,originY,pivotZ,backX,vertical,backZ,requested,dt);
         boolean directed=live!=null&&placeDirectedCamera(live,live.atMark()?mark:vlad,pivotX,pivotZ,dt);
         ChaseCamera shown=directed?directedCamera:camera;
         float focusX=directed?shotPosition[3]:pivotX,focusZ=directed?shotPosition[5]:pivotZ;
         float eyeX=shown.eyeX,eyeY=shown.eyeY,eyeZ=shown.eyeZ;
-        float shownYaw=directed?(float)Math.atan2(focusX-eyeX,eyeZ-focusZ):yaw;
-        float rightX=directed?(float)Math.cos(shownYaw):cs,rightZ=directed?(float)Math.sin(shownYaw):sn;
+        float shownYaw=directed?(float)Math.atan2(focusX-eyeX,eyeZ-focusZ):gameplayYaw;
+        float rightX=directed?(float)Math.cos(shownYaw):viewCos,rightZ=directed?(float)Math.sin(shownYaw):viewSin;
         impactAudio.frame(dt,eyeX,eyeY,eyeZ,rightX,rightZ);
         playVladVoice(live,eyeX,eyeY,eyeZ,rightX,rightZ);
         if(shown.distance>.001f)Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,focusX,shown.targetY,focusZ,0,1,0);
         else Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,eyeX-backX,eyeY-vertical,eyeZ-backZ,0,1,0);
-        Matrix.multiplyMM(vp,0,proj,0,view,0);frustum();
-        boolean carryingBucket=npcOnFoot&&!climbing&&birthday.stage()==BirthdayScenario.Stage.CANAL_DOUSE;
+        float lens=.53171f;
+        float widen=directed?0f:3.5f*diveView+6f*webCameraBlend;
+        if(widen>.01f){
+            float fov=56f+widen;
+            Matrix.perspectiveM(travelProjection,0,fov,aspect,.075f,350);
+            Matrix.multiplyMM(vp,0,travelProjection,0,view,0);
+            lens=(float)Math.tan(Math.toRadians(fov*.5f));
+        }else Matrix.multiplyMM(vp,0,proj,0,view,0);
+        frustum();
+        boolean carryingBucket=npcOnFoot&&!climbing&&!diving&&birthday.stage()==BirthdayScenario.Stage.CANAL_DOUSE;
         if(carryingBucket){
             float[] hands=fencePose.hands;
             hands[0]=.094f;hands[4]=-.094f;
@@ -908,8 +959,8 @@ final class Scene implements GLSurfaceView.Renderer {
             hands[2]=hands[6]=-.50f;
             hands[3]=hands[7]=1f;
         }
-        boolean holding=paintProgress==0f&&!climbing&&npcOnFoot&&inventory.isEquipped()&&!carryingBucket&&!pouring
-                &&!MarkNoteProp.visible(live);
+        boolean holding=paintProgress==0f&&!climbing&&!diving&&!web.attached()&&webGripBlend<.08f
+                &&npcOnFoot&&inventory.isEquipped()&&!carryingBucket&&!pouring&&!MarkNoteProp.visible(live);
         combat.applyPose(skeleton.uniforms,combatPose,holding);
         melee.applyPose(combatPose);
         if(paintProgress>0f){
@@ -960,10 +1011,14 @@ final class Scene implements GLSurfaceView.Renderer {
         float[] rig=carryingMark&&web.attached()?birthday.mark.webCarryPose(runner,web.anchorX,web.anchorY,web.anchorZ)
                 :mounted?birthday.mark.pose(runner):vehicle==null?swimPose.uniforms:rides.riderPose();
         if(climbing)rig=fencePose.uniforms;
-        float tip=runner.tip, actorY=runner.y;
+        if(diving)roofHay.applyPose(rig);
+        updateWebGrip(rig,!diving&&!climbing&&!mounted&&!afloat&&vehicle==null&&live==null&&!carryingBucket
+                &&vitals.alive()&&!runner.fallen,dt);
+        float tip=diving?0f:runner.tip, actorY=runner.y;
         glEnable(GL_DEPTH_TEST);glUseProgram(program);
         glUniform4fv(actorDay,1,lighting,0);glUniform2f(actorWetness,water.clothingWet(),water.hairWet());
-        glUniform2f(waterPoseLocation,climbing?0f:swimPose.pitch(),climbing?0f:swimPose.lift());
+        glUniform2f(waterPoseLocation,diving?roofHay.visualPitch():climbing?0f:swimPose.pitch(),
+                diving?roofHay.visualLift():climbing?0f:swimPose.lift());
         glUniform1f(actorInteriorLight,interiorLight);
         glUniform1f(bikeRigUniform,mounted||vehicle!=null&&!inCar?1:0);
         glUniformMatrix4fv(matrix,1,false,vp,0);
@@ -985,7 +1040,7 @@ final class Scene implements GLSurfaceView.Renderer {
         glBindFramebuffer(GL_FRAMEBUFFER,0);glViewport(0,0,width,height);
         float eyePitch=shown.distance>.001f?
                 (float)Math.atan2(eyeY-shown.targetY,Math.hypot(eyeX-focusX,eyeZ-focusZ)):chasePitch;
-        drawBackdrop(eyeX,eyeY,eyeZ,shownYaw,eyePitch,.53171f,0f,lighting,now,true,null,
+        drawBackdrop(eyeX,eyeY,eyeZ,shownYaw,eyePitch,lens,0f,lighting,now,true,null,
                 runner.x,runner.z,runner.heading,afloat?water.level()-3:runner.y);
         glUseProgram(program);glUniform1f(shadow,0);
         glActiveTexture(GL_TEXTURE2);glBindTexture(GL_TEXTURE_2D,bodyTexture);
@@ -1033,7 +1088,7 @@ final class Scene implements GLSurfaceView.Renderer {
         if(holding)bladeTrailRenderer.draw(vp,combat.trail);
         foodCourtRenderer.draw(this,world.foodCourtGlass,eyeX,eyeY,eyeZ,daylight);
         if(web.attached())drawWeb(rig,carryingMark,actorY,eyeX,eyeY,eyeZ);
-        hudX=runner.x;hudZ=runner.z;hudYaw=yaw;hudHeading=runner.heading;
+        hudX=runner.x;hudZ=runner.z;hudYaw=gameplayYaw;hudHeading=runner.heading;
         territoryStatus=scenario?couriers.status(inventory.isEquipped()):null;
         RideSystem.Vehicle nearby=vehicle==null&&!mounted&&!water.ownsRunner()?rides.nearby(runner):null;
         nearRide=nearby==null?null:nearby.kind;riding=vehicle==null?null:vehicle.kind;
@@ -1689,6 +1744,8 @@ final class Scene implements GLSurfaceView.Renderer {
             abandonGrishaHall();
             vladDialoguePending=vladMountPending=false;
             if(atGlass)restoreTraversalProgress(0);
+            else if(checkpoint==TraversalCheckpoint.WEB_PROMENADE)
+                restoreTraversalProgress(traversalProgress()|FoodCourtGlass.WEB_LEARNED);
             if(checkpoint==TraversalCheckpoint.FOOD_COURT_MARK){
                 birthday.mark.stageForHandoff(-56.7f,target.z,target.heading);
                 NpcSystem.Actor dog=birthday.mark.actor();
@@ -1764,7 +1821,7 @@ final class Scene implements GLSurfaceView.Renderer {
     private void resetBirthdayView(float viewYaw,float viewPitch,float distance){
         release();
         web.release();webAvailable=false;lastWebHeld=false;markWebAssist=0f;
-        roofHay.reset();hayEffectAge=-1f;
+        roofHay.reset();hayEffectAge=-1f;webCameraBlend=webGripBlend=0f;
         cancelFight();
         respawnRequested=paintAction=false;
         couriers.progress.cancelPaint();
@@ -1926,11 +1983,39 @@ final class Scene implements GLSurfaceView.Renderer {
         }
     }
 
+    private void updateWebGrip(float[] rig,boolean onFoot,float dt){
+        if(!onFoot){webGripBlend=0f;return;}
+        boolean attached=web.attached();
+        if(attached){
+            float cosine=(float)Math.cos(runner.heading),sine=(float)Math.sin(runner.heading);
+            float lineX=web.anchorX-runner.x,lineZ=web.anchorZ-runner.z;
+            float shoulderX=rig[8]-.18f,shoulderY=rig[9]+rig[30]+1.465f,shoulderZ=rig[10];
+            float dx=cosine*lineX+sine*lineZ-shoulderX,dy=web.anchorY-runner.y-shoulderY;
+            float dz=-sine*lineX+cosine*lineZ-shoulderZ;
+            float reach=.57f/Math.max(.57f,(float)Math.sqrt(dx*dx+dy*dy+dz*dz));
+            float follow=webGripBlend<.001f?1f:(float)-Math.expm1(-18f*dt);
+            webGripX+=(shoulderX+reach*dx-webGripX)*follow;
+            webGripY+=(shoulderY+reach*dy-webGripY)*follow;
+            webGripZ+=(shoulderZ+reach*dz-webGripZ)*follow;
+        }
+        webGripBlend+=((attached?1f:0f)-webGripBlend)*(float)-Math.expm1(-13f*dt);
+        if(webGripBlend<.001f)return;
+        float[] hands=fencePose.hands;
+        hands[4]=webGripX;hands[5]=webGripY;hands[6]=webGripZ;hands[7]=webGripBlend;
+    }
+
     private void drawWeb(float[] rig,boolean carrying,float actorY,float eyeX,float eyeY,float eyeZ){
         float hx=runner.x,hy=runner.y+WebSwing.HAND_HEIGHT,hz=runner.z,length=web.length;
-        if(carrying){
+        if(carrying||webGripBlend>.001f){
             float c=(float)Math.cos(runner.heading),s=(float)Math.sin(runner.heading);
-            hx+=c*rig[20]-s*rig[22];hy=actorY+rig[21];hz+=s*rig[20]+c*rig[22];
+            float handX=rig[20],handY=rig[21],handZ=rig[22];
+            if(!carrying){
+                swimPose.paddleGrips(webRestPalms);
+                handX=webRestPalms[3]+(webGripX-webRestPalms[3])*webGripBlend;
+                handY=webRestPalms[4]+(webGripY-webRestPalms[4])*webGripBlend;
+                handZ=webRestPalms[5]+(webGripZ-webRestPalms[5])*webGripBlend;
+            }
+            hx+=c*handX-s*handZ;hy=actorY+handY;hz+=s*handX+c*handZ;
             float vertical=web.anchorY-runner.y-WebSwing.HAND_HEIGHT;
             float physics=(float)Math.hypot(Math.hypot(web.anchorX-runner.x,web.anchorZ-runner.z),vertical);
             float visual=(float)Math.hypot(Math.hypot(web.anchorX-hx,web.anchorZ-hz),web.anchorY-hy);
@@ -1943,6 +2028,7 @@ final class Scene implements GLSurfaceView.Renderer {
         cancelFight();
         web.release();
         roofHay.begin(runner);
+        rideNotice=null;noticeTime=0f;
         hayEffectAge=-1f;
         skeleton.afterRide();
     }

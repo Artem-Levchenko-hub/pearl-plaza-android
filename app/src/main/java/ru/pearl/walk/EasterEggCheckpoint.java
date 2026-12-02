@@ -8,7 +8,9 @@ enum EasterEggCheckpoint {
     ELEPHANT("Слон · школа №547", 421.35f, 0f, 160.40f, SchoolElephant.X, SchoolElephant.Z),
     CHALK_CIRCLE("Меловой круг · Decathlon", 57.32f, .10f, -237.56f, ChalkCircle.X, ChalkCircle.Z),
     FISHERMAN("Рыбак у канала", -40.90f, CanalFisherman.Y, 349.55f, CanalFisherman.X, CanalFisherman.Z),
-    POLICE_WINDOW("Отдел полиции · окно", -204.75f, 0f, PoliceWindow.Z, PoliceWindow.X, PoliceWindow.Z);
+    POLICE_WINDOW("Отдел полиции · окно", -204.75f, 0f, PoliceWindow.Z, PoliceWindow.X, PoliceWindow.Z),
+    ROOF_HAY("Прыжок веры · Коновалова", TraversalCheckpoint.ROOF_HAY.x, TraversalCheckpoint.ROOF_HAY.y,
+            TraversalCheckpoint.ROOF_HAY.z, RoofHaySite.ENTRY_X, RoofHaySite.DOOR_Z);
 
     final String label;
     final float x, y, z;

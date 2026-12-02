@@ -58,9 +58,10 @@ final class LiveCutscene {
                 new Cue(5.09f, 6.53f, Speaker.ARTEM, "Артём: О, вот теперь и вижу."),
                 new Cue(6.85f, 10.69f, Speaker.ARTEM, "Артём: Пройду медкомиссию и навайбкодю зелье."),
                 new Cue(10.81f, 13.05f, Speaker.ARTEM, "Артём: На дне рождения излечу этого пиздюшка.")),
-        GRISHA_CALL("grisha_call", 8.4f,
-                new Cue(.22f, 4.94f, Speaker.DENIS, "Денис: Гриш, я от поликлиники иду к тебе. Давай навстречу."),
-                new Cue(5.13f, 7.62f, Speaker.GRISHA, "Гриша: Сейчас выйду и пойду тебе навстречу.")),
+        GRISHA_CALL("grisha_call", 8.9f,
+                new Cue(.22f, 3.99f, Speaker.DENIS, "Денис: Гриш, я от поликлиники иду к тебе. Давай навстречу."),
+                new Cue(4.24f, 5.97f, Speaker.GRISHA, "Гриша: Да, щас выйду. Погоди."),
+                new Cue(6.26f, 8.23f, Speaker.GRISHA, "Гриша: Пятнадцать минут — и я буду.")),
         GRISHA_WAIT("grisha_wait", 7.27f, true,
                 new Cue(0f, 1.5f, Speaker.NONE, "15 минут спустя"),
                 new Cue(1.67f, 4.55f, Speaker.SERYOGA, "Серёга: Этот пидор, блять, как всегда опаздывает нахуй."),
@@ -196,7 +197,7 @@ final class LiveCutscene {
         time = Math.max(0f, Math.min(shot.duration - .05f, positionMillis / 1000f));
     }
 
-    static final int TIMELINE_REVISION = 12;
+    static final int TIMELINE_REVISION = 13;
 
     static int resumePosition(Shot shot, int position, int timelineRevision) {
         if (shot == null || timelineRevision == 0 && (shot.authored || shot == Shot.SERYOGA)) return 0;
@@ -212,6 +213,7 @@ final class LiveCutscene {
         if (timelineRevision < 8 && (shot == Shot.CANAL_LIFT || shot == Shot.POST_CREDITS)) return 0;
         if (timelineRevision < 10 && (shot == Shot.GRISHA_BALCONY || shot == Shot.ARTEM_WAKES)) return 0;
         if (timelineRevision < 11 && (shot == Shot.OPENING || shot == Shot.GRISHA_BALCONY || shot == Shot.ENDING_FIRED)) return 0;
+        if (timelineRevision < 13 && shot == Shot.GRISHA_CALL) return Math.min(position, 4_130);
         if (timelineRevision < 12 && shot == Shot.CANAL_LIFT && position > CANAL_GRISHA_START_MS) {
             return Math.min(position, CANAL_LIFT_BASE_MS) + CANAL_GRISHA_EXTRA_MS;
         }

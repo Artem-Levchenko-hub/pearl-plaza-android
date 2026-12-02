@@ -6,6 +6,7 @@ import org.json.JSONArray;
 /** The lower dining-room panes in the canal-facing arch. */
 final class FoodCourtGlass {
     static final float MASK_X=-54f,MASK_Z=378f;
+    static final int WEB_LEARNED=1;
     private static final float FLOOR=FoodCourtWindow.FLOOR_Y;
     final FoodCourtWindow[] panes;
     private volatile boolean learned;
@@ -19,13 +20,13 @@ final class FoodCourtGlass {
 
     boolean learned(){return learned;}
     int snapshot(){
-        int mask=learned?1:0;
+        int mask=learned?WEB_LEARNED:0;
         for(int i=0;i<panes.length;i++)if(panes[i].broken())mask|=2<<i;
         return mask;
     }
     void restore(int mask){
         for(int i=0;i<panes.length;i++)panes[i].restore((mask&(2<<i))!=0);
-        learned=(mask&1)!=0;
+        learned=(mask&WEB_LEARNED)!=0;
     }
 
     void advance(float dt){for(FoodCourtWindow pane:panes)pane.advance(dt);}

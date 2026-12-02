@@ -4,7 +4,7 @@ package ru.pearl.walk;
 final class RoofHayLeap {
     static final float HAY_HEIGHT = 1.60f;
     private static final float GRAVITY = 9.81f, LAUNCH_UP = 2.1f, RECOVERY = .42f;
-    private static final float REACH_PITCH = -.64f;
+    private static final float ENTRY_PITCH = -2.65f, FULL_TURN = (float) (-2.0 * Math.PI);
 
     /** Time in seconds from leaving the roof. Angles use the runner's radians convention. */
     final float impactTime, settleTime, duration, heading, horizontalSpeed;
@@ -14,6 +14,7 @@ final class RoofHayLeap {
 
     static final class Sample {
         float x, y, z, vx, vy, vz, pitch, compression, impactAge;
+        float spread, tuck, lift;
         boolean grounded, finished;
     }
 
@@ -65,7 +66,13 @@ final class RoofHayLeap {
             out.vx = launchVX;
             out.vy = LAUNCH_UP - GRAVITY * time;
             out.vz = launchVZ;
-            out.pitch = -.36f * smooth(time / .34f) - .28f * smooth(1f + age / .52f);
+            float fall = time / impactTime;
+            out.tuck = smooth((fall - .79f) / .18f);
+            out.spread = smooth((fall - .035f) / .170f) * (1f - .83f * out.tuck);
+            // Keep the feet close to the vault line until clear of the parapet.
+            out.pitch = -.19f * smooth((fall - .028f) / .132f)
+                    - 1.43f * smooth((fall - .15f) / .46f) - 1.03f * out.tuck;
+            out.lift = -.052f * out.tuck;
             out.compression = 0f;
             return;
         }
@@ -87,7 +94,13 @@ final class RoofHayLeap {
 
         float crouchPeak = cushionTime * .58f;
         float recover = smooth((age - crouchPeak) / (cushionTime + RECOVERY - crouchPeak));
-        out.pitch = out.finished ? 0f : REACH_PITCH * (1f - recover);
+        // The forward motion finishes in a roll below the straw. By the time the
+        // standing legs reappear, the hip pivot has come around to neutral.
+        float roll = smooth((age - .028f) / (cushionTime + RECOVERY - .097f));
+        out.pitch = out.finished ? 0f : ENTRY_PITCH + (FULL_TURN - ENTRY_PITCH) * roll;
+        out.spread = .17f * (1f - smooth(age / .105f));
+        out.tuck = 1f - smooth((age - cushionTime - .025f) / (RECOVERY - .105f));
+        out.lift = -.052f * (1f - roll);
         out.compression = out.finished ? 0f : .92f * smooth(age / crouchPeak) * (1f - recover);
     }
 

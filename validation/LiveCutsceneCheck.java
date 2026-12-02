@@ -23,9 +23,17 @@ public final class LiveCutsceneCheck {
         require(phone.inGameplay() && phone.caption().contains("от поликлиники")
                         && advice.inGameplay() && advice.caption().contains("до паники"),
                 "The moving phone call and hallway advice are timed dialogue during play");
-        phone.advance(3.6f);
-        require(phone.speaker() == LiveCutscene.Speaker.GRISHA && phone.caption().contains("навстречу"),
-                "Grisha agrees to meet Denis on the way");
+        phone.advance(2.40f);
+        require(phone.speaker() == LiveCutscene.Speaker.GRISHA && phone.caption().contains("Погоди"),
+                "Grisha's first recording replies directly to Denis");
+        phone.advance(2.20f);
+        require(phone.inGameplay() && phone.speaker() == LiveCutscene.Speaker.GRISHA
+                        && phone.caption().contains("Пятнадцать минут"),
+                "Grisha's second recording plays while Denis can walk");
+        require(LiveCutscene.resumePosition(LiveCutscene.Shot.GRISHA_CALL, 2_200, 12) == 2_200
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.GRISHA_CALL, 7_900, 12) == 4_130
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.GRISHA_CALL, 7_900, 13) == 7_900,
+                "an old save resumes before the replacement reply");
         require(LiveCutscene.Shot.forClip("park_mark") == LiveCutscene.Shot.MARK_MEET
                         && LiveCutscene.Shot.forClip("mark_bond") == LiveCutscene.Shot.MARK_BOND,
                 "both Mark scenes use the district renderer");
