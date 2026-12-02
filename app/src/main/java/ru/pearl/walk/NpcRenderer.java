@@ -92,6 +92,9 @@ final class NpcRenderer {
     private int ragdollUniform, ragdollWeightUniform, markSeatUniform;
     private int seryogaIndices, thimbleIndices, seryogaFaceUniform, seryogaGripUniform;
     private int storyPoseUniform, storyHeadLiftUniform, grishaEarUniform;
+    private int artemClothUniform, artemWorldId = -1;
+    private ArtemMotion worldArtemMotion, storyArtemMotion;
+    private LiveCutscene artemMotionClip;
     private int humanIndices, rivalIndices, grishaIndices, grishaGlassIndices, artemIndices;
     private int portraitTexture, artemTexture, bodyTexture;
     private int[] pedestrianStarts, pedestrianCounts;
@@ -103,6 +106,7 @@ final class NpcRenderer {
         seryogaIndices = thimbleIndices = seryogaBuffers[0] = seryogaBuffers[1] = seryogaVao[0] = 0;
         this.bodyTexture = bodyTexture;
         if (sleepingArtem == null) sleepingArtem = readSleepingArtem(scene);
+        loadArtemMotion(scene);
         try {
             PortraitMesh head = PortraitMesh.read(scene.context.getAssets().open(PORTRAIT_HEAD), false);
             PortraitMesh artem = readOptional(scene, ARTEM_HEAD, false);
@@ -125,6 +129,7 @@ final class NpcRenderer {
             storyPoseUniform = glGetUniformLocation(program, "uStoryPose");
             storyHeadLiftUniform = glGetUniformLocation(program, "uStoryHeadLift");
             grishaEarUniform = glGetUniformLocation(program, "uGrishaEarAngle");
+            artemClothUniform = glGetUniformLocation(program, "uArtemCloth");
             paletteUniform = glGetUniformLocation(program, "uPalette[0]");
             lightingUniform = glGetUniformLocation(program, "uLighting");
             sunUniform = glGetUniformLocation(program, "uSun");
@@ -164,6 +169,19 @@ final class NpcRenderer {
         } catch (Exception failure) {
             release();
             throw failure;
+        }
+    }
+
+    private void loadArtemMotion(Scene scene) {
+        artemWorldId = -1;
+        artemMotionClip = null;
+        worldArtemMotion = storyArtemMotion = null;
+        try {
+            float[] response = ArtemMotion.readResponse(scene.context.getAssets().open(ArtemMotion.ASSET));
+            worldArtemMotion = new ArtemMotion(response);
+            storyArtemMotion = new ArtemMotion(response);
+        } catch (IOException failure) {
+            Log.w("PearlWalk", "Artem’s jacket motion could not be loaded", failure);
         }
     }
 
@@ -359,11 +377,21 @@ final class NpcRenderer {
             }
             SeryogaStaging staging = scene.seryogaStaging;
             boolean isPasser = a.id == staging.passerId;
+            boolean artemCloth = artem && artemIndices > 0 && worldArtemMotion != null && !a.storyAsleep;
             try {
+                if (artemCloth) {
+                    if (artemWorldId != a.id) {
+                        worldArtemMotion.reset();
+                        artemWorldId = a.id;
+                    }
+                    worldArtemMotion.sample(a.elapsed, 10f, pose, 0f);
+                    glUniform2f(artemClothUniform, worldArtemMotion.left, worldArtemMotion.right);
+                }
                 if (seat > 0f) glUniform1f(markSeatUniform, seat);
                 if (isPasser) glUniform2f(seryogaFaceUniform, staging.headPitch, 0f);
                 glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
             } finally {
+                if (artemCloth) glUniform2f(artemClothUniform, 0f, 0f);
                 if (isPasser) glUniform2f(seryogaFaceUniform, 0f, 0f);
                 if (seat > 0f) glUniform1f(markSeatUniform, 0f);
                 if (a.storyAsleep) resetStoryPose();
@@ -505,10 +533,21 @@ final class NpcRenderer {
             glBindTexture(GL_TEXTURE_2D, texture);
         }
         bindMesh(array, handles);
+        LiveCutscene live = scene.liveCutscene;
+        boolean artemCloth = model == 2 && artemIndices > 0 && storyArtemMotion != null && live != null;
         try {
+            if (artemCloth) {
+                if (artemMotionClip != live) {
+                    storyArtemMotion.reset();
+                    artemMotionClip = live;
+                }
+                storyArtemMotion.sample(live.seconds(), 0f, storyPose, extra[0]);
+                glUniform2f(artemClothUniform, storyArtemMotion.left, storyArtemMotion.right);
+            }
             glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
             if (glasses != 0) drawStoryGlasses(first + count, glasses);
         } finally {
+            if (artemCloth) glUniform2f(artemClothUniform, 0f, 0f);
             resetStoryPose();
             if (texture != 0) glBindTexture(GL_TEXTURE_2D, bodyTexture);
             unbindMesh(array);
@@ -1333,6 +1372,7 @@ final class NpcRenderer {
             "attribute vec3 aPos;attribute vec4 aUv,aColor;\n" +
             "uniform mat4 uVP;uniform vec4 uPose[8];uniform vec3 uPalette[4],uLighting,uSun,uEye;\n" +
             "uniform vec2 uSeryogaFace;uniform float uSeryogaGrip;\n" +
+            "uniform vec2 uArtemCloth;\n" +
             "uniform vec4 uStoryPose;uniform float uStoryHeadLift;\n" +
             "uniform float uGrishaEarAngle,uMarkSeat;\n" +
             "uniform vec4 uFallParts[36];uniform float uFallWeight;\n" +
@@ -1341,8 +1381,27 @@ final class NpcRenderer {
             "const float hip=" + HIP + ",knee=" + KNEE + ",ankle=" + ANKLE +
             ",shoulder=" + SHOULDER + ",elbow=" + ELBOW + ";\n" +
             "vec2 rot(vec2 v,vec2 r){return vec2(r.x*v.x-r.y*v.y,r.y*v.x+r.x*v.y);}\n" +
+            // Match the two editable shape keys in tools/artem_jacket_motion.py.
+            "vec2 jacketRamp(float value,float lo,float hi){\n" +
+            "  float t=clamp((value-lo)/(hi-lo),0.,1.);return vec2(t*t*(3.-2.*t),6.*t*(1.-t)/(hi-lo));\n" +
+            "}\n" +
+            "void moveJacket(inout vec3 p,inout vec3 n){\n" +
+            "  vec2 front=jacketRamp(-p.z,.057,.151),base=jacketRamp(p.y,1.035,1.181);\n" +
+            "  vec2 neck=jacketRamp(p.y,1.325,1.447),edge=jacketRamp(abs(p.x),.134,.184);\n" +
+            "  vec2 split=jacketRamp(p.x,-.074,.074);\n" +
+            "  float band=base.x*(1.-neck.x),rim=1.-edge.x;\n" +
+            "  float panel=mix(uArtemCloth.x,uArtemCloth.y,split.x);\n" +
+            "  vec3 slope=vec3(front.x*band*(rim*(uArtemCloth.y-uArtemCloth.x)*split.y\n" +
+            "                     -sign(p.x)*edge.y*panel),\n" +
+            "                  front.x*rim*(base.y*(1.-neck.x)-base.x*neck.y)*panel,\n" +
+            "                  -front.y*band*rim*panel);\n" +
+            "  vec3 axis=vec3(0.,1.,-.56);\n" +
+            "  n-=slope*dot(n,axis)/max(.4,1.+dot(slope,axis));\n" +
+            "  p+=axis*(front.x*band*rim*panel);\n" +
+            "}\n" +
             "void main(){\n" +
             "  vec3 p=aPos,n=aUv.xyz;float part=floor(aUv.w*127.+.5);\n" +
+            "  if(part==0.&&(uArtemCloth.x!=0.||uArtemCloth.y!=0.))moveJacket(p,n);\n" +
             "  vec2 loweredHip=vec2(hip-uPose[1].y,0.);\n" +
             "  if(part>=1.&&part<=6.){\n" +
             "    p.x+=(part<=3.?-1.:1.)*.23*uMarkSeat*clamp((hip-p.y)*2.28,0.,1.);\n" +

@@ -78,6 +78,10 @@ final class BirthdaySiteRenderer {
         glBindBuffer(GL_ARRAY_BUFFER, 0);
     }
 
+    boolean ashtrayVisible(Scene scene, float eyeX, float eyeZ) {
+        return ashtray != null && ashtray.visible(scene.planes, eyeX, eyeZ);
+    }
+
     void draw(Scene scene, BirthdayScenario.Stage stage, float eyeX, float eyeZ, float[] lighting) {
         if (program == 0 || stage == null) return;
         Prop primary = null;
@@ -93,7 +97,7 @@ final class BirthdaySiteRenderer {
                 break;
             default: break;
         }
-        boolean ashtrayVisible = ashtray.visible(scene.planes, eyeX, eyeZ);
+        boolean ashtrayVisible = ashtrayVisible(scene, eyeX, eyeZ);
         boolean benchVisible = bench.visible(scene.planes, eyeX, eyeZ);
         LiveCutscene live = scene.liveCutscene;
         boolean smallSnake = stage.collected == 4 && stage.saveCode >= BirthdayScenario.Stage.DENIS_HOME.saveCode

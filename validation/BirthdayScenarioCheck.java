@@ -88,6 +88,7 @@ public final class BirthdayScenarioCheck {
         checkMarkChase(world, cast, story, runner, mark);
         require(story.stage() == BirthdayScenario.Stage.SERYOGA && story.stage().collected == 1,
                 "The park should open the ashtray objective at 1/4");
+        checkSeatedSeryoga(story.stage());
         require(!story.interact(runner, true), "The ashtray objective completed without finding it");
         int saved = story.saveState();
         story.restoreState(-99);
@@ -111,6 +112,19 @@ public final class BirthdayScenarioCheck {
         checkVladDeparture(world, cast, story);
         checkMountedPocketRoute(world, story);
         System.out.println("Birthday scenario passed: both player-driven park chases, Mark's ride, legacy saves, and both endings.");
+    }
+
+    private static void checkSeatedSeryoga(BirthdayScenario.Stage stage) {
+        require(stage.hasSeatedSeryoga() && BirthdayScenario.Stage.VLAD.hasSeatedSeryoga()
+                        && BirthdayScenario.Stage.SERYOGA_REVEAL.hasSeatedSeryoga(),
+                "Seryoga must already be seated before the player starts the reveal");
+        require(!BirthdayScenario.Stage.POCKET_ROUTE.hasSeatedSeryoga()
+                        && !BirthdayScenario.Stage.COMPLETE.hasSeatedSeryoga(),
+                "Seryoga must leave the ashtray once he moves to the pocket");
+        float x = stage.x + SeryogaStaging.SEAT_X, z = stage.z + SeryogaStaging.SEAT_Z;
+        require(SeryogaStaging.seatCoverage(x, z + 3f, x, z + 1.3f) < .05f
+                        && SeryogaStaging.seatCoverage(x, z + 3f, x + 1f, z + 1.3f) > .99f,
+                "Only a player blocking the camera ray may hide the seated face");
     }
 
     private static void checkMountedSpeed(World world) {

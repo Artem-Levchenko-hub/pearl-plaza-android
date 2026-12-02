@@ -341,14 +341,18 @@ def hallway_set():
     def place(x, y, z):
         return shift(HALL, x, y, z)
 
+    # Clear width matches the deck and collision ring in grisha-hall.json.
+    half_width = 2.85
+    slab_width = 2. * half_width + .17
+    side_wall = half_width + .095
     plaster = '#b4aa91'
     props = [
-        Prop('box', place(0., -.09, -.04), (3.28, .18, 7.80), '#766e61'),
-        Prop('box', place(0., 2.64, -.04), (3.28, .13, 7.80), '#c2bca8'),
-        Prop('box', place(-1.65, 1.31, -.04), (.19, 2.69, 7.80), plaster),
-        Prop('box', place(1.65, 1.31, -.04), (.19, 2.69, 7.80), '#c3b9a3'),
-        Prop('box', place(0., 1.31, -3.94), (3.28, 2.69, .21), plaster),
-        Prop('box', place(0., 1.31, 3.88), (3.28, 2.69, .21), plaster),
+        Prop('box', place(0., -.09, -.04), (slab_width, .18, 7.80), '#766e61'),
+        Prop('box', place(0., 2.64, -.04), (slab_width, .13, 7.80), '#c2bca8'),
+        Prop('box', place(-side_wall, 1.31, -.04), (.19, 2.69, 7.80), plaster),
+        Prop('box', place(side_wall, 1.31, -.04), (.19, 2.69, 7.80), '#c3b9a3'),
+        Prop('box', place(0., 1.31, -3.94), (slab_width, 2.69, .21), plaster),
+        Prop('box', place(0., 1.31, 3.88), (slab_width, 2.69, .21), plaster),
         Prop('box', place(0., 1.125, -3.79), (1.16, 2.25, .13), '#3d332d'),
         Prop('box', place(0., 1.075, -3.707), (.985, 2.15, .075), '#796052'),
         Prop('box', place(.339, 1.05, -3.65), (.19, .042, .048), '#cbb184', shine=.38),
@@ -359,8 +363,8 @@ def hallway_set():
     ]
     for z in (-2.7, .1, 2.8):
         props.append(Prop('box', place(0., 2.52, z), (.25, .08, 1.07), '#efe0b8', glow=.68))
-    for x in (-1.54, 1.54):
-        props.append(Prop('box', place(x, .28, .01), (.048, .45, 7.64), '#848474'))
+    for side in (-1., 1.):
+        props.append(Prop('box', place(side * (half_width - .015), .28, .01), (.048, .45, 7.64), '#848474'))
     return tuple(props)
 
 

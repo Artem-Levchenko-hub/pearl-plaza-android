@@ -55,6 +55,10 @@ public final class LiveCutsceneCheck {
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.ARTEM_WAKES, 10_500, 4) == 0
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.ARTEM_WAKES, 10_500, 9) == 0
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.ARTEM_WAKES, 10_500, 10) == 10_500
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.OPENING, 4_350, 10) == 0
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.GRISHA_BALCONY, 10_000, 10) == 0
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.ENDING_FIRED, 4_000, 10) == 0
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.GRISHA_BALCONY, 10_000, LiveCutscene.TIMELINE_REVISION) == 10_000
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.VLAD_FIRST, 4_350, 2) == 4_350
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.EPILOGUE, 6_200, 1) == 6_200,
                 "Only changed scene timelines restart when coming from a previous release");
@@ -266,6 +270,25 @@ public final class LiveCutsceneCheck {
                                 && actor(data.sample(7.79f), 1).pose[0] > doorwayX
                                 && actor(data.sample(8.43f), 1).pose[1] > 16.1f,
                         "Grisha runs out about a second later and jumps straight from the balcony");
+                LiveCutscene balconyAudio = new LiveCutscene(shot, 0);
+                balconyAudio.followAudio();
+                balconyAudio.frameRendered();
+                balconyAudio.setAudioPosition(7_600);
+                balconyAudio.advance(.05f);
+                require(balconyAudio.speaker() != LiveCutscene.Speaker.GRISHA,
+                        "Grisha stays silent while still behind the door");
+                balconyAudio.setAudioPosition(7_790);
+                balconyAudio.advance(.05f);
+                require(balconyAudio.caption().equals("Гриша: Да ну нахуй!"),
+                        "The first recording starts at Grisha's exit");
+                balconyAudio.setAudioPosition(12_190);
+                balconyAudio.advance(.05f);
+                require(balconyAudio.speaker() != LiveCutscene.Speaker.GRISHA,
+                        "The second recording must not start while Grisha is still landing");
+                balconyAudio.setAudioPosition(12_400);
+                balconyAudio.advance(.05f);
+                require(balconyAudio.caption().equals("Гриша: Денис, ну ты что, совсем ебанутый, что ли?"),
+                        "The second recording follows the landing with the spoken words");
                 require(Math.abs(actor(data.sample(9.36f), 1).extra[4] - actor(data.sample(9.55f), 1).extra[4]) > .4f,
                         "The same ears flap through the flight");
                 require(Math.abs(data.sample(13.82f).camera[3] - BirthdayScenario.Stage.GRISHA_BALCONY.x) < .02f,

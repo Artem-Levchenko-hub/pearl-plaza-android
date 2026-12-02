@@ -9,8 +9,8 @@ final class LiveCutscene {
 
     enum Shot {
         OPENING("arrival", 8.6f,
-                new Cue(.8f, 4.5f, Speaker.NONE, "У Дениса день рождения. Нужно собрать четверых друзей."),
-                new Cue(4.65f, 8.13f, Speaker.NONE, "Влад у заднего входа Плазы. Он подскажет, где искать Марка.")),
+                new Cue(.8f, 4.5f, Speaker.NONE, "У Дениса день рождения. Собрать четырёх друзей."),
+                new Cue(4.65f, 8.44f, Speaker.NONE, "Влад у заднего входа Плазы. Он подскажет, где искать Марка.")),
         VLAD_FIRST("vlad_dance", 9.2f,
                 new Cue(2.25f, 4.45f, Speaker.DENIS, "Денис: Ты не знаешь, где пацаны?"),
                 new Cue(4.65f, 8.15f, Speaker.VLAD, "Влад: В парке много собак. Посмотри, не затерялся ли там Марк.")),
@@ -67,7 +67,9 @@ final class LiveCutscene {
                 new Cue(.18f, 3.68f, Speaker.SERYOGA, "Серёга: Гриша девушек до паники боится. Разъеби их.")),
         GRISHA_BALCONY("grisha_balcony", 14.1f, true,
                 new Cue(0f, 1.9583f, Speaker.NONE, "Адмирала Черокова, 22 · Подъезд 5 · 6-й этаж"),
-                new Cue(2.68f, 6.47f, Speaker.WOMAN, "Женщина: А-а-а!")),
+                new Cue(2.68f, 6.47f, Speaker.WOMAN, "Женщина: А-а-а!"),
+                new Cue(7.72f, 9.31f, Speaker.GRISHA, "Гриша: Да ну нахуй!"),
+                new Cue(12.24f, 14.10f, Speaker.GRISHA, "Гриша: Денис, ну ты что, совсем ебанутый, что ли?")),
         CANAL_LIFT("canal_lift", 16.7f, true,
                 new Cue(.18f, 4.56f, Speaker.SERYOGA, "Серёга: Это Ёрмунганд из God of War. Денис, попробуй его поднять."),
                 new Cue(4.80f, 5.95f, Speaker.DENIS, "Денис: Раз… два…"),
@@ -96,7 +98,7 @@ final class LiveCutscene {
                 new Cue(.20f, 1.85f, Speaker.NONE, "Все территории собраны"),
                 new Cue(2.15f, 5.78f, Speaker.DENIS, "Денис: Все точки наши. Я всё ещё директор «Яндекс Лавки»!")),
         ENDING_FIRED("ending_fired", 15f, true,
-                new Cue(.20f, 2.12f, Speaker.NONE, "Территории собраны не все"),
+                new Cue(.13f, 2.30f, Speaker.NONE, "Территории собраны не все"),
                 new Cue(2.34f, 5.44f, Speaker.DENIS, "Денис: Меня уволили. Из запасов батон и водка."),
                 new Cue(11.14f, 14.20f, Speaker.DENIS, "Денис: Марк! Я не про это занюхивать говорил.")),
         EPILOGUE("epilogue", 15.6f + EPILOGUE_DRINK_EXTRA, true,
@@ -173,7 +175,7 @@ final class LiveCutscene {
         time = Math.max(0f, Math.min(shot.duration - .05f, positionMillis / 1000f));
     }
 
-    static final int TIMELINE_REVISION = 10;
+    static final int TIMELINE_REVISION = 11;
 
     static int resumePosition(Shot shot, int position, int timelineRevision) {
         if (shot == null || timelineRevision == 0 && (shot.authored || shot == Shot.SERYOGA)) return 0;
@@ -188,6 +190,7 @@ final class LiveCutscene {
                 || shot == Shot.CANAL_SNAKE || shot == Shot.DENIS_DOOR || shot == Shot.DENIS_PARTY)) return 0;
         if (timelineRevision < 8 && (shot == Shot.CANAL_LIFT || shot == Shot.POST_CREDITS)) return 0;
         if (timelineRevision < 10 && (shot == Shot.GRISHA_BALCONY || shot == Shot.ARTEM_WAKES)) return 0;
+        if (timelineRevision < 11 && (shot == Shot.OPENING || shot == Shot.GRISHA_BALCONY || shot == Shot.ENDING_FIRED)) return 0;
         if (timelineRevision < 9 && shot == Shot.EPILOGUE && position > EPILOGUE_DRINK_START_MS) {
             float completed = Math.min(1f, (position - EPILOGUE_DRINK_START_MS) / (float) EPILOGUE_DRINK_LENGTH_MS);
             int oldDuration = Math.round((shot.duration - EPILOGUE_DRINK_EXTRA) * 1_000f);

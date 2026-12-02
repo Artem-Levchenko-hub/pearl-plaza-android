@@ -71,6 +71,10 @@ final class SeryogaStaging {
     /** Clear a shoulder from the face when the player started in the camera's ray. */
     float heroCoverage(float eyeX, float eyeZ, float heroX, float heroZ) {
         if (time >= 10f) return 1f;
+        return mix(seatCoverage(eyeX, eyeZ, heroX, heroZ), 1f, ease(8.8f, 10f, time));
+    }
+
+    static float seatCoverage(float eyeX, float eyeZ, float heroX, float heroZ) {
         float rayX = X + SEAT_X - eyeX, rayZ = Z + SEAT_Z - eyeZ;
         float length = (float) Math.hypot(rayX, rayZ);
         if (length <= .001f) return 1f;
@@ -78,7 +82,7 @@ final class SeryogaStaging {
         float along = (offsetX * rayX + offsetZ * rayZ) / length;
         if (along < -.1f || along >= length) return 1f;
         float sideways = Math.abs(offsetX * rayZ - offsetZ * rayX) / length;
-        return mix(ease(.245f, .39f, sideways), 1f, ease(8.8f, 10f, time));
+        return ease(.245f, .39f, sideways);
     }
 
     static float ease(float start, float end, float value) {

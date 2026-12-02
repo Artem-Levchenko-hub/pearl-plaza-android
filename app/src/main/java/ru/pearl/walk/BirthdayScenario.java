@@ -153,6 +153,7 @@ final class BirthdayScenario {
         boolean phoneAction() { return this == GRISHA_CALL; }
         boolean chasingMark() { return this == MARK_CHASE || this == MARK_CHASE_LAST; }
         int chaseLeg() { return this == MARK_CHASE_LAST ? 1 : 0; }
+        boolean hasSeatedSeryoga() { return collected < POCKET_ROUTE.collected; }
 
         boolean hasPocketSeryoga() {
             return this == CANAL_POUR || this == ARTEM_WAKING || this == DENIS_ROUTE

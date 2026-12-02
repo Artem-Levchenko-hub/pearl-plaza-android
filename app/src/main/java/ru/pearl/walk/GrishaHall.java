@@ -20,28 +20,35 @@ final class GrishaHall {
     private static final float GRISHA_SECONDS = 2.30f, SERYOGA_SECONDS = 3.20f;
     private static final String GRISHA_LINE = "Гриша: Отойди, я сру!";
     private static final String SERYOGA_LINE = "Серёга: Я знаю, как его выкурить. Пойдём к Владосу.";
-    private static final float[] START_X = {-.62f, .63f, -.95f, .88f, -.08f};
-    private static final float[] START_Z = {-.30f, -.72f, -1.55f, -1.94f, -2.55f};
+    // The two flanks, two front positions and rear position are relative to Denis's spawn.
+    private static final float[] START_X = {-2.10f, 2.10f, -.85f, 1.12f, .34f};
+    private static final float[] START_Z = {-.45f, -.18f, -2.39f, -2.17f, 2.41f};
     private static final int OPPONENT_HP = 180, BLADE_DAMAGE = 12, CONTACT_DAMAGE = 5;
-    private static final float APPROACH_THREAT = 1.55f;
+    private static final float APPROACH_THREAT = 1.55f, ATTACK_SPACING = .24f;
     private static final float PUNCH_STAGGER = .23f, BLADE_STAGGER = .28f, DEFEAT = .49f;
-    private static final float LUNGE_RANGE = 2.46f, LUNGE_REACH = .97f, SLAP_RANGE = 1.04f, SLAP_REACH = .93f;
-    private static final float SLAP_CONTACT = .13f, POSE_BLEND = .08f;
+    private static final float IMPACT_STAGGER = .39f, LUNGE_REACH = .97f;
+    private static final float POSE_BLEND = .08f;
     private static final float GRAB_DURATION = 1.46f, GRAB_DAMAGE_INTERVAL = .68f;
 
     private enum Motion { NEUTRAL, CHASE, WINDUP, ATTACK, GRAB, RECOVER, HURT, DEFEATED }
-    private enum Clip { DIVE_READY, DIVE, HOLD, DIVE_RECOVER, SLAP_READY, SLAP, SLAP_RECOVER, FALL }
+    private enum Clip {
+        DIVE_READY, DIVE, HOLD, DIVE_RECOVER, SLAP_READY, SLAP, SLAP_RECOVER, FALL,
+        SIDE_READY, SIDE_SWEEP, SIDE_RECOVER
+    }
     private static final int[] POSE_ROTATION = {6, 8, 10, 12, 14, 16, 18, 20, 22, 30};
     private static final int POSE_CHANNELS = 17, ROOT_LIFT = 15, FALL_TILT = 16;
+    private static final Attack[] OPENERS = {Attack.DIVE, Attack.SIDE, Attack.SLAP, Attack.DIVE, Attack.SIDE};
 
     private enum Attack {
-        DIVE(.33f, .43f, .34f, Clip.DIVE_READY, Clip.DIVE, Clip.DIVE_RECOVER),
-        SLAP(.27f, .27f, .29f, Clip.SLAP_READY, Clip.SLAP, Clip.SLAP_RECOVER);
+        DIVE(2.46f, .33f, .43f, .34f, Clip.DIVE_READY, Clip.DIVE, Clip.DIVE_RECOVER),
+        SLAP(1.04f, .27f, .27f, .29f, Clip.SLAP_READY, Clip.SLAP, Clip.SLAP_RECOVER),
+        SIDE(1.48f, .34f, .32f, .34f, Clip.SIDE_READY, Clip.SIDE_SWEEP, Clip.SIDE_RECOVER);
 
-        final float windup, strike, recovery;
+        final float range, windup, strike, recovery;
         final Clip ready, active, settle;
 
-        Attack(float windup, float strike, float recovery, Clip ready, Clip active, Clip settle) {
+        Attack(float range, float windup, float strike, float recovery, Clip ready, Clip active, Clip settle) {
+            this.range = range;
             this.windup = windup;
             this.strike = strike;
             this.recovery = recovery;
@@ -57,7 +64,7 @@ final class GrishaHall {
         Attack attack, nextAttack;
         Clip poseClip;
         int health;
-        float age, cooldown, goalX, goalZ, directionX, directionZ, lift, hurtDuration;
+        float age, cooldown, goalX, goalZ, directionX, directionZ, attackHeading, lift, hurtDuration;
         float fallHeading, fallTurn;
         final float[] pose = new float[POSE_CHANNELS], previousPose = new float[POSE_CHANNELS];
         float poseAge, poseWeight, previousWeight;
@@ -68,8 +75,10 @@ final class GrishaHall {
     final HeroCombat.BladeOcclusion bladeOcclusion = this::blocks;
     final HeroCombat.FantasyContact bladeContact = this::landBlade;
     final HeroMelee.Contact meleeContact = this::landPunch;
+    final HeroMelee.Contact areaContact = this::landArea;
     private final Opponent[] opponents = new Opponent[START_X.length];
     private final float[][] clips;
+    private final float laneMinX, laneMaxX;
     private Opponent holding;
     private int remaining, escapeTaps, nextAttacker;
     private int knocks, doorCue;
@@ -80,6 +89,13 @@ final class GrishaHall {
     GrishaHall(Context context) throws Exception {
         world = new World(context, "grisha-hall.json");
         clips = loadPoses(context);
+        float left = world.boundary[0], right = left;
+        for (int at = 2; at < world.boundary.length; at += 2) {
+            left = Math.min(left, world.boundary[at]);
+            right = Math.max(right, world.boundary[at]);
+        }
+        laneMinX = left + NpcSystem.RADIUS + .03f;
+        laneMaxX = right - NpcSystem.RADIUS - .03f;
         cast = new NpcSystem(new NpcSystem.Environment() {
             @Override public float floor(float x, float z) { return world.floorNear(x, z, FLOOR); }
 
@@ -101,7 +117,7 @@ final class GrishaHall {
         Runner runner = new Runner(world);
         for (int i = 0; i < opponents.length; i++) {
             Opponent opponent = opponents[i];
-            float x = CENTER_X + START_X[i], z = CENTER_Z + START_Z[i];
+            float x = runner.x + START_X[i], z = runner.z + START_Z[i];
             int id = cast.spawn(NpcSystem.Kind.STORY, x, z, (float) Math.PI, 0);
             opponent.actor = cast.find(id);
             if (opponent.actor == null) throw new IllegalStateException("Blocked sixth-floor opponent spawn " + i);
@@ -109,7 +125,8 @@ final class GrishaHall {
             cast.faceStoryActor(opponent.actor, runner);
             opponent.health = OPPONENT_HP;
             opponent.motion = Motion.NEUTRAL;
-            opponent.nextAttack = (i & 1) == 0 ? Attack.DIVE : Attack.SLAP;
+            Attack opener = OPENERS[i];
+            opponent.nextAttack = opener == Attack.SIDE && !hasSideMoves() ? Attack.DIVE : opener;
             opponent.poseClip = null;
             opponent.poseWeight = opponent.previousWeight = 0f;
             opponent.age = opponent.cooldown = 0f;
@@ -346,6 +363,30 @@ final class GrishaHall {
         return true;
     }
 
+    private boolean landArea(Runner runner, float radius, int damage) {
+        if (runner.world != world || !runner.grounded || runner.fallen || damage <= 0
+                || !Float.isFinite(radius) || !(radius > 0f) || !world.walkable(runner.x, runner.z, runner.y)) return false;
+        boolean hit = false;
+        for (Opponent opponent : opponents) {
+            NpcSystem.Actor actor = opponent.actor;
+            if (opponent.health == 0 || !cast.storyActorInReach(actor, runner, radius)
+                    || !clearImpactPath(runner, actor)) continue;
+            strike(opponent, runner.x, runner.z, damage, IMPACT_STAGGER);
+            hit = true;
+        }
+        return hit;
+    }
+
+    private boolean clearImpactPath(Runner runner, NpcSystem.Actor actor) {
+        float dx = actor.x - runner.x, dz = actor.z - runner.z;
+        int steps = Math.max(1, (int) Math.ceil(Math.hypot(dx, dz) / .20f));
+        for (int step = 1; step <= steps; step++) {
+            float t = step / (float) steps;
+            if (blocks(runner.x + t * dx, runner.z + t * dz, .11f, runner.y + .55f)) return false;
+        }
+        return true;
+    }
+
     private boolean landBlade(float heroX, float heroY, float heroZ,
                               float bladeX, float bladeY, float bladeZ, float radius) {
         double closest = Double.POSITIVE_INFINITY;
@@ -418,7 +459,7 @@ final class GrishaHall {
                 break;
             case ATTACK:
                 if (opponent.attack == Attack.DIVE) lunge(opponent, runner, vitals, melee, dt);
-                else slap(opponent, runner, vitals, melee, dt);
+                else standingStrike(opponent, runner, vitals, melee, dt);
                 break;
             case GRAB:
                 cling(opponent, runner, vitals, dt);
@@ -451,18 +492,20 @@ final class GrishaHall {
     private void chase(Opponent opponent, Runner runner, float dt) {
         NpcSystem.Actor actor = opponent.actor;
         opponent.cooldown = Math.max(0f, opponent.cooldown - dt);
-        float distance = (float) Math.hypot(runner.x - actor.x, runner.z - actor.z);
+        float dx = runner.x - actor.x, dz = runner.z - actor.z;
+        float distance = (float) Math.hypot(dx, dz);
         if (distance <= .74f) {
             cast.stopStoryActor(actor);
             cast.faceStoryActor(actor, runner);
             return;
         }
         float beforeX = actor.x, beforeZ = actor.z;
-        float leadX = clampRoomX(runner.x + .12f * runner.vx);
-        float leadZ = runner.z + .12f * runner.vz;
+        float flank = ((actor.storySpectator & 1) == 0 ? -.36f : .36f) * ease((distance - .74f) / .80f);
+        float leadX = clampRoomX(runner.x + .12f * runner.vx - flank * dz / distance);
+        float leadZ = runner.z + .12f * runner.vz + flank * dx / distance;
         cast.moveStoryActor(actor, leadX, leadZ, 4.05f, dt, runner);
         if (actor.x == beforeX && actor.z == beforeZ) {
-            float side = (actor.storySpectator & 1) == 0 ? -.84f : .84f;
+            float side = (actor.storySpectator & 1) == 0 ? -1.02f : 1.02f;
             float lane = clampRoomX(runner.x + side);
             if (Math.abs(lane - actor.x) < .20f) lane = clampRoomX(runner.x - side);
             cast.moveStoryActor(actor, lane, runner.z, 3.55f, dt, runner);
@@ -478,13 +521,14 @@ final class GrishaHall {
             int index = (nextAttacker + offset) % opponents.length;
             Opponent candidate = opponents[index];
             if (candidate.motion != Motion.CHASE || candidate.cooldown > 0f) continue;
-            boolean close = cast.storyActorInReach(candidate.actor, runner, SLAP_RANGE);
-            boolean canDive = holding == null && cast.storyActorInReach(candidate.actor, runner, LUNGE_RANGE);
-            if (!close && !canDive) continue;
-            candidate.attack = close && (!canDive || candidate.nextAttack == Attack.SLAP) ? Attack.SLAP : Attack.DIVE;
-            candidate.nextAttack = candidate.attack == Attack.DIVE ? Attack.SLAP : Attack.DIVE;
+            Attack attack = candidate.nextAttack;
+            if ((attack == Attack.DIVE && holding != null)
+                    || !cast.storyActorInReach(candidate.actor, runner, attack.range)) continue;
+            candidate.attack = attack;
+            candidate.nextAttack = attack == Attack.DIVE ? Attack.SLAP
+                    : attack == Attack.SLAP && hasSideMoves() ? Attack.SIDE : Attack.DIVE;
             nextAttacker = (index + 1) % opponents.length;
-            attackSpacing = .10f;
+            attackSpacing = ATTACK_SPACING;
             candidate.motion = Motion.WINDUP;
             candidate.age = 0f;
             candidate.actor.state = NpcSystem.State.WINDUP;
@@ -506,15 +550,25 @@ final class GrishaHall {
     private void launch(Opponent opponent, Runner runner) {
         NpcSystem.Actor actor = opponent.actor;
         float distance = (float) Math.hypot(runner.x - actor.x, runner.z - actor.z);
-        opponent.directionX = (float) Math.sin(actor.heading);
-        opponent.directionZ = -(float) Math.cos(actor.heading);
-        boolean diving = opponent.attack == Attack.DIVE;
-        float stride = Math.max(0f, Math.min(diving ? 1.90f : .24f, distance - (diving ? .63f : .70f)));
-        opponent.goalX = actor.x + opponent.directionX * stride;
-        opponent.goalZ = actor.z + opponent.directionZ * stride;
+        opponent.attackHeading = actor.heading;
+        opponent.directionX = (float) Math.sin(opponent.attackHeading);
+        opponent.directionZ = -(float) Math.cos(opponent.attackHeading);
+        float limit = .24f, offset = .70f, lateral = 0f;
+        if (opponent.attack == Attack.DIVE) {
+            limit = 1.90f;
+            offset = .63f;
+        } else if (opponent.attack == Attack.SIDE) {
+            limit = .58f;
+            offset = .63f;
+            lateral = .42f;
+        }
+        float stride = Math.max(0f, Math.min(limit, distance - offset));
+        opponent.goalX = clampRoomX(actor.x + opponent.directionX * stride - opponent.directionZ * lateral);
+        opponent.goalZ = actor.z + opponent.directionZ * stride + opponent.directionX * lateral;
         opponent.age = 0f;
         opponent.motion = Motion.ATTACK;
-        actor.speed = Math.min(5.4f, stride / opponent.attack.strike + .55f);
+        float travel = (float) Math.hypot(opponent.goalX - actor.x, opponent.goalZ - actor.z);
+        actor.speed = Math.min(5.4f, travel / opponent.attack.strike + .55f);
     }
 
     private void lunge(Opponent opponent, Runner runner, HeroVitals vitals, HeroMelee melee, float dt) {
@@ -543,15 +597,21 @@ final class GrishaHall {
         if (phase >= 1f || !vitals.alive()) recover(opponent);
     }
 
-    private void slap(Opponent opponent, Runner runner, HeroVitals vitals, HeroMelee melee, float dt) {
+    private void standingStrike(Opponent opponent, Runner runner, HeroVitals vitals, HeroMelee melee, float dt) {
         NpcSystem.Actor actor = opponent.actor;
-        cast.moveStoryActor(actor, opponent.goalX, opponent.goalZ, 2.3f, dt, runner);
+        boolean side = opponent.attack == Attack.SIDE;
+        float contactTime = side ? .17f : .13f;
+        float reach = side ? 1.12f : .93f;
+        actor.y = FLOOR;
+        cast.moveStoryActor(actor, opponent.goalX, opponent.goalZ, side ? 3.25f : 2.30f, dt, runner);
+        actor.heading = opponent.attackHeading;
+        if (side) actor.y = FLOOR + sample(Clip.SIDE_SWEEP, opponent.age / Attack.SIDE.strike, ROOT_LIFT);
         actor.attackPose = .56f;
-        if (opponent.age - dt < SLAP_CONTACT && opponent.age >= SLAP_CONTACT
-                && inAttackReach(opponent, runner, SLAP_REACH) && !melee.blocks(runner, actor.x, actor.z)) {
+        if (opponent.age - dt < contactTime && opponent.age >= contactTime
+                && inAttackReach(opponent, runner, reach) && !melee.blocks(runner, actor.x, actor.z)) {
             damageHero(actor, runner, vitals);
         }
-        if (opponent.age >= Attack.SLAP.strike || !vitals.alive()) recover(opponent);
+        if (opponent.age >= opponent.attack.strike || !vitals.alive()) recover(opponent);
     }
 
     private static boolean inAttackReach(Opponent opponent, Runner runner, float reach) {
@@ -683,6 +743,10 @@ final class GrishaHall {
         if (opponent.actor != actor || weight <= 0f) return;
 
         float[] pose = opponent.pose;
+        if (opponent.motion == Motion.DEFEATED) {
+            // The baked floor offset only affects the mesh, not the room-local body footprint.
+            rig[1] += sample(Clip.FALL, opponent.age / DEFEAT, ROOT_LIFT);
+        }
         rig[5] = mix(rig[5], pose[0], weight);
         for (int channel = 0; channel < POSE_ROTATION.length; channel++) {
             int indexAt = POSE_ROTATION[channel];
@@ -720,12 +784,14 @@ final class GrishaHall {
 
     private static float[][] loadPoses(Context context) throws IOException {
         // The editable source and its exporter are in tools/art/grisha-hall-fight.blend.
-        float[][] poses = new float[Clip.values().length][];
+        // The side sweep was appended without changing the original GHP1 strips.
         try (DataInputStream input = new DataInputStream(
                 new BufferedInputStream(context.getAssets().open("grisha-hall-poses.bin")))) {
-            if (input.readInt() != 0x47485031 || input.readUnsignedShort() != poses.length
+            int format = input.readInt(), count = input.readUnsignedShort();
+            if (format != 0x47485031 || (count != Clip.SIDE_READY.ordinal() && count != Clip.values().length)
                     || input.readUnsignedShort() != POSE_CHANNELS)
                 throw new IOException("Invalid Grisha hall pose table");
+            float[][] poses = new float[count][];
             for (int clip = 0; clip < poses.length; clip++) {
                 int frames = input.readUnsignedShort();
                 if (frames < 2 || frames > 120) throw new IOException("Invalid Grisha hall pose count");
@@ -737,8 +803,8 @@ final class GrishaHall {
                 poses[clip] = keys;
             }
             if (input.read() != -1) throw new IOException("Unexpected data in Grisha hall poses");
+            return poses;
         }
-        return poses;
     }
 
     void applyGrabPose(float[] rig) {
@@ -751,7 +817,9 @@ final class GrishaHall {
         rig[17] = rig[21] = 1.40f;
     }
 
-    private static float clampRoomX(float x) { return Math.max(CENTER_X - 1.22f, Math.min(CENTER_X + 1.22f, x)); }
+    private boolean hasSideMoves() { return clips.length > Clip.SIDE_READY.ordinal(); }
+
+    private float clampRoomX(float x) { return Math.max(laneMinX, Math.min(laneMaxX, x)); }
 
     private static float ease(float value) {
         float t = Math.max(0f, Math.min(1f, value));

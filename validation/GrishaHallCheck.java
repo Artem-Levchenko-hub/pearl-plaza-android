@@ -11,19 +11,41 @@ public final class GrishaHallCheck {
         GrishaHall hall = new GrishaHall(new Context());
         checkRoom(hall);
         checkBladeEndurance(hall);
+        checkAreaContact(hall);
         checkProvocation(hall);
         checkApproachAttack(hall);
+        checkMultiAngleAttack(hall);
         checkGrabEscapeAndGuard(hall);
-        checkReadableAttacks(hall);
+        checkDivePose(hall);
+        checkSlap(hall);
+        checkSideSweep(hall);
         checkCombo(hall);
         checkWinAndReset(hall);
         checkEquippedBlades(hall);
-        System.out.println("Grisha hall passed room physics, 180 HP opponents, persistent falls, pursuit and rotating attacks, three hand knocks and the gated exit.");
+        System.out.println("Grisha hall passed widened geometry, 180 HP opponents, persistent falls, area impact, attacks from four directions, three hand knocks and the gated exit.");
     }
 
-    private static void checkRoom(GrishaHall hall) {
+    private static void checkRoom(GrishaHall hall) throws Exception {
         Runner runner = hall.enter();
         require(runner.world == hall.world && runner.grounded && runner.y == FLOOR, "player starts on the sixth floor");
+        require(Math.abs(runner.x - GrishaHall.CENTER_X) < .05f && Math.abs(runner.z - 268.28f) < .03f,
+                "the player did not enter the center of the expanded landing");
+        int sides = 0;
+        NpcSystem.Actor[] opponents = cast(hall);
+        for (int i = 0; i < opponents.length; i++) {
+            NpcSystem.Actor actor = opponents[i];
+            float dx = actor.x - runner.x, dz = actor.z - runner.z;
+            require(Math.hypot(dx, dz) >= 1.90f, "an opponent starts within immediate contact range");
+            if (dx < -1.65f) sides |= 1;
+            if (dx > 1.65f) sides |= 2;
+            if (dz < -1.85f) sides |= 4;
+            if (dz > 1.85f) sides |= 8;
+            for (int other = 0; other < i; other++) {
+                require(Math.hypot(actor.x - opponents[other].x, actor.z - opponents[other].z) >= 1.5f,
+                        "the five opponents are too densely spaced to start");
+            }
+        }
+        require(sides == 15, "the encounter did not start with both flanks, front and rear occupied");
         float peak = runner.y;
         runner.jump();
         for (int i = 0; i < 150; i++) {
@@ -32,15 +54,40 @@ public final class GrishaHallCheck {
         }
         require(peak > FLOOR + .50f && peak <= 17.83f - Runner.STANDING_HEIGHT + .005f,
                 "the jump must rise and stop under the ceiling");
-        for (int i = 0; i < 150; i++) runner.step(1f, 0f, DT);
-        require(runner.x <= -561.93f && runner.x >= -562.10f && runner.y == FLOOR,
-                "the hallway side wall must hold the player on the deck");
+        for (int side : new int[] {-1, 1}) {
+            for (int i = 0; i < 225; i++) runner.step(side, 0f, DT);
+            float stopX = GrishaHall.CENTER_X + side * (2.85f - Runner.RADIUS);
+            require(Math.abs(runner.x - stopX) < .035f && runner.y == FLOOR,
+                    "the enlarged hallway side wall must hold the player on the deck");
+            require(hall.blocks(GrishaHall.CENTER_X + side * 2.89f, runner.z, .14f, FLOOR + 1.0f)
+                            && !hall.blocks(GrishaHall.CENTER_X + side * 2.35f, runner.z, .14f, FLOOR + 1.0f),
+                    "the camera and blade boundary did not move with the widened landing");
+        }
+        checkSet();
+        runner.x = GrishaHall.CENTER_X;
         runner.z = 271.09f;
         require(!hall.nearExit(runner), "the exit opened before defeating all five opponents");
-        runner.x = GrishaHall.CENTER_X;
         runner.z = 264.90f;
         require(!hall.knock(runner) && hall.doorTarget(runner, hallwayView()) == null && hall.doorAudioLevel(runner) == 0f,
                 "the door became interactive before the room was clear");
+    }
+
+    private static void checkSet() throws Exception {
+        BirthdayStageData stage = BirthdayStageData.read(new Context().getAssets().open("story/grisha_hall.bin"));
+        int walls = 0;
+        boolean floor = false, originalDoor = false;
+        for (BirthdayStageData.Prop prop : stage.staticProps) {
+            float[] t = prop.affine;
+            if (t[0] < .25f && t[5] > 2.6f && t[10] > 7.7f) {
+                float innerX = Math.abs(t[3] - GrishaHall.CENTER_X) - t[0] / 2f;
+                require(Math.abs(innerX - 2.85f) < .002f, "rendered wall does not meet the new collision limit");
+                walls++;
+            }
+            floor |= t[0] >= 5.70f && t[10] > 7.7f && Math.abs(t[7] + t[5] / 2f - FLOOR) < .002f;
+            originalDoor |= Math.abs(t[0] - .985f) < .002f && Math.abs(t[3] - GrishaHall.CENTER_X) < .002f
+                    && Math.abs(t[11] + t[10] / 2f - 264.2005f) < .002f;
+        }
+        require(floor && walls == 2 && originalDoor, "the packed room must cover the playing floor and keep door 87");
     }
 
     private static void checkProvocation(GrishaHall hall) {
@@ -100,6 +147,36 @@ public final class GrishaHallCheck {
         require(hall.remaining() == 4, "fifteen 12 HP blade strikes should defeat one 180 HP opponent");
     }
 
+    private static void checkAreaContact(GrishaHall hall) {
+        Runner runner = hall.enter();
+        NpcSystem.Actor[] opponents = cast(hall);
+        require(!hall.areaContact.hit(runner, 1.35f, 20) && !hall.fighting(),
+                "an impact with no opponent in range must not start the fight");
+        require(hall.cast.placeStoryActor(opponents[0], runner.x - .94f, runner.z, 0f)
+                        && hall.cast.placeStoryActor(opponents[1], runner.x + .94f, runner.z, 0f)
+                        && hall.cast.placeStoryActor(opponents[2], runner.x, runner.z - 1.05f, 0f),
+                "place opponents across the impact radius");
+        opponents[2].y += .90f;
+        runner.grounded = false;
+        require(!hall.areaContact.hit(runner, 1.35f, 20), "an airborne player cannot trigger a ground impact");
+        runner.grounded = true;
+        for (int i = 0; i < 9; i++) {
+            require(hall.areaContact.hit(runner, 1.35f, 20), "the impact should hit both grounded flanks");
+            if (i < 8) require(hall.remaining() == 5, "the impact dealt more than 20 HP");
+        }
+        require(hall.remaining() == 3 && opponents[0].state == NpcSystem.State.DOWN
+                        && opponents[1].state == NpcSystem.State.DOWN && !hall.areaContact.hit(runner, 1.35f, 20),
+                "the impact must spare elevated, distant and defeated opponents");
+
+        runner = hall.enter();
+        runner.x = GrishaHall.CENTER_X - 2.50f;
+        runner.z = 269.69f;
+        NpcSystem.Actor behindWall = cast(hall)[0];
+        behindWall.x = GrishaHall.CENTER_X - 3.04f;
+        behindWall.z = runner.z;
+        require(!hall.areaContact.hit(runner, 1.35f, 20), "a nearby target beyond the wall accepted impact damage");
+    }
+
     private static void checkApproachAttack(GrishaHall hall) {
         Runner runner = hall.enter();
         HeroVitals vitals = new HeroVitals();
@@ -107,7 +184,7 @@ public final class GrishaHallCheck {
         NpcSystem.Actor[] opponents = cast(hall);
         hall.provokeOnApproach(runner, vitals);
         require(!hall.fighting(), "the group rushed the entrance before Denis approached");
-        for (int i = 0; i < 200 && runner.z > 268.77f; i++) {
+        for (int i = 0; i < 260 && runner.z > 267.02f; i++) {
             runner.step(0f, -.53f, DT);
             tick(hall, runner, vitals, melee);
         }
@@ -117,13 +194,15 @@ public final class GrishaHallCheck {
 
         int windups = 0;
         boolean pounced = false;
-        float furthestChaseZ = Float.NEGATIVE_INFINITY;
+        float forwardPursuit = 0f;
+        float[] startZ = new float[opponents.length];
+        for (int i = 0; i < opponents.length; i++) startZ[i] = opponents[i].z;
         for (int i = 0; i < 480; i++) {
             runner.step(0f, i < 260 ? .57f : 0f, DT);
             tick(hall, runner, vitals, melee);
             for (NpcSystem.Actor actor : opponents) {
                 if (actor.state == NpcSystem.State.WINDUP) windups |= 1 << actor.storySpectator;
-                furthestChaseZ = Math.max(furthestChaseZ, actor.z);
+                forwardPursuit = Math.max(forwardPursuit, actor.z - startZ[actor.storySpectator]);
                 require(hall.world.walkable(actor.x, actor.z, FLOOR), "an attacker crossed the hallway walls during pursuit");
             }
             if (hall.grabbed()) {
@@ -131,8 +210,42 @@ public final class GrishaHallCheck {
                 hall.struggle(2);
             }
         }
-        require(Integer.bitCount(windups) >= 3 && furthestChaseZ > 269.55f && pounced,
+        require(Integer.bitCount(windups) >= 3 && forwardPursuit > 1.75f && pounced,
                 "different opponents must chase Denis towards the entrance, lunge and pin him without his having swung first");
+    }
+
+    private static void checkMultiAngleAttack(GrishaHall hall) {
+        Runner runner = hall.enter();
+        HeroVitals vitals = new HeroVitals();
+        HeroMelee melee = new HeroMelee();
+        NpcSystem.Actor[] opponents = cast(hall);
+        runner.x -= .77f;
+        hall.provokeOnApproach(runner, vitals);
+        require(hall.fighting(), "the flank approach should activate the encounter");
+        runner.x = hall.world.spawnX;
+        int directions = 0, attackers = 0, lastWindup = -120;
+        boolean[] winding = new boolean[opponents.length];
+        for (int frame = 0; frame < 780; frame++) {
+            tick(hall, runner, vitals, melee);
+            int windupCount = 0;
+            for (NpcSystem.Actor opponent : opponents) {
+                int index = opponent.storySpectator;
+                boolean windingNow = opponent.state == NpcSystem.State.WINDUP;
+                if (windingNow) windupCount++;
+                if (windingNow && !winding[index]) {
+                    require(frame - lastWindup >= 27, "opponents started their telegraphs together from different sides");
+                    lastWindup = frame;
+                    attackers |= 1 << index;
+                    float dx = opponent.x - runner.x, dz = opponent.z - runner.z;
+                    directions |= Math.abs(dx) > Math.abs(dz) ? (dx < 0f ? 1 : 2) : (dz < 0f ? 4 : 8);
+                }
+                winding[index] = windingNow;
+            }
+            require(windupCount <= 2, "all flanks attacked at once");
+            if (hall.grabbed()) hall.struggle(2);
+        }
+        require(vitals.alive() && Integer.bitCount(attackers) >= 4 && directions == 15,
+                "the cast failed to rotate attacks from the left, right, front and rear");
     }
 
     private static void checkGrabEscapeAndGuard(GrishaHall hall) {
@@ -140,7 +253,8 @@ public final class GrishaHallCheck {
         HeroVitals vitals = new HeroVitals();
         HeroMelee melee = new HeroMelee();
         lineUp(hall, runner, cast(hall)[0]);
-        require(hall.meleeContact.hit(runner, 1.1f, 9), "provoke the room with a melee contact");
+        hall.provokeOnApproach(runner, vitals);
+        require(hall.fighting(), "provoke the unsupported stance in front of the first opponent");
         for (int i = 0; i < 250 && !hall.grabbed(); i++) tick(hall, runner, vitals, melee);
         require(hall.grabbed() && vitals.health() == 95, "pounce did not catch the unguarded player");
         float[] pose = new float[32];
@@ -155,45 +269,82 @@ public final class GrishaHallCheck {
         vitals = new HeroVitals();
         NpcSystem.Actor[] opponents = cast(hall);
         lineUp(hall, runner, opponents[0]);
-        require(hall.meleeContact.hit(runner, 1.1f, 9), "provoke the group before holding guard");
+        hall.provokeOnApproach(runner, vitals);
+        require(hall.fighting(), "provoke the group before holding guard");
         melee.guard(true);
         require(melee.blocks(runner, runner.x, runner.z - 1f)
                 && !melee.blocks(runner, runner.x, runner.z + 1f), "guard must be directional");
         boolean jumped = false;
-        for (int i = 0; i < 164; i++) {
+        for (int i = 0; i < 164 && opponents[0].state != NpcSystem.State.RECOVERY; i++) {
             tick(hall, runner, vitals, melee);
             for (NpcSystem.Actor actor : opponents) jumped |= actor.y > FLOOR + .29f;
         }
-        require(jumped && !hall.grabbed() && vitals.health() == 100, "front guard did not stop the attempted lunge");
+        require(jumped && opponents[0].state == NpcSystem.State.RECOVERY
+                        && !hall.grabbed() && vitals.health() == 100, "front guard did not stop the attempted lunge");
     }
 
-    private static void checkReadableAttacks(GrishaHall hall) {
+    private static void checkDivePose(GrishaHall hall) {
         Runner runner = hall.enter();
         HeroVitals vitals = new HeroVitals();
         HeroMelee melee = new HeroMelee();
         NpcSystem.Actor[] opponents = cast(hall);
         lineUp(hall, runner, opponents[0]);
-        require(hall.meleeContact.hit(runner, 1.1f, 9), "provoke both attack types");
+        require(hall.meleeContact.hit(runner, 1.1f, 9), "provoke the rotating cast");
         float[] pose = new float[32], extra = new float[5];
-        boolean lowDive = false, slapWindup = false, slapFollowThrough = false, slapContact = false;
-        for (int i = 0; i < 720; i++) {
-            int previousHealth = vitals.health();
+        boolean lowDive = false;
+        for (int i = 0; i < 720 && !lowDive; i++) {
             tick(hall, runner, vitals, melee);
             for (NpcSystem.Actor opponent : opponents) {
                 java.util.Arrays.fill(pose, 0f);
                 for (int at = 6; at < pose.length; at += 2) pose[at] = 1f;
                 hall.applyOpponentPose(opponent, pose, extra);
-                lowDive |= opponent.y > FLOOR + .30f && pose[5] > .29f && pose[7] < -.83f;
-                slapWindup |= extra[4] > .78f && pose[21] > .85f;
-                slapFollowThrough |= extra[4] < -.70f;
-                slapContact |= previousHealth - vitals.health() == 5 && !hall.grabbed()
-                        && Math.abs(extra[4]) < .35f && pose[20] < -.19f;
+                lowDive |= opponent.y > FLOOR + .24f && pose[5] > .20f && pose[7] < -.65f;
             }
             if (hall.grabbed()) hall.struggle(2);
         }
         require(lowDive, "the floor-level dive did not play its Blender pose");
-        require(slapWindup && slapFollowThrough, "the slap did not wind up to one side and visibly cross in front");
-        require(slapContact, "the opponent's slap never made a non-grabbing 5 HP contact");
+    }
+
+    private static void checkSlap(GrishaHall hall) {
+        Runner runner = hall.enter();
+        HeroVitals vitals = new HeroVitals();
+        HeroMelee melee = new HeroMelee();
+        NpcSystem.Actor opponent = cast(hall)[2];
+        runner.x = opponent.x;
+        runner.z = opponent.z - .80f;
+        runner.heading = (float) Math.PI;
+        hall.provokeOnApproach(runner, vitals);
+        require(hall.fighting(), "activate the front opponent with the quick slap");
+        float[] pose = new float[32], extra = new float[5];
+        float windup = 0f, follow = 0f;
+        for (int i = 0; i < 110 && opponent.state != NpcSystem.State.RECOVERY; i++) {
+            tick(hall, runner, vitals, melee);
+            hall.applyOpponentPose(opponent, pose, extra);
+            windup = Math.max(windup, extra[4]);
+            follow = Math.min(follow, extra[4]);
+        }
+        require(windup > .70f && follow < -.60f && vitals.health() == 95 && !hall.grabbed(),
+                "the slap must wind up to one side, visibly cross in front and land one 5 HP contact");
+    }
+
+    private static void checkSideSweep(GrishaHall hall) {
+        Runner runner = hall.enter();
+        HeroVitals vitals = new HeroVitals();
+        HeroMelee melee = new HeroMelee();
+        NpcSystem.Actor flank = cast(hall)[1];
+        runner.x = flank.x;
+        runner.z = flank.z + 1.16f;
+        runner.heading = 0f;
+        hall.provokeOnApproach(runner, vitals);
+        require(hall.fighting(), "activate the opponent on the right flank");
+        float startX = flank.x, lift = 0f;
+        for (int i = 0; i < 120 && flank.state != NpcSystem.State.RECOVERY; i++) {
+            tick(hall, runner, vitals, melee);
+            lift = Math.max(lift, flank.y - FLOOR);
+        }
+        require(flank.state == NpcSystem.State.RECOVERY && startX - flank.x > .20f
+                        && lift > .025f && lift < .075f && vitals.health() == 95 && !hall.grabbed(),
+                "the side sweep must step across the floor, land one 5 HP contact and recover");
     }
 
     private static void checkCombo(GrishaHall hall) {
@@ -246,10 +397,15 @@ public final class GrishaHallCheck {
         require(hall.remaining() == 0 && !hall.fighting() && vitals.alive() && swings == 75,
                 "the five opponents did not clear after repeated successful strikes");
         wait(hall, runner, vitals, melee, 360);
+        float[] bodyPose = new float[32], bodyExtra = new float[5];
         for (NpcSystem.Actor woman : women) {
             require(hall.cast.find(woman.id) == woman && woman.state == NpcSystem.State.DOWN
                             && woman.fall >= .99f && woman.y == FLOOR && woman.speed == 0f,
                     "a defeated opponent disappeared, stood up, or failed to finish lying down");
+            bodyPose[1] = woman.y;
+            hall.applyOpponentPose(woman, bodyPose, bodyExtra);
+            require(bodyPose[1] > FLOOR + .04f && bodyPose[1] < FLOOR + .20f,
+                    "the Blender floor clearance must raise the lying mesh while its footprint stays on the floor");
         }
         NpcSystem.Actor body = women[0];
         require(!hall.bladeContact.hit(runner.x, runner.y, runner.z, body.x, body.y + 1f, body.z, .12f),

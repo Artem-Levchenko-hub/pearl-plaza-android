@@ -309,8 +309,10 @@ def grisha_balcony(t):
     watching = .36*smooth(t,RELEASE,4.64)*(1.-smooth(t,11.70,12.83))
     mark = DogActor(MARK,facing(MARK,DENIS)-.17,clock=.76*t,
                     head_yaw=-.16*watching,head_pitch=-watching)
-    caption = ('Адмирала Черокова, 22\nПодъезд 5 · 6-й этаж' if t < 1.94 else
-               'Женщина\nА-а-а!' if 2.68 < t < 6.47 else '')
+    caption = ('Адмирала Черокова, 22\nПодъезд 5 · 6-й этаж' if t < 1.9583 else
+               'Женщина\nА-а-а!' if 2.68 <= t < 6.47 else
+               'Гриша\nДа ну нахуй!' if 7.72 <= t < 9.31 else
+               'Гриша\nДенис, ну ты что, совсем ебанутый, что ли?' if 12.24 <= t < DURATION else '')
     check = (3 if t < GRISHA_TOUCH else 4) if t < HANDOFF else None
     actors = tuple(actor for actor in (arriving,flying,denis) if actor is not None)
     return Frame(eye,actors,(*grisha_facade(),*balcony_set(),*mouth),subtitle=caption,checklist=check,

@@ -54,7 +54,7 @@ def check(apk):
     scenes = {f'story/{name}.bin' for name in stages | {'props'}} | {'story/ink.png', 'seryoga-thimble.bin'}
     scenes.update(f'story/{name}' for name in EXTERIORS)
     scenes.add(f'story/{DENIS_ENTRANCE}')
-    scenes.update({'mark-dog.bin', 'grisha-hall.json', 'grisha-hall-poses.bin'})
+    scenes.update({'mark-dog.bin', 'grisha-hall.json', 'grisha-hall-poses.bin', 'artem-jacket-motion.bin'})
     music = 'story-audio/grisha_hall_fight.ogg'
     play_voice = {f'res/raw/denis_{scene}.ogg' for scene in ('mark_chase', 'clinic_bench', 'grisha_wait', 'grisha_balcony')}
 

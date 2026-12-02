@@ -856,7 +856,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         denisVoice.pause();
         stopVoice();
         LiveCutscene story=new LiveCutscene(shot,restoredCutscenePosition,scene.markRiding);
-        if(story.poursWater())story.followAudio();
+        if(story.poursWater()||shot==LiveCutscene.Shot.GRISHA_BALCONY)story.followAudio();
         if(!story.inGameplay()){
             resetInteraction();
             scene.audio.pause();
@@ -1031,7 +1031,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             if(scene.inWater)
                 label(c,scene.paddling?"SUP":"Силы  "+Math.round(100*scene.swimStamina)+"%",w/2,29*d,13*d,0xfffaf6e8,true,true);
             if(onFoot&&scene.attackAvailable){
-                String attack=scene.hallGrabbed?"Вырваться":scene.inventory.isEquipped()?"Клинки":"Удар";
+                String hallMove=scene.hallMoveLabel;
+                String attack=scene.hallGrabbed?"Вырваться":hallMove!=null?hallMove:
+                        scene.inventory.isEquipped()?"Клинки":"Удар";
                 drawFightButton(c,attackX(),attack,attackId>=0);
                 if(!scene.hallGrabbed)drawFightButton(c,guardX(),"Блок",guardId>=0);
             }
