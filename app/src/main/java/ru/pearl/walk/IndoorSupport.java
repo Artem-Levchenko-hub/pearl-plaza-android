@@ -9,6 +9,7 @@ final class IndoorSupport {
     private static final float THICKNESS = .21f;
     private static final float STEP_SKIN = .001f;
     private static final float EDGE_SKIN = .0001f;
+    private static final float RAMP_SUPPORT_TOLERANCE = .18f;
     private static final float COLUMN_WIDTH = 8f;
     private static final float INDEX_RADIUS = 1f;
     private static final int MAX_COLUMNS = 128;
@@ -121,6 +122,35 @@ final class IndoorSupport {
             if (slab.top <= maxY && slab.top > floor && slab.shape.hit(x, z, radius)) floor = slab.top;
         }
         return floor;
+    }
+
+    /** A long footprint meeting an end of a ramp can overlap its continuous support ahead of the sole. */
+    float mountedFloorLimit(float x, float z, float radius, float bottom, float maxFloor) {
+        if (!inBounds(x, z, radius)) return maxFloor;
+        float limit = maxFloor;
+        for (Ramp ramp : ramps) {
+            float along = ramp.along(x, z);
+            if (along < -radius || along > ramp.length + radius || !ramp.inLane(x, z)) continue;
+            float base = ramp.topAt(along);
+            if (base > maxFloor + STEP_SKIN || base < bottom - RAMP_SUPPORT_TOLERANCE) continue;
+            float leading = Math.max(ramp.topAt(along - radius), ramp.topAt(along + radius));
+            limit = Math.max(limit, leading);
+        }
+        return limit;
+    }
+
+    /** Tracks the height of Mark's front and rear probes on the same ramp as his centre. */
+    float mountedProbeY(float x, float z, float y, float probeX, float probeZ) {
+        if (!inBounds(x, z, 0f) && !inBounds(probeX, probeZ, 0f)) return y;
+        for (Ramp ramp : ramps) {
+            float along = ramp.along(x, z), probeAlong = ramp.along(probeX, probeZ);
+            if (Math.max(along, probeAlong) < 0f || Math.min(along, probeAlong) > ramp.length
+                    || !ramp.inLane(x, z) || !ramp.inLane(probeX, probeZ)) continue;
+            float base = ramp.topAt(along);
+            if (Math.abs(y - base) <= RAMP_SUPPORT_TOLERANCE)
+                return y + ramp.topAt(probeAlong) - base;
+        }
+        return y;
     }
 
     boolean contact(float x, float z, float radius, float maxFloor, float bottom, float top, World.Contact out) {
@@ -243,8 +273,10 @@ final class IndoorSupport {
         }
 
         boolean contains(float x, float z, float along) {
-            return along >= -EDGE_SKIN && along <= length + EDGE_SKIN && distanceAcross(x, z) <= halfWidth + EDGE_SKIN;
+            return along >= -EDGE_SKIN && along <= length + EDGE_SKIN && inLane(x, z);
         }
+
+        boolean inLane(float x, float z) { return distanceAcross(x, z) <= halfWidth + EDGE_SKIN; }
 
         /** The half-length of the circle's projection along the ramp within its width. */
         float alongReach(float x, float z, float radius) {

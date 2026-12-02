@@ -401,10 +401,12 @@ final class MarkEncounter {
 
     private boolean clearRide(World world, RideSystem rides, WaterSystem water,
                               float x, float y, float z, float heading) {
-        if (!clear(world, rides, water, x, y, z, Runner.MOUNT_RADIUS, Runner.MOUNT_HEIGHT)) return false;
+        if (!clear(world, rides, water, x, y, z, Runner.MOUNT_RADIUS, Runner.MOUNT_HEIGHT, true)) return false;
         float sin = (float) Math.sin(heading), cos = (float) Math.cos(heading);
         for (float length : FOOTPRINT) {
-            if (!clear(world, rides, water, x + sin * length, y, z - cos * length, .34f, 1.31f)) return false;
+            float probeX = x + sin * length, probeZ = z - cos * length;
+            float probeY = world.mountedProbeY(x, z, y, probeX, probeZ);
+            if (!clear(world, rides, water, probeX, probeY, probeZ, .34f, 1.31f, true)) return false;
         }
         return true;
     }
@@ -423,16 +425,16 @@ final class MarkEncounter {
             float px = fromX + dx * t, pz = fromZ + dz * t;
             float floor = world.floorNear(px, pz, fromY + dy * t);
             if (Math.abs(floor - previousY) > .17f || !clear(world, rides, water, px, floor, pz,
-                    Runner.RADIUS, Runner.STANDING_HEIGHT)) return false;
+                    Runner.RADIUS, Runner.STANDING_HEIGHT, false)) return false;
             previousY = floor;
         }
         return true;
     }
 
     private boolean clear(World world, RideSystem rides, WaterSystem water,
-                          float x, float y, float z, float radius, float height) {
+                          float x, float y, float z, float radius, float height, boolean mounted) {
         if (!Float.isFinite(y) || !World.inside(world.boundary, x, z)
-                || world.contactHeight(x, z, radius, y + .17f, y, y + height, collision)) return false;
+                || world.contactHeight(x, z, radius, y + .17f, y, y + height, collision, mounted)) return false;
         // Parked vehicles are indexed by their support level, including during a jump.
         float floor = world.floorBelow(x, z, y + .17f, radius);
         return !rides.overlapsVehicles(x, z, radius, floor)

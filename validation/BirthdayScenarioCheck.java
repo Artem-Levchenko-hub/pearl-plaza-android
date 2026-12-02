@@ -1,5 +1,9 @@
 package ru.pearl.walk;
 
+import android.content.Context;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 /** Exercises the birthday story and its film queue on the shipped collision map. */
 public final class BirthdayScenarioCheck {
     private static final float DT = 1f / 60f;
@@ -98,6 +102,7 @@ public final class BirthdayScenarioCheck {
                 "Restoring the story lost a friend or repeated a scene");
         require(story.hasTamedMark() && story.pollClip() == null, "The park episode repeated or lost Mark on load");
         checkMountedSpeed(world);
+        checkMountedEscalators(world);
         checkArrivalAndLegacy(story);
         checkPublishedFinales(story);
         checkGrishaAddress(world, cast, story);
@@ -140,6 +145,94 @@ public final class BirthdayScenarioCheck {
         }
         require(top > 39.7f && top < 40.1f, "A full stick on clear ground must reach 40 km/h, got " + top);
         System.out.printf("Mark's mounted speed on the shipped plaza: %.2f km/h.%n", top);
+    }
+
+    private enum EscalatorRun { ASCENT, DESCENT, PASSENGER, RAIL }
+
+    private static void checkMountedEscalators(World world) throws Exception {
+        JSONArray ramps = new JSONObject(World.text(new Context(), "world.json"))
+                .getJSONObject("interior").getJSONArray("ramps");
+        require(ramps.length() == 12, "expected both lanes of all six Plaza escalator banks");
+        RideSystem rides = new RideSystem(world);
+        WaterSystem water = new WaterSystem(world, world.waterData, rides::overlapsVehicles);
+        for (int lane = 0; lane < ramps.length(); lane++) {
+            JSONArray ramp = ramps.getJSONArray(lane);
+            rideEscalator(world, rides, water, ramp, EscalatorRun.ASCENT);
+            rideEscalator(world, rides, water, ramp, EscalatorRun.DESCENT);
+        }
+        JSONArray west = ramps.getJSONArray(4);
+        rideEscalator(world, rides, water, west, EscalatorRun.PASSENGER);
+        rideEscalator(world, rides, water, west, EscalatorRun.RAIL);
+        System.out.println("Mark crossed all twelve Plaza escalator lanes both ways, stayed behind the railing and carried Grisha upstairs.");
+    }
+
+    private static void rideEscalator(World world, RideSystem rides, WaterSystem water, JSONArray ramp, EscalatorRun run) {
+        boolean down = run == EscalatorRun.DESCENT, passenger = run == EscalatorRun.PASSENGER;
+        JSONArray from = ramp.getJSONArray(down ? 1 : 0), to = ramp.getJSONArray(down ? 0 : 1);
+        float fromX = (float) from.getDouble(0), fromZ = (float) from.getDouble(1);
+        float toX = (float) to.getDouble(0), toZ = (float) to.getDouble(1);
+        float fromY = (float) ramp.getDouble(down ? 4 : 3), toY = (float) ramp.getDouble(down ? 3 : 4);
+        float length = (float) Math.hypot(toX - fromX, toZ - fromZ);
+        float ux = (toX - fromX) / length, uz = (toZ - fromZ) / length;
+        // The east ground-floor approaches have a closer wall behind their entry plate.
+        float startX = fromX - 1.4f * ux, startZ = fromZ - 1.4f * uz;
+        float heading = (float) Math.atan2(ux, -uz);
+        String route = String.format("(%.2f, %.2f) y=%.1f to (%.2f, %.2f) y=%.1f", fromX, fromZ, fromY, toX, toZ, toY);
+        NpcSystem cast = new NpcSystem(new NpcSystem.Environment() {
+            @Override public float floor(float x, float z) { return world.floorNear(x, z, fromY); }
+            @Override public boolean canOccupy(float x, float z, float radius, float y) {
+                return world.walkable(x, z, y) && !world.solidAt(x, z, radius, y + .4f);
+            }
+            @Override public boolean lineClear(float x, float y, float z, float tx, float ty, float tz) {
+                return BirthdayScenarioCheck.lineClear(world, x, y, z, tx, ty, tz);
+            }
+        });
+        MarkEncounter mark = new MarkEncounter(cast);
+        mark.stageForHandoff(startX, startZ, heading);
+        NpcSystem.Actor guest = null;
+        if (passenger) {
+            int id = cast.spawn(NpcSystem.Kind.STORY, startX - .93f * uz, startZ + .93f * ux,
+                    heading, NpcSystem.GRISHA_APPEARANCE);
+            guest = cast.find(id);
+            require(guest != null, "Grisha's boarding approach is blocked");
+            mark.takeGuest(guest);
+        }
+        Runner runner = new Runner(world);
+        runner.x = startX - .78f * ux;
+        runner.z = startZ - .78f * uz;
+        runner.y = fromY;
+        runner.heading = heading;
+        require(mark.mount(runner, rides, water, passenger), "Mark could not mount on escalator approach " + route);
+        boolean sawSlope = false;
+        for (int i = 0; i < 1800; i++) {
+            mark.stepRiding(runner, rides, water, .70f * ux, .70f * uz, DT / 2f);
+            if (guest != null) mark.updateGuest(runner, rides, water, DT / 2f, false);
+            sawSlope |= runner.grounded && Math.abs(runner.y - fromY) > .50f && Math.abs(runner.y - toY) > .50f;
+            float beyond = (runner.x - toX) * ux + (runner.z - toZ) * uz;
+            if (run == EscalatorRun.RAIL && beyond >= -length / 2f) {
+                checkEscalatorRail(mark, runner, rides, water, -uz, ux);
+                return;
+            }
+            if (beyond < 1.25f || Math.abs(runner.y - toY) > .03f || !runner.grounded) continue;
+            require(sawSlope && mark.riding() && mark.actor().y == runner.y && !runner.fallen,
+                    "Mark must climb the ramp and reach the landing without a jump " + route);
+            require(guest == null || (guest.storyOnMark && mark.guestSeat(guest) == 1f
+                            && Math.abs(guest.y - runner.y) < .12f),
+                    "Grisha must stay seated and rise with Mark " + route);
+            return;
+        }
+        throw new AssertionError(String.format("Mark stopped short of escalator landing %s at (%.4f, %.4f, %.4f)",
+                route, runner.x, runner.y, runner.z));
+    }
+
+    private static void checkEscalatorRail(MarkEncounter mark, Runner runner, RideSystem rides, WaterSystem water,
+                                           float sideX, float sideZ) {
+        for (int i = 0; i < 90; i++) mark.stepRiding(runner, rides, water, 0f, 0f, DT / 2f);
+        float x = runner.x, z = runner.z, height = runner.y;
+        for (int i = 0; i < 180; i++) mark.stepRiding(runner, rides, water, .72f * sideX, .72f * sideZ, DT / 2f);
+        float lateral = (runner.x - x) * sideX + (runner.z - z) * sideZ;
+        require(lateral < .53f && Math.abs(runner.y - height) < .06f && runner.grounded && mark.riding(),
+                "Mark crossed the ramp's side railing");
     }
 
     private static void checkMountedPocketRoute(World world, BirthdayScenario story) throws Exception {

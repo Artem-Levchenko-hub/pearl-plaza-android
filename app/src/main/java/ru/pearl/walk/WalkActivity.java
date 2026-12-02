@@ -856,7 +856,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         denisVoice.pause();
         stopVoice();
         LiveCutscene story=new LiveCutscene(shot,restoredCutscenePosition,scene.markRiding);
-        if(story.poursWater()||shot==LiveCutscene.Shot.GRISHA_BALCONY)story.followAudio();
+        if(story.poursWater()||shot==LiveCutscene.Shot.GRISHA_BALCONY
+                ||shot==LiveCutscene.Shot.CANAL_LIFT||shot==LiveCutscene.Shot.EPILOGUE)story.followAudio();
         if(!story.inGameplay()){
             resetInteraction();
             scene.audio.pause();

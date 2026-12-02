@@ -559,10 +559,23 @@ final class World {
     boolean contactHeight(float x,float z,float radius,float maxFloor,float bottom,float top,Contact out){
         return contactHeightIgnoring(x,z,radius,maxFloor,bottom,top,out,null);
     }
+    boolean contactHeight(float x,float z,float radius,float maxFloor,float bottom,float top,Contact out,boolean mounted){
+        return contactHeight(x,z,radius,maxFloor,bottom,top,out,null,mounted);
+    }
     boolean contactHeightIgnoring(float x,float z,float radius,float maxFloor,float bottom,float top,
                                   Contact out,Set<Solid> ignored){
+        return contactHeight(x,z,radius,maxFloor,bottom,top,out,ignored,false);
+    }
+    private boolean contactHeight(float x,float z,float radius,float maxFloor,float bottom,float top,
+                                  Contact out,Set<Solid> ignored,boolean mounted){
         boolean legacy=contact(x,z,radius,maxFloor,bottom,out,ignored,null);
-        return interior!=null&&interior.contact(x,z,radius,maxFloor,bottom+CONTACT_SKIN,top-CONTACT_SKIN,out)||legacy;
+        if(interior==null)return legacy;
+        float limit=mounted?interior.mountedFloorLimit(x,z,radius,bottom,maxFloor):maxFloor;
+        return interior.contact(x,z,radius,limit,bottom+CONTACT_SKIN,top-CONTACT_SKIN,out)||legacy;
+    }
+
+    float mountedProbeY(float x,float z,float y,float probeX,float probeZ){
+        return interior==null?y:interior.mountedProbeY(x,z,y,probeX,probeZ);
     }
 
     boolean vehicleContact(float x,float z,float radius,float maxFloor,float bottom,Contact out,

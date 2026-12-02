@@ -19,7 +19,11 @@ RAMP_WADE = (-49.081, -3.920, 345.02)
 CANAL_CARRY_START = (-46.15, 0., 371.15)
 CANAL_CARRY_END = (-44.92, 0., 369.25)
 CANAL_LIFT_DIALOGUE_DELAY = 1.30
-CANAL_LIFT_DURATION, CANAL_BUCKET_DURATION = 15.4 + CANAL_LIFT_DIALOGUE_DELAY, 10.25
+CANAL_LIFT_BASE_DURATION = 15.4
+# The dialogue insert starts on an AAC boundary and lasts 102 AAC frames at 48 kHz.
+CANAL_GRISHA_INSERT_AT, CANAL_GRISHA_EXTRA = 8.96, 2.176
+CANAL_LIFT_DURATION = CANAL_LIFT_BASE_DURATION + CANAL_LIFT_DIALOGUE_DELAY + CANAL_GRISHA_EXTRA
+CANAL_BUCKET_DURATION = 10.25
 SERPENT_RELEASE = 4.96
 
 
@@ -152,15 +156,16 @@ def _lift_camera(t, denis, tiny, head):
         aim = head(0., 1.099, -.739)
         eye = head(.053 - .041 * dolly, 1.166, -1.469 + .117 * dolly)
         return Camera(eye, aim, fov=44, near=.032)
-    dolly = smooth(t, 10.56, CANAL_LIFT_DURATION - CANAL_LIFT_DIALOGUE_DELAY)
+    dolly = smooth(t, 10.56, CANAL_LIFT_BASE_DURATION)
     eye = local(denis.at, denis.yaw, mix(-.82, -.56, dolly), mix(1.53, 1.42, dolly),
                 mix(-1.22, -.99, dolly))
     return Camera(eye, shift(tiny.at, .13, .12), fov=44, near=.035)
 
 
 def canal_lift(seconds):
-    # Hold the approach longer for the introduction, then keep the original motion at its original pace.
-    t = seconds - CANAL_LIFT_DIALOGUE_DELAY * smooth(seconds, 2.30, 3.32 + CANAL_LIFT_DIALOGUE_DELAY)
+    pause = min(CANAL_GRISHA_EXTRA, max(0., seconds - CANAL_GRISHA_INSERT_AT))
+    original = seconds - pause
+    t = original - CANAL_LIFT_DIALOGUE_DELAY * smooth(original, 2.30, 3.32 + CANAL_LIFT_DIALOGUE_DELAY)
     start = shift(CANAL, -.80, 0., 2.88)
     brace = shift(CANAL, -.80, 0., 1.15)
     first = smooth(t, 3.52, 3.75) * (1. - smooth(t, 3.88, 4.09))
@@ -174,7 +179,19 @@ def canal_lift(seconds):
                     head_pitch=.05 + .13 * grip, gaze=-.16 + .24 * recoil,
                     arms=(.12, .63, .28 + .62 * recoil, .74 + .63 * recoil))
     mark = _mark_nose(t)
+    waiting = smooth(pause, 0., .14) * (1. - smooth(pause, CANAL_GRISHA_EXTRA - .18, CANAL_GRISHA_EXTRA))
+    mark = replace(mark, blend=mark.blend * (1. - waiting), head_yaw=mark.head_yaw - .13 * waiting,
+                   clock=mark.clock + .44 * sin(pi * pause / CANAL_GRISHA_EXTRA))
     head = _mark_head(mark)
+    view = _lift_camera(t, denis, tiny, head)
+    if 9.10 <= seconds < 11.03:
+        gesture = smooth(seconds, 9.13, 9.47) * (1. - smooth(seconds, 10.65, 11.04))
+        grisha = replace(grisha, yaw=mix(grisha.yaw, facing(grisha.at, mark.at), gesture),
+                         arms=mix(grisha.arms, (.16, .55, .88, 1.38), gesture),
+                         head_pitch=grisha.head_pitch - gesture * (.11 + .055 * sin(6.7 * seconds)))
+        drift = smooth(seconds, 9.10, 11.03)
+        eye = local(grisha.at, grisha.yaw, mix(-.59, -.48, drift), 1.52, mix(-1.76, -1.67, drift))
+        view = Camera(eye, shift(grisha.at, y=1.30), fov=49)
     wide = smooth(t, 8.39, 8.65) * (1. - smooth(t, 10.31, 10.63))
     # Briefly displace the heavy coil in the direction of the shove before it settles.
     give = .085 * load + .18 * recoil
@@ -188,9 +205,12 @@ def canal_lift(seconds):
         props.append(Prop('smoke', dust, (.09, .11, .014), '#c69578', yaw=.32 * sin(theta), alpha=.19 * skid))
     text = line(seconds, (.18, ''), (4.56, 'Серёга\nЭто Ёрмунганд из God of War. Денис, попробуй его поднять.'),
                 (4.80, ''), (5.95, 'Денис\nРаз… два…'), (6.40, ''),
-                (9.06, 'Серёга\nХули ты думал? 35 тонн.'), (9.95, ''), (11.60, 'Марк\nЭто хуй!'),
-                (12.50, ''), (16.34, 'Серёга\nЧтобы его уменьшить, полей холодной водой. Стопроцентная тактика.'))
-    return Frame(_lift_camera(t, denis, tiny, head), (denis, tiny, grisha), props, dusk=.41, subtitle=text,
+                (9.06, 'Серёга\nХули ты думал? 35 тонн.'), (9.14, ''),
+                (10.91, 'Гриша\nМарк, ну-ка подойди, понюхай.'),
+                (9.95 + CANAL_GRISHA_EXTRA, ''), (11.60 + CANAL_GRISHA_EXTRA, 'Марк\nЭто хуй!'),
+                (12.50 + CANAL_GRISHA_EXTRA, ''), (16.34 + CANAL_GRISHA_EXTRA,
+                    'Серёга\nЧтобы его уменьшить, полей холодной водой. Стопроцентная тактика.'))
+    return Frame(view, (denis, tiny, grisha), props, dusk=.41, subtitle=text,
                  checklist=4, dogs=(mark,))
 
 

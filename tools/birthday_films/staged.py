@@ -752,9 +752,10 @@ def epilogue(seconds):
                     head_yaw=.10 * sin(t * 3.4), head_pitch=-.12 * proud)
     subtitle = line(t, (.44, ''), (2.93, 'Артём\nЯ же говорил, что я навайбкодю зелье.'),
                     (5.60, 'Денис\nПогоди. Ты его прямо сейчас сцеживаешь?'),
-                    (7.94, 'Артём\nДа. Держи, Серёга, пока свежее.'), (10.63, ''),
-                    (13.12, 'Серёга\nДа мне и в кармане заебись было.'),
-                    (15.51, 'Гриша\nНапёрсток-то ему оставьте.'))
+                    (7.94, 'Артём\nДа. Держи, Серёга, пока свежее.'), (10.6667, ''),
+                    (14.96 - EPILOGUE_DRINK_EXTRA, 'Серёга\nДа мне и в кармане заебись было.'),
+                    (15. - EPILOGUE_DRINK_EXTRA, ''),
+                    (17.33 - EPILOGUE_DRINK_EXTRA, 'Гриша\nДа ты бы к Денису в очко залез.'))
     return Frame(epilogue_view(t, (.02, 1.09, -.46)), (artem, seryoga, denis, grisha),
                  tuple(props), world=False, dusk=.38, subtitle=subtitle, checklist=4, dogs=(mark,))
 

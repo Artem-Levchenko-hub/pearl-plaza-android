@@ -4,6 +4,8 @@ package ru.pearl.walk;
 final class LiveCutscene {
     private static final float EPILOGUE_DRINK_EXTRA = 2.368f;
     private static final int EPILOGUE_DRINK_START_MS = 8_120, EPILOGUE_DRINK_LENGTH_MS = 560;
+    private static final int CANAL_LIFT_BASE_MS = 16_700, CANAL_GRISHA_START_MS = 8_960, CANAL_GRISHA_EXTRA_MS = 2_176;
+    private static final float CANAL_GRISHA_EXTRA = CANAL_GRISHA_EXTRA_MS / 1000f;
 
     enum Speaker { NONE, DENIS, VLAD, GIRL, SERYOGA, PASSERBY, ARTEM, GRISHA, LIZA, MARK, WOMAN }
 
@@ -70,12 +72,15 @@ final class LiveCutscene {
                 new Cue(2.68f, 6.47f, Speaker.WOMAN, "Женщина: А-а-а!"),
                 new Cue(7.72f, 9.31f, Speaker.GRISHA, "Гриша: Да ну нахуй!"),
                 new Cue(12.24f, 14.10f, Speaker.GRISHA, "Гриша: Денис, ну ты что, совсем ебанутый, что ли?")),
-        CANAL_LIFT("canal_lift", 16.7f, true,
+        CANAL_LIFT("canal_lift", CANAL_LIFT_BASE_MS / 1000f + CANAL_GRISHA_EXTRA, true,
                 new Cue(.18f, 4.56f, Speaker.SERYOGA, "Серёга: Это Ёрмунганд из God of War. Денис, попробуй его поднять."),
                 new Cue(4.80f, 5.95f, Speaker.DENIS, "Денис: Раз… два…"),
                 new Cue(6.40f, 9.06f, Speaker.SERYOGA, "Серёга: Хули ты думал? 35 тонн."),
-                new Cue(9.95f, 11.60f, Speaker.MARK, "Марк: Это хуй!"),
-                new Cue(12.50f, 16.34f, Speaker.SERYOGA, "Серёга: Чтобы его уменьшить, полей холодной водой. Стопроцентная тактика.")),
+                new Cue(9.14f, 10.91f, Speaker.GRISHA, "Гриша: Марк, ну-ка подойди, понюхай."),
+                new Cue(9.95f + CANAL_GRISHA_EXTRA, 11.60f + CANAL_GRISHA_EXTRA,
+                        Speaker.MARK, "Марк: Это хуй!"),
+                new Cue(12.50f + CANAL_GRISHA_EXTRA, 16.34f + CANAL_GRISHA_EXTRA,
+                        Speaker.SERYOGA, "Серёга: Чтобы его уменьшить, полей холодной водой. Стопроцентная тактика.")),
         CANAL_BUCKET("canal_bucket", 10.25f, true,
                 new Cue(1.125f, 2.375f, Speaker.DENIS, "Денис: Сейчас наберу воды."),
                 new Cue(5.78f, 6.56f, Speaker.GRISHA, "Гриша: Держи ровно."),
@@ -105,10 +110,9 @@ final class LiveCutscene {
                 new Cue(0.4583f, 2.9583f, Speaker.ARTEM, "Артём: Я же говорил, что я навайбкодю зелье."),
                 new Cue(2.9583f, 5.625f, Speaker.DENIS, "Денис: Погоди. Ты его прямо сейчас сцеживаешь?"),
                 new Cue(5.625f, 7.9583f, Speaker.ARTEM, "Артём: Да. Держи, Серёга, пока свежее."),
-                new Cue(10.6667f + EPILOGUE_DRINK_EXTRA, 13.125f + EPILOGUE_DRINK_EXTRA,
+                new Cue(10.6667f + EPILOGUE_DRINK_EXTRA, 14.96f,
                         Speaker.SERYOGA, "Серёга: Да мне и в кармане заебись было."),
-                new Cue(13.125f + EPILOGUE_DRINK_EXTRA, 15.5417f + EPILOGUE_DRINK_EXTRA,
-                        Speaker.GRISHA, "Гриша: Напёрсток-то ему оставьте.")),
+                new Cue(15f, 17.33f, Speaker.GRISHA, "Гриша: Да ты бы к Денису в очко залез.")),
         CREDITS("credits", 9.45f, true,
                 new Cue(.10f, 2.42f, Speaker.NONE, "Жемчужная Плаза · Собрать пацанов")),
         POST_CREDITS("post_credits", 7.0f, true,
@@ -175,7 +179,7 @@ final class LiveCutscene {
         time = Math.max(0f, Math.min(shot.duration - .05f, positionMillis / 1000f));
     }
 
-    static final int TIMELINE_REVISION = 11;
+    static final int TIMELINE_REVISION = 12;
 
     static int resumePosition(Shot shot, int position, int timelineRevision) {
         if (shot == null || timelineRevision == 0 && (shot.authored || shot == Shot.SERYOGA)) return 0;
@@ -191,6 +195,9 @@ final class LiveCutscene {
         if (timelineRevision < 8 && (shot == Shot.CANAL_LIFT || shot == Shot.POST_CREDITS)) return 0;
         if (timelineRevision < 10 && (shot == Shot.GRISHA_BALCONY || shot == Shot.ARTEM_WAKES)) return 0;
         if (timelineRevision < 11 && (shot == Shot.OPENING || shot == Shot.GRISHA_BALCONY || shot == Shot.ENDING_FIRED)) return 0;
+        if (timelineRevision < 12 && shot == Shot.CANAL_LIFT && position > CANAL_GRISHA_START_MS) {
+            return Math.min(position, CANAL_LIFT_BASE_MS) + CANAL_GRISHA_EXTRA_MS;
+        }
         if (timelineRevision < 9 && shot == Shot.EPILOGUE && position > EPILOGUE_DRINK_START_MS) {
             float completed = Math.min(1f, (position - EPILOGUE_DRINK_START_MS) / (float) EPILOGUE_DRINK_LENGTH_MS);
             int oldDuration = Math.round((shot.duration - EPILOGUE_DRINK_EXTRA) * 1_000f);

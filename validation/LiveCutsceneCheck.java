@@ -123,6 +123,10 @@ public final class LiveCutsceneCheck {
                         && new LiveCutscene(epilogue, 13_668).caption()
                         .equals("Серёга: Да мне и в кармане заебись было."),
                 "The recorded drink plays before the retimed reaction");
+        require(new LiveCutscene(epilogue, 14_950).speaker() == LiveCutscene.Speaker.SERYOGA
+                        && new LiveCutscene(epilogue, 15_010).caption().equals("Гриша: Да ты бы к Денису в очко залез.")
+                        && new LiveCutscene(epilogue, 17_340).caption() == null,
+                "Grisha's recorded answer follows Seryoga before the scene ends");
         require(LiveCutscene.resumePosition(epilogue, 8_000, 8) == 8_000
                         && LiveCutscene.resumePosition(epilogue, 8_400, 8) == 9_584
                         && LiveCutscene.resumePosition(epilogue, 11_300, 8) == 13_668
@@ -135,6 +139,11 @@ public final class LiveCutsceneCheck {
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.POST_CREDITS, 3_100, 8) == 3_100
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.CANAL_LIFT, 6_400, 7) == 0,
                 "Older saves restart the retimed shots");
+        require(LiveCutscene.resumePosition(LiveCutscene.Shot.CANAL_LIFT, 8_960, 11) == 8_960
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.CANAL_LIFT, 9_300, 8) == 11_476
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.CANAL_LIFT, 9_300, 11) == 11_476
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.CANAL_LIFT, 9_300, 12) == 9_300,
+                "The canal insert preserves old save positions on each side of the new line");
         require(LiveCutscene.resumePosition(LiveCutscene.Shot.GRISHA_WAIT, 3_100, 5) == 0
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.DENIS_DOOR, 1_500, 5) == 0,
                 "Updated dialogue plays from the beginning when loading an older timeline");
@@ -298,7 +307,7 @@ public final class LiveCutsceneCheck {
             }
             if (shot == LiveCutscene.Shot.CANAL_LIFT) {
                 require(new LiveCutscene(shot, 1_000).caption().contains("Ёрмунганд из God of War"), "Seryoga starts the encounter");
-                for (float t = 4.65f; t <= 9.55f; t += .10f) {
+                for (float t = 4.65f; t <= 11.72f; t += .10f) {
                     BirthdayStageData.Frame shove = data.sample(t);
                     float lift = actor(shove, 3).pose[1] - shove.hero.base[1];
                     require(scale(shove, 3) < .23f && Math.abs(actorDepth(shove, 3)) < .31f && lift > .68f && lift < 1.21f,
@@ -306,13 +315,20 @@ public final class LiveCutsceneCheck {
                 }
                 require(new LiveCutscene(shot, 7_020).caption().contains("35 тонн"),
                         "Seryoga tells Denis the weight after the push");
-                require(data.sample(10.52f).dogCount == 1
-                        && new LiveCutscene(shot, 10_520).speaker() == LiveCutscene.Speaker.MARK,
+                BirthdayStageData.Frame prompt = data.sample(10.10f);
+                require(new LiveCutscene(shot, 10_100).caption().equals("Гриша: Марк, ну-ка подойди, понюхай.")
+                                && prompt.dogCount == 1 && Math.abs(prompt.dogs[0].pose[7]) < .01f
+                                && Math.abs(prompt.camera[3] - actor(prompt, 1).pose[0]) < .01f,
+                        "Grisha is framed while Mark waits to sniff");
+                require(data.sample(11.57f).dogs[0].pose[7] < -.25f,
+                        "Mark visibly dips his muzzle after the prompt");
+                require(data.sample(12.696f).dogCount == 1
+                        && new LiveCutscene(shot, 12_696).speaker() == LiveCutscene.Speaker.MARK,
                         "Mark speaks after sniffing the serpent");
-                BirthdayStageData.Frame hint = data.sample(13.80f);
+                BirthdayStageData.Frame hint = data.sample(15.976f);
                 require(Math.abs(actorDepth(hint, 3) + .17f) < .05f
                         && actor(hint, 3).pose[1] - hint.hero.base[1] > .85f
-                        && new LiveCutscene(shot, 13_800).caption().contains("Стопроцентная тактика"),
+                        && new LiveCutscene(shot, 15_976).caption().contains("Стопроцентная тактика"),
                         "Seryoga gives the water hint from the pocket");
             }
             if (shot == LiveCutscene.Shot.CANAL_BUCKET || shot == LiveCutscene.Shot.CANAL_SNAKE) {

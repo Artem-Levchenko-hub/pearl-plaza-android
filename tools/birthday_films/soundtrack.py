@@ -145,8 +145,10 @@ def epilogue_sip(mix):
     mix.add(EPILOGUE_SIP_AT,(wet+swallow*throat)*edge(t,.005,.046),.205,.11)
 
 
-def steps(mix, start, end, count, gain):
+def steps(mix, start, end, count, gain, *, pause_at=float('inf'), pause_for=0.):
     for i, at in enumerate(np.linspace(start,end,count)):
+        if at >= pause_at:
+            at += pause_for
         mix.add(at,contact(mix,.16),gain*(1.-.13*(i%2)),(-.20,.22)[i%2])
 
 
@@ -295,9 +297,12 @@ def soundtrack(shot, seconds):
         m.add(4.92,pour(m)[:round(.43*RATE)],.072,-.08)
     if shot == 'canal_lift':
         steps(m,.30,1.65,4,.074)
-        dialogue_extension = max(0., seconds - 15.4)
+        extension = max(0., seconds - 15.4)
+        dialogue_extension = min(1.30, extension)
         m.add(4.92+dialogue_extension,contact(m,.34),.20,-.16)
-        steps(m,6.25+dialogue_extension,7.92+dialogue_extension,4,.044)
+        # The contact and early footsteps precede Grisha's cue. Only the last step resumes after it.
+        steps(m,6.25+dialogue_extension,7.92+dialogue_extension,4,.044,
+              pause_at=8.96,pause_for=extension-dialogue_extension)
     if shot == 'canal_bucket':
         steps(m,.20,.86,3,.075)
         m.add(1.34,metal(m,.40),.181,-.21)
