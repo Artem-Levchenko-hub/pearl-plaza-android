@@ -101,8 +101,9 @@ public final class BirthdayScenarioCheck {
         checkPublishedFinales(story);
         checkGrishaAddress(world, cast, story);
         checkDenisEntrance(world, story);
+        checkEarlyClinic(world, cast, story);
         story.restoreState(3);
-        checkRestOfStory(world, runner, story);
+        checkRestOfStory(world, cast, runner, story);
         checkEnding(world, runner, story, true);
         story.restoreState(BirthdayScenario.Stage.DENIS_HOME.saveCode);
         checkEnding(world, runner, story, false);
@@ -252,11 +253,17 @@ public final class BirthdayScenarioCheck {
         story.completeClip("mark_bond");
         require(story.stage() == BirthdayScenario.Stage.MARK_TAME, "Unplayed tame scene was completed");
         take(story, "mark_bond");
-        require((story.saveAfterCutscene("mark_bond") & 31) == BirthdayScenario.Stage.SERYOGA.saveCode,
-                "Pausing immediately after skip must keep the tame reward and the next objective");
+        int savedNote = story.saveAfterCutscene("mark_bond");
+        require(BirthdayScenario.savesUnreadSeryogaNote(savedNote),
+                "Pausing immediately after skip must preserve the unread note before the KB objective");
         story.completeClip("mark_bond");
-        require(story.hasTamedMark(), "Finishing the tame scene did not unlock Mark");
+        require(story.hasTamedMark() && story.hasUnreadSeryogaNote() && story.pollClip() == null
+                        && BirthdayScenario.SERYOGA_NOTE.equals("Денис, без вопросов, подойди к КБ, нужна твоя помощь. быстро."),
+                "Finishing the tame scene must unlock Mark and hand Denis Seryoga's note");
         require(story.mark.actor() == mark, "Bonding replaced the chased actor");
+        require(!story.interact(runner, true) && story.readSeryogaNote() && !story.readSeryogaNote()
+                        && story.stage() == BirthdayScenario.Stage.SERYOGA,
+                "Closing the note exactly once must open the KB objective");
 
         RideSystem rides = new RideSystem(world);
         WaterSystem water = new WaterSystem(world, world.waterData, rides::overlapsVehicles);
@@ -281,7 +288,10 @@ public final class BirthdayScenarioCheck {
         story.restoreState(queued);
         take(story, "mark_bond");
         story.completeClip("mark_bond");
-        require(story.hasTamedMark(), "Saving during the final catch lost the reward");
+        require(story.saveState() == savedNote, "Saving during the final catch lost the unread note");
+        story.restoreState(savedNote);
+        require(story.hasUnreadSeryogaNote() && story.pollClip() == null && story.readSeryogaNote(),
+                "An unread note must reopen after load without repeating the tame scene");
         System.out.printf("Park pursuit on shipped ground: %.1f m then %.1f m, with a mounted jump and dismount.%n", first, second);
     }
 
@@ -308,7 +318,8 @@ public final class BirthdayScenarioCheck {
     private static void checkArrivalAndLegacy(BirthdayScenario story) {
         for (int old = 0; old <= 3; old++) {
             story.restoreState(old);
-            require(story.stage().saveCode == old && story.saveState() == old && story.pollClip() == null,
+            require(story.stage().saveCode == old && story.saveState() == old && story.pollClip() == null
+                            && !story.hasUnreadSeryogaNote(),
                     "Legacy save " + old + " was not restored exactly");
         }
         story.restoreState(0x44000102);
@@ -376,8 +387,13 @@ public final class BirthdayScenarioCheck {
                 require(story.finishHall(), "The completed hallway encounter must restore the plaza objective");
             }
         }
-        require(story.stage() == BirthdayScenario.Stage.CANAL_SNAKE && story.stage().collected == 4,
-                "Grisha's landing did not advance the story towards the canal");
+        BirthdayScenario.Stage route = BirthdayScenario.Stage.DENIS_ROUTE;
+        require(story.stage() == route && route.collected == 4 && route.objective.equals("Идите до Дениса")
+                        && route.marker.isEmpty() && route.action == null && route.hasMarker()
+                        && !route.hasPocketDestination() && route.hasGrishaCompanion()
+                        && !story.approach(runner, true),
+                "The landing must open a separate ride towards Denis");
+        story.completeClip("grisha_balcony");
         story.update(DT, runner, true);
         NpcSystem.Actor grisha = findStoryActor(cast, NpcSystem.GRISHA_APPEARANCE);
         require(Math.hypot(grisha.x + 555.85f, grisha.z - 267.87f) < .01f && Math.abs(grisha.y) < .01f,
@@ -386,6 +402,53 @@ public final class BirthdayScenarioCheck {
                         && !rides.overlapsParked(grisha.x, grisha.z, .43f)
                         && !water.blocksFenceClimb(grisha.x, grisha.z, .43f),
                 "The landing is blocked by the facade, parked vehicles or water");
+        LiveCutscene.Shot balcony = LiveCutscene.Shot.GRISHA_BALCONY;
+        BirthdayStageData.Frame handoff = BirthdayStageData.read(new android.content.Context().getAssets()
+                .open("story/grisha_balcony.bin")).sample(balcony.duration);
+        require(handoff.dogCount == 1, "The landing must stage the same Mark who waited in the scene");
+        float[] dogPose = handoff.dogs[0].pose;
+        story.mark.stageForHandoff(dogPose[0], dogPose[2], dogPose[3]);
+        require(!story.mark.mount(runner, rides, water, true),
+                "A ride intended for two must wait for Grisha to reach Mark");
+        runner.heading = BirthdayScenario.DENIS_LANDING_HEADING;
+        for (int frame = 0; frame < 180 && !story.mark.riding(); frame++) {
+            NpcSystem.Actor mark = story.mark.actor();
+            float dx = mark.x - runner.x, dz = mark.z - runner.z;
+            float distance = (float) Math.hypot(dx, dz);
+            if (distance > 1.40f) {
+                float x = runner.x, z = runner.z;
+                runner.step(dx * .32f / distance, dz * .32f / distance, DT);
+                rides.guardWalker(runner, x, z);
+            }
+            story.update(DT, runner, true);
+            story.mark.updateGrishaGuest(runner, rides, water, DT, true, story.grishaActor());
+            story.mark.mount(runner, rides, water, true);
+        }
+        require(story.mark.riding() && story.mark.guest() == grisha && grisha.storyOnMark,
+                "The same landed Grisha must board Mark with Denis");
+        for (int frame = 0; frame < 64; frame++) {
+            story.mark.stepRiding(runner, rides, water, .35f, -.12f, DT);
+            story.mark.updateGrishaGuest(runner, rides, water, DT, false, story.grishaActor());
+        }
+        require(story.mark.guestSeat(grisha) == 1f
+                        && Math.abs(Math.hypot(grisha.x - runner.x, grisha.z - runner.z) - .64f) < .02f,
+                "Moving Mark must keep Grisha on the rear saddle");
+        runner.speed = 0f;
+        require(story.mark.dismount(runner, rides, water) && story.mark.guest() == grisha && !grisha.storyOnMark
+                        && world.walkable(grisha.x, grisha.z, grisha.y),
+                "Grisha must dismount on supporting ground and remain a companion");
+
+        story.restoreState(13);
+        require(story.stage() == BirthdayScenario.Stage.CANAL_SNAKE && story.pollClip() == null
+                        && story.stage().hasGrishaCompanion(),
+                "Already-started canal saves must keep the canal progress");
+        stand(world, runner, route.x, route.z);
+        story.mark.updateGrishaGuest(runner, rides, water, DT, true, story.grishaActor());
+        require(story.mark.guest() != null && story.mark.guest().appearance == NpcSystem.GRISHA_APPEARANCE,
+                "A canal save must restore Grisha without replaying the landing");
+        require("grisha_balcony".equals(story.restorableClip("grisha_balcony")) && story.stage() == route,
+                "An older active balcony cutscene must resume into the ride");
+        System.out.println("Grisha keeps his landing actor through boarding, movement and dismount; canal saves retain their stage.");
     }
 
     private static void walkToGrisha(Runner runner, RideSystem rides, WaterSystem water, BirthdayScenario.Stage stop) {
@@ -403,7 +466,7 @@ public final class BirthdayScenarioCheck {
         throw new AssertionError("The east footway cannot reach " + stop);
     }
 
-    private static void checkRestOfStory(World world, Runner runner, BirthdayScenario story) {
+    private static void checkRestOfStory(World world, NpcSystem cast, Runner runner, BirthdayScenario story) {
         require(!story.stage().hasPocketSeryoga() && story.stage().pocketHint(runner.x, runner.z, 0) == null,
                 "Seryoga was in the pocket before being found");
         reach(world, runner, story, BirthdayScenario.Stage.SERYOGA);
@@ -434,8 +497,32 @@ public final class BirthdayScenarioCheck {
         take(story, "bakery_liza");
         story.restoreState(story.saveState());
         reach(world, runner, story, BirthdayScenario.Stage.ARTEM_WAKE);
+        story.update(0f, runner, true);
+        NpcSystem.Actor asleep = findStoryActor(cast, NpcSystem.ARTEM_APPEARANCE);
+        require(story.stage() == BirthdayScenario.Stage.ARTEM_WAKING && story.stage().collected == 2
+                        && story.stage().hasPocketSeryoga() && asleep.storyAsleep
+                        && asleep.x == NpcSystem.ARTEM_SLEEP_X && asleep.z == NpcSystem.ARTEM_SLEEP_Z,
+                "The bread scene must begin with Artem asleep on the bench");
+        story.completeClip("artem_wakes");
+        require(story.stage() == BirthdayScenario.Stage.ARTEM_WAKING, "Queued wake scene completed before playback");
         take(story, "artem_wakes");
-        require(story.stage().collected == 3, "Awake Artem did not count as 3/4");
+        int afterWake = story.saveAfterCutscene("artem_wakes");
+        story.completeClip("artem_wakes");
+        story.update(0f, runner, true);
+        NpcSystem.Actor awake = findStoryActor(cast, NpcSystem.ARTEM_APPEARANCE);
+        require(story.saveState() == afterWake && story.stage().collected == 3 && !awake.storyAsleep
+                        && awake.x == NpcSystem.ARTEM_STAND_X && awake.z == NpcSystem.ARTEM_STAND_Z,
+                "Finished or skipped wake scene must leave Artem standing and count him as 3/4");
+        story.restoreState(0x40002008);
+        require(story.stage() == BirthdayScenario.Stage.ARTEM_WAKING, "Legacy queued wake must still play");
+        take(story, "artem_wakes");
+        story.completeClip("artem_wakes");
+        require(story.stage() == BirthdayScenario.Stage.GRISHA_CALL, "Legacy queued wake lost the phone objective");
+        story.restoreState(BirthdayScenario.Stage.GRISHA_CALL.saveCode);
+        require("artem_wakes".equals(story.restorableClip("artem_wakes"))
+                        && story.stage() == BirthdayScenario.Stage.ARTEM_WAKING,
+                "Legacy active wake must resume before the phone objective");
+        story.restoreState(afterWake);
         Runner calling = new Runner(world);
         calling.grounded = false;
         require(!story.stage().hasMarker() && "Позвонить Грише".equals(story.action(calling, true))
@@ -457,6 +544,7 @@ public final class BirthdayScenarioCheck {
         reach(world, runner, story, BirthdayScenario.Stage.GRISHA_BALCONY);
         take(story, "grisha_balcony");
         require(story.stage().collected == 4, "The balcony scene did not count Grisha");
+        reach(world, runner, story, BirthdayScenario.Stage.DENIS_ROUTE);
         reach(world, runner, story, BirthdayScenario.Stage.CANAL_SNAKE);
         story.restoreState(story.saveState());
         take(story, "canal_lift");
@@ -478,8 +566,24 @@ public final class BirthdayScenarioCheck {
         require(story.checklist().contains("Собрано: 4/4"), "Checklist dropped a friend");
     }
 
+    private static void checkEarlyClinic(World world, NpcSystem cast, BirthdayScenario story) {
+        Runner runner = new Runner(world);
+        BirthdayScenario.Stage clinic = BirthdayScenario.Stage.CLINIC_BENCH;
+        stand(world, runner, clinic.x, clinic.z);
+        for (BirthdayScenario.Stage stage : BirthdayScenario.Stage.values()) {
+            if (stage.collected >= 3) continue;
+            story.restoreState(stage.saveCode);
+            story.update(DT, runner, true);
+            NpcSystem.Actor artem = findStoryActor(cast, NpcSystem.ARTEM_APPEARANCE);
+            require(artem.storyAsleep && Math.hypot(artem.x - NpcSystem.ARTEM_SLEEP_X,
+                    artem.z - NpcSystem.ARTEM_SLEEP_Z) < .015,
+                    "An early visit must find Artem sleeping on the bench: " + stage);
+        }
+    }
+
     private static void checkQueuedCanal(World world, Runner runner, BirthdayScenario story) {
         story.restoreState(0x4404000d); // 0.7.0 at the canal, with the balcony video still queued.
+        reach(world, runner, story, BirthdayScenario.Stage.DENIS_ROUTE);
         reach(world, runner, story, BirthdayScenario.Stage.CANAL_SNAKE);
         reach(world, runner, story, BirthdayScenario.Stage.CANAL_BUCKET);
         reach(world, runner, story, BirthdayScenario.Stage.CANAL_DOUSE);
@@ -571,13 +675,13 @@ public final class BirthdayScenarioCheck {
         runner.y += 3f;
         require(!story.interact(runner, true), "Interaction through another floor: " + expected);
         runner.y -= 3f;
-        require(story.action(runner, true) != null, "Blocked action: " + expected);
-        if (expected == BirthdayScenario.Stage.CANAL_SNAKE) {
+        require(java.util.Objects.equals(story.action(runner, true), expected.action), "Blocked action: " + expected);
+        if (expected == BirthdayScenario.Stage.CANAL_SNAKE || expected == BirthdayScenario.Stage.DENIS_ROUTE) {
             runner.x += 8f;
-            require(!story.approach(runner, true), "The snake started speaking from too far away");
+            require(!story.approach(runner, true), "Approach triggered from too far away: " + expected);
             runner.x -= 8f;
             require(!story.approach(runner, false) && story.approach(runner, true) && !story.approach(runner, true),
-                    "The snake should start exactly once on a grounded approach");
+                    "The approach should start exactly once when grounded: " + expected);
         } else {
             require(story.interact(runner, true), "Blocked action: " + expected);
         }

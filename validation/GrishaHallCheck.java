@@ -14,10 +14,11 @@ public final class GrishaHallCheck {
         checkProvocation(hall);
         checkApproachAttack(hall);
         checkGrabEscapeAndGuard(hall);
+        checkReadableAttacks(hall);
         checkCombo(hall);
         checkWinAndReset(hall);
         checkEquippedBlades(hall);
-        System.out.println("Grisha hall passed room physics, five-hit opponents, pursuit and rotating lunges, three hand knocks and the gated exit.");
+        System.out.println("Grisha hall passed room physics, 180 HP opponents, persistent falls, pursuit and rotating attacks, three hand knocks and the gated exit.");
     }
 
     private static void checkRoom(GrishaHall hall) {
@@ -90,13 +91,13 @@ public final class GrishaHallCheck {
         HeroVitals vitals = new HeroVitals();
         lineUp(hall, runner, first);
         HeroMelee melee = new HeroMelee();
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < 15; i++) {
             require(hall.bladeContact.hit(runner.x, runner.y, runner.z, first.x, first.y + 1f, first.z, .12f),
                     "first opponent should accept another clean strike after recovering");
             wait(hall, runner, vitals, melee, 42);
-            if (i < 4) require(hall.remaining() == 5, "a hallway opponent was defeated before the fifth clean blade hit");
+            if (i < 14) require(hall.remaining() == 5, "a hallway opponent was defeated before the fifteenth clean blade hit");
         }
-        require(hall.remaining() == 4, "five clean blade strikes should defeat one opponent");
+        require(hall.remaining() == 4, "fifteen 12 HP blade strikes should defeat one 180 HP opponent");
     }
 
     private static void checkApproachAttack(GrishaHall hall) {
@@ -166,6 +167,35 @@ public final class GrishaHallCheck {
         require(jumped && !hall.grabbed() && vitals.health() == 100, "front guard did not stop the attempted lunge");
     }
 
+    private static void checkReadableAttacks(GrishaHall hall) {
+        Runner runner = hall.enter();
+        HeroVitals vitals = new HeroVitals();
+        HeroMelee melee = new HeroMelee();
+        NpcSystem.Actor[] opponents = cast(hall);
+        lineUp(hall, runner, opponents[0]);
+        require(hall.meleeContact.hit(runner, 1.1f, 9), "provoke both attack types");
+        float[] pose = new float[32], extra = new float[5];
+        boolean lowDive = false, slapWindup = false, slapFollowThrough = false, slapContact = false;
+        for (int i = 0; i < 720; i++) {
+            int previousHealth = vitals.health();
+            tick(hall, runner, vitals, melee);
+            for (NpcSystem.Actor opponent : opponents) {
+                java.util.Arrays.fill(pose, 0f);
+                for (int at = 6; at < pose.length; at += 2) pose[at] = 1f;
+                hall.applyOpponentPose(opponent, pose, extra);
+                lowDive |= opponent.y > FLOOR + .30f && pose[5] > .29f && pose[7] < -.83f;
+                slapWindup |= extra[4] > .78f && pose[21] > .85f;
+                slapFollowThrough |= extra[4] < -.70f;
+                slapContact |= previousHealth - vitals.health() == 5 && !hall.grabbed()
+                        && Math.abs(extra[4]) < .35f && pose[20] < -.19f;
+            }
+            if (hall.grabbed()) hall.struggle(2);
+        }
+        require(lowDive, "the floor-level dive did not play its Blender pose");
+        require(slapWindup && slapFollowThrough, "the slap did not wind up to one side and visibly cross in front");
+        require(slapContact, "the opponent's slap never made a non-grabbing 5 HP contact");
+    }
+
     private static void checkCombo(GrishaHall hall) {
         Runner runner = hall.enter();
         HeroMelee melee = new HeroMelee();
@@ -196,8 +226,9 @@ public final class GrishaHallCheck {
         Runner runner = hall.enter();
         HeroVitals vitals = new HeroVitals();
         HeroMelee melee = new HeroMelee();
+        NpcSystem.Actor[] women = cast(hall);
         int swings = 0;
-        while (hall.remaining() > 0 && swings < 25) {
+        while (hall.remaining() > 0 && swings < 75) {
             NpcSystem.Actor target = null;
             for (int i = 0; i < NpcSystem.CAPACITY && target == null; i++) {
                 NpcSystem.Actor actor = hall.cast.actorAt(i);
@@ -205,14 +236,27 @@ public final class GrishaHallCheck {
             }
             require(target != null, "no opponent remained to defeat");
             lineUp(hall, runner, target);
+            vitals.restore(HeroVitals.MAX_HEALTH);
             require(hall.bladeContact.hit(runner.x, runner.y, runner.z, target.x, target.y + 1f, target.z, .12f),
                     "the remaining opponent did not accept the strike");
             wait(hall, runner, vitals, melee, 38);
             if (hall.grabbed()) hall.struggle(2);
             swings++;
         }
-        require(hall.remaining() == 0 && !hall.fighting() && vitals.alive() && swings == 25,
+        require(hall.remaining() == 0 && !hall.fighting() && vitals.alive() && swings == 75,
                 "the five opponents did not clear after repeated successful strikes");
+        wait(hall, runner, vitals, melee, 360);
+        for (NpcSystem.Actor woman : women) {
+            require(hall.cast.find(woman.id) == woman && woman.state == NpcSystem.State.DOWN
+                            && woman.fall >= .99f && woman.y == FLOOR && woman.speed == 0f,
+                    "a defeated opponent disappeared, stood up, or failed to finish lying down");
+        }
+        NpcSystem.Actor body = women[0];
+        require(!hall.bladeContact.hit(runner.x, runner.y, runner.z, body.x, body.y + 1f, body.z, .12f),
+                "a defeated opponent was still a combat target");
+        int crossing = hall.cast.spawn(NpcSystem.Kind.STORY, body.x, body.z, 0f, 0);
+        require(crossing >= 0, "a defeated opponent blocked a walking footprint");
+        hall.cast.removeStoryActor(crossing);
         checkDoor(hall, runner, vitals, melee);
 
         Runner reset = hall.enter();

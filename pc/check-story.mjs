@@ -18,8 +18,8 @@ const cutscenes = PearlCutscenes.create(data, collision);
 
 assert(data.clips.every(clip => Number.isFinite(clip.duration) && clip.duration > 0 && clip.cues?.length),
   "every story scene must have an exported in-game timeline");
-assert.deepEqual(data.stages.filter(stage => stage.trigger?.autoApproach).map(stage => stage.id), ["canal_snake"],
-  "the native approach rule starts the first snake scene");
+assert.deepEqual(data.stages.filter(stage => stage.trigger?.autoApproach).map(stage => stage.id),
+  ["denis_route", "canal_snake"], "the ride and snake approach advance as separate objectives");
 assert(!data.clips.some(clip => clip.id === "park_nastya"), "retired Nastya film must not reach the browser");
 assert.equal(code("mark_chase"), 2, "the old stage-two save opens the first chase");
 const oldParkSave = create({schema: data.schema, stage: 2, arrivalSeen: true, pending: ["park_nastya"]});
@@ -31,6 +31,18 @@ assert.equal(oldParkIntro.sceneTime(), 0, "old saves restart their pending scene
 assert(oldParkIntro.finish("park_mark"));
 assert.equal(oldParkIntro.clip(), null, "stage two cannot replay a taming event");
 assert.equal(oldParkIntro.current().id, "mark_chase");
+const bond = create({schema: data.schema, stage: code("mark_tame"), arrivalSeen: true, pending: ["mark_bond"]});
+assert(!bond.readNote() && bond.finish("mark_bond"));
+const unread = create(bond.save());
+assert.equal(unread.current().id, "mark_note");
+assert.equal(unread.current().note.text, "Денис, без вопросов, подойди к КБ, нужна твоя помощь. быстро.");
+assert.equal(unread.clip(), null);
+assert(unread.readNote() && !unread.readNote());
+assert.equal(create(unread.save()).current().id, "seryoga");
+const oldWake = create({schema: data.schema, stage: code("grisha_call"), arrivalSeen: true, pending: ["artem_wakes"]});
+assert.equal(oldWake.current().id, "artem_waking");
+assert(oldWake.current().pocketSeryoga && oldWake.finish("artem_wakes"));
+assert.equal(oldWake.current().id, "grisha_call");
 
 const revealId = "seryoga_ashtray";
 const reveal = data.clips.find(clip => clip.id === revealId);
@@ -44,12 +56,30 @@ const emerging = cutscenes.frame(revealFrame, reveal.cues.find(cue => cue.speake
 assert(emerging.thimble && emerging.actors.some(actor => actor.id === "seryoga" && !actor.hidden && actor.scale < .5),
   "the miniature Seryoga appears above the thimble");
 const epilogue = data.clips.find(clip => clip.id === "epilogue");
+const scene = id => data.clips.find(clip => clip.id === id);
+const poseAtClinic = (id, seconds) => cutscenes.frame(cutscenes.begin(scene(id), data.spawn), seconds, 15)
+  .actors.find(actor => actor.id === "artem");
+const asleep = data.cast.artem.asleep;
+assert.deepEqual(poseAtClinic("clinic_bench", 5).pose, asleep.pose);
+assert.deepEqual(poseAtClinic("artem_wakes", 0).pose, asleep.pose);
+assert.equal(poseAtClinic("artem_wakes", 6).y, asleep.y);
+const standingArtem = poseAtClinic("artem_wakes", 12.5);
+assert(Math.hypot(standingArtem.x - data.cast.artem.awake.x, standingArtem.z - data.cast.artem.awake.z) < .01
+  && Math.abs(standingArtem.y - data.cast.artem.awake.y) < .01, "Artem rises to his live position by the end");
 const epilogueText = epilogue.cues.map(cue => cue.caption).join(" ");
 assert(/навайбкод/i.test(epilogueText) && /сцежива/i.test(epilogueText), "the epilogue includes Artem's potion");
 const epilogueFrame = cutscenes.begin(epilogue, data.spawn);
 const actorAt = portion => cutscenes.frame(epilogueFrame, epilogue.duration * portion, 15).actors
   .find(actor => actor.id === "seryoga");
 assert(actorAt(.48).scale < .3 && actorAt(.88).scale === 1, "the preview shows Seryoga regain his height");
+for (const id of ["denis_party", "ending_director", "ending_fired", "epilogue", "credits"]) {
+  const shot = data.clips.find(clip => clip.id === id);
+  assert(!shot.cues.some(cue => cue.speaker === "liza" || /Лиза/.test(cue.caption)), id);
+  assert(!cutscenes.begin(shot, data.spawn).actors.some(actor => actor.id === "liza"), id);
+}
+assert(data.clips.find(clip => clip.id === "bakery_liza").cues.some(cue => cue.speaker === "liza"));
+assert.deepEqual(data.clips.find(clip => clip.id === "credits").cues.map(cue => cue.caption),
+  ["Жемчужная Плаза · Собрать пацанов"], "the credits omit the collected names");
 for (const stage of [code("seryoga_reveal"), code("pocket_route")]) {
   const restored = create({schema: data.schema, stage, arrivalSeen: true, pending: [revealId]});
   assert.equal(restored.clip(), revealId);
@@ -81,6 +111,7 @@ function finishAll(story, seen) {
     assert(story.finish(id) && !story.finish(id));
     seen.push(id);
   }
+  if (story.current().note) assert(story.readNote());
   return story;
 }
 
@@ -148,7 +179,7 @@ for (const director of [false, true]) {
     story = finishAll(story, seen);
     visited++;
   }
-  assert.equal(visited, 18);
+  assert.equal(visited, 19);
   assert.deepEqual(actions, route.actions);
   assert.deepEqual(seen, route.clips);
   assert.equal(story.current().id, "complete");
@@ -182,7 +213,29 @@ const arrivalOnGround = data.sceneHandoffs.grisha_balcony;
 const balcony = data.stages.find(stage => stage.id === "grisha_balcony");
 const grisha = arrivalOnGround.actors.find(actor => actor.id === "grisha");
 assert(grisha, "The handoff has Grisha next to Denis");
-assert.equal(arrivalOnGround.stage, code("canal_snake"));
+assert.equal(arrivalOnGround.stage, code("denis_route"));
+const denisRoute = data.stages.find(stage => stage.code === arrivalOnGround.stage);
+assert.equal(denisRoute.objective, "Идите до Дениса");
+assert.equal(denisRoute.marker, "");
+assert.equal(denisRoute.action, null);
+assert(denisRoute.pocketSeryoga && !denisRoute.pocketDestination && denisRoute.grishaCompanion);
+const oldCanal = {schema: data.schema, stage: code("canal_snake"), arrivalSeen: true, pending: []};
+assert.equal(create(oldCanal).current().id, "canal_snake");
+assert(create(oldCanal).current().grishaCompanion);
+const oldLanding = create({...oldCanal, pending: ["grisha_balcony"]});
+assert.equal(oldLanding.current().id, "denis_route");
+assert(oldLanding.finish("grisha_balcony"));
+assert.equal(oldLanding.current().id, "denis_route");
+const walkingDenis = {...arrivalOnGround.player, speed: 1.2};
+let following = cutscenes.followGrisha(null, walkingDenis, 0);
+assert.deepEqual(following, grisha);
+for (let i = 0; i < 60; ++i) {
+  walkingDenis.x += .02;
+  following = cutscenes.followGrisha(following, walkingDenis, 1 / 60);
+}
+assert(Math.hypot(following.x - grisha.x, following.z - grisha.z) > .6 &&
+  collision.walkable(following.x, following.z), "Grisha follows the player after landing on the exact map");
+assert(cutscenes.markForStage(denisRoute.id, walkingDenis, [following], denisRoute.grishaCompanion));
 const near = (value, expected) => assert(Math.abs(value - expected) < .001, `${value} differs from ${expected}`);
 for (const position of [arrivalOnGround.player, grisha]) {
   assert(collision.walkable(position.x, position.z, .43, position.y));

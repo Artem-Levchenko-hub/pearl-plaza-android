@@ -11,7 +11,6 @@ final class BirthdayScenario {
     // Game positions checked against World. The east park and its path use OSM 138470246 and 530097407.
     private static final float VLAD_X = -45.75f, VLAD_Z = 371.75f;
     private static final float CLINIC_X = -91.35f, CLINIC_Z = -247.50f;
-    private static final float CLINIC_SEAT_X = CLINIC_X + .035f, CLINIC_SEAT_Z = CLINIC_Z + .28f;
     // A story prop on the south approach to the surveyed storefront, OSM r2954300.
     static final float ASHTRAY_X = 8.05f, ASHTRAY_Z = 198.62f, ASHTRAY_BOWL = .896f;
     // OSM way 258783197. The story places entrance 5 on the surveyed courtyard facade.
@@ -26,10 +25,12 @@ final class BirthdayScenario {
     static final float GRISHA_VIEW_DISTANCE = 3.85f;
     static final float GRISHA_VIEW_HOUR = 12f;
     static final String DENIS_ADDRESS = "Адмирала Трибуца, 10 · Подъезд 6";
+    static final String SERYOGA_NOTE = "Денис, без вопросов, подойди к КБ, нужна твоя помощь. быстро.";
     // The entrance pin from Yandex Maps, outside the courtyard wall of OSM way 307078713.
     private static final float DENIS_ENTRY_X = 344.537235f, DENIS_ENTRY_Z = 166.780770f;
     // The balcony, corridor and apartment scenes use the playable outdoor approaches.
     private static final float SNAKE_X = -44f, SNAKE_Z = 367.65f;
+    private static final float DENIS_ROUTE_X = -49.25f, DENIS_ROUTE_Z = 369.20f;
     static final float CANAL_POUR_X = -44.92f, CANAL_POUR_Z = 369.25f;
     static final float CANAL_POUR_YAW = .52183178f, CANAL_POUR_REACH = .65f;
     private static final String[] FRIENDS = {
@@ -86,12 +87,15 @@ final class BirthdayScenario {
         MARK_CHASE_LAST(26, "Догони Марка ещё раз", "Приручить Марка", MarkEncounter.ROUTES[1][0]),
         MARK_TAME(25, 0, "Марк начинает доверять Денису", "", null,
                 MarkEncounter.bondPlace()[0], MarkEncounter.bondPlace()[1], 0f, Clip.MARK_BOND),
+        MARK_NOTE(29, 1, "Прочитай записку Серёги", "", null,
+                MarkEncounter.bondPlace()[0], MarkEncounter.bondPlace()[1]),
         SERYOGA(3, 1, "Найди Серёгу у КБ на Трибуца, 7", "КБ · Трибуца, 7", "Заглянуть в пепельницу", ASHTRAY_X, ASHTRAY_Z),
         SERYOGA_REVEAL(27, 1, "Поговори с Серёгой", "", null, ASHTRAY_X, ASHTRAY_Z, 0f, Clip.SERYOGA_ASH_TRAY),
         POCKET_ROUTE(4, 2, "Сверь путь к поликлинике", "Путь к поликлинике", "Спросить дорогу", -10.17f, 191.00f),
         CLINIC_BENCH(5, 2, "Найди Артёма у поликлиники", "Лавочка", "Попробовать разбудить", CLINIC_X, CLINIC_Z),
         BAKERY_LIZA(6, 2, "Зайди к Лизе за хлебом", "Хлебник", "Купить хлеб у Лизы", -88.35f, 185.10f),
         ARTEM_WAKE(7, 2, "Разбуди Артёма хлебом", "Лавочка", "Поднести хлеб", CLINIC_X, CLINIC_Z),
+        ARTEM_WAKING(30, 2, "Артём просыпается", "", null, CLINIC_X, CLINIC_Z, 0f, Clip.ARTEM_WAKES),
         GRISHA_CALL(8, 3, "Позвони Грише", "", "Позвонить Грише", 0f, 0f),
         GRISHA_WAIT(9, 3, "Дождись Гришу во дворе на Черокова, 22", "Двор Гриши", "Подождать", GRISHA_YARD_X, GRISHA_YARD_Z),
         GRISHA_HALL(10, 3, "Зайди в пятый подъезд", "Подъезд 5 · Черокова, 22", "Войти в подъезд",
@@ -99,6 +103,7 @@ final class BirthdayScenario {
         VLAD_AGAIN(11, 3, "Найди Владоса у Плазы и попроси помощи", "Влад", "Поговорить с Владом", VLAD_X, VLAD_Z),
         GRISHA_BALCONY(12, 3, "Отвези подругу Влада к балкону Гриши", "Балкон · 6-й этаж", "Отправить приглашение",
                        GRISHA_BALCONY_APPROACH_X, GRISHA_BALCONY_APPROACH_Z),
+        DENIS_ROUTE(31, 4, "Идите до Дениса", "", null, DENIS_ROUTE_X, DENIS_ROUTE_Z),
         CANAL_SNAKE(13, 4, "Подойди к змею у канала", "Змей у канала", "Попробовать поднять", SNAKE_X, SNAKE_Z),
         CANAL_BUCKET(14, 4, "Возьми ведро с водой", "Ведро", "Взять ведро", -54f, 367.65f),
         CANAL_DOUSE(15, 4, "Полей змея холодной водой", "Змей у канала", "Полить водой", CANAL_POUR_X, CANAL_POUR_Z),
@@ -144,16 +149,22 @@ final class BirthdayScenario {
             this.finishesWith = finishesWith;
         }
 
-        boolean hasMarker() { return action != null && !phoneAction(); }
+        boolean hasMarker() { return this == DENIS_ROUTE || action != null && !phoneAction(); }
         boolean phoneAction() { return this == GRISHA_CALL; }
         boolean chasingMark() { return this == MARK_CHASE || this == MARK_CHASE_LAST; }
         int chaseLeg() { return this == MARK_CHASE_LAST ? 1 : 0; }
 
         boolean hasPocketSeryoga() {
-            return this == CANAL_POUR || saveCode >= POCKET_ROUTE.saveCode && saveCode <= EPILOGUE.saveCode;
+            return this == CANAL_POUR || this == ARTEM_WAKING || this == DENIS_ROUTE
+                    || saveCode >= POCKET_ROUTE.saveCode && saveCode <= EPILOGUE.saveCode;
         }
 
-        boolean hasPocketDestination() { return hasPocketSeryoga() && hasMarker(); }
+        boolean hasPocketDestination() { return this != DENIS_ROUTE && hasPocketSeryoga() && hasMarker(); }
+
+        boolean hasGrishaCompanion() {
+            return this == DENIS_ROUTE || this == CANAL_POUR
+                    || saveCode >= CANAL_SNAKE.saveCode && saveCode <= DENIS_HOME.saveCode;
+        }
 
         String pocketHint(float fromX, float fromZ, float yaw) {
             if (!hasPocketDestination()) return null;
@@ -188,9 +199,26 @@ final class BirthdayScenario {
     Stage stage() { return stage; }
     String subtitle() { return subtitle; }
     NpcSystem.Actor vladActor() { return cast.find(vlad); }
+    NpcSystem.Actor grishaActor() { return cast.find(grisha); }
     boolean hasTamedMark() { return stage.collected >= 1; }
+    boolean hasUnreadSeryogaNote() { return stage == Stage.MARK_NOTE; }
 
-    String restorableClip(String id) {
+    static boolean savesUnreadSeryogaNote(int saved) {
+        return (saved & STAGE_MASK) == Stage.MARK_NOTE.saveCode;
+    }
+
+    synchronized boolean readSeryogaNote() {
+        if (!hasUnreadSeryogaNote()) return false;
+        advance(Stage.SERYOGA, null);
+        return true;
+    }
+
+    synchronized String restorableClip(String id) {
+        if (Clip.ARTEM_WAKES.id.equals(id)) {
+            if (stage == Stage.GRISHA_CALL) stage = Stage.ARTEM_WAKING;
+            if (stage != Stage.ARTEM_WAKING) return null;
+        }
+        if (Clip.GRISHA_BALCONY.id.equals(id) && stage == Stage.CANAL_SNAKE) stage = Stage.DENIS_ROUTE;
         if ((Clip.PARK_MARK.id.equals(id) && stage != Stage.MARK_CHASE)
                 || (Clip.MARK_BOND.id.equals(id) && stage != Stage.MARK_TAME)
                 || (Clip.SERYOGA_ASH_TRAY.id.equals(id) && stage != Stage.SERYOGA_REVEAL && stage != Stage.POCKET_ROUTE)
@@ -241,6 +269,11 @@ final class BirthdayScenario {
                 if (candidate != Stage.MARK_CHASE) pendingClips &= ~Clip.PARK_MARK.bit;
                 if (candidate != Stage.SERYOGA_REVEAL && candidate != Stage.POCKET_ROUTE)
                     pendingClips &= ~Clip.SERYOGA_ASH_TRAY.bit;
+                if (candidate == Stage.GRISHA_CALL && (pendingClips & Clip.ARTEM_WAKES.bit) != 0)
+                    stage = Stage.ARTEM_WAKING;
+                if (stage != Stage.ARTEM_WAKING) pendingClips &= ~Clip.ARTEM_WAKES.bit;
+                if (candidate == Stage.CANAL_SNAKE && (pendingClips & Clip.GRISHA_BALCONY.bit) != 0)
+                    stage = Stage.DENIS_ROUTE;
                 arrivalSeen = (saved & ARRIVAL_SEEN) != 0;
             }
             return;
@@ -271,8 +304,9 @@ final class BirthdayScenario {
         Clip expected = stage.finishesWith;
         if (expected == null || !expected.id.equals(id) || (pendingClips & expected.bit) != 0) return stage;
         switch (stage) {
-            case MARK_TAME: return Stage.SERYOGA;
+            case MARK_TAME: return Stage.MARK_NOTE;
             case SERYOGA_REVEAL: return Stage.POCKET_ROUTE;
+            case ARTEM_WAKING: return Stage.GRISHA_CALL;
             case CANAL_POUR: return Stage.DENIS_HOME;
             case PARTY_DIRECTOR: return Stage.ENDING_DIRECTOR;
             case PARTY_FIRED: return Stage.ENDING_FIRED;
@@ -308,7 +342,7 @@ final class BirthdayScenario {
 
     synchronized void update(float dt, Runner runner, boolean onFoot, float vladDance) {
         updateDialogue(dt);
-        updateArtem(dt, runner);
+        updateArtem(runner);
         if (vlad < 0 && near(runner, VLAD_X, VLAD_Z, ACTOR_RANGE)) {
             vlad = cast.spawn(NpcSystem.Kind.STORY, VLAD_X, VLAD_Z, .9f, VLAD_APPEARANCE);
         }
@@ -320,31 +354,39 @@ final class BirthdayScenario {
         else if (stage.chasingMark()) mark.pursue(dt, runner, stage.chaseLeg(), onFoot);
         else if (stage == Stage.MARK_TAME) mark.bond(runner);
         else if (hasTamedMark()) mark.follow(dt, runner, onFoot);
-        if (grisha < 0 && stage.collected == FRIENDS.length && near(runner, GRISHA_LANDING_X, GRISHA_LANDING_Z, ACTOR_RANGE)) {
+        NpcSystem.Actor passenger = mark.guest();
+        if (grisha < 0 && stage.hasGrishaCompanion() && (passenger == null || passenger.appearance != NpcSystem.GRISHA_APPEARANCE)
+                && near(runner, GRISHA_LANDING_X, GRISHA_LANDING_Z, ACTOR_RANGE)) {
             grisha = cast.spawn(NpcSystem.Kind.STORY, GRISHA_LANDING_X, GRISHA_LANDING_Z,
                                 GRISHA_LANDING_HEADING, NpcSystem.GRISHA_APPEARANCE);
         }
     }
 
-    private void updateArtem(float dt, Runner runner) {
-        boolean resting = stage == Stage.CLINIC_BENCH || stage == Stage.BAKERY_LIZA || stage == Stage.ARTEM_WAKE;
+    private void updateArtem(Runner runner) {
+        boolean resting = stage.collected < 3;
         if (!resting && stage != Stage.GRISHA_CALL) {
             if (artem >= 0) cast.removeStoryActor(artem);
             artem = -1;
             return;
         }
-        if (artem < 0 && near(runner, CLINIC_X, CLINIC_Z, ACTOR_RANGE)) {
-            artem = cast.spawn(NpcSystem.Kind.STORY, CLINIC_SEAT_X, CLINIC_SEAT_Z,
-                               (float) (Math.PI / 2.), NpcSystem.ARTEM_APPEARANCE);
-            NpcSystem.Actor newcomer = cast.find(artem);
-            if (newcomer != null) newcomer.storyCrouch = resting ? .96f : 0f;
+        NpcSystem.Actor current = cast.find(artem);
+        if (current != null) {
+            if (current.storyAsleep == resting) return;
+            cast.removeStoryActor(artem);
         }
-        NpcSystem.Actor actor = cast.find(artem);
-        if (actor != null && !resting) actor.storyCrouch *= Math.max(0f, 1f - dt * 5f);
+        artem = -1;
+        if (near(runner, CLINIC_X, CLINIC_Z, ACTOR_RANGE)) {
+            float x = resting ? NpcSystem.ARTEM_SLEEP_X : NpcSystem.ARTEM_STAND_X;
+            float z = resting ? NpcSystem.ARTEM_SLEEP_Z : NpcSystem.ARTEM_STAND_Z;
+            float heading = resting ? 0f : NpcSystem.ARTEM_STAND_HEADING;
+            artem = cast.spawn(NpcSystem.Kind.STORY, x, z, heading, NpcSystem.ARTEM_APPEARANCE);
+            NpcSystem.Actor spawned = cast.find(artem);
+            if (spawned != null) spawned.storyAsleep = resting;
+        }
     }
 
     synchronized boolean approach(Runner runner, boolean available) {
-        return stage == Stage.CANAL_SNAKE && interact(runner, available);
+        return (stage == Stage.DENIS_ROUTE || stage == Stage.CANAL_SNAKE) && interact(runner, available);
     }
 
     synchronized String action(Runner runner, boolean available) {
@@ -395,9 +437,7 @@ final class BirthdayScenario {
                 advance(Stage.ARTEM_WAKE, Clip.BAKERY_LIZA);
                 break;
             case ARTEM_WAKE:
-                advance(Stage.GRISHA_CALL, Clip.ARTEM_WAKES,
-                        "Артём: Пройду медкомиссию и навайбкодю зелье.",
-                        "Артём: На дне рождения излечу этого пиздюшка.");
+                advance(Stage.ARTEM_WAKING, Clip.ARTEM_WAKES);
                 break;
             case GRISHA_CALL:
                 advance(Stage.GRISHA_WAIT, Clip.GRISHA_CALL);
@@ -416,9 +456,12 @@ final class BirthdayScenario {
                 advance(Stage.GRISHA_BALCONY, Clip.VLAD_AGAIN);
                 break;
             case GRISHA_BALCONY:
-                advance(Stage.CANAL_SNAKE, Clip.GRISHA_BALCONY,
+                advance(Stage.DENIS_ROUTE, Clip.GRISHA_BALCONY,
                         "Гриша: Вот что значит летать на ушах!",
-                        "Денис: Все в сборе. Пойдём вдоль канала.");
+                        "Денис: Все в сборе. Поехали ко мне.");
+                break;
+            case DENIS_ROUTE:
+                advance(Stage.CANAL_SNAKE, null);
                 break;
             case CANAL_SNAKE:
                 advance(Stage.CANAL_BUCKET, Clip.CANAL_LIFT);

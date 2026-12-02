@@ -8,6 +8,7 @@ import java.util.EnumSet;
 public final class LiveCutsceneCheck {
     private static final float DT = 1f / 60f;
     private static final int VLAD_CAST_SLOT = 13; // CAST_SLOT in export_live_cutscenes.py
+    private static final int LIZA_CAST_SLOT = 6;
 
     private static void require(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
@@ -52,7 +53,8 @@ public final class LiveCutsceneCheck {
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.POCKET_ROUTE, 5_900, 3) == 0
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.POCKET_ROUTE, 5_900, 4) == 5_900
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.ARTEM_WAKES, 10_500, 4) == 0
-                        && LiveCutscene.resumePosition(LiveCutscene.Shot.ARTEM_WAKES, 10_500, 5) == 10_500
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.ARTEM_WAKES, 10_500, 9) == 0
+                        && LiveCutscene.resumePosition(LiveCutscene.Shot.ARTEM_WAKES, 10_500, 10) == 10_500
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.VLAD_FIRST, 4_350, 2) == 4_350
                         && LiveCutscene.resumePosition(LiveCutscene.Shot.EPILOGUE, 6_200, 1) == 6_200,
                 "Only changed scene timelines restart when coming from a previous release");
@@ -109,6 +111,9 @@ public final class LiveCutsceneCheck {
         require(afterCredits.caption().equals("Серёга: Ну что, до встречи во второй части!")
                         && afterCredits.shot.duration >= 7f,
                 "The second recording follows at its recorded pace");
+        require(new LiveCutscene(LiveCutscene.Shot.CREDITS, 2_000).caption() != null
+                        && new LiveCutscene(LiveCutscene.Shot.CREDITS, 7_000).caption() == null,
+                "Credits present the title without the cast list");
         LiveCutscene.Shot epilogue = LiveCutscene.Shot.EPILOGUE;
         require(new LiveCutscene(epilogue, 10_700).caption() == null
                         && new LiveCutscene(epilogue, 13_668).caption()
@@ -148,6 +153,15 @@ public final class LiveCutsceneCheck {
         tame.composeMark(0f, 0f, 0f, 1.3f, 0f, tameView);
         require(tameView[3] > .45f && tameView[3] < .85f && Math.abs(tameView[2]) > 3.2f,
                 "the tame scene frames both actors across their line of sight");
+        LiveCutscene note = new LiveCutscene(LiveCutscene.Shot.MARK_BOND, 8_450);
+        require("Марк: Серёга просил передать тебе записку. Держи.".equals(note.caption())
+                        && note.speaker() == LiveCutscene.Speaker.MARK && note.cameraWeight() == 1f,
+                "Mark speaks and hands over the note in the close-up before returning to play");
+        require(new LiveCutscene(LiveCutscene.Shot.SERYOGA, 0).cameraWeight() == 1f,
+                "the ashtray is visible on the opening frame");
+        require("Прохожий: Ебать, пепельница разговаривает."
+                        .equals(new LiveCutscene(LiveCutscene.Shot.SERYOGA, 5_850).caption()),
+                "the passerby reacts when the cigarette touches the ashtray");
         LiveCutscene opening = new LiveCutscene(LiveCutscene.Shot.OPENING, 0);
         require(opening.cameraWeight() == 0f && opening.walk() == 0f, "opening takes over without a snap");
         for (int i = 0; i < 170; i++) opening.advance(DT);
@@ -163,7 +177,9 @@ public final class LiveCutsceneCheck {
         require(returned.speaker() == LiveCutscene.Speaker.DENIS && returned.caption().contains("одолжи"),
                 "Denis makes the request before the guest says anything");
         returned.advance(3.3f);
-        require(returned.speaker() == LiveCutscene.Speaker.VLAD, "Vlad addresses the guest after Denis asks");
+        require(returned.speaker() == LiveCutscene.Speaker.VLAD
+                        && "Влад: Садись с Денисом, помоги ему.".equals(returned.caption()),
+                "Vlad asks only the guest to ride with Denis after the request");
         returned.advance(2.6f);
         require(returned.speaker() == LiveCutscene.Speaker.GIRL && returned.caption().contains("сяду за тобой"),
                 "the guest agrees to sit behind Denis");
@@ -204,19 +220,23 @@ public final class LiveCutsceneCheck {
             require(Math.abs(shot.duration - data.duration()) <= 1f / data.hz + .001f,
                     "Duration mismatch in " + shot.id);
             require(shot.cues.length > 0, "Dialogue missing in " + shot.id);
-            boolean withoutVlad = partySequence.contains(shot);
-            if (withoutVlad) {
+            boolean partyScene = partySequence.contains(shot);
+            if (partyScene) {
                 for (LiveCutscene.Cue cue : shot.cues)
                     require(cue.speaker != LiveCutscene.Speaker.VLAD && !cue.caption.contains("Влад")
+                                    && cue.speaker != LiveCutscene.Speaker.LIZA && !cue.caption.contains("Лиза")
                                     && !cue.caption.contains("опаздывает"),
                             "A removed party subtitle returned in " + shot.id);
             }
             for (int frame = 0; frame < data.frameCount; frame++) {
                 BirthdayStageData.Frame view = data.sample((frame + .25f) / data.hz);
                 require(view.npcCount + view.dogCount > 0 || view.hero.present, "No cast in " + shot.id);
-                if (withoutVlad) {
-                    for (int i = 0; i < view.npcCount; i++)
-                        require(view.npcs[i].id >>> 4 != VLAD_CAST_SLOT, "Vlad cast slot in " + shot.id);
+                if (partyScene) {
+                    for (int i = 0; i < view.npcCount; i++) {
+                        int castSlot = view.npcs[i].id >>> 4;
+                        require(castSlot != VLAD_CAST_SLOT && castSlot != LIZA_CAST_SLOT,
+                                "A removed character appears in " + shot.id);
+                    }
                 }
             }
             frameCount += data.frameCount;
@@ -234,6 +254,18 @@ public final class LiveCutsceneCheck {
                 BirthdayStageData.Frame windup = data.sample(1.74f);
                 require(windup.dogCount == 1 && windup.hero.present && windup.hero.hands[3] > .95f
                         && windup.hero.hands[7] > .95f, "Both hands and Mark appear before release");
+                float doorwayX = -560.91f;
+                int guest = BirthdayStageData.VLAD_GUEST_MODEL;
+                require(actor(data.sample(6.52f), guest).pose[0] > doorwayX
+                                && actor(data.sample(6.73f), guest).pose[0] < doorwayX,
+                        "The guest passes through the open door");
+                require(actor(data.sample(7.08f), guest).pose[0] < doorwayX - 1.5f
+                                && data.sample(7.39f).npcCount == 0,
+                        "The guest reaches the rear room and disappears before Grisha enters the shot");
+                require(actor(data.sample(7.65f), 1).pose[0] < doorwayX
+                                && actor(data.sample(7.79f), 1).pose[0] > doorwayX
+                                && actor(data.sample(8.43f), 1).pose[1] > 16.1f,
+                        "Grisha runs out about a second later and jumps straight from the balcony");
                 require(Math.abs(actor(data.sample(9.36f), 1).extra[4] - actor(data.sample(9.55f), 1).extra[4]) > .4f,
                         "The same ears flap through the flight");
                 require(Math.abs(data.sample(13.82f).camera[3] - BirthdayScenario.Stage.GRISHA_BALCONY.x) < .02f,

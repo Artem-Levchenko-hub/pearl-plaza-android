@@ -16,18 +16,19 @@ final class LiveCutscene {
                 new Cue(4.65f, 8.15f, Speaker.VLAD, "Влад: В парке много собак. Посмотри, не затерялся ли там Марк.")),
         VLAD_RETURN("vlad_again", 12.5f,
                 new Cue(1.38f, 4.94f, Speaker.DENIS, "Денис: Влад, одолжи мне одну девушку. Надо выманить Гришу."),
-                new Cue(5.07f, 7.46f, Speaker.VLAD, "Влад: Съезди с Денисом. Он покажет балкон."),
+                new Cue(5.07f, 7.46f, Speaker.VLAD, "Влад: Садись с Денисом, помоги ему."),
                 new Cue(7.59f, 10.07f, Speaker.GIRL, "Подруга Влада: Хорошо, Денис. На Марке сяду за тобой.")),
         MARK_MEET("park_mark", 4.3f,
                 new Cue(.36f, 2.15f, Speaker.DENIS, "Денис: Марк? Иди сюда!"),
                 new Cue(2.24f, 4.23f, Speaker.DENIS, "Денис: Опять рванёт. За ним!")),
-        MARK_BOND("mark_bond", 5.6f,
+        MARK_BOND("mark_bond", 9.05f,
                 new Cue(.33f, 2.82f, Speaker.DENIS, "Денис: Спокойно, Марк. Видишь, я свой."),
-                new Cue(2.97f, 5.49f, Speaker.DENIS, "Денис: Молодец. Поедем вместе за Серёгой.")),
+                new Cue(2.97f, 5.49f, Speaker.DENIS, "Денис: Молодец. Поедем вместе за Серёгой."),
+                new Cue(5.72f, 8.91f, Speaker.MARK, "Марк: Серёга просил передать тебе записку. Держи.")),
         SERYOGA("seryoga_ashtray", 34.5f,
                 new Cue(.80f, 2.95f, Speaker.NONE, "Улица Адмирала Трибуца, 7"),
                 new Cue(2.98f, 5.70f, Speaker.SERYOGA, "Серёга: Ну ёбаный в рот! Я тут, блять, сижу нахуй!"),
-                new Cue(5.76f, 7.71f, Speaker.PASSERBY, "Прохожий: Пепельница разговаривает?.."),
+                new Cue(5.76f, 7.71f, Speaker.PASSERBY, "Прохожий: Ебать, пепельница разговаривает."),
                 new Cue(7.80f, 9.63f, Speaker.DENIS, "Денис: Серёга? Ты куда пропал?"),
                 new Cue(9.80f, 13.30f, Speaker.SERYOGA, "Серёга: Да я джинна нахуй послал. Он меня и уменьшил."),
                 new Cue(13.52f, 15.33f, Speaker.SERYOGA, "Серёга: Ну, за удачу."),
@@ -93,8 +94,7 @@ final class LiveCutscene {
                 new Cue(5.2083f, 6.67f, Speaker.NONE, "Все: С днём рождения!")),
         ENDING_DIRECTOR("ending_director", 14.6f, true,
                 new Cue(.20f, 1.85f, Speaker.NONE, "Все территории собраны"),
-                new Cue(2.15f, 5.78f, Speaker.DENIS, "Денис: Все точки наши. Я всё ещё директор «Яндекс Лавки»!"),
-                new Cue(11.12f, 13.56f, Speaker.LIZA, "Лиза: Деньги в сторону. Тут ещё полный стол!")),
+                new Cue(2.15f, 5.78f, Speaker.DENIS, "Денис: Все точки наши. Я всё ещё директор «Яндекс Лавки»!")),
         ENDING_FIRED("ending_fired", 15f, true,
                 new Cue(.20f, 2.12f, Speaker.NONE, "Территории собраны не все"),
                 new Cue(2.34f, 5.44f, Speaker.DENIS, "Денис: Меня уволили. Из запасов батон и водка."),
@@ -108,8 +108,7 @@ final class LiveCutscene {
                 new Cue(13.125f + EPILOGUE_DRINK_EXTRA, 15.5417f + EPILOGUE_DRINK_EXTRA,
                         Speaker.GRISHA, "Гриша: Напёрсток-то ему оставьте.")),
         CREDITS("credits", 9.45f, true,
-                new Cue(.10f, 2.42f, Speaker.NONE, "Жемчужная Плаза · Собрать пацанов"),
-                new Cue(6.45f, 9.41f, Speaker.NONE, "Денис, Марк, Серёга · Артём, Гриша и Лиза")),
+                new Cue(.10f, 2.42f, Speaker.NONE, "Жемчужная Плаза · Собрать пацанов")),
         POST_CREDITS("post_credits", 7.0f, true,
                 new Cue(.10f, 1.20f, Speaker.NONE, "Чуть раньше, у КБ"),
                 new Cue(1.20f, 3.86f, Speaker.SERYOGA, "Серёга: Джинна встретите? Пошлите его нахуй!"),
@@ -174,7 +173,7 @@ final class LiveCutscene {
         time = Math.max(0f, Math.min(shot.duration - .05f, positionMillis / 1000f));
     }
 
-    static final int TIMELINE_REVISION = 9;
+    static final int TIMELINE_REVISION = 10;
 
     static int resumePosition(Shot shot, int position, int timelineRevision) {
         if (shot == null || timelineRevision == 0 && (shot.authored || shot == Shot.SERYOGA)) return 0;
@@ -188,6 +187,7 @@ final class LiveCutscene {
         if (timelineRevision < 7 && (shot == Shot.CANAL_LIFT || shot == Shot.CANAL_BUCKET
                 || shot == Shot.CANAL_SNAKE || shot == Shot.DENIS_DOOR || shot == Shot.DENIS_PARTY)) return 0;
         if (timelineRevision < 8 && (shot == Shot.CANAL_LIFT || shot == Shot.POST_CREDITS)) return 0;
+        if (timelineRevision < 10 && (shot == Shot.GRISHA_BALCONY || shot == Shot.ARTEM_WAKES)) return 0;
         if (timelineRevision < 9 && shot == Shot.EPILOGUE && position > EPILOGUE_DRINK_START_MS) {
             float completed = Math.min(1f, (position - EPILOGUE_DRINK_START_MS) / (float) EPILOGUE_DRINK_LENGTH_MS);
             int oldDuration = Math.round((shot.duration - EPILOGUE_DRINK_EXTRA) * 1_000f);
@@ -263,7 +263,9 @@ final class LiveCutscene {
         if (shot.authored) return 1f;
         if (skipAge >= 0f) return skipWeight * (1f - smooth(skipAge / RETURN_SECONDS));
         float t = time;
-        return smooth(t / .95f) * (1f - smooth((t - (shot.duration - 1.25f)) / 1.25f));
+        float entrance = shot == Shot.SERYOGA ? 1f : smooth(t / .95f);
+        float exitDuration = shot == Shot.MARK_BOND ? .50f : 1.25f;
+        return entrance * (1f - smooth((t - (shot.duration - exitDuration)) / exitDuration));
     }
 
     float walk() {

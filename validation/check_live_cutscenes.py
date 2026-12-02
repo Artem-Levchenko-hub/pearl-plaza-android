@@ -54,8 +54,9 @@ def check(apk):
     scenes = {f'story/{name}.bin' for name in stages | {'props'}} | {'story/ink.png', 'seryoga-thimble.bin'}
     scenes.update(f'story/{name}' for name in EXTERIORS)
     scenes.add(f'story/{DENIS_ENTRANCE}')
-    scenes.update({'mark-dog.bin', 'grisha-hall.json'})
+    scenes.update({'mark-dog.bin', 'grisha-hall.json', 'grisha-hall-poses.bin'})
     music = 'story-audio/grisha_hall_fight.ogg'
+    play_voice = {f'res/raw/denis_{scene}.ogg' for scene in ('mark_chase', 'clinic_bench', 'grisha_wait', 'grisha_balcony')}
 
     with ZipFile(apk) as archive:
         if any(name.lower().endswith('.mp4') for name in archive.namelist()):
@@ -66,7 +67,10 @@ def check(apk):
                 raise ValueError(f'{name} needs an openable audio file descriptor')
             if archive.read(info) != (ROOT / name).read_bytes():
                 raise ValueError(f'{name} differs from its source asset')
-    print(f'{len(stages)} 3D sets, {len(audio)} voice tracks, the hallway score and three story façades verified.')
+        for name in sorted(play_voice):
+            if archive.read(name) != (ROOT.parent / name).read_bytes():
+                raise ValueError(f'{name} differs from its gameplay voice asset')
+    print(f'{len(stages)} 3D sets, {len(audio)} scene tracks, {len(play_voice)} gameplay voices and hallway assets verified.')
 
 
 if __name__ == '__main__':

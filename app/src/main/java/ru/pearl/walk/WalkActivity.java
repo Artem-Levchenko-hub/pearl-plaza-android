@@ -22,8 +22,10 @@ import android.view.*;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -36,6 +38,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private static final String BIRTHDAY_CUTSCENE="birthdayFilm", CUTSCENE_POSITION="birthdayFilmPosition";
     private static final String LIVE_TIMELINE="birthdayTimelineRevision", LEGACY_TIMELINE="birthdayLiveTimeline";
     private static final String LIVE_POSE_CLIP="birthdayLivePose", MARK_CHASE="birthdayMarkChase";
+    private static final String SERYOGA_NOTE_POSE="mark_note", SERYOGA_NOTE_TITLE="Записка от Серёги";
     private static final String[] LIVE_POSE_FIELDS={"x","y","z","yaw","heading","pitch","cameraDistance"};
     private GLSurfaceView surface;
     private NpcVoiceInput voiceInput;
@@ -43,6 +46,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private long nextVoiceCheck;
     private Scene scene;
     private BirthdayStageAudio birthdayAudio;
+    private DenisStoryVoice denisVoice;
     private GameUpdates updates;
     private TextView updateStatus;
     private HallMusic hallMusic;
@@ -78,6 +82,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         updates.start();
         try{scene=new Scene(this,new World(this));}catch(Exception e){throw new IllegalStateException(e);}
         birthdayAudio=new BirthdayStageAudio(this);
+        denisVoice=new DenisStoryVoice(this);
         hallMusic=new HallMusic(this);
         hallDoorAudio=new HallDoorAudio(this);
         SharedPreferences saved=getPreferences(MODE_PRIVATE);
@@ -147,7 +152,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height){}
             @Override public void surfaceDestroyed(SurfaceHolder holder){
                 hasSurface=false;hintedFps=-1;
-                birthdayAudio.stop();hallMusic.stop();hallDoorAudio.pause();
+                birthdayAudio.stop();denisVoice.pause();hallMusic.stop();hallDoorAudio.pause();
                 stopVoice();resetInteraction();nextFrame();
             }
         });
@@ -271,6 +276,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
 
     private void resumeAfterCheckpoint(){
         checkpointBusy=false;
+        denisVoice.stop();
         nextVoiceCheck=0;
         resetInteraction();applyProfile();nextFrame();immersive();
     }
@@ -305,17 +311,21 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         }
     }
     private void openPanel(AlertDialog dialog){
+        openPanel(dialog,null);
+    }
+    private void openPanel(AlertDialog dialog,Runnable afterDismiss){
         panel=dialog;
         dialog.setOnKeyListener((d,key,event)->{
             if(key!=KeyEvent.KEYCODE_ESCAPE)return false;
             if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0)d.dismiss();
             return true;
         });
-        birthdayAudio.stop();hallMusic.stop();hallDoorAudio.pause();
+        birthdayAudio.stop();denisVoice.pause();hallMusic.stop();hallDoorAudio.pause();
         stopVoice();resetInteraction();applyProfile();nextFrame();
         dialog.setOnDismissListener(d->{
             if(panel!=dialog)return;
             panel=null;
+            if(afterDismiss!=null&&!isFinishing()&&!isDestroyed())afterDismiss.run();
             scene.resetPresentationTime();
             nextVoiceCheck=0;
             resetInteraction();applyProfile();nextFrame();
@@ -353,14 +363,46 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             getPreferences(MODE_PRIVATE).edit().putInt("inventory",scene.inventory.saveState()).apply();
     }
 
+    private void showSeryogaNote(boolean delivered){
+        float density=getResources().getDisplayMetrics().density;
+        TextView paper=new TextView(this);
+        paper.setText(BirthdayScenario.SERYOGA_NOTE);
+        paper.setTextSize(22f);
+        paper.setTypeface(Typeface.create("serif",Typeface.NORMAL));
+        paper.setTextColor(0xff3b2b24);
+        paper.setLineSpacing(3*density,1f);
+        int padding=Math.round(22*density);
+        paper.setPadding(padding,padding,padding,padding);
+        GradientDrawable surface=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xfffbf1d8,0xffead7a9});
+        surface.setCornerRadius(4*density);
+        surface.setStroke(Math.max(1,Math.round(density)),0xffbca376);
+        paper.setBackground(surface);
+        ScrollView page=new ScrollView(this);
+        int margin=Math.round(18*density);
+        page.setPadding(margin,Math.round(6*density),margin,Math.round(8*density));
+        page.addView(paper,new FrameLayout.LayoutParams(-1,-2));
+        AlertDialog note=new AlertDialog.Builder(this).setTitle(SERYOGA_NOTE_TITLE).setView(page)
+                .setPositiveButton(delivered?"К КБ":"К игре",null).create();
+        note.setCanceledOnTouchOutside(false);
+        openPanel(note,delivered?()->{
+            if(scene.birthday.readSeryogaNote())storeBirthdayProgress();
+        }:null);
+    }
+
     private void showInventory(){
         String item=scene.inventory.hasItem()?(scene.inventory.isEquipped()?"Рукопашный бой · убрать клинки":"Приливные клинки · экипировать")
                 :"Пусто · клинки в центральной галерее";
         String mode=scene.territoryMode()?"Захват территорий · включён":"Захват территорий · выключен";
         boolean online=getPreferences(MODE_PRIVATE).getBoolean("npcRemote",false);
         String voiceMode=voiceEnabled?"Голос рядом · автоматически":"Голос рядом · выключен";
+        String[] options={item,mode,online?"Реплики AITunnel · включены":"Реплики AITunnel · выключены",voiceMode,"Графика","Обновления игры"};
+        if(scene.birthday.hasTamedMark()){
+            options=Arrays.copyOf(options,options.length+1);
+            options[options.length-1]=SERYOGA_NOTE_TITLE;
+        }
         openPanel(new AlertDialog.Builder(this).setTitle("Денис · инвентарь")
-            .setItems(new String[]{item,mode,online?"Реплики AITunnel · включены":"Реплики AITunnel · выключены",voiceMode,"Графика","Обновления игры"},(dialog,index)->{
+            .setItems(options,(dialog,index)->{
                 if(index==0)toggleBlades();
                 else if(index==1){
                     scene.setTerritoryMode(!scene.territoryMode());
@@ -368,7 +410,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 }else if(index==2)showNpcSettings();
                 else if(index==3)showVoiceSettings();
                 else if(index==4)showGraphics();
-                else updates.checkManually();
+                else if(index==5)updates.checkManually();
+                else showSeryogaNote(false);
             }).setPositiveButton("К игре",null).create());
     }
 
@@ -503,8 +546,14 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         else saveRun(b);
     }
 
+    private static String storyPoseTag(String clip,int progress){
+        if(LiveCutscene.Shot.forClip(clip)!=null)return clip;
+        return BirthdayScenario.savesUnreadSeryogaNote(progress)?SERYOGA_NOTE_POSE:null;
+    }
+
     private Bundle readLivePose(SharedPreferences saved){
-        if(LiveCutscene.Shot.forClip(pendingCutscene)==null||!pendingCutscene.equals(saved.getString(LIVE_POSE_CLIP,null)))return null;
+        String tag=storyPoseTag(pendingCutscene,scene.birthday.saveState());
+        if(tag==null||!tag.equals(saved.getString(LIVE_POSE_CLIP,null)))return null;
         Bundle pose=new Bundle();
         for(String field:LIVE_POSE_FIELDS){
             float value=saved.getFloat(LIVE_POSE_CLIP+"."+field,Float.NaN);
@@ -523,7 +572,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         }
         scene.yaw=pose.getFloat("yaw",scene.world.spawnYaw);
         scene.runner.heading=pose.getFloat("heading",scene.yaw);
-        if(LiveCutscene.Shot.forClip(pendingCutscene)!=null){
+        if(storyPoseTag(pendingCutscene,scene.birthday.saveState())!=null){
             scene.pitch=pose.getFloat("pitch",.035f);
             scene.desiredDistance=pose.getFloat("cameraDistance",3.85f);
         }
@@ -567,8 +616,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 .putInt(BIRTHDAY_PROGRESS,b.getInt(BIRTHDAY_PROGRESS))
                 .putString(BIRTHDAY_CUTSCENE,id).putInt(CUTSCENE_POSITION,b.getInt(CUTSCENE_POSITION))
                 .putInt(LIVE_TIMELINE,LiveCutscene.TIMELINE_REVISION);
-        if(LiveCutscene.Shot.forClip(id)!=null&&b.containsKey("x")){
-            edit.putString(LIVE_POSE_CLIP,id);
+        String tag=storyPoseTag(id,b.getInt(BIRTHDAY_PROGRESS));
+        if(tag!=null&&b.containsKey("x")){
+            edit.putString(LIVE_POSE_CLIP,tag);
             for(String field:LIVE_POSE_FIELDS)edit.putFloat(LIVE_POSE_CLIP+"."+field,b.getFloat(field));
         }else edit.remove(LIVE_POSE_CLIP);
         edit.apply();
@@ -696,6 +746,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             nextVoiceCheck=0;
             immersive();
         }else if(controls!=null){
+            denisVoice.pause();
             stopVoice();
             mouseDrag.reset();
             controls.reset();
@@ -740,6 +791,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
     @Override protected void onPause(){
         birthdayAudio.stop();
+        denisVoice.pause();
         hallMusic.stop();
         hallDoorAudio.pause();
         active=false;stopVoice();displayManager.unregisterDisplayListener(this);
@@ -753,6 +805,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
     @Override protected void onDestroy(){
         if(birthdayAudio!=null)birthdayAudio.stop();
+        if(denisVoice!=null)denisVoice.stop();
         if(hallMusic!=null)hallMusic.stop();
         if(hallDoorAudio!=null)hallDoorAudio.release();
         if(updates!=null)updates.close();
@@ -769,6 +822,12 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private void storeBirthdayProgress(){
         if(ordinaryRun!=null)return;
         savedBirthdayProgress=scene.birthday.saveState();
+        if(scene.ready&&scene.birthday.hasUnreadSeryogaNote()){
+            Bundle handoff=new Bundle();
+            saveRun(handoff);
+            persistRun(handoff);
+            return;
+        }
         SharedPreferences.Editor edit=getPreferences(MODE_PRIVATE).edit().putInt(BIRTHDAY_PROGRESS,savedBirthdayProgress)
                 .putString(BIRTHDAY_CUTSCENE,pendingCutscene).putInt(CUTSCENE_POSITION,birthdayCutscenePosition())
                 .putInt(LIVE_TIMELINE,LiveCutscene.TIMELINE_REVISION).putInt("inventory",scene.inventory.saveState());
@@ -794,6 +853,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             return true;
         }
         storeBirthdayProgress();
+        denisVoice.pause();
         stopVoice();
         LiveCutscene story=new LiveCutscene(shot,restoredCutscenePosition,scene.markRiding);
         if(story.poursWater())story.followAudio();
@@ -825,8 +885,14 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
 
     @Override public void doFrame(long now){
         if(!active||!hasSurface||panel!=null||checkpointBusy||showBirthdayCutscene())return;
+        if(scene.ready&&scene.liveCutscene==null&&scene.birthday.hasUnreadSeryogaNote()){
+            showSeryogaNote(true);
+            return;
+        }
         if(scene.ready&&ordinaryRun==null&&scene.liveCutscene==null&&pendingCutscene==null
                 &&!scene.insideGrishaHall()&&hasWindowFocus()&&updates.offerIfReady())return;
+        if(hasWindowFocus())denisVoice.update(scene.liveCutscene==null&&pendingCutscene==null
+                &&scene.hallDoorCaption==null?scene.birthday.subtitle():null);
         birthdayAudio.update(scene.liveCutscene);
         hallMusic.update(scene.insideGrishaHall(),scene.hallFighting);
         hallDoorAudio.update(scene.insideGrishaHall(),scene.hallDoorAudioLevel,scene.hallDoorCue);

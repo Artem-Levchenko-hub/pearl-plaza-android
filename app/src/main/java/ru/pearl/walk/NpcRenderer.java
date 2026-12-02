@@ -85,6 +85,7 @@ final class NpcRenderer {
     private final int[] seryogaBuffers = new int[2], seryogaVao = new int[1];
     private final float[] pose = new float[32];
     private final float[] grips = new float[32];
+    private final float[] hallExtra = new float[5];
     private final float[] ragdollPose = new float[NpcRagdoll.TRANSFORM_FLOATS];
     private final int[] glassSlots = new int[NpcSystem.CAPACITY];
     private int program, matrix, poseUniform, paletteUniform, lightingUniform, sunUniform, eyeUniform;
@@ -94,12 +95,14 @@ final class NpcRenderer {
     private int humanIndices, rivalIndices, grishaIndices, grishaGlassIndices, artemIndices;
     private int portraitTexture, artemTexture, bodyTexture;
     private int[] pedestrianStarts, pedestrianCounts;
+    private BirthdayStageData.Npc sleepingArtem;
 
     /** Recreates handles in the current context, including after GLSurfaceView context loss. */
     void load(Scene scene, boolean useVao, int bodyTexture) throws Exception {
         program = buffers[0] = buffers[1] = vao[0] = portraitTexture = artemTexture = 0;
         seryogaIndices = thimbleIndices = seryogaBuffers[0] = seryogaBuffers[1] = seryogaVao[0] = 0;
         this.bodyTexture = bodyTexture;
+        if (sleepingArtem == null) sleepingArtem = readSleepingArtem(scene);
         try {
             PortraitMesh head = PortraitMesh.read(scene.context.getAssets().open(PORTRAIT_HEAD), false);
             PortraitMesh artem = readOptional(scene, ARTEM_HEAD, false);
@@ -162,6 +165,21 @@ final class NpcRenderer {
             release();
             throw failure;
         }
+    }
+
+    private static BirthdayStageData.Npc readSleepingArtem(Scene scene) {
+        // Use the actual opening pose to keep the world and the cutscene identical.
+        try {
+            InputStream input = scene.context.getAssets().open("story/artem_wakes.bin");
+            BirthdayStageData.Frame opening = BirthdayStageData.read(input).sample(0f);
+            for (int i = 0; i < opening.npcCount; i++) {
+                if (opening.npcs[i].model == 2) return opening.npcs[i];
+            }
+            Log.w("PearlWalk", "Artem is missing from the opening of his wake scene");
+        } catch (IOException failure) {
+            Log.w("PearlWalk", "Artem’s sleeping pose could not be loaded", failure);
+        }
+        return null;
     }
 
     private void loadSeryoga(Scene scene, boolean useVao) throws IOException {
@@ -279,7 +297,7 @@ final class NpcRenderer {
         NpcSystem.Actor dog = null;
         for (int slot = 0; slot < NpcSystem.CAPACITY; slot++) {
             NpcSystem.Actor a = npcs.actorAt(slot);
-            if (a == null) continue;
+            if (a == null || a.storyAsleep && sleepingArtem == null) continue;
             boolean dogSkin = a.kind == NpcSystem.Kind.STORY
                     && a.storyDog && markDog.available();
             if (!visible(a, scene.planes, eyeX, eyeZ, dogSkin)) continue;
@@ -315,8 +333,13 @@ final class NpcRenderer {
                     ? (spectator ? SPECTATORS[a.storySpectator] : PEDESTRIAN_STYLE)
                     : styles[index < 0 ? index + styles.length : index];
             float seat = scene.birthday.mark.guestSeat(a);
-            uploadPose(scene, a, rival, style, seat);
-            glUniform3fv(paletteUniform, 4, style.palette, 0);
+            if (a.storyAsleep) {
+                uploadStoryPose(sleepingArtem.model, sleepingArtem.pose, sleepingArtem.extra);
+                glUniform3fv(paletteUniform, 4, sleepingArtem.palette, 0);
+            } else {
+                uploadPose(scene, a, rival, style, seat);
+                glUniform3fv(paletteUniform, 4, style.palette, 0);
+            }
             int first = grisha ? humanIndices + rivalIndices : rival ? humanIndices : 0;
             int count = grisha ? grishaIndices - grishaGlassIndices : rival ? rivalIndices : humanIndices;
             int texture = grisha ? portraitTexture : 0;
@@ -334,16 +357,25 @@ final class NpcRenderer {
                 glActiveTexture(GL_TEXTURE0 + PORTRAIT_UNIT);
                 glBindTexture(GL_TEXTURE_2D, texture);
             }
+            SeryogaStaging staging = scene.seryogaStaging;
+            boolean isPasser = a.id == staging.passerId;
             try {
                 if (seat > 0f) glUniform1f(markSeatUniform, seat);
+                if (isPasser) glUniform2f(seryogaFaceUniform, staging.headPitch, 0f);
                 glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
             } finally {
+                if (isPasser) glUniform2f(seryogaFaceUniform, 0f, 0f);
                 if (seat > 0f) glUniform1f(markSeatUniform, 0f);
+                if (a.storyAsleep) resetStoryPose();
                 if (texture != 0) glBindTexture(GL_TEXTURE_2D, bodyTexture);
             }
         }
         if (lightingZone >= 0) {
             if (glassCount != 0) drawGlasses(scene, npcs, lighting, glassCount);
+            if (scene.insideGrishaHall()) {
+                glUniform4f(storyPoseUniform, 0f, 0f, 0f, 0f);
+                glUniform1f(seryogaGripUniform, 0f);
+            }
             unbindMesh(vao[0]);
         }
         if (dog != null) markDog.draw(scene, dog, eyeX, eyeY, eyeZ, lighting, bodyTexture);
@@ -395,10 +427,10 @@ final class NpcRenderer {
         pose[5] = drop;
         rotation(6, -.025f - .32f * seated + .17f * flinch + .014f * breath + .027f * gesture);
 
-        rotation(8, 1.48f * seated);
-        rotation(10, .42f * seated);
-        rotation(12, 1.54f * seated);
-        rotation(14, .26f * seated);
+        rotation(8, 1.64f * seated);
+        rotation(10, -1.20f * seated);
+        rotation(12, 1.70f * seated);
+        rotation(14, -1.11f * seated);
         rotation(16, .04f + .44f * seated + .16f * flinch + .08f * gesture);
         rotation(18, .16f + .65f * seated + .24f * flinch + .13f * gesture);
         rotation(20, .06f + .26f * seated + .18f * flinch + .11f * gesture + .62f * raised);
@@ -466,12 +498,8 @@ final class NpcRenderer {
         glUniform3f(sunUniform, lighting[2], .92f, lighting[3]);
         glUniform3f(eyeUniform, eyeX, eyeY, eyeZ);
         uploadLighting(lighting, indoors);
-        glUniform4fv(poseUniform, 8, storyPose, 0);
+        uploadStoryPose(model, storyPose, extra);
         glUniform3fv(paletteUniform, 4, palette, 0);
-        glUniform1f(ragdollWeightUniform, 0f);
-        glUniform4f(storyPoseUniform, extra[0], extra[1], extra[2], extra[3] - 1f);
-        glUniform1f(storyHeadLiftUniform, model == 1 ? 0f : extra[4]);
-        glUniform1f(grishaEarUniform, model == 1 ? extra[4] : 0f);
         if (texture != 0) {
             glActiveTexture(GL_TEXTURE0 + PORTRAIT_UNIT);
             glBindTexture(GL_TEXTURE_2D, texture);
@@ -481,12 +509,24 @@ final class NpcRenderer {
             glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
             if (glasses != 0) drawStoryGlasses(first + count, glasses);
         } finally {
-            glUniform4f(storyPoseUniform, 0f, 0f, 0f, 0f);
-            glUniform1f(storyHeadLiftUniform, 0f);
-            glUniform1f(grishaEarUniform, 0f);
+            resetStoryPose();
             if (texture != 0) glBindTexture(GL_TEXTURE_2D, bodyTexture);
             unbindMesh(array);
         }
+    }
+
+    private void uploadStoryPose(int model, float[] storyPose, float[] extra) {
+        glUniform4fv(poseUniform, 8, storyPose, 0);
+        glUniform1f(ragdollWeightUniform, 0f);
+        glUniform4f(storyPoseUniform, extra[0], extra[1], extra[2], extra[3] - 1f);
+        glUniform1f(storyHeadLiftUniform, model == 1 ? 0f : extra[4]);
+        glUniform1f(grishaEarUniform, model == 1 ? extra[4] : 0f);
+    }
+
+    private void resetStoryPose() {
+        glUniform4f(storyPoseUniform, 0f, 0f, 0f, 0f);
+        glUniform1f(storyHeadLiftUniform, 0f);
+        glUniform1f(grishaEarUniform, 0f);
     }
 
     private static void drawStoryGlasses(int first, int count) {
@@ -514,9 +554,17 @@ final class NpcRenderer {
 
     private void uploadPose(Scene scene, NpcSystem.Actor actor, boolean rival, Style style, float markSeat) {
         setPose(actor, rival, style.height, style.width);
+        if (scene.insideGrishaHall()) {
+            scene.applyHallOpponentPose(actor, pose, hallExtra);
+            glUniform4fv(storyPoseUniform, 1, hallExtra, 0);
+            glUniform1f(seryogaGripUniform, hallExtra[4]);
+        }
         RideSystem.Vehicle bicycle = scene.couriers.bicycleFor(actor);
         if (bicycle != null) setBicyclePose(bicycle, scene.world, style);
         if (markSeat > 0f) setMarkSeat(style, markSeat);
+        SeryogaStaging staging = scene.seryogaStaging;
+        if (actor.id == staging.passerId && staging.armWeight > 0f && !actor.reactingToImpact())
+            reachSeryogaCigarette(staging);
         glUniform4fv(poseUniform, 8, pose, 0);
         NpcRagdoll ragdoll = actor.ragdoll;
         float weight = ragdoll == null || bicycle != null ? 0f : ragdoll.weight();
@@ -525,6 +573,21 @@ final class NpcRenderer {
             ragdoll.writeTransforms(ragdollPose);
             glUniform4fv(ragdollUniform, ragdollPose.length / 4, ragdollPose, 0);
         }
+    }
+
+    private void reachSeryogaCigarette(SeryogaStaging staging) {
+        // Invert the same yaw, scale and hip rotation as the NPC vertex shader.
+        float z = (pose[3] * (staging.gripZ - pose[2]) - pose[4] * (staging.gripX - pose[0])) / pose[28];
+        float y = (staging.gripY - pose[1]) / pose[29] - HIP + pose[5];
+        float forward = pose[7] * y - pose[6] * z;
+        float down = SHOULDER - HIP - (pose[6] * y + pose[7] * z);
+        float upper = SHOULDER - ELBOW, palmY = ELBOW - .850f, palmZ = .018f;
+        float lower = (float) Math.hypot(palmY, palmZ);
+        float distance = Math.max(.001f, Math.min((float) Math.hypot(forward, down), upper + lower));
+        float axis = (float) Math.atan2(forward, down);
+        blendRotation(20, axis - angleBetween(upper, distance, lower), staging.armWeight);
+        blendRotation(22, axis + angleBetween(lower, distance, upper) - (float) Math.atan2(palmZ, palmY),
+                staging.armWeight);
     }
 
     private static boolean glassesNear(NpcSystem.Actor actor, float eyeX, float eyeY, float eyeZ) {
@@ -542,10 +605,13 @@ final class NpcRenderer {
             for (int i = 0; i < count; i++) {
                 NpcSystem.Actor actor = npcs.actorAt(glassSlots[i]);
                 uploadLighting(lighting, scene.world.interiorAt(actor.x, actor.z));
-                uploadPose(scene, actor, false, GRISHA, 0f);
+                float seat = scene.birthday.mark.guestSeat(actor);
+                uploadPose(scene, actor, false, GRISHA, seat);
+                glUniform1f(markSeatUniform, seat);
                 glDrawElements(GL_TRIANGLES, grishaGlassIndices, GL_UNSIGNED_SHORT, start);
             }
         } finally {
+            glUniform1f(markSeatUniform, 0f);
             glDepthMask(true);
             glDisable(GL_BLEND);
         }
@@ -555,7 +621,7 @@ final class NpcRenderer {
         float dx = a.x - eyeX, dz = a.z - eyeZ;
         if (dx * dx + dz * dz > 64f * 64f) return false;
         boolean falling = a.fall > 0f || a.ragdoll != null && a.ragdoll.active();
-        float radius = dog ? 1.14f : falling ? 2.1f : a.attackPose == 0f ? .79f : 1.08f;
+        float radius = dog ? 1.14f : falling || a.storyAsleep ? 2.1f : a.attackPose == 0f ? .79f : 1.08f;
         for (int i = 0; i < 24; i += 4) {
             float x = planes[i], y = planes[i + 1], z = planes[i + 2];
             float center = x * a.x + y * (a.y + .90f) + z * a.z + planes[i + 3];

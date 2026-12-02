@@ -12,20 +12,21 @@ import static android.opengl.GLES20.*;
 final class BirthdaySiteRenderer {
     private static final int STRIDE = 16;
     private static final String VERTEX =
-            "attribute vec3 aPos; attribute vec4 aColor; uniform mat4 uVP; uniform float uDaylight;" +
-            "varying mediump vec3 vColor;" +
-            "void main(){vColor=aColor.rgb*mix(uDaylight,1.,aColor.a);gl_Position=uVP*vec4(aPos,1.);}";
+            "attribute vec3 aPos; attribute vec4 aColor; uniform mat4 uVP; uniform float uDaylight,uOpacity;" +
+            "varying mediump vec3 vColor; varying mediump float vOpacity;" +
+            "void main(){vColor=aColor.rgb*mix(uDaylight,1.,aColor.a);" +
+            "vOpacity=uOpacity<1.?uOpacity*aColor.a:1.;gl_Position=uVP*vec4(aPos,1.);}";
     private static final String FRAGMENT =
-            "precision mediump float; varying mediump vec3 vColor;" +
-            "void main(){gl_FragColor=vec4(vColor,1.);}";
+            "precision mediump float; varying mediump vec3 vColor; varying mediump float vOpacity;" +
+            "void main(){gl_FragColor=vec4(vColor,vOpacity);}";
 
-    private Prop ashtray, ember, bench, bucket, snake;
-    private final float[] placed = new float[16];
+    private Prop ashtray, cigarette, ember, smoke, bench, bucket, snake;
+    private final float[] placed = new float[16], propModel = new float[16];
     private float bucketFloor, snakeFloor;
     private final Facade bakery = new Facade("story/bakery-exterior.site", BirthdayScenario.Stage.BAKERY_LIZA);
     private final Facade grisha = new Facade("story/grisha-exterior.site", BirthdayScenario.Stage.GRISHA_HALL);
     private final Facade denis = new Facade("story/denis-exterior.site", BirthdayScenario.Stage.DENIS_HOME);
-    private int program, position, color, vp, daylight, buffer, vertexArray;
+    private int program, position, color, vp, daylight, opacity, buffer, vertexArray;
 
     void load(Scene scene, boolean useVao) {
         program = scene.link(VERTEX, FRAGMENT);
@@ -33,14 +34,21 @@ final class BirthdaySiteRenderer {
         color = glGetAttribLocation(program, "aColor");
         vp = glGetUniformLocation(program, "uVP");
         daylight = glGetUniformLocation(program, "uDaylight");
+        opacity = glGetUniformLocation(program, "uOpacity");
 
         Geometry geometry = new Geometry();
         geometry.begin(scene.world, BirthdayScenario.Stage.SERYOGA);
         buildAshtray(geometry);
         ashtray = geometry.finish(28f);
-        geometry.begin(scene.world, BirthdayScenario.Stage.SERYOGA);
-        geometry.ellipsoid(.147f, .922f, -.003f, .012f, .012f, .012f, 0xFFA64E, 255);
-        ember = geometry.finish(20f);
+        geometry.begin(0f, 0f, 0f);
+        buildCigarette(geometry);
+        cigarette = geometry.finish(2f);
+        geometry.begin(0f, 0f, 0f);
+        geometry.ellipsoid(0f, SeryogaStaging.CIGARETTE_LENGTH - .003f, 0f, .0056f, .004f, .0056f, 0xF29A58, 255);
+        ember = geometry.finish(2f);
+        geometry.begin(0f, 0f, 0f);
+        geometry.wisp();
+        smoke = geometry.finish(2f);
         geometry.begin(scene.world, BirthdayScenario.Stage.CLINIC_BENCH);
         buildBench(geometry);
         bench = geometry.finish(45f);
@@ -75,12 +83,6 @@ final class BirthdaySiteRenderer {
         Prop primary = null;
         Prop nearby = null;
         switch (stage) {
-            case CLINIC_BENCH:
-            case BAKERY_LIZA:
-            case ARTEM_WAKE:
-            case GRISHA_CALL:
-                primary = bench;
-                break;
             case CANAL_SNAKE:
             case CANAL_BUCKET:
                 primary = snake;
@@ -92,20 +94,18 @@ final class BirthdaySiteRenderer {
             default: break;
         }
         boolean ashtrayVisible = ashtray.visible(scene.planes, eyeX, eyeZ);
+        boolean benchVisible = bench.visible(scene.planes, eyeX, eyeZ);
         LiveCutscene live = scene.liveCutscene;
-        boolean emberVisible = ashtrayVisible && (stage == BirthdayScenario.Stage.SERYOGA
-                || live != null && live.atSeryoga() && live.seryogaTransfer() < 1f)
-                && ember.visible(scene.planes, eyeX, eyeZ);
         boolean smallSnake = stage.collected == 4 && stage.saveCode >= BirthdayScenario.Stage.DENIS_HOME.saveCode
                 && stage.saveCode <= BirthdayScenario.Stage.COMPLETE.saveCode && (live == null || !live.poursWater());
         if (smallSnake) primary = snake;
         boolean mainVisible = primary != null && primary.visible(scene.planes, eyeX, eyeZ);
         boolean nearbyVisible = nearby != null && nearby.visible(scene.planes, eyeX, eyeZ);
-        if (!ashtrayVisible && !mainVisible && !nearbyVisible) return;
+        if (!ashtrayVisible && !benchVisible && !mainVisible && !nearbyVisible) return;
 
         begin(scene.vp, lighting);
         if (ashtrayVisible) ashtray.draw();
-        if (emberVisible) ember.draw();
+        if (benchVisible) bench.draw();
         if (nearbyVisible) nearby.draw();
         if (mainVisible) {
             if (smallSnake) {
@@ -117,7 +117,54 @@ final class BirthdaySiteRenderer {
             }
             primary.draw();
         }
+        if (ashtrayVisible && live != null && live.atSeryoga() && scene.seryogaStaging.cigaretteVisible)
+            drawCigarette(scene.vp, scene.seryogaStaging, eyeX, eyeZ);
         end();
+    }
+
+    private void drawCigarette(float[] projection, SeryogaStaging motion, float eyeX, float eyeZ) {
+        Matrix.setIdentityM(propModel, 0);
+        propModel[0] = motion.axisY;
+        propModel[1] = -motion.axisX;
+        propModel[4] = motion.axisX;
+        propModel[5] = motion.axisY;
+        propModel[12] = motion.gripX;
+        propModel[13] = motion.gripY;
+        propModel[14] = motion.gripZ;
+        placeProp(projection);
+        cigarette.draw();
+        if (motion.ember <= .08f) return;
+        ember.draw();
+
+        float dx = eyeX - motion.tipX, dz = eyeZ - motion.tipZ;
+        float distance = Math.max(.001f, (float) Math.hypot(dx, dz));
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(false);
+        for (int i = 1; i >= 0; i--) {
+            float cycle = motion.time * .9f + i * .5f;
+            float age = cycle - (float) Math.floor(cycle);
+            float size = .009f + .024f * age;
+            Matrix.setIdentityM(propModel, 0);
+            propModel[0] = dz / distance * size;
+            propModel[2] = -dx / distance * size;
+            propModel[5] = size * 1.25f;
+            propModel[12] = motion.tipX - .036f * age;
+            propModel[13] = motion.tipY + .012f + .134f * age;
+            propModel[14] = motion.tipZ + .011f * (float) Math.sin(cycle * 4.8f);
+            float life = SeryogaStaging.ease(0f, .20f, age) * (1f - age);
+            glUniform1f(opacity, .43f * life * motion.ember);
+            placeProp(projection);
+            smoke.draw();
+        }
+        glUniform1f(opacity, 1f);
+        glDepthMask(true);
+        glDisable(GL_BLEND);
+    }
+
+    private void placeProp(float[] projection) {
+        Matrix.multiplyMM(placed, 0, projection, 0, propModel, 0);
+        glUniformMatrix4fv(vp, 1, false, placed, 0);
     }
 
     void drawCarriedBucket(Scene scene, Runner runner, float[] lighting) {
@@ -134,6 +181,7 @@ final class BirthdaySiteRenderer {
         glUseProgram(program);
         glUniformMatrix4fv(vp, 1, false, viewProjection, 0);
         glUniform1f(daylight, Math.max(.36f, 1f - .68f * lighting[0]));
+        glUniform1f(opacity, 1f);
         if (vertexArray != 0) GLES30.glBindVertexArray(vertexArray);
         else attributes();
     }
@@ -213,10 +261,19 @@ final class BirthdaySiteRenderer {
         g.ring(.943f, .28f, .943f, .232f, 0xA3A49B);
         g.ring(.943f, .232f, .893f, .213f, 0x474D47);
         g.disk(.893f, .213f, 0x262E2D);
-        g.box(-.083f, .905f, -.020f, .113f, .935f, .015f, 0xE5D4AC);
-        g.box(.113f, .907f, -.019f, .136f, .933f, .014f, 0x55443A);
-        g.box(-.16f, .899f, .053f, -.078f, .912f, .067f, 0xA38769);
+        // The low scrap under the pelvis leaves room to tuck both boots inside.
+        g.box(-.074f, .893f, -.084f, .003f, .902f, -.018f, 0x71675D);
+        g.box(-.16f, .899f, -.054f, -.097f, .910f, -.040f, 0xA38769);
         g.box(.091f, .901f, -.125f, .109f, .917f, -.080f, 0xC5B49B);
+    }
+
+    private static void buildCigarette(Geometry geometry) {
+        float end = SeryogaStaging.CIGARETTE_LENGTH;
+        geometry.disk(0f, .0064f, 0xB98C59);
+        geometry.ring(0f, .0064f, .028f, .0064f, 0xC89661);
+        geometry.ring(.028f, .0064f, end - .009f, .0064f, 0xE6E1D3);
+        geometry.ring(end - .009f, .0064f, end, .0054f, 0x514843);
+        geometry.disk(end, .0054f, 0x423A35);
     }
 
     private static void buildBench(Geometry g) {
@@ -392,6 +449,20 @@ final class BirthdaySiteRenderer {
                     if (row > 0) triangle(a, c, d, rgb, glow);
                 }
             }
+        }
+
+        void wisp() {
+            Point center = new Point(0f, 0f, 0f);
+            for (int i = 0; i < 8; i++) {
+                double a = Math.PI * i / 4, b = Math.PI * (i + 1) / 4;
+                wispVertex(center, 255);
+                wispVertex(new Point((float) Math.cos(a), (float) Math.sin(a), 0f), 0);
+                wispVertex(new Point((float) Math.cos(b), (float) Math.sin(b), 0f), 0);
+            }
+        }
+
+        private void wispVertex(Point point, int alpha) {
+            vertex(point, (byte) 0xC7, (byte) 0xC5, (byte) 0xBD, (byte) alpha);
         }
 
         private static Point ellipse(Point center, Point radii, int row, int side) {

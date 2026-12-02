@@ -405,6 +405,7 @@
   }
 
   function npcPose(actor, time, defaultWidth) {
+    if (actor.pose) return actor.pose;
     const speed = Math.abs(actor.speed ?? 0), run = smooth(2.1, 3.5, speed), moving = smooth(.06, .95, speed);
     const phase = (actor.phase ?? (time * speed / mix(1.3, 1.77, run)));
     const resting = actor.resting === true;
@@ -481,8 +482,11 @@
     }
     actor(p, pose, colors, tint, actor, range, stat) {
       p.vec4('uPose[0]', pose); p.vec3('uPalette[0]', colors); p.vec3('uLighting', tint);
-      p.vec4('uFilmPose', [actor.spread ?? 0, actor.lookPitch ?? 0, actor.roll ?? 0, actor.scale ?? 1]);
-    p.number('uGrishaEarAngle', actor.earAngle ?? 0);
+      const spread = actor.spread ?? 0, pitch = actor.lookPitch ?? 0, roll = actor.roll ?? 0, scale = actor.scale ?? 1;
+      p.vec4('uFilmPose', [spread, pitch, roll, scale]);
+      p.vec4('uStoryPose', [spread, pitch, roll, scale - 1]);
+      p.number('uStoryHeadLift', actor.headLift ?? 0);
+      p.number('uGrishaEarAngle', actor.earAngle ?? 0);
       const gl = this.gl;
       gl.drawElements(gl.TRIANGLES, range[0], gl.UNSIGNED_SHORT, range[1]);
       stat.drawCalls++; stat.triangles += range[0] / 3;

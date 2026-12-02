@@ -32,14 +32,34 @@
       return null;
     }
 
-    function markForStage(id, denis, actors) {
-      if (!grishaArc.has(id)) return null;
+    function markForStage(id, denis, actors, travellingTogether = false) {
+      if (!grishaArc.has(id) && !travellingTogether) return null;
       const location = castPoint(denis, denis.yaw + .22, [denis, ...actors]);
       return location && {...location, id: "mark", yaw: denis.yaw, speed: denis.speed};
     }
 
+    function followGrisha(previous, denis, dt) {
+      const landing = data.sceneHandoffs.grisha_balcony.actors[0];
+      const separation = previous && Math.hypot(previous.x - denis.x, previous.z - denis.z);
+      if (!previous || separation > 28 || Math.abs(previous.y - denis.y) > 1.6) {
+        if (Math.hypot(landing.x - denis.x, landing.z - denis.z) < 5 && Math.abs(landing.y - denis.y) < .4)
+          return landing;
+        const point = castPoint(denis, denis.yaw + Math.PI * .5, [denis]);
+        return point && {...landing, ...point, yaw: denis.yaw};
+      }
+      if (dt <= 0) return previous;
+      if (separation < 1.65) return previous.speed ? {...previous, speed: 0} : previous;
+      const dx = denis.x - Math.sin(denis.yaw) * 1.2 - previous.x;
+      const dz = denis.z + Math.cos(denis.yaw) * 1.2 - previous.z;
+      const fraction = Math.min(1, Math.max(1.8, (denis.speed ?? 0) + .36) * dt / Math.max(.001, Math.hypot(dx, dz)));
+      const moved = collision.move(previous, dx * fraction, dz * fraction);
+      const speed = Math.hypot(moved.x - previous.x, moved.z - previous.z) / dt;
+      return {...previous, ...moved, speed, yaw: speed > .02 ? Math.atan2(dx, -dz) : previous.yaw};
+    }
+
     function begin(shot, player) {
       const beforeParty = shot.id === "post_credits";
+      const clinicScene = shot.id === "clinic_bench" || shot.id === "artem_wakes";
       const source = beforeParty ? revealStage : sources.get(shot.id);
       const anchor = source?.chase?.at(-1) ?? source?.position ?? data.spawn;
       const nearby = Math.hypot(player.x - anchor.x, player.z - anchor.z) <= 4 &&
@@ -56,6 +76,7 @@
       const pocket = source?.pocketSeryoga && !["epilogue", "credits", "post_credits"].includes(shot.id);
       if (pocket) ids.delete("seryoga");
       if (shot.id === "grisha_balcony") ids.add("grisha");
+      if (clinicScene) ids.add("artem");
 
       const actors = [];
       const mark = markForStage(shot.id, denis, actors);
@@ -66,12 +87,22 @@
       for (const id of ids) {
         const location = id === "seryoga" && (shot.id === "seryoga_ashtray" || beforeParty) ? anchor :
           id === "grisha" && shot.id === "grisha_balcony" ? data.sceneHandoffs.grisha_balcony.actors[0] :
+          id === "artem" && clinicScene ? data.cast.artem.asleep :
           castPoint(anchor, denis.yaw + actors.length * 1.25, [denis, ...actors]);
         if (!location) continue;
-        actors.push({...location, id, yaw: location.yaw ?? Math.atan2(denis.x - location.x, location.z - denis.z),
-          resting: id === "artem" && ["clinic_bench", "artem_wakes"].includes(shot.id)});
+        actors.push({...location, id, yaw: location.yaw ?? Math.atan2(denis.x - location.x, location.z - denis.z)});
       }
-      return {shot, anchor, denis, actors, pocket, clinic: ["clinic_bench", "artem_wakes"].includes(shot.id)};
+      return {shot, anchor, denis, actors, pocket, clinic: clinicScene};
+    }
+
+    function artemWakePose(actor, seconds) {
+      const {hz, poses} = data.cast.artem.wake;
+      const at = clamp(seconds * hz, 0, poses.length - 1);
+      const frame = Math.floor(at), fraction = at - frame;
+      const next = poses[Math.min(poses.length - 1, frame + 1)];
+      const [pose, [spread, lookPitch, roll, scale, headLift]] = poses[frame].map((values, block) =>
+        values.map((value, i) => value + (next[block][i] - value) * fraction));
+      return {...actor, x: pose[0], y: pose[1], z: pose[2], pose, spread, lookPitch, roll, scale, headLift};
     }
 
     function view(target, yaw, distance, lift, fov) {
@@ -101,6 +132,9 @@
       const balcony = shot.id === "grisha_balcony";
       const emergence = reveal ? smooth((seconds - (shot.cues.find(entry => entry.speaker === "seryoga")?.start ?? 2) + .35) / 1.8) : 1;
       const actors = scene.actors.map(actor => {
+        if (actor.id === "artem" && scene.clinic) {
+          return shot.id === "artem_wakes" ? artemWakePose(actor, seconds) : actor;
+        }
         const talking = actor.id === cue?.speaker && !(actor.id === "mark" && grishaArc.has(shot.id));
         let x = actor.x, y = actor.y, z = actor.z, earAngle = 0;
         let scale = 1, spread = talking ? .16 + .10 * Math.sin(seconds * 5) : 0;
@@ -156,7 +190,7 @@
         pocketSeryoga: Boolean(scene.pocket || (epilogue && progress < .35))};
     }
 
-    return {begin, frame, markForStage};
+    return {begin, frame, markForStage, followGrisha};
   }
 
   globalThis.PearlCutscenes = {create};

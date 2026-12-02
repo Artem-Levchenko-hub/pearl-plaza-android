@@ -6,6 +6,7 @@
   const hud = byId("hud");
   const pause = byId("pause");
   const checkpoints = byId("stages");
+  const note = byId("note");
   const cutscene = byId("cutscene");
   const sceneCaption = byId("scene-caption");
   const sceneProgress = byId("scene-progress");
@@ -24,7 +25,7 @@
   const releaseKeys = () => keys.clear();
   const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
   const movement = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "ShiftLeft", "ShiftRight", "Space"]);
-  const keyScenes = new Set(["vlad", "mark", "mark_chase", "mark_chase_last", "seryoga", "clinic_bench", "artem_wake", "grisha_balcony",
+  const keyScenes = new Set(["vlad", "mark", "mark_chase", "mark_chase_last", "mark_tame", "seryoga", "clinic_bench", "artem_wake", "grisha_balcony",
     "canal_snake", "canal_bucket", "canal_douse", "denis_home", "ending_director", "ending_fired", "post_credits"]);
 
   let saved;
@@ -44,10 +45,8 @@
     const renderer = await window.PearlRenderer.create(canvas, window.PearlAssets);
     const clinic = data.stages.find(stage => stage.id === "clinic_bench").position;
     const clinicFloor = collision.floor(clinic.x, clinic.z, clinic.y);
-    const clinicStages = new Set(["clinic_bench", "bakery_liza", "artem_wake", "grisha_call"]);
+    const clinicStages = new Set(["clinic_bench", "bakery_liza", "artem_wake", "artem_waking", "grisha_call"]);
     const sceneHandoffs = data.sceneHandoffs ?? {};
-    const grishaLanding = sceneHandoffs.grisha_balcony;
-    const grishaLandedStage = data.stages.find(stage => stage.code === grishaLanding?.stage);
     const player = {...data.spawn, speed: 0};
     let mode = "pause";
     let wasLocked = false;
@@ -62,6 +61,7 @@
     let activeScene;
     let sceneRate = 1;
     let landingCamera;
+    let grishaFollower;
     let lines = [];
     let lineEnds = 0;
     let notice;
@@ -131,9 +131,33 @@
       } else {
         activeScene = null;
         sceneAudio.stop();
+        if (openNote()) return;
         runCamera();
         lockPointer();
       }
+    }
+
+    function openNote() {
+      const paper = story.current().note;
+      if (!paper) return false;
+      mode = "note";
+      stopPointer();
+      if (pause.open) pause.close();
+      if (checkpoints.open) checkpoints.close();
+      hud.hidden = cutscene.hidden = true;
+      byId("note-title").textContent = paper.title;
+      byId("note-text").textContent = paper.text;
+      if (!note.open) note.showModal();
+      byId("read-note").focus();
+      return true;
+    }
+
+    function readNote() {
+      if (!story.readNote()) return;
+      note.close();
+      save();
+      runCamera();
+      lockPointer();
     }
 
     function openScene() {
@@ -209,12 +233,13 @@
       activeScene = null;
       if (handoff?.stage === story.current().code && restorePosition(handoff.player)) {
         hourAtStart = handoff.hour - time / 240;
+        grishaFollower = handoff.actors.find(actor => actor.id === "grisha");
         playingFrame(handoff.view);
         landingCamera = {handoff, start: null};
       }
       cutscene.hidden = true;
       save();
-      runCamera();
+      if (!openNote()) runCamera();
     }
 
     function refreshTarget() {
@@ -226,7 +251,7 @@
       }
       if (targetStage === stage) return;
       targetStage = stage;
-      byId("progress").textContent = (savedRun ? "Тест · " : "") + stage.progress;
+      byId("progress").textContent = stage.id === "complete" ? "" : (savedRun ? "Тест · " : "") + stage.progress;
       byId("objective").textContent = stage.objective;
       byId("marker-name").textContent = stage.marker;
     }
@@ -256,7 +281,7 @@
     }
 
     function showCheckpoints() {
-      if (mode === "scene") return;
+      if (mode === "scene" || mode === "note") return;
       if (pause.open) pause.close();
       mode = "checkpoints";
       hud.hidden = true;
@@ -331,7 +356,7 @@
     }
 
     function canAskSeryoga() {
-      return mode === "play" && grounded && targetStage.pocketSeryoga === true && Boolean(targetStage.position);
+      return mode === "play" && grounded && targetStage.pocketDestination === true;
     }
 
     function targetDirection(target) {
@@ -512,7 +537,7 @@
       marker.hidden = false;
     }
 
-    function playingFrame(fixedView) {
+    function playingFrame(fixedView, dt = 0) {
       refreshTarget();
       const target = targetPosition;
       const view = fixedView ?? camera();
@@ -522,18 +547,19 @@
           x: target.x, y: markerFloor, z: target.z, speed: target.speed,
           yaw: target.speed > .05 ? target.yaw : Math.atan2(player.x - target.x, target.z - player.z)});
       }
-      const atClinic = clinicStages.has(targetStage.id) &&
+      const resting = targetStage.collected < 3;
+      const atClinic = (resting || targetStage.id === "grisha_call") &&
         Math.hypot(clinic.x - view.eye[0], clinic.z - view.eye[2]) < 45;
       if (atClinic) {
-        const resting = targetStage.id !== "grisha_call";
-        actors.push({id: "artem", appearance: 7, resting,
-          x: clinic.x + (resting ? .22 : .40), y: clinicFloor, z: clinic.z + .28, yaw: Math.PI / 2});
+        const artem = data.cast.artem;
+        actors.push({id: "artem", appearance: artem.appearance, resting, ...(resting ? artem.asleep : artem.awake)});
       }
-      const mark = cutsceneWorld.markForStage(targetStage.id, player, actors);
+      grishaFollower = targetStage.grishaCompanion && story.clip() !== "grisha_balcony"
+        ? cutsceneWorld.followGrisha(grishaFollower, player, grounded ? dt : 0)
+        : null;
+      if (grishaFollower) actors.push(grishaFollower);
+      const mark = cutsceneWorld.markForStage(targetStage.id, player, actors, targetStage.grishaCompanion);
       if (mark) actors.push(mark);
-      if (grishaLandedStage && targetStage.collected >= grishaLandedStage.collected && story.clip() !== "grisha_balcony") {
-        actors.push(...grishaLanding.actors);
-      }
       renderer.draw(view, {time, hour: worldHour(), player, actors, pocketSeryoga: targetStage.pocketSeryoga === true,
         clinic: atClinic ? [clinic.x, clinicFloor, clinic.z] : null});
       putMarker(view);
@@ -590,7 +616,7 @@
             updateHud();
             hudTime = time;
           }
-          playingFrame();
+          playingFrame(undefined, dt);
           if (time - lastSave > 2) {
             lastSave = time;
             save();
@@ -654,6 +680,11 @@
     pause.addEventListener("cancel", event => {
       event.preventDefault();
       playCurrent();
+    });
+    byId("read-note").addEventListener("click", readNote);
+    note.addEventListener("cancel", event => {
+      event.preventDefault();
+      readNote();
     });
     interact.addEventListener("click", () => advance());
     byId("skip").addEventListener("click", finishScene);

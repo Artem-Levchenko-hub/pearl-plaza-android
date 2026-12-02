@@ -2,7 +2,7 @@
 from dataclasses import replace
 from math import cos, pi, sin, tau
 
-from cast import actor_point, artem_jacket_grasp, artem_jacket_point, npc_hand
+from cast import _leg_ik, actor_point, artem_jacket_grasp, artem_jacket_point, npc_hand, style_for
 from finales import DIRECTOR_DURATION, FIRED_DURATION, director_scene, fired_scene
 from hero_shots import ASHTRAY, ashtray_sergei, ashtray_set, cigarette
 from mark_dog import DogActor
@@ -137,14 +137,20 @@ def pocket_route(t):
 
 
 def clinic_set():
-    yaw = pi / 2
-    props = [
-        Prop('box', shift(CLINIC, 0., .462), (2.13, .08, .59), WALNUT, yaw=yaw),
-        Prop('box', shift(CLINIC, -.26, .76), (2.13, .31, .065), '#82614b', yaw=yaw),
-    ]
+    # The world bench from BirthdaySiteRenderer, including its ground clearance.
+    def slat(left, low, front, right, top, back, color):
+        center = shift(CLINIC, (left + right) * .5, .003 + (low + top) * .5, (front + back) * .5)
+        return Prop('box', center, (right - left, top - low, back - front), color)
+
+    props = []
+    for i in range(3):
+        x = -.281 + .195 * i
+        props.append(slat(x, .422, -1.065, x + .178, .502, 1.065, '#765745' if i == 1 else WALNUT))
+    props.extend((slat(-.292, .615, -1.065, -.228, .751, 1.065, '#82614b'),
+                  slat(-.292, .775, -1.065, -.228, .915, 1.065, '#82614b')))
     for z in (-.81, .81):
-        props.append(Prop('box', shift(CLINIC, .04, .235, z), (.43, .46, .08), METAL))
-        props.append(Prop('box', shift(CLINIC, -.25, .64, z), (.065, .72, .064), METAL))
+        props.append(slat(-.184, 0., z - .04, .247, .438, z + .04, METAL))
+        props.append(slat(-.271, .367, z - .032, -.207, .894, z + .032, METAL))
     return tuple(props)
 
 
@@ -220,19 +226,30 @@ def wake_hand(actor, point, weight):
 
 def artem_wakes(t):
     slide = smooth(t, 4.14, 4.99)
-    awake = smooth(t, 2.76, 3.28)
+    awake = smooth(t, 2.27, 2.54)
     sit = smooth(t, 6.41, 7.71)
+    stand = smooth(t, 9.84, 11.34)
+    sitting = sit * (1. - stand)
     resting = sleeping_artem()
     seated = shift(CLINIC, .085, .045, .29)
+    standing = shift(CLINIC, .69, 0., .29)
+    position = mix(mix(resting.at, seated, sit), standing, stand)
     nod = smooth(t,4.56,5.12)
-    artem = replace(resting, at=mix(resting.at, seated, sit), yaw=pi/2*sit,
-                    pitch=(resting.pitch+.071*nod)*(1.-sit),
-                    motion='sit' if sit > 0. else 'sleep', drop=.326*sit,
-                    head_pitch=(.14+.036*awake-.418*nod)*(1.-sit)-.09*sit,
-                    head_lift=.126*nod*(1.-sit),
-                    gaze=-.16*slide*(1.-sit)+.16*sin(t*2.4)*sit,
-                    legs=mix(resting.legs, (1.42,-.25,1.37,-.26), sit),
-                    arms=mix(resting.arms, (.42,.91,.52,.96), sit))
+    drop = .326 * sitting
+    legs = mix(resting.legs, (1.42, -.25, 1.37, -.26), sit)
+    plant = smooth(t, 9.11, 9.84)
+    if plant > 0.:
+        forward = (standing[0] - position[0]) / style_for('artem').width
+        both_feet = _leg_ik(forward, .763 + position[1] - CLINIC[1] - drop) * 2
+        legs = mix(legs, both_feet, plant)
+    artem = replace(resting, at=position, yaw=mix(pi/2*sit, 1.08, smooth(t, 10.97, 11.75)),
+                    pitch=(resting.pitch+.071*nod)*(1.-sit), motion='idle' if sit > 0. else 'sleep',
+                    drop=drop, lean=.21*sitting + .18*sin(pi*stand),
+                    head_pitch=(.14+.078*awake-.418*nod)*(1.-sit)-.09*sitting,
+                    head_lift=(.023*awake+.103*nod)*(1.-sit),
+                    gaze=-.16*slide*(1.-sit)+.16*sin(t*2.4)*sitting,
+                    legs=legs, arms=mix(mix(resting.arms, (.42, .91, .52, .96), sit),
+                                       (-.04, .14, -.04, .14), stand))
     grasp = artem_jacket_grasp(artem,t)
     start = shift(CLINIC, 1.60, 0., -2.11)
     base = shift(CLINIC, .61, 0., 1.16)
@@ -264,7 +281,7 @@ def artem_wakes(t):
         view = artem_closeup()
     else:
         view = camera(t-6.31,ARTEM_WAKE_DURATION-6.31,shift(CLINIC,2.58,1.55,1.53),shift(CLINIC,2.32,1.58,1.31),
-                      shift(CLINIC, .11, .98, .42),shift(CLINIC, .23,1.08,.31),fov=47)
+                      shift(CLINIC, .11, .98, .42),shift(CLINIC, .51, 1.16, .31),fov=47)
     subtitle = line(t,(.6667,''),(2.375,'Денис\nАртём, я хлеб принёс.'),(2.53,''),
                     (5.03,'Артём\nПоднимите мои сиськи.'),(5.09,''),
                     (6.53,'Артём\nО, вот теперь и вижу.'),(6.85,''),
@@ -570,24 +587,14 @@ def apartment_set(*, full=True, dessert=True):
     return tuple(props)
 
 
-def party_cast(t, *, full=True, dance=False):
+def party_cast(t):
     center = shift(DENIS_HOME, 0., 0., -.75)
     slots = (
-        ('denis', -1.95, -.07, 0), ('grisha', .71, -1.83, 1),
-        ('mark', -1.48, -2.01, 2),
-        ('artem', -.35, -1.91, 4), ('liza', -1.92, 1.00, 5),
+        ('denis', -1.95, -.07, 0), ('grisha', .71, -1.83, 1), ('artem', -.35, -1.91, 4),
     )
-    cast = []
-    for name, x, z, phase_offset in slots:
-        if name == ('mark' if full else 'liza'):
-            continue
-        at = shift(DENIS_HOME, x, 0., z)
-        if dance and name == 'liza':
-            cast.append(looked(name, at, center, motion='dance', phase=t * 6.5 + phase_offset * .41, power=.73))
-        else:
-            cast.append(looked(name, at, center, gaze=.15 * sin(t * 1.5 + phase_offset),
-                               arms=(-.85, -.55, -.35, -.78) if name == 'denis' else None))
-    return tuple(cast)
+    return tuple(looked(name, shift(DENIS_HOME, x, 0., z), center, gaze=.15 * sin(t * 1.5 + phase_offset),
+                        arms=(-.85, -.55, -.35, -.78) if name == 'denis' else None)
+                 for name, x, z, phase_offset in slots)
 
 
 def party_dog(t):
@@ -609,7 +616,7 @@ def denis_party(t):
         props, _ = denis_entry_parts(1.29, 0.)
         return denis_entry_frame(Frame(cam, (denis,), props, dusk=.68, subtitle='Квартира Дениса', checklist=4,
                                        dogs=(mark,)))
-    cast = party_cast(t, dance=True)
+    cast = party_cast(t)
     tiny, rim = pocket(cast[0], t)
     cam = camera(t - 1.69, 4.51, shift(DENIS_HOME, -2.67, 1.64, 3.08), shift(DENIS_HOME, -1.25, 1.69, 2.63),
                  shift(DENIS_HOME, .04, 1.18, -.87), shift(DENIS_HOME, -.28, 1.22, -.67), fov=57)
@@ -620,7 +627,7 @@ def denis_party(t):
 
 
 def ending_director(t):
-    return director_scene(t, DENIS_HOME, apartment_set, party_cast(t, dance=True), party_dog(t), pocket)
+    return director_scene(t, DENIS_HOME, apartment_set, party_cast(t), party_dog(t), pocket)
 
 
 def ending_fired(t):
@@ -734,9 +741,6 @@ def epilogue(seconds):
                    head_pitch=.23 * reaction, arms=(.26, .66, .48 + .28 * reaction, .89 + .41 * reaction))
     grisha = looked('grisha', shift(DENIS_HOME, -.04, 0., -1.64), seryoga.at,
                     arms=mix((.05, .18, .10, .22), (.37, .82, .44, .91), proud))
-    liza = looked('liza', shift(DENIS_HOME, -2.37, 0., -.95), seryoga.at, arms=(.41, 1.16, .41, 1.16))
-    bread = local(liza.at, liza.yaw, .01, 1.10, -.34)
-    props.extend(loaf(bread, yaw=liza.yaw, scale=.78))
     patch = local(grisha.at, grisha.yaw, -.264, 1.53, -.040)
     props.append(Prop('box', patch, (.131, .081, .022), CREAM, yaw=grisha.yaw, roll=-.18))
     mark_at = shift(DENIS_HOME, 1.66, 0., 1.13)
@@ -747,7 +751,7 @@ def epilogue(seconds):
                     (7.94, 'Артём\nДа. Держи, Серёга, пока свежее.'), (10.63, ''),
                     (13.12, 'Серёга\nДа мне и в кармане заебись было.'),
                     (15.51, 'Гриша\nНапёрсток-то ему оставьте.'))
-    return Frame(epilogue_view(t, (-.30, 1.09, -.46)), (artem, seryoga, denis, grisha, liza),
+    return Frame(epilogue_view(t, (.02, 1.09, -.46)), (artem, seryoga, denis, grisha),
                  tuple(props), world=False, dusk=.38, subtitle=subtitle, checklist=4, dogs=(mark,))
 
 
@@ -769,8 +773,7 @@ def credits(t):
                  for actor in room.actors)
     mark, = room.dogs
     mark = replace(mark, head_yaw=mark.head_yaw + look_toward_camera(mark.at, mark.yaw))
-    subtitle = line(t, (.10, ''), (2.42, 'Жемчужная Плаза\nСобрать пацанов'), (6.45, ''),
-                    (9.41, 'Денис, Марк, Серёга\nАртём, Гриша и Лиза'))
+    subtitle = line(t, (.10, ''), (2.42, 'Жемчужная Плаза\nСобрать пацанов'))
     return replace(room, camera=view, actors=cast, subtitle=subtitle, checklist=None, dogs=(mark,))
 
 

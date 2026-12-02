@@ -18,7 +18,8 @@ HALF_BAY, FRONT, THRESHOLD = 2.025, .325, -1.07
 DOOR_U, DOOR_WIDTH = -.92, 1.21
 RELEASE, AIR_CAMERA = 2.60, 3.36
 BALCONY_OFFSET = 2.82
-WOMAN_TOUCH, GRISHA_TAKEOFF, GRISHA_TOUCH, HANDOFF = 6.78, 8.48, 12.20, 13.10
+WOMAN_ENTRY, WOMAN_TOUCH, WOMAN_HIDDEN = 6.64, 7.02, 7.33
+GRISHA_RUN, GRISHA_TAKEOFF, GRISHA_TOUCH, HANDOFF = 7.46, 8.48, 12.20, 13.10
 DURATION = 14.10
 DENIS = (-553.0499878, 0., 269.1199951)
 DENIS_YAW = -1.15091479
@@ -82,6 +83,8 @@ def balcony_set():
         box(0,1.32,-3.53,3.94,2.68,.12,'#bfb49e'),
         box(-1.98,1.35,-2.31,.13,2.70,2.57,'#b9ad97'),
         box(1.98,1.35,-2.31,.13,2.70,2.57,'#a99c85'),
+        box(-1.54,1.31,-2.36,.82,2.62,.105,'#a99882'),
+        box(-1.54,.052,-2.30,.82,.104,.042,'#716454'),
         box((-1.98+left)*.5,1.40,THRESHOLD,1.98+left,2.80,.13,cream),
         box((right+1.98)*.5,1.40,THRESHOLD,1.98-right,2.80,.13,cream),
         box(DOOR_U,2.493,THRESHOLD,DOOR_WIDTH,.615,.135,cream),
@@ -118,9 +121,9 @@ def balcony_set():
 WINDUP = ((0.,0.,1.51,-.43),(.58,-.01,1.57,-.44),(1.29,-.012,1.88,.13),
           (1.70,.018,1.91,.31),(1.95,.014,1.94,.19),(2.19,.005,1.97,-.055),
           (2.44,0.,1.97,-.25),(RELEASE,0.,1.92,-.43))
-GRISHA_EXIT = ((0.,DOOR_U,.006,-1.31),(3.92,DOOR_U,.006,-1.31),(4.23,-.95,.006,-1.64),
-               (4.54,-1.01,.006,-1.62),(4.89,-.99,.007,-.94),(5.12,-.93,.019,-.51),
-               (5.39,-.83,.083,-.20),(5.53,-.74,.66,.04),(5.66,-.65,1.15,.48))
+GRISHA_EXIT = ((GRISHA_RUN,.23,.006,-2.20),(7.57,-.32,.006,-1.83),(7.69,-.81,.006,-1.23),
+               (7.80,-.96,.007,-.86),(8.02,-.93,.019,-.52),(8.21,-.83,.083,-.20),
+               (8.35,-.74,.66,.04),(GRISHA_TAKEOFF,-.65,1.15,.48))
 
 
 def held_woman(t):
@@ -145,33 +148,40 @@ def woman_flight():
             (2.86,release[0]-.39,release[1]+.83,release[2]-.11),
             (AIR_CAMERA,-554.17,4.22,268.65), (4.13,-555.26,9.21,268.07),
             (4.82,-556.43,15.77,267.53), (5.34,*at(-.34,3.25,2.62)),
-            (5.83,*at(.14,2.38,1.49)), (6.31,*at(.60,1.27,.46)),
-            (6.50,*at(.77,.72,-.06)), (WOMAN_TOUCH,*at(.86,.005,-.41)),
-            (7.05,*at(.95,.005,-.47)), (7.82,*at(.96,.005,-.47)))
+            (5.83,*at(-.57,2.28,1.49)), (6.14,*at(-.79,1.52,.79)),
+            (6.31,*at(-.91,1.19,.42)), (6.49,*at(-.93,.56,-.42)),
+            (WOMAN_ENTRY,*at(-.93,.16,THRESHOLD)), (6.83,*at(-.89,.095,-1.93)),
+            (WOMAN_TOUCH,*at(-.84,.006,-2.65)), (7.16,*at(-1.24,.006,-2.97)),
+            (WOMAN_HIDDEN,*at(-1.65,.006,-3.03)))
 
 
 def woman(t):
     if t <= RELEASE:
         return held_woman(t), ()
+    if t >= WOMAN_HIDDEN:
+        return None, ()
     initial = held_woman(RELEASE)
     lift = smooth(t,RELEASE,RELEASE+1.24)
     spread = smooth(t,RELEASE,RELEASE+.62)
-    close = smooth(t,6.20,WOMAN_TOUCH)
-    settle = smooth(t,WOMAN_TOUCH,6.99)*(1-smooth(t,7.03,7.76))
-    air = 1.-close
+    fold = smooth(t,5.89,WOMAN_ENTRY)
+    land = smooth(t,6.79,WOMAN_TOUCH)
+    inside_turn = smooth(t,6.94,7.23)
+    settle = smooth(t,6.95,7.11)*(1-smooth(t,7.16,WOMAN_HIDDEN))
+    air = 1.-land
     bend = _leg_ik(.035*settle,.763-.18*settle)
-    legs = mix(mix(initial.legs,(.58,-.41,.34,-.56),spread),(*bend,*bend),close)
-    yaw = YAW_OUT + pi - .71 + .21*sin(4.3*t)*air
+    legs = mix(mix(initial.legs,(.58,-.41,.34,-.56),spread),(*bend,*bend),land)
+    yaw = YAW_OUT + pi + (-.71+.21*sin(4.3*t))*(1.-fold) + .98*inside_turn
     turn = atan2(sin(yaw-initial.yaw),cos(yaw-initial.yaw))
     flare = .14*sin(8.7*t)*air
     arms = mix(mix(initial.arms,(1.87+flare,2.46+flare,2.18-flare,2.86-flare),spread),
-               (.53,.91,.62,1.12),close)
+               (.53,.91,.62,1.12),fold)
     a = replace(initial,at=path(t,woman_flight()),yaw=initial.yaw+lift*turn,
-                motion='air' if t < WOMAN_TOUCH else 'idle',
-                lean=-.19*air*lift+.19*settle,drop=.18*settle,legs=legs,arms=arms,
+                motion='air' if t < WOMAN_TOUCH else 'walk', phase=max(0.,t-WOMAN_TOUCH)*16.,
+                power=.74, lean=-.19*air*lift+.19*settle,drop=.18*settle,
+                legs=legs if t < WOMAN_TOUCH else None,arms=arms,
                 pitch=mix(initial.pitch,.18*air-.11*settle,lift),
                 roll=mix(initial.roll,.11*sin(t*5.1)*air,lift),
-                spread=mix(initial.spread,mix(.38+.27*sin(t*2.8)**2,.18,close),spread),
+                spread=mix(initial.spread,mix(.38+.27*sin(t*2.8)**2,.09,fold),spread),
                 head_pitch=mix(initial.head_pitch,.07+.18*air,lift),
                 gaze=mix(initial.gaze,-.73*air+.16*settle,lift),shadow=t >= WOMAN_TOUCH)
     cry = smooth(t,2.68,2.82)*(1-smooth(t,6.47,6.65))
@@ -182,24 +192,26 @@ def woman(t):
     return a, (voice,) if cry > .04 else ()
 
 
-def grisha(t):
-    t -= BALCONY_OFFSET
+def grisha(seconds):
+    if seconds < GRISHA_RUN:
+        return None
+    t = seconds - BALCONY_OFFSET
     takeoff, touch_time = 5.66, 9.38
     wingbeat = smooth(t,5.24,5.87)*(1-smooth(t,9.28,10.03))
     ears = .86 * wingbeat * sin((t-5.36)*tau*1.83)
-    fear = smooth(t,3.65,4.12)*(1-smooth(t,4.53,5.03))
-    if t < takeoff:
-        body = at(*path(t,GRISHA_EXIT))
-        sprint = smooth(t,4.49,4.76)*(1-smooth(t,5.36,5.62))
-        launch = smooth(t,5.21,takeoff)
-        return Actor('grisha',body,yaw=YAW_OUT+.23*rear_glance(t),
-                     motion='run' if sprint > .02 else 'air' if launch > .2 else 'idle',
-                     power=sprint, phase=progress(t,4.49,5.41)*2.27*tau,
-                     arms=mix((.16+1.49*fear,.63+1.62*fear,.18+1.40*fear,.62+1.70*fear),
-                              (1.10,1.35,1.04,1.38),launch) if sprint < .1 else None,
-                     lean=.20*fear+.22*sprint, gaze=-.29*fear,
+    if seconds < GRISHA_TAKEOFF:
+        body = at(*path(seconds,GRISHA_EXIT))
+        fear = 1.-smooth(seconds,7.99,8.34)
+        launch = smooth(seconds,8.08,GRISHA_TAKEOFF)
+        stride = 1.-smooth(seconds,8.21,8.39)
+        turn = -.64*(1.-smooth(seconds,7.54,7.96))
+        return Actor('grisha',body,yaw=YAW_OUT+turn,motion='run' if stride > .11 else 'air',
+                     power=stride, phase=(seconds-GRISHA_RUN)*2.17*tau,
+                     arms=mix((.56,1.14,.82,1.32),(1.10,1.35,1.04,1.38),launch) if stride < .21 else None,
+                     lean=.11*fear+.15*stride, gaze=-.23*fear,
                      head_pitch=-.21*fear+.12*launch, pitch=.13*launch,
-                     spread=.12+.62*fear+.38*launch, shadow=launch < .23,ear_flap=ears)
+                     spread=.10+.18*fear+.36*launch,
+                     shadow=seconds >= 7.80 and launch < .29,ear_flap=ears)
 
     launch = at(*GRISHA_EXIT[-1][1:])
     touch = (GRISHA[0],GRISHA[1]+.006,GRISHA[2])
@@ -226,10 +238,6 @@ def grisha(t):
                  spread=.13+.37*(1.-landing), gaze=.08*sweep,
                  head_pitch=.12*takeoff_pose+.13*sweep-.09*settle,
                  shadow=not flying,ear_flap=ears)
-
-
-def rear_glance(t):
-    return smooth(t,3.66,4.31)*(1-smooth(t,4.42,4.83))
 
 
 def denis_throw(t, arriving):
@@ -263,19 +271,23 @@ def camera(t, arriving, flying):
         eye = local(DENIS,DENIS_YAW,2.63+.18*opening,1.73+.35*lift,-3.27-.14*opening)
         aim = local(DENIS,DENIS_YAW,-.05,1.21+.81*lift,-.19-.39*lift)
         return Camera(eye,aim,fov=47.+6.*lift,near=.075)
-    if t < 7.20:
-        x,y,z = arriving.at
-        approach = smooth(t,5.18,6.74)
-        eye = mix((x+3.12,y+1.78,z+4.02),at(3.53,2.05,4.77),approach)
-        center = (x,y+mix(.52,1.03,smooth(t,3.42,4.26)),z)
-        aim = mix(center,at(-.08,1.15,-.23),.50*smooth(t,6.28,7.11))
-        return Camera(eye,aim,fov=mix(47.,43.,approach),roll=.022*sin(t*1.9),near=.075)
+    if t < GRISHA_TAKEOFF:
+        door_eye, door_aim = at(-1.01,1.73,3.39), at(DOOR_U,1.14,-1.76)
+        approach = smooth(t,5.14,6.41)
+        if t < 6.56:
+            x,y,z = arriving.at
+            height = mix(.52,1.03,smooth(t,3.42,4.26))
+            return Camera(mix((x+3.12,y+1.78,z+4.02),door_eye,approach),
+                          mix((x,y+height,z),door_aim,smooth(t,6.16,6.56)),fov=mix(47.,43.,approach),
+                          roll=.022*sin(t*1.9)*(1.-approach),near=.075)
+        pull_back = smooth(t,7.57,GRISHA_TAKEOFF)
+        launch = at(*GRISHA_EXIT[-1][1:])
+        launch_eye = (launch[0]+4.88,launch[1]+2.22,launch[2]+3.56)
+        aim = door_aim if flying is None else mix(door_aim,(flying.at[0],flying.at[1]+1.13,flying.at[2]),
+                                                  smooth(t,7.67,8.17))
+        aim = mix(aim,(launch[0],launch[1]+1.09,launch[2]),smooth(t,8.19,GRISHA_TAKEOFF))
+        return Camera(mix(door_eye,launch_eye,pull_back),aim,fov=mix(43.,53.,pull_back),near=.075)
     time = t-BALCONY_OFFSET
-    if time < 5.64:
-        eye = at(*path(time,((4.38,1.12,1.63,1.01),(4.82,.82,1.62,1.05),(5.28,.11,1.74,3.18),
-                            (5.64,.24,2.31,4.91))))
-        aim = mix((flying.at[0],flying.at[1]+1.43,flying.at[2]),at(-.29,1.52,.10),smooth(time,5.31,5.64)*.35)
-        return Camera(eye,aim,fov=mix(38.,56.,smooth(time,4.81,5.48)),near=.075)
     if time < 9.91:
         pacing = smooth(time,5.66,8.34)
         portrait = smooth(time,5.88,6.56)*(1.-smooth(time,7.62,8.54))
@@ -300,5 +312,6 @@ def grisha_balcony(t):
     caption = ('Адмирала Черокова, 22\nПодъезд 5 · 6-й этаж' if t < 1.94 else
                'Женщина\nА-а-а!' if 2.68 < t < 6.47 else '')
     check = (3 if t < GRISHA_TOUCH else 4) if t < HANDOFF else None
-    return Frame(eye,(arriving,flying,denis),(*grisha_facade(),*balcony_set(),*mouth),subtitle=caption,checklist=check,
+    actors = tuple(actor for actor in (arriving,flying,denis) if actor is not None)
+    return Frame(eye,actors,(*grisha_facade(),*balcony_set(),*mouth),subtitle=caption,checklist=check,
                  cutout=CUTOUT,sun=(0.,1.),dogs=(mark,))

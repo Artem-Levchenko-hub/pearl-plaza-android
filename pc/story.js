@@ -7,6 +7,12 @@
     const initial = data.arrival.stage;
     const validSave = saved?.schema === data.schema && stages.has(saved.stage);
     let stage = validSave ? saved.stage : initial;
+    if (validSave && Array.isArray(saved.pending)) {
+      for (const id of ["artem_wakes", "grisha_balcony"]) {
+        const clip = clips.get(id);
+        if (clip?.legacyStage === stage && saved.pending.includes(id)) stage = clip.stage;
+      }
+    }
     let arrivalSeen = validSave && saved.arrivalSeen === true;
     let director = validSave && saved.director === true;
     let pending = validSave && Array.isArray(saved.pending)
@@ -85,6 +91,13 @@
       return true;
     }
 
+    function readNote() {
+      const note = stages.get(stage).note;
+      if (!note || pending.length) return false;
+      enter(note.to);
+      return true;
+    }
+
     function advanceScene(dt) {
       const scene = activeScene();
       if (!scene) return false;
@@ -138,7 +151,7 @@
     }
 
     return {
-      start, interact, finish, select, reset, save, takeDialogue, updateChase, canAct,
+      start, interact, finish, readNote, select, reset, save, takeDialogue, updateChase, canAct,
       activeScene, advanceScene, toggleScenePause, sceneTime: () => seconds, scenePaused: () => paused,
       current: () => stages.get(stage), clip: () => pending[0] ?? null,
       target: () => chase?.position ?? stages.get(stage).position,

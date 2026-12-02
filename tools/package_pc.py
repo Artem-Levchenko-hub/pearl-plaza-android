@@ -36,8 +36,10 @@ def package(args):
     if collision['revision'] != story['revision'] or collision['worldSha256'] != world_hash:
         raise ValueError('Story and collision export must use the current game map.')
     expected = story['inputHashes']
-    if expected.get('world.json') != world_hash or 'BirthdayScenario.java' not in expected or any(
-            digest(JAVA / name) != sha for name, sha in expected.items() if name.endswith('.java')):
+    wake_pose = 'story/artem_wakes.bin'
+    if (expected.get('world.json') != world_hash or expected.get(wake_pose) != digest(ASSETS / wake_pose)
+            or 'BirthdayScenario.java' not in expected or any(
+                digest(JAVA / name) != sha for name, sha in expected.items() if name.endswith('.java'))):
         raise ValueError('Story export is stale. Run pc/export_story.py against the current Android source.')
     scenes = story['clips']
     if not scenes or any(not isinstance(clip.get('duration'), (int, float)) or

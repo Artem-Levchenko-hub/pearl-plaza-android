@@ -22,7 +22,7 @@ final class Scene implements GLSurfaceView.Renderer {
     final BirthdayScenario birthday;
     final VladCrowd vladCrowd;
     volatile LiveCutscene liveCutscene;
-    private int seryogaPasser = -1;
+    final SeryogaStaging seryogaStaging = new SeryogaStaging();
     private final float[] seryogaPose = new float[4];
     private LiveCutscene directedCutscene;
     private boolean vladDialoguePending,vladMountPending;
@@ -63,6 +63,7 @@ final class Scene implements GLSurfaceView.Renderer {
     private final BladeTrailRenderer bladeTrailRenderer=new BladeTrailRenderer();
     private final NpcRenderer npcRenderer=new NpcRenderer();
     private final BirthdaySiteRenderer birthdayProps=new BirthdaySiteRenderer();
+    private final MarkNoteProp markNote=new MarkNoteProp();
     private final TerritoryRenderer territoryRenderer=new TerritoryRenderer();
     private final HeroCombat combat=new HeroCombat();
     private final HeroMelee melee=new HeroMelee();
@@ -422,6 +423,7 @@ final class Scene implements GLSurfaceView.Renderer {
             stageData=null;
             directedCutscene=null;
             itemRenderer.load(vertexArrays,this::link);
+            markNote.load(vertexArrays,this::link);
             bladeTrailRenderer.load(vertexArrays,this::link);
             territoryRenderer.load(this,vertexArrays,groundTexture,signTexture);
             if(water.boardCount()>0)waterRenderer=new WaterRenderer(context,world.waterData);
@@ -632,7 +634,8 @@ final class Scene implements GLSurfaceView.Renderer {
         boolean npcOnFoot=vehicle==null&&!mounted&&!water.ownsRunner()&&vitals.alive();
         boolean storyOnFoot=npcOnFoot&&live==null;
         birthday.update(dt,runner,storyOnFoot,live!=null&&live.atVlad()?live.dance():1f);
-        birthday.approach(runner,storyOnFoot);
+        birthday.approach(runner,storyOnFoot||mounted&&live==null&&vitals.alive()
+                &&birthday.stage()==BirthdayScenario.Stage.DENIS_ROUTE);
         NpcSystem.Actor vlad=birthday.vladActor();
         if(live!=null&&live.atMark())birthday.mark.direct(live,runner,dt);
         updateSeryogaPasser(live,dt);
@@ -642,9 +645,17 @@ final class Scene implements GLSurfaceView.Renderer {
         mounted=birthday.mark.riding();
         NpcSystem.Actor mark=birthday.mark.actor();
         LiveCutscene.Speaker speaker=live==null?LiveCutscene.Speaker.NONE:live.speaker();
-        if(vlad!=null)vlad.storyCheer=speaker==LiveCutscene.Speaker.VLAD?.43f:0f;
         NpcSystem.Actor speakingGirl=birthday.mark.guest();
         if(speakingGirl==null)speakingGirl=vladCrowd.girl(VladCrowd.GUEST);
+        if(vlad!=null){
+            vlad.storyCheer=speaker==LiveCutscene.Speaker.VLAD?.43f:0f;
+            float glance=0f;
+            if(speaker==LiveCutscene.Speaker.VLAD&&live.shot==LiveCutscene.Shot.VLAD_RETURN&&speakingGirl!=null){
+                double bearing=Math.atan2(speakingGirl.x-vlad.x,vlad.z-speakingGirl.z);
+                glance=(float)Math.max(-.73,Math.min(.73,Math.IEEEremainder(bearing-vlad.heading,2*Math.PI)));
+            }
+            vlad.lookYaw+=(glance-vlad.lookYaw)*Math.min(1f,dt*7f);
+        }
         if(speakingGirl!=null&&speaker==LiveCutscene.Speaker.GIRL)speakingGirl.storyCheer=.67f;
         npcs.step(dt,runner.x,runner.y,runner.z,npcOnFoot&&live==null,runner.fallen?0f:runner.speed,runner.phase,runner.grounded,rivalDamage);
         int painting=scenario&&npcOnFoot&&!runner.climb.active()&&runner.speed<.22f&&Math.hypot(sx,sy)<.09f
@@ -729,7 +740,8 @@ final class Scene implements GLSurfaceView.Renderer {
             hands[2]=hands[6]=-.50f;
             hands[3]=hands[7]=1f;
         }
-        boolean holding=paintProgress==0f&&!climbing&&npcOnFoot&&inventory.isEquipped()&&!carryingBucket&&!pouring;
+        boolean holding=paintProgress==0f&&!climbing&&npcOnFoot&&inventory.isEquipped()&&!carryingBucket&&!pouring
+                &&!MarkNoteProp.visible(live);
         combat.applyPose(skeleton.uniforms,combatPose,holding);
         melee.applyPose(combatPose);
         if(paintProgress>0f){
@@ -758,9 +770,12 @@ final class Scene implements GLSurfaceView.Renderer {
                 fencePose.hands[3]=reach;
             }
         }
+        markNote.pose(live,mark,runner,combatPose,fencePose.hands);
         swimPose.update(water,runner,dt,combatPose);
         float bodyTop=mounted?Runner.MOUNT_HEIGHT:afloat?swimPose.bodyTop():ChaseCamera.STANDING_BODY_TOP;
         float coverage=shown.actorCoverage(runner.x,runner.y,runner.z,bodyTop);
+        if(directed&&live.atSeryoga()&&!live.finishedForSave())coverage=Math.min(coverage,
+                seryogaStaging.heroCoverage(eyeX,eyeZ,runner.x,runner.z));
         float[] rig=mounted?birthday.mark.pose(runner):vehicle==null?swimPose.uniforms:rides.riderPose();
         if(climbing)rig=fencePose.uniforms;
         float tip=runner.tip, actorY=runner.y;
@@ -809,6 +824,7 @@ final class Scene implements GLSurfaceView.Renderer {
         rideRenderer.draw(this,eyeX,eyeY,eyeZ);
         if(!vertexArrays){glDisableVertexAttribArray(p);glDisableVertexAttribArray(uv);glDisableVertexAttribArray(col);}
         npcRenderer.draw(this,npcs,eyeX,eyeY,eyeZ,lighting);
+        markNote.draw(vp,lighting);
         if(live!=null&&live.atSeryoga())drawSeryoga(live,eyeX,eyeY,eyeZ);
         birthdayProps.draw(this,birthday.stage(),eyeX,eyeZ,lighting);
         if(carryingBucket&&coverage>0f)birthdayProps.drawCarriedBucket(this,runner,lighting);
@@ -840,6 +856,7 @@ final class Scene implements GLSurfaceView.Renderer {
     }
 
     boolean insideGrishaHall(){return hallRemaining>=0;}
+    void applyHallOpponentPose(NpcSystem.Actor actor,float[] rig,float[] extra){hall.applyOpponentPose(actor,rig,extra);}
 
     Runner locationForSave(){return hallReturn==null?runner:hallReturn;}
 
@@ -1180,9 +1197,12 @@ final class Scene implements GLSurfaceView.Renderer {
     private boolean placeDirectedCamera(LiveCutscene live,NpcSystem.Actor subject,float pivotX,float pivotZ,float dt){
         float blend=live.cameraWeight();
         if(blend<=0f||(live.atVlad()||live.atMark())&&subject==null)return false;
-        if(live.atSeryoga())live.composeSeryoga(BirthdayScenario.ASHTRAY_X,seryogaFloor(),BirthdayScenario.ASHTRAY_Z,
-                runner.x,runner.y,runner.z,shotPosition);
-        else if(live.atMark())live.composeMark(subject.x,subject.y,subject.z,runner.x,runner.z,shotPosition);
+        if(live.atSeryoga()){
+            float floor=seryogaFloor();
+            live.composeSeryoga(BirthdayScenario.ASHTRAY_X,floor,BirthdayScenario.ASHTRAY_Z,
+                    runner.x,runner.y,runner.z,shotPosition);
+            seryogaStaging.camera(live.seconds(),floor,shotPosition);
+        }else if(live.atMark())live.composeMark(subject.x,subject.y,subject.z,runner.x,runner.z,shotPosition);
         else if(live.atVlad()){
             live.composition(subject.x,subject.y,subject.z,shotPosition);
             if(live.shot==LiveCutscene.Shot.VLAD_RETURN)frameVladDeparture(live.seconds());
@@ -1216,6 +1236,13 @@ final class Scene implements GLSurfaceView.Renderer {
 
     private void updateVladDeparture(LiveCutscene live,float dt,boolean onFoot,boolean usingControls){
         MarkEncounter mark=birthday.mark;
+        if(birthday.stage().hasGrishaCompanion()){
+            vladDialoguePending=vladMountPending=false;
+            synchronized(rides){
+                mark.updateGrishaGuest(runner,rides,water,dt,onFoot&&live==null,birthday.grishaActor());
+            }
+            return;
+        }
         if(birthday.stage()!=BirthdayScenario.Stage.GRISHA_BALCONY){
             mark.releaseGuest();
             vladDialoguePending=vladMountPending=false;
@@ -1279,28 +1306,35 @@ final class Scene implements GLSurfaceView.Renderer {
     }
 
     private void updateSeryogaPasser(LiveCutscene live,float dt){
-        if(live==null||!live.atSeryoga()||live.finishedForSave()||live.seconds()>=10.2f){
-            if(seryogaPasser>=0)npcs.removeStoryActor(seryogaPasser);
-            seryogaPasser=-1;
+        if(live==null||!live.atSeryoga()||live.finishedForSave()){
+            npcs.removeStoryActor(seryogaStaging.passerId);
+            seryogaStaging.clear();
             return;
         }
         float t=live.seconds(),x=BirthdayScenario.ASHTRAY_X,z=BirthdayScenario.ASHTRAY_Z;
-        if(seryogaPasser<0)seryogaPasser=npcs.spawn(NpcSystem.Kind.STORY,x-1.03f,z+.25f,1.7f,4);
-        NpcSystem.Actor actor=npcs.find(seryogaPasser);
-        if(actor!=null){
-            actor.storyCrouch=.39f*Math.max(0f,1f-Math.abs(t-2.44f)*.85f);
-            actor.storyCheer=live.speaker()==LiveCutscene.Speaker.PASSERBY?.49f:.56f*live.seryogaStartled();
-            if(t>=7.14f)npcs.moveStoryActor(actor,x-5.90f,z+1.14f,1.57f,dt,runner);
+        seryogaStaging.sample(t,seryogaFloor());
+        if(t>=10.2f){
+            npcs.removeStoryActor(seryogaStaging.passerId);
+            seryogaStaging.passerId=-1;
+            return;
         }
+        if(seryogaStaging.passerId<0)seryogaStaging.passerId=npcs.spawn(NpcSystem.Kind.STORY,
+                x+SeryogaStaging.PASSER_X,z+SeryogaStaging.PASSER_Z,SeryogaStaging.PASSER_HEADING,4);
+        NpcSystem.Actor actor=npcs.find(seryogaStaging.passerId);
+        if(actor!=null){
+            seryogaStaging.gesture(actor,live.seryogaStartled(),live.speaker()==LiveCutscene.Speaker.PASSERBY);
+            if(t>=7.72f)npcs.moveStoryActor(actor,x-5.90f,z+1.14f,1.57f,dt,runner);
+        }else if(t<6.01f)seryogaStaging.cigaretteVisible=false;
         float desired=(float)Math.atan2(x-runner.x,runner.z-z);
         runner.heading+=Math.IEEEremainder(desired-runner.heading,2*Math.PI)*Math.min(1f,dt*4.2f);
     }
 
     private void poseSeryoga(LiveCutscene live){
         float transfer=live.seryogaTransfer();
-        float x=BirthdayScenario.ASHTRAY_X,z=BirthdayScenario.ASHTRAY_Z;
+        float x=BirthdayScenario.ASHTRAY_X+SeryogaStaging.SEAT_X;
+        float z=BirthdayScenario.ASHTRAY_Z+SeryogaStaging.SEAT_Z;
         float y=seryogaFloor()+BirthdayScenario.ASHTRAY_BOWL;
-        float startHeading=2.65f;
+        float startHeading=SeryogaStaging.SEAT_HEADING;
         float c=(float)Math.cos(runner.heading),s=(float)Math.sin(runner.heading);
         float pocketX=runner.x-.13f*c+.19f*s,pocketZ=runner.z-.13f*s-.19f*c;
         seryogaPose[0]=x+(pocketX-x)*transfer;
@@ -1374,7 +1408,7 @@ final class Scene implements GLSurfaceView.Renderer {
         synchronized(rides){
             BirthdayScenario.Stage place=BirthdayScenario.Stage.GRISHA_BALCONY;
             float support=world.floorNear(place.x,place.z,place.y);
-            if(birthday.stage()==BirthdayScenario.Stage.CANAL_SNAKE&&rides.active==null&&!water.ownsRunner()
+            if(birthday.stage()==BirthdayScenario.Stage.DENIS_ROUTE&&rides.active==null&&!water.ownsRunner()
                     &&Float.isFinite(support)&&world.walkable(place.x,place.z,support)
                     &&!rides.overlapsVehicles(place.x,place.z,.30f,support)){
                 Runner landed=new Runner(world);
@@ -1584,12 +1618,15 @@ final class Scene implements GLSurfaceView.Renderer {
             rideNotice=rides.active.groundSpeed()>.4f?"Сначала остановитесь":"Для выхода нужно свободное место";
             noticeTime=1.6f;
         }else if(canMountMark()){
-            if(birthday.mark.mount(runner,rides,water)){
+            boolean withGrisha=birthday.stage().hasGrishaCompanion();
+            if(birthday.mark.mount(runner,rides,water,withGrisha)){
                 cancelFight();
                 skeleton.afterRide();
                 rideNotice=null;noticeTime=0;
             }else{
-                rideNotice=birthday.mark.guest()!=null?"Нужно свободное место для посадки вдвоём":"Здесь Марку тесно";noticeTime=1.8f;
+                rideNotice=withGrisha?"Подожди Гришу и найди место для посадки":birthday.mark.guest()!=null?
+                        "Нужно свободное место для посадки вдвоём":"Здесь Марку тесно";
+                noticeTime=1.8f;
             }
         }else if(canAskSeryoga()){
             showPocketHint(birthday.stage().pocketHint(runner.x,runner.z,yaw));

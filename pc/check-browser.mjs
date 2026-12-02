@@ -181,7 +181,15 @@ try {
                 sceneOpen: !document.querySelector("#cutscene").hidden,
                 markPresent: frame.actors.some(person => person.id === "mark" && !person.hidden)};
               if (frame.sceneId) {
-                if (frame.sceneId === "grisha_balcony") trace.during = rendered;
+                if (frame.sceneId === "grisha_balcony") {
+                  trace.during = rendered;
+                  if (!trace.flight && rendered.markPresent && !actor.hidden &&
+                      actor.y > 2 && Math.abs(actor.earAngle) > .15) {
+                    trace.flight = rendered;
+                    const pause = document.querySelector("#scene-play");
+                    if (pause.getAttribute("aria-pressed") !== "true") pause.click();
+                  }
+                }
                 return;
               }
               trace.first ??= rendered;
@@ -291,6 +299,23 @@ try {
   await click("#end-trial");
   await hudOpen();
 
+  const taming = stages.find(stage => stage.id === "mark_tame");
+  await key("F2");
+  await poll(() => page('document.querySelector("#stages").open'), "Mark taming checkpoint");
+  await click(`[data-stage="${taming.code}"]`);
+  await waitForScene("mark_bond");
+  await click("#skip");
+  await poll(() => page('document.querySelector("#note").open'), "Seryoga's note opens after the handoff");
+  assert.equal(await page('document.querySelector("#note-text").textContent'),
+    "Денис, без вопросов, подойди к КБ, нужна твоя помощь. быстро.");
+  await click("#read-note");
+  await hudOpen();
+  assert.equal(await page('document.querySelector("#objective").textContent'),
+    stages.find(stage => stage.id === "seryoga").objective);
+  await key("F2");
+  await click("#end-trial");
+  await hudOpen();
+
   const balcony = stages.find(stage => stage.id === "grisha_balcony");
   await key("F2");
   await poll(() => page('document.querySelector("#stages").open'), "balcony checkpoint");
@@ -300,10 +325,8 @@ try {
   const ordinarySave = await page('localStorage.getItem("pearl-plaza-pc-story")');
   await key("KeyE", "у");
   await waitForScene("grisha_balcony");
-  await poll(() => page(`(() => {
-    const shot = window.grishaDrawTrace.during;
-    return shot && shot.markPresent && !shot.actor.hidden && shot.actor.y > 2 && Math.abs(shot.actor.earAngle) > .15;
-  })()`), "Grisha flaps his ears on the later descent while Mark waits beside Denis");
+  await poll(() => page("Boolean(window.grishaDrawTrace.flight)"),
+    "Grisha flaps his ears on the later descent while Mark waits beside Denis");
   assert.equal(await page('window.grishaDrawTrace.first === undefined'), true, "the playable landing has yet to occur");
   await click("#skip");
   await hudOpen();

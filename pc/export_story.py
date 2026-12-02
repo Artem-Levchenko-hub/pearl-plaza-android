@@ -15,7 +15,8 @@ HERE = Path(__file__).resolve().parent
 JSON_SHA = '3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed'
 JAVA = ('GroundRelief', 'World', 'IndoorSupport', 'Runner', 'FenceClimb', 'StrideDynamics',
         'FootPlacement', 'GaitPose', 'RideSystem', 'BikeRig', 'WaterSystem', 'SwimPose', 'ImpactEffects', 'NpcSystem', 'NpcRagdoll',
-        'TerritorySystem', 'CourierCyclist', 'CourierTerritories', 'MarkEncounter', 'VladCrowd', 'LiveCutscene', 'BirthdayScenario')
+        'TerritorySystem', 'CourierCyclist', 'CourierTerritories', 'MarkEncounter', 'VladCrowd', 'LiveCutscene',
+        'BirthdayStageData', 'BirthdayScenario')
 COLLISION = ('play', 'obstacles', 'raised', 'supports', 'water', 'interior')
 
 
@@ -91,7 +92,8 @@ def extract(repo, output, json_jar):
     selected = {name: java / (name + '.java') for name in JAVA}
     stubs = sorted((repo / 'validation/android').rglob('*.java'))
     world_file = repo / 'app/src/main/assets/world.json'
-    relevant = {*selected.values(), *stubs, world_file}
+    wake_file = repo / 'app/src/main/assets/story/artem_wakes.bin'
+    relevant = {*selected.values(), *stubs, world_file, wake_file}
     hashes = {path: digest(path) for path in relevant}
     world = json.loads(world_file.read_text(encoding='utf-8'))
     relief = terrain_script(selected['GroundRelief'].read_text(encoding='utf-8'), hashes[selected['GroundRelief']])
@@ -109,7 +111,7 @@ def extract(repo, output, json_jar):
     story = json.loads(snapshot)
     story.update(schema=1, revision=revision, collisionFile='plaza-collision.json', inputHashes={
         name + '.java': hashes[path] for name, path in selected.items()
-    } | {'world.json': hashes[world_file]})
+    } | {'world.json': hashes[world_file], 'story/artem_wakes.bin': hashes[wake_file]})
     collision = {name: world[name] for name in COLLISION}
     collision.update(schema=1, revision=revision, worldSha256=hashes[world_file], rules=story.pop('collisionRules'))
     json_file(output / 'plaza-story.json', story, pretty=True)

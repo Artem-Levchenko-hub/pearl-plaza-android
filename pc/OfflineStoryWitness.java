@@ -76,10 +76,16 @@ public final class OfflineStoryWitness {
     private JSONObject stage(BirthdayScenario.Stage stage) throws Exception {
         JSONObject result = object("id", stage.name().toLowerCase(Locale.ROOT), "javaName", stage.name(),
                 "code", stage.saveCode, "collected", stage.collected, "progress", stage.progress,
-                "pocketSeryoga", stage.hasPocketSeryoga(),
+                "pocketSeryoga", stage.hasPocketSeryoga(), "pocketDestination", stage.hasPocketDestination(),
+                "grishaCompanion", stage.hasGrishaCompanion(),
                 "objective", stage.objective, "marker", stage.marker, "action", stage.action,
                 "position", null, "approach", null, "trigger", null, "edges", new JSONArray(), "completion", null);
-        if (stage.phoneAction()) {
+        if (stage == BirthdayScenario.Stage.MARK_NOTE) {
+            BirthdayScenario story = fresh(stage.saveCode);
+            require(story.readSeryogaNote(), "Mark's note did not open the KB objective");
+            result.put("note", object("title", "Записка от Серёги", "text", BirthdayScenario.SERYOGA_NOTE,
+                    "to", story.stage().saveCode));
+        } else if (stage.phoneAction()) {
             result.put("trigger", object("kind", "anywhere", "grounded", false));
             result.put("edges", new JSONArray().put(edge(stage, true).put("when", "always")));
         } else if (stage.hasMarker()) {
@@ -100,7 +106,8 @@ public final class OfflineStoryWitness {
             if (a.similar(b)) edges.put(a.put("when", "always"));
             else edges.put(a.put("when", "director")).put(b.put("when", "fired"));
             result.put("position", point(stage.x, runner.y, stage.z));
-            result.put("approach", approach(inactive, runner, stage.x, stage.y, stage.z, !stage.chasingMark()));
+            result.put("approach", approach(inactive, runner, stage.x, stage.y, stage.z,
+                    stage.action != null && !stage.chasingMark()));
             result.put("trigger", object("kind", actor == null ? "marker" : "actor",
                     "appearance", actor == null ? null : actor.appearance, "grounded", true,
                     "autoApproach", inactive.approach(runner, true),
@@ -169,7 +176,9 @@ public final class OfflineStoryWitness {
         }
         for (int context : new int[]{0, BirthdayScenario.Stage.MARK_CHASE.saveCode,
                 BirthdayScenario.Stage.MARK_TAME.saveCode, BirthdayScenario.Stage.SERYOGA_REVEAL.saveCode,
-                BirthdayScenario.Stage.POCKET_ROUTE.saveCode}) {
+                BirthdayScenario.Stage.POCKET_ROUTE.saveCode, BirthdayScenario.Stage.ARTEM_WAKING.saveCode,
+                BirthdayScenario.Stage.GRISHA_CALL.saveCode, BirthdayScenario.Stage.DENIS_ROUTE.saveCode,
+                BirthdayScenario.Stage.CANAL_SNAKE.saveCode}) {
             BirthdayScenario queued = fresh(context);
             List<String> expected = new ArrayList<>();
             for (Object clip : entries) {
@@ -211,12 +220,19 @@ public final class OfflineStoryWitness {
             case "park_mark" -> BirthdayScenario.Stage.MARK_CHASE.saveCode;
             case "mark_bond" -> BirthdayScenario.Stage.MARK_TAME.saveCode;
             case "seryoga_ashtray" -> BirthdayScenario.Stage.SERYOGA_REVEAL.saveCode;
+            case "artem_wakes" -> BirthdayScenario.Stage.ARTEM_WAKING.saveCode;
+            case "grisha_balcony" -> BirthdayScenario.Stage.DENIS_ROUTE.saveCode;
             default -> -1;
         };
     }
 
     private static int browserLegacyLiveStage(String id) {
-        return "seryoga_ashtray".equals(id) ? BirthdayScenario.Stage.POCKET_ROUTE.saveCode : -1;
+        return switch (id) {
+            case "seryoga_ashtray" -> BirthdayScenario.Stage.POCKET_ROUTE.saveCode;
+            case "artem_wakes" -> BirthdayScenario.Stage.GRISHA_CALL.saveCode;
+            case "grisha_balcony" -> BirthdayScenario.Stage.CANAL_SNAKE.saveCode;
+            default -> -1;
+        };
     }
 
     private static JSONObject timeline(String id) {
@@ -289,10 +305,33 @@ public final class OfflineStoryWitness {
     }
 
     private JSONObject cast(float talkRange, float levelRange) throws Exception {
+        float standX = NpcSystem.ARTEM_STAND_X, standZ = NpcSystem.ARTEM_STAND_Z;
+        BirthdayStageData wake = BirthdayStageData.read(
+                new android.content.Context().getAssets().open("story/artem_wakes.bin"));
+        BirthdayStageData.Npc sleeping = artemIn(wake.sample(0f));
+        float[] pose = sleeping.pose, extra = sleeping.extra;
+        JSONObject asleep = point(pose[0], pose[1], pose[2]).put("pose", new JSONArray(pose))
+                .put("palette", new JSONArray(sleeping.palette)).put("spread", extra[0])
+                .put("lookPitch", extra[1]).put("roll", extra[2]).put("scale", extra[3]).put("headLift", extra[4]);
+        JSONArray wakePoses = new JSONArray();
+        for (int frame = 0; frame < wake.frameCount; ++frame) {
+            BirthdayStageData.Npc poseSample = artemIn(wake.sample(frame / (float) wake.hz));
+            wakePoses.put(new JSONArray().put(new JSONArray(poseSample.pose)).put(new JSONArray(poseSample.extra)));
+        }
         return object("scope", floatField(BirthdayScenario.class, "ACTOR_RANGE"),
                 "markChase", object("pace", 3.65f, "paceIncrement", .20f, "latePace", 2.2f,
                         "slowFactor", .68f, "slowRange", 7f, "waitRange", 10.8f, "levelTolerance", .65f),
+                "artem", object("appearance", NpcSystem.ARTEM_APPEARANCE,
+                        "asleep", asleep, "wake", object("hz", wake.hz, "poses", wakePoses),
+                        "awake", point(standX, world.floorNear(standX, standZ, 0f), standZ)
+                                .put("yaw", NpcSystem.ARTEM_STAND_HEADING)),
                 "talkRadius", talkRange, "levelTolerance", levelRange);
+    }
+
+    private static BirthdayStageData.Npc artemIn(BirthdayStageData.Frame frame) {
+        for (int i = 0; i < frame.npcCount; ++i)
+            if (frame.npcs[i].model == 2) return frame.npcs[i];
+        throw new IllegalStateException("Artem is missing from his wake choreography");
     }
 
     private JSONObject territories() throws Exception {
@@ -340,7 +379,7 @@ public final class OfflineStoryWitness {
             if (!from.phoneAction()) {
                 stand(story, runner, from, true);
                 NpcSystem.Actor chased = from.chasingMark() ? story.mark.actor() : null;
-                if (chased == null) approach(story, runner, from.x, from.y, from.z, true);
+                if (chased == null) approach(story, runner, from.x, from.y, from.z, from.action != null);
                 else approach(story, runner, chased.x, chased.y, chased.z, true);
                 runner.grounded = false;
                 require(!story.interact(runner, true), "Action while airborne " + from);
@@ -351,6 +390,7 @@ public final class OfflineStoryWitness {
             require(story.interact(runner, true), "Ending witness cannot use " + from);
             actions.put(from.saveCode);
             playPending(story, clips);
+            if (story.hasUnreadSeryogaNote()) require(story.readSeryogaNote(), "The note did not advance to KB");
             if (from == BirthdayScenario.Stage.GRISHA_HALL) require(story.finishHall(), "Corridor objective did not clear");
         }
         require(story.stage().collected == 4 && finishesWith.get(story.stage()) == null,
@@ -419,6 +459,7 @@ public final class OfflineStoryWitness {
         boolean chase = stage.chasingMark();
         if (chase) approach(story, runner, stage.x, stage.y, stage.z, false);
         story.update(0f, runner, followLive);
+        if (stage.action == null) return;
         int ticks = chase ? 3600 : 360;
         for (int i = 0; i < ticks && story.action(runner, true) == null; i++) {
             if (chase) followMark(story, runner);

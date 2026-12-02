@@ -174,6 +174,22 @@ final class MarkEncounter {
     }
 
     void updateGuest(Runner runner, RideSystem rides, WaterSystem water, float dt, boolean follow) {
+        updateGuest(runner, rides, water, dt, follow, 0);
+    }
+
+    void updateGrishaGuest(Runner runner, RideSystem rides, WaterSystem water, float dt,
+                           boolean follow, NpcSystem.Actor landingActor) {
+        NpcSystem.Actor passenger = guest();
+        if (passenger != null && passenger.appearance != NpcSystem.GRISHA_APPEARANCE) releaseGuest();
+        if (guest() == null) {
+            guestId = -1;
+            takeGuest(landingActor);
+        }
+        updateGuest(runner, rides, water, dt, follow, NpcSystem.GRISHA_APPEARANCE);
+    }
+
+    private void updateGuest(Runner runner, RideSystem rides, WaterSystem water, float dt,
+                             boolean follow, int appearance) {
         NpcSystem.Actor guest = guest();
         if (riding) {
             if (guest == null || !guest.storyOnMark) return;
@@ -199,10 +215,10 @@ final class MarkEncounter {
                 float z = runner.z - 1.65f * (float) Math.cos(direction);
                 float y = runner.world.floorNear(x, z, runner.y);
                 if (Math.abs(y - runner.y) > .25f || !clearTransfer(runner, rides, water, x, y, z)) continue;
-                guestId = cast.spawn(NpcSystem.Kind.STORY, x, z, runner.heading, 0);
+                guestId = cast.spawn(NpcSystem.Kind.STORY, x, z, runner.heading, appearance);
                 guest = guest();
                 if (guest != null) {
-                    guest.storySpectator = VladCrowd.GUEST;
+                    if (appearance == 0) guest.storySpectator = VladCrowd.GUEST;
                     break;
                 }
             }
@@ -259,11 +275,16 @@ final class MarkEncounter {
     }
 
     boolean mount(Runner runner, RideSystem rides, WaterSystem water) {
+        return mount(runner, rides, water, false);
+    }
+
+    boolean mount(Runner runner, RideSystem rides, WaterSystem water, boolean withGrisha) {
         if (riding || !canMount(runner)) return false;
         NpcSystem.Actor dog = actor();
         if (!clearTransfer(runner, rides, water, dog.x, dog.y, dog.z)
                 || !clearRide(runner.world, rides, water, dog.x, dog.y, dog.z, dog.heading)) return false;
         NpcSystem.Actor guest = guest();
+        if (withGrisha && (guest == null || guest.appearance != NpcSystem.GRISHA_APPEARANCE)) return false;
         if (guest != null) {
             if (Math.abs(guest.y - dog.y) > .25f || Math.hypot(guest.x - dog.x, guest.z - dog.z) > 1.82f
                     || guest.reactingToImpact() || !clearTransfer(runner.world, rides, water,

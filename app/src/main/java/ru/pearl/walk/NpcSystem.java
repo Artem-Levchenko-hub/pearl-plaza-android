@@ -34,6 +34,9 @@ final class NpcSystem {
     static final int MAX_STORY = 8;
     static final int GRISHA_APPEARANCE = 6;
     static final int ARTEM_APPEARANCE = 7;
+    // World anchors for the first and last frames of Artem's wake scene.
+    static final float ARTEM_SLEEP_X = -91.344f, ARTEM_SLEEP_Z = -248.07f;
+    static final float ARTEM_STAND_X = -90.66f, ARTEM_STAND_Z = -247.21f, ARTEM_STAND_HEADING = 1.08f;
     static final int CAPACITY = MAX_HUMANS + MAX_COURIERS + MAX_STORY;
     static final float RADIUS = .30f;
     static final float FALL_ANGLE = 1.53f;
@@ -90,7 +93,7 @@ final class NpcSystem {
         float startle, guard, running, lookYaw, stepClearance, attackPose;
         float storyDance, storyCrouch, storyCheer, storyGrapple;
         int storySpectator = -1;
-        boolean onBicycle, storyDog, storyDogMounted, storyOnMark;
+        boolean onBicycle, storyDog, storyDogMounted, storyOnMark, storyAsleep;
         float storyDogScale, storyDogAir;
         NpcRagdoll ragdoll;
         Cue cue = Cue.NONE;
@@ -285,6 +288,7 @@ final class NpcSystem {
         slot.storyDance = slot.storyCrouch = slot.storyCheer = slot.storyGrapple = 0f;
         slot.storySpectator = -1;
         slot.storyDog = slot.storyDogMounted = slot.storyOnMark = false;
+        slot.storyAsleep = false;
         slot.storyDogScale = 1f;
         slot.storyDogAir = 0f;
         if (slot.ragdoll != null) slot.ragdoll.stop();
@@ -325,7 +329,7 @@ final class NpcSystem {
     }
 
     boolean storyActorInReach(Actor actor, Runner runner, float range) {
-        return actor != null && actor.kind == Kind.STORY && !actor.reactingToImpact()
+        return actor != null && actor.kind == Kind.STORY && !actor.storyAsleep && !actor.reactingToImpact()
                 && Math.abs(actor.y - runner.y) <= .45f &&
                 distance2(actor.x, actor.z, runner.x, runner.z) <= range * range &&
                 environment.lineClear(runner.x, runner.y + 1.2f, runner.z, actor.x, actor.y + 1.2f, actor.z);
@@ -456,7 +460,7 @@ final class NpcSystem {
     }
 
     private static boolean nearDrivenCar(Actor a, RideSystem.Vehicle car, float margin) {
-        return a.id >= 0 && !a.replacedByImpact && !a.storyDogMounted && !a.storyOnMark
+        return a.id >= 0 && !a.replacedByImpact && !a.storyDogMounted && !a.storyOnMark && !a.storyAsleep
                 && Math.abs(a.x - car.x) < margin && Math.abs(a.z - car.z) < margin;
     }
 
@@ -545,7 +549,7 @@ final class NpcSystem {
         float minZ = Math.min(fromZ, toZ) - margin, maxZ = Math.max(fromZ, toZ) + margin;
         float minY = Math.min(fromY, toY) - level, maxY = Math.max(fromY, toY) + level;
         for (Actor a : actors) {
-            if (a.id < 0 || a.storyDogMounted || a.storyOnMark || a.reactingToImpact() || a.state == State.STAGGER
+            if (a.id < 0 || a.storyDogMounted || a.storyOnMark || a.storyAsleep || a.reactingToImpact() || a.state == State.STAGGER
                     || a.state == State.FALL || a.state == State.DOWN
                     || markEffects != null && a.kind == Kind.STORY
                     || a.x < minX || a.x > maxX || a.z < minZ || a.z > maxZ
@@ -589,7 +593,7 @@ final class NpcSystem {
         float vx = dx / dt, vz = dz / dt;
         float radius = Runner.RADIUS + RADIUS, response = 0f;
         for (Actor actor : actors) {
-            if (actor.id < 0 || actor.storyDog || actor.storyOnMark || actor.reactingToImpact() || actor.state == State.FALL
+            if (actor.id < 0 || actor.storyDog || actor.storyOnMark || actor.storyAsleep || actor.reactingToImpact() || actor.state == State.FALL
                     || actor.state == State.DOWN || actor.state == State.STAGGER
                     || Math.abs(actor.y - toY) > .44f) continue;
             float ax = fromX - actor.x, az = fromZ - actor.z;
@@ -833,7 +837,7 @@ final class NpcSystem {
         recordFootfall(dt, heroX, heroY, heroZ, heroTargetable, heroSpeed, heroPhase, heroGrounded);
         if (streets.length != 0 && finite(heroX) && finite(heroZ)) refreshStreets(dt, heroX, heroZ);
         for (Actor a : actors) {
-            if (a.id < 0 || a.replacedByImpact) continue;
+            if (a.id < 0 || a.replacedByImpact || a.storyAsleep) continue;
             a.elapsed += dt;
             if (a.elapsed >= 10f) a.elapsed -= 10f;
             a.cueAge += dt;
@@ -1687,7 +1691,7 @@ final class NpcSystem {
         float gap = radius + RADIUS;
         for (Actor other : actors) {
             if (other == ignored || other.id < 0 || other.replacedByImpact || other.storyOnMark
-                    || (other.kind == Kind.HUMAN && other.state == State.DOWN)
+                    || (other.kind != Kind.RIVAL && other.state == State.DOWN)
                     || Math.abs(other.y - y) >= 1.45f) continue;
             if (distance2(x, z, other.x, other.z) < gap * gap) return true;
         }

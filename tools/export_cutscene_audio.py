@@ -39,7 +39,7 @@ SPEAKER_OVERRIDES = {
     'Соседка': 'ru_zinaida',
     'Рыбак': 'ru_sibday',
 }
-CHORUS = tuple(VOICE_NAMES[role] for role in ('denis', 'grisha', 'liza'))
+CHORUS = tuple(VOICE_NAMES[role] for role in ('denis', 'grisha'))
 MAXIMUM_TEMPO = 1.36
 STRESS = {
     'адмирала': 'адмир+ала', 'трибуца': 'тр+ибуца', 'черокова': 'черок+ова',
