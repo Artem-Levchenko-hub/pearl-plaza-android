@@ -14,15 +14,17 @@ final class ChalkCircleRenderer {
             "void main(){v=aPos;gl_Position=uVP*vec4(uOrigin+aPos.x*uU+aPos.y*uV,1.);}";
     private static final String PLANE_FRAGMENT =
             "precision mediump float;varying mediump vec2 v;uniform float uChalk,uAlpha;uniform vec3 uTint;" +
-            "float grain(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*1234.437);}" +
+            "float grain(vec2 p){return fract(52.9829*fract(dot(p,vec2(.06711,.00584))));}" +
             "void main(){float coverage;if(uChalk>.5){" +
             "float theta=atan(v.y,v.x);float lengthM=.83*length(v);" +
             "float stroke=.744+.009*sin(7.*theta+.7)+.006*sin(13.*theta);" +
-            "float primary=1.-smoothstep(.012,.028,abs(lengthM-stroke));" +
-            "float trace=1.-smoothstep(.003,.011,abs(lengthM-stroke+.031+.008*sin(5.*theta)));" +
-            "float pressure=.82+.14*sin(3.*theta+.7)+.05*cos(11.*theta);" +
-            "float grit=.36+.64*grain(floor(149.*v));" +
-            "coverage=(.89*primary+.27*trace)*pressure*grit;" +
+            "float grit=grain(floor(151.*v));" +
+            "float width=.034+.004*sin(19.*theta)+.003*cos(31.*theta)+.004*(grit-.5);" +
+            "float primary=1.-smoothstep(.017,width,abs(lengthM-stroke));" +
+            "float trace=1.-smoothstep(.003,.015,abs(lengthM-stroke+.034+.008*sin(5.*theta)));" +
+            "float pressure=.94+.045*sin(3.*theta+.7);" +
+            "float dense=primary*pressure*(.78+.22*grit);" +
+            "coverage=dense+.29*(1.-dense)*trace*(.36+.64*grit);" +
             "}else{float d=length(v);coverage=(1.-smoothstep(0.,.99,d))*(1.-.28*d);}" +
             "float alpha=coverage*uAlpha;if(alpha<.008)discard;gl_FragColor=vec4(uTint,alpha);}";
     private static final String FIGURE_VERTEX =
@@ -95,9 +97,10 @@ final class ChalkCircleRenderer {
         boolean cut = live != null && ChalkCircle.SHOT_ID.equals(live.shot.id);
         if (!cut && Math.hypot(eyeX - ChalkCircle.X, eyeZ - ChalkCircle.Z) > DRAW_RANGE) return;
         float day = .97f - .59f * lighting[0];
+        float chalkLight = 1f - .28f * lighting[0];
         beginPlane(scene.vp);
         setPlane(ChalkCircle.X, chalkY, ChalkCircle.Z, .83f, 0f, 0f, 0f, 0f, -.83f,
-                true, .90f, .91f * day, .91f * day, .87f * day);
+                true, 1f, chalkLight, .995f * chalkLight, .985f * chalkLight);
         if (cut) {
             setPlane(ChalkCircle.WOMAN_X, figureY + .007f, ChalkCircle.WOMAN_Z, .37f, 0f, 0f, 0f, 0f, -.32f,
                     false, .34f, .17f * day, .16f * day, .17f * day);
