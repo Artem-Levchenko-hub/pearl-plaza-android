@@ -777,6 +777,7 @@ final class Scene implements GLSurfaceView.Renderer {
             couriers.update(dt,runner,scenario,targetsHero,rivalDamage);
         }
         if(!knewWeb&&world.foodCourtGlass.learned()){
+            easterEggs.complete(EasterEggProgress.Egg.PLAZA_WEB);
             webNoticeTime=4.8f;
             rideNotice=null;noticeTime=0f;
             if(birthday.mark.riding()&&runner.foodCourtDeparture&&canSwingNow()){
@@ -792,7 +793,7 @@ final class Scene implements GLSurfaceView.Renderer {
         boolean npcOnFoot=vehicle==null&&!mounted&&!water.ownsRunner()&&vitals.alive();
         boolean storyOnFoot=npcOnFoot&&live==null;
         birthday.update(dt,runner,storyOnFoot,live!=null&&live.atVlad()?live.dance():1f);
-        policeWindow.update(cutsceneElapsed,runner,yaw,storyOnFoot&&timed==null&&!insideGrishaHall()
+        policeWindow.update(runner,storyOnFoot&&timed==null&&!insideGrishaHall()
                 &&!runner.fallen&&!runner.climb.active()&&birthday.subtitle()==null);
         if(policeWindow.pollCompleted())easterEggs.complete(EasterEggProgress.Egg.POLICE_WINDOW);
         if(timed==null){
@@ -1726,6 +1727,7 @@ final class Scene implements GLSurfaceView.Renderer {
             runner=target;
             vitals.respawn();
             waitForClinicPreviewStep=checkpoint==EasterEggCheckpoint.CLINIC;
+            if(checkpoint==EasterEggCheckpoint.PLAZA_WEB)restoreTraversalProgress(0);
             resetBirthdayView(target.heading,.035f,3.85f);
             return true;
         }

@@ -59,6 +59,7 @@ def check(apk):
     music = 'story-audio/grisha_hall_fight.ogg'
     play_voice = {f'res/raw/denis_{scene}.ogg' for scene in ('mark_chase', 'clinic_bench', 'grisha_wait', 'grisha_balcony')}
     play_voice.update(f'res/raw/{name}.ogg' for name in (
+        'clinic_man_request', 'clinic_man_offer', 'clinic_man_confirmation',
         'clinic_nurse_reply', 'clinic_nurse_price', 'clinic_nurse_agreement',
         'boat_denis_intro', 'boat_passenger_reply', 'boat_denis_outro', 'police_window', 'school_elephant'))
 

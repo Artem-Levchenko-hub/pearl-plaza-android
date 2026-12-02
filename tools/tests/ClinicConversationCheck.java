@@ -63,20 +63,24 @@ public final class ClinicConversationCheck {
         double facing = Math.sin(man.heading) * (nurse.x - man.x) - Math.cos(man.heading) * (nurse.z - man.z);
         require(facing > distance - .001 && Math.cos(man.heading - nurse.heading) < -.999,
                 "Both standing characters should face each other");
-        clinic.update(.31f, runner, true);
-        require(ClinicConversation.REQUEST.equals(clinic.caption()) && clinic.speaking(man.id)
+        clinic.update(.45f, runner, true);
+        String request = "Мужчина: Мне нужна роженица на восьмой-девятый месяц. Любые деньги плачу вообще.";
+        require(request.equals(clinic.caption()) && clinic.speaking(man.id)
                         && !clinic.speaking(nurse.id) && clinic.jaw() > 0f && man.storyCheer > 0f && nurse.storyCheer == 0f,
                 "Only the requesting man should animate first");
-        clinic.update(6.04f, runner, true);
+        clinic.update(6.15f, runner, true);
+        require(request.equals(clinic.caption()), "The request must stay up for the full 6.66-second take");
+        clinic.update(.11f, runner, true);
         require(clinic.caption() == null && !clinic.pollCompleted(), "Expected a pause before the answer");
         String[] replies = {
-                "Медсестра: Да не-не-не, вы чё, нельзя.",
-                "Мужчина: Ну блядь, я любые деньги отдам, любые вообще любые деньги.",
+                "Медсестра: Да не, не-не. Вы чё? Нельзя.",
+                "Мужчина: Блядь, даже самые большие деньги готов отдать.",
                 "Медсестра: Чё, прям любые?",
-                "Мужчина: Да-да-да, любые вообще любые.",
-                "Медсестра: Ладно, я найду вам вариант."
+                "Мужчина: Прямо вообще любые деньги заплачу.",
+                "Медсестра: Ладно. Я найду вам вариант."
         };
-        int seen = 0;
+        float[] replyDurations = {2.60f, 4.18f, 1.20f, 3.54f, 2.53f};
+        int seen = 0, framesInTurn = 0, quietFrames = 0;
         String previous = null;
         boolean speakingAnimated = false, finished = false;
         for (int frame = 0; frame < 500 && !finished; frame++) {
@@ -86,16 +90,27 @@ public final class ClinicConversationCheck {
                 if (!caption.equals(previous)) {
                     require(previous == null && seen < replies.length && replies[seen].equals(caption),
                             "Unexpected turn " + (seen + 1) + ": " + caption);
+                    require(quietFrames >= 5, "A pause should separate each recording");
                     seen++;
                     speakingAnimated = false;
+                    framesInTurn = 0;
+                    quietFrames = 0;
                 }
+                framesInTurn++;
                 NpcSystem.Actor speaker = seen % 2 == 1 ? nurse : man;
                 NpcSystem.Actor listener = speaker == nurse ? man : nurse;
                 require(clinic.speaking(speaker.id) && !clinic.speaking(listener.id) && listener.storyCheer == 0f,
                         "Only the current speaker should gesture");
                 speakingAnimated |= clinic.jaw() > 0f && speaker.storyCheer > 0f;
-            } else if (previous != null) {
-                require(speakingAnimated, "Speaking motion missing for " + previous);
+            } else {
+                require(!clinic.speaking(man.id) && !clinic.speaking(nurse.id) && clinic.jaw() == 0f,
+                        "Both mouths should close between turns");
+                quietFrames++;
+                if (previous != null) {
+                    require(speakingAnimated, "Speaking motion missing for " + previous);
+                    require(Math.abs(framesInTurn * .05f - replyDurations[seen - 1]) < .051f,
+                            "Caption does not match the recording duration for " + previous);
+                }
             }
             previous = caption;
             finished = clinic.pollCompleted();

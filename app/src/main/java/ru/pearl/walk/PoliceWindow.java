@@ -1,55 +1,40 @@
 package ru.pearl.walk;
 
-/** A short sound from the eastern recess of the baked police station (OSM way 1063403528). */
+/** Triggers the recording at the eastern recess of the baked police station (OSM way 1063403528). */
 final class PoliceWindow {
     static final float X = -214.70f, Y = 1.60f, Z = -215.38f;
-    static final String PLAYBACK_KEY = "police_window";
-    static final float DURATION = 7.40f;
-    private static final float START_RANGE = 8f, HEAR_RANGE = 11f;
+    private static final float START_RANGE = 8f, REARM_RANGE = 11f;
 
-    static final class Sound {
-        final float seconds, left, right;
+    private enum Result { ACTIVE, COMPLETE, FAILED }
 
-        Sound(float seconds, float left, float right) {
-            this.seconds = seconds;
-            this.left = left;
-            this.right = right;
-        }
+    static final class Playback {
+        private volatile Result result = Result.ACTIVE;
+
+        void finish() { result = Result.COMPLETE; }
+        void fail() { result = Result.FAILED; }
     }
 
-    private float time = -1f;
     private boolean playedHere, completed;
-    private volatile Sound sound;
+    private volatile Playback playback;
 
-    Sound sound() { return sound; }
+    Playback playback() { return playback; }
 
-    void update(float elapsed, Runner runner, float yaw, boolean listen) {
+    void update(Runner runner, boolean listen) {
+        Playback current = playback;
+        if (current != null) {
+            Result result = current.result;
+            if (result == Result.ACTIVE) return;
+            playback = null;
+            if (result == Result.COMPLETE) completed = true;
+        }
         float dx = runner.x - X, dz = runner.z - Z;
         float distanceSquared = dx * dx + dz * dz;
-        boolean within = dx > 0f && distanceSquared < HEAR_RANGE * HEAR_RANGE
+        boolean within = dx > 0f && distanceSquared < REARM_RANGE * REARM_RANGE
                 && Math.abs(runner.y + 1.52f - Y) < 1.5f;
         if (!within) playedHere = false;
-        if (!within || !listen) {
-            stop();
-            return;
-        }
-        if (time < 0f) {
-            if (playedHere || distanceSquared > START_RANGE * START_RANGE) return;
-            playedHere = true;
-            time = 0f;
-        } else {
-            time += elapsed;
-        }
-        if (time >= DURATION) {
-            stop();
-            completed = true;
-            return;
-        }
-        float distance = (float)Math.sqrt(distanceSquared);
-        float gain = .90f * Math.min(1f, (HEAR_RANGE - distance) / 3f) / (1f + .025f * distanceSquared);
-        float pan = (float)(-dx * Math.cos(yaw) - dz * Math.sin(yaw)) / distance;
-        sound = new Sound(time, gain * (1f - .55f * Math.max(0f, pan)),
-                gain * (1f + .55f * Math.min(0f, pan)));
+        if (!within || !listen || playedHere || distanceSquared > START_RANGE * START_RANGE) return;
+        playedHere = true;
+        playback = new Playback();
     }
 
     boolean pollCompleted() {
@@ -59,12 +44,7 @@ final class PoliceWindow {
     }
 
     void reset() {
-        stop();
+        playback = null;
         playedHere = completed = false;
-    }
-
-    private void stop() {
-        time = -1f;
-        sound = null;
     }
 }

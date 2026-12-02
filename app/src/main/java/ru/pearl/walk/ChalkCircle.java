@@ -3,7 +3,7 @@ package ru.pearl.walk;
 /** The chalk ring is on the east entrance apron of the mapped Decathlon building. */
 final class ChalkCircle {
     static final String SHOT_ID = "chalk_circle", LINE = "Ну ты и тряпка";
-    static final float DURATION = 5.60f, LINE_START = 2.25f, LINE_END = 4.42f;
+    static final float DURATION = 5.60f, LINE_START = 2.25f, LINE_END = 3.85f;
     // Old-name POI 7048704117 and main door 11056632465 in the gameplay OSM snapshot.
     static final float X = 55.62f, Z = -237.02f, RADIUS = .75f;
     static final float WOMAN_X = 54.68f, WOMAN_Z = -234.77f;

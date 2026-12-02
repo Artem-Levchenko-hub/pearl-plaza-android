@@ -543,6 +543,7 @@ final class NpcRenderer {
         bindMesh(array, handles);
         LiveCutscene live = scene.liveCutscene;
         boolean artemCloth = model == 2 && artemIndices > 0 && storyArtemMotion != null && live != null;
+        boolean fisherman = model == 0 && live != null && live.shot == LiveCutscene.Shot.CANAL_FISHERMAN;
         try {
             if (artemCloth) {
                 if (artemMotionClip != live) {
@@ -552,10 +553,12 @@ final class NpcRenderer {
                 storyArtemMotion.sample(live.seconds(), 0f, storyPose, extra[0]);
                 glUniform2f(artemClothUniform, storyArtemMotion.left, storyArtemMotion.right);
             }
+            if (fisherman) glUniform2f(seryogaFaceUniform, 0f, -CanalFisherman.mouth(live.seconds()));
             glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
             if (glasses != 0) drawStoryGlasses(first + count, glasses);
         } finally {
             if (artemCloth) glUniform2f(artemClothUniform, 0f, 0f);
+            if (fisherman) glUniform2f(seryogaFaceUniform, 0f, 0f);
             resetStoryPose();
             if (texture != 0) glBindTexture(GL_TEXTURE_2D, bodyTexture);
             unbindMesh(array);

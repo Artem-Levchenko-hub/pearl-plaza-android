@@ -10,7 +10,9 @@ enum EasterEggCheckpoint {
     FISHERMAN("Рыбак у канала", -40.90f, CanalFisherman.Y, 349.55f, CanalFisherman.X, CanalFisherman.Z),
     POLICE_WINDOW("Отдел полиции · окно", -204.75f, 0f, PoliceWindow.Z, PoliceWindow.X, PoliceWindow.Z),
     ROOF_HAY("Прыжок веры · Коновалова", TraversalCheckpoint.ROOF_HAY.x, TraversalCheckpoint.ROOF_HAY.y,
-            TraversalCheckpoint.ROOF_HAY.z, RoofHaySite.ENTRY_X, RoofHaySite.DOOR_Z);
+            TraversalCheckpoint.ROOF_HAY.z, RoofHaySite.ENTRY_X, RoofHaySite.DOOR_Z),
+    PLAZA_WEB("Прыжок с Плазы · паутина", TraversalCheckpoint.FOOD_COURT.x, TraversalCheckpoint.FOOD_COURT.y,
+            TraversalCheckpoint.FOOD_COURT.z, TraversalCheckpoint.FOOD_COURT.x, FoodCourtGlass.MASK_Z);
 
     final String label;
     final float x, y, z;

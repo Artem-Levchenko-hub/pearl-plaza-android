@@ -91,11 +91,11 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         hallDoorAudio=new HallDoorAudio(this);
         SharedPreferences saved=getPreferences(MODE_PRIVATE);
         int completedEggs=saved.getInt(EASTER_EGGS,0);
-        scene.easterEggs.restore(state==null?completedEggs:state.getInt(EASTER_EGGS,completedEggs));
-        savedEasterEggs=scene.easterEggs.mask();
         int traversal=saved.getInt(TRAVERSAL,0);
         scene.restoreTraversalProgress(state==null?traversal:state.getInt(TRAVERSAL,traversal));
         savedTraversal=scene.traversalProgress();
+        scene.easterEggs.restore(state==null?completedEggs:state.getInt(EASTER_EGGS,completedEggs),savedTraversal);
+        savedEasterEggs=completedEggs;
         int birthdayProgress=saved.getInt(BIRTHDAY_PROGRESS,0);
         scene.birthday.restoreState(state==null?birthdayProgress:state.getInt(BIRTHDAY_PROGRESS,birthdayProgress));
         savedBirthdayProgress=scene.birthday.saveState();
@@ -301,7 +301,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         Bundle saved=ordinaryRun;
         surface.queueEvent(()->{
             scene.birthday.restoreState(saved.getInt(BIRTHDAY_PROGRESS));
-            scene.easterEggs.restore(saved.getInt(EASTER_EGGS));
+            scene.easterEggs.restore(saved.getInt(EASTER_EGGS),saved.getInt(TRAVERSAL));
             scene.restoreTraversalProgress(saved.getInt(TRAVERSAL));
             scene.birthday.restoreMarkChase(saved.getFloatArray(MARK_CHASE));
             scene.inventory.restoreState(saved.getInt("inventory"));
@@ -317,7 +317,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 pendingCutscene=saved.getString(BIRTHDAY_CUTSCENE);
                 restoredCutscenePosition=saved.getInt(CUTSCENE_POSITION);
                 savedBirthdayProgress=saved.getInt(BIRTHDAY_PROGRESS);
-                savedEasterEggs=saved.getInt(EASTER_EGGS);
+                savedEasterEggs=scene.easterEggs.mask();
                 savedTraversal=saved.getInt(TRAVERSAL);
                 ordinaryRun=null;
                 resumeAfterCheckpoint();
@@ -973,18 +973,17 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         if(hasWindowFocus()){
             String spoken=null;
             BoatDialogue.Line boat=null;
-            PoliceWindow.Sound window=null;
-            if(scene.liveCutscene==null&&pendingCutscene==null&&scene.hallDoorCaption==null){
+            PoliceWindow.Playback window=scene.policeWindow.playback();
+            boolean storyAudio=scene.liveCutscene!=null||pendingCutscene!=null;
+            if(window==null&&!storyAudio&&scene.hallDoorCaption==null){
                 spoken=scene.birthday.subtitle();
                 if(spoken==null){
                     boat=scene.boatSpeech;
-                    if(boat==null){
-                        spoken=scene.ambientStoryCaption();
-                        window=scene.policeWindow.sound();
-                    }else spoken=boat.speaker+": "+boat.text;
+                    spoken=boat==null?scene.ambientStoryCaption():boat.speaker+": "+boat.text;
                 }
             }
-            denisVoice.update(spoken,boat,scene.boatSpeechOffset,window);
+            if(window!=null&&storyAudio)denisVoice.pause();
+            else denisVoice.update(spoken,boat,scene.boatSpeechOffset,window);
             if(scene.liveCutscene!=null||pendingCutscene!=null||scene.insideGrishaHall())motorcycleAmbience.pause();
             else motorcycleAmbience.update(scene.motorVolumeLeft,scene.motorVolumeRight);
         }

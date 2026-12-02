@@ -8,8 +8,8 @@ from stagekit import Actor, Camera, Frame, Prop, beam, clamp, local, mix, smooth
 # Fixed to the same dry landing as CanalFisherman.java.
 SEAT = (-39.25, -3.65, 349.32)
 YAW = -1.08
-DURATION = 6.5
-LINE_START, LINE_END = 3., 5.23
+DURATION = 6.125
+LINE_START, LINE_END = 3.14, 4.86
 CONTACTS = (46 / 24, 58 / 24, 70 / 24)
 CAPTION = 'Рыбак\nХуй вам, а не каноэ!'
 
@@ -20,9 +20,19 @@ FORK_BUTT = '#37535a'
 BUTT_LENGTH = .104
 GRIP_X, TINE_END = .196, .174
 PAD_Y, PAD_Z = 1.197, -.150
-PAD_DEPTH, PAD_GIVE = .024, .003
+PAD_DEPTH, PAD_GIVE = .024, .007
 REST_HAND = (.961, -.261)
 POCKET_HAND = (1.045, -.159)
+WINDUP_HAND = (1.273, -.461)
+RECOIL_HAND = (1.155, -.451)
+FLECKS = (
+    (-.087, .159, -.160, .021, '#a22939'),
+    (-.043, .105, -.230, .017, '#c53643'),
+    (.017, .188, -.195, .023, '#d84f53'),
+    (.092, .099, -.220, .019, '#ad2536'),
+    (.121, .012, -.143, .016, '#b83240'),
+    (.026, -.054, -.166, .014, '#822c37'),
+)
 
 
 def unit(direction):
@@ -32,7 +42,7 @@ def unit(direction):
 
 FORK_AXIS = unit((-.21, .39, .89))
 PAD_X = GRIP_X + FORK_AXIS[0] * TINE_END
-TAP_HAND = (PAD_Y - FORK_AXIS[1] * TINE_END, PAD_Z + PAD_GIVE - FORK_AXIS[2] * TINE_END)
+TAP_HAND = (PAD_Y - FORK_AXIS[1] * TINE_END, PAD_Z - FORK_AXIS[2] * TINE_END)
 
 
 def place(x, y, z):
@@ -87,21 +97,32 @@ def _arm(grip):
     return shoulder, forearm
 
 
+def _gesture(seconds, rise, peak, hold, fall):
+    return sum(smooth(seconds, hit + rise, hit + peak) * (1. - smooth(seconds, hit + hold, hit + fall))
+               for hit in CONTACTS)
+
+
 def _fisher(seconds, tap):
-    notice = smooth(seconds, .15, .77) * (1. - smooth(seconds, 5.69, 6.42))
-    voice = smooth(seconds, LINE_START, 3.21) * (1. - smooth(seconds, 4.98, LINE_END))
-    grab = smooth(seconds, .46, .87) * (1. - smooth(seconds, 1.33, 1.58))
-    lift = smooth(seconds, .87, 1.54) * (1. - smooth(seconds, 5.08, 5.76))
-    stow = smooth(seconds, 5.13, 5.69) * (1. - smooth(seconds, 5.79, 6.32))
-    offered = (1.265 + .032 * voice * sin(4.8 * seconds), -.392 + .026 * voice)
+    notice = smooth(seconds, .15, .77) * (1. - smooth(seconds, 5.32, 6.06))
+    voice = smooth(seconds, LINE_START, 3.34) * (1. - smooth(seconds, 4.58, LINE_END))
+    grab = smooth(seconds, .40, .83) * (1. - smooth(seconds, 1.23, 1.53))
+    lift = smooth(seconds, .79, 1.44) * (1. - smooth(seconds, 4.76, 5.42))
+    stow = smooth(seconds, 4.84, 5.42) * (1. - smooth(seconds, 5.48, 6.01))
+    windup = _gesture(seconds, -.28, -.145, -.115, -.040)
+    follow = _gesture(seconds, 0., .070, .080, .138)
+    recoil = _gesture(seconds, .067, .151, .159, .242)
+    flinch = recoil * (.61 + .39 * smooth(seconds, CONTACTS[1], CONTACTS[2]))
+    offered = (1.255 + .027 * voice * sin(4.8 * seconds), -.398 + .021 * voice)
     hand = mix(mix(REST_HAND, POCKET_HAND, grab), offered, lift)
-    hand = mix(mix(hand, POCKET_HAND, stow), TAP_HAND, tap)
-    left_arm = mix((.29, .68), (.51, 1.27), voice * (.58 + .28 * sin(5.7 * seconds)))
-    fisher = Actor('fisher', SEAT, yaw=YAW, drop=.34, lean=.075 + .023 * notice - .050 * tap,
+    hand = mix(mix(hand, POCKET_HAND, stow), WINDUP_HAND, windup)
+    hand = mix(hand, (TAP_HAND[0] - .036 * follow, TAP_HAND[1] + PAD_GIVE * tap), tap)
+    hand = mix(hand, RECOIL_HAND, recoil)
+    left_arm = mix((.29, .68), (.55, 1.28), voice * (.60 + .29 * sin(5.7 * seconds)))
+    left_arm = mix(left_arm, (.71, 1.44), .68 * flinch)
+    fisher = Actor('fisher', SEAT, yaw=YAW, drop=.34, lean=.075 + .023 * notice - .046 * tap - .192 * flinch,
                    legs=(1.40, -.21, 1.35, -.30), arms=(*left_arm, *_arm(hand)),
-                   gaze=.09 + .19 * notice, head_pitch=.055 - .08 * notice + .075 * tap
-                   + .035 * voice * sin(9.4 * seconds), roll=.017 * voice - .017 * tap,
-                   head_lift=voice * (.012 + .012 * sin(19.1 * seconds)))
+                   gaze=.09 + .21 * notice + .14 * voice, head_pitch=.055 - .08 * notice + .08 * tap
+                   + .17 * flinch + .029 * voice * sin(9.4 * seconds), roll=.017 * voice - .090 * flinch)
     return fisher, hand, lift
 
 
@@ -124,9 +145,9 @@ def _vest(fisher, seconds, tap):
     return tuple(props)
 
 
-def _fork(fisher, seconds, hand, lift):
+def _fork(fisher, seconds, hand, lift, tap):
     # Place the four tips on the vest's exterior face at the peak of each tap.
-    axis = unit(mix((.30, .57, .77), FORK_AXIS, lift))
+    axis = unit(mix((.30, .57, .77), mix((-.06, .57, .82), FORK_AXIS, tap), lift))
     across = unit((axis[1], -axis[0], 0.))
 
     def point(shaft, drift=0.):
@@ -145,20 +166,34 @@ def _fork(fisher, seconds, hand, lift):
     return props
 
 
+def _contact_flecks(seconds):
+    hit = CONTACTS[-1]
+    age = (seconds - hit) / .34
+    if not 0. <= age < 1.:
+        return ()
+    origin = actor_point(_fisher(hit, 1.)[0], (PAD_X, PAD_Y, PAD_Z - .012), hit)
+    fade = 1. - smooth(age, .30, 1.)
+    radius = mix(.82, 1.22, smooth(age, 0., .14)) * mix(.53, 1., fade)
+    return tuple(Prop('sphere', local(origin, YAW, dx * age, dy * age - .17 * age ** 2, dz * age),
+                      (size * radius, size * radius * 1.20, size * radius), color,
+                      alpha=.88 * fade, shine=.22, glow=.10)
+                 for dx, dy, dz, size, color in FLECKS)
+
+
 def canal_fisherman(seconds):
-    tap = sum(smooth(seconds, hit - .108, hit) * (1. - smooth(seconds, hit, hit + .147))
-              for hit in CONTACTS)
+    tap = _gesture(seconds, -.124, 0., .065, .146)
     fisher, hand, lift = _fisher(seconds, tap)
     props = [*LANDING_PROPS, *_vest(fisher, seconds, tap)]
-    if .88 <= seconds < 5.74:
-        props.extend(_fork(fisher, seconds, hand, lift))
+    if .79 <= seconds < 5.48:
+        props.extend(_fork(fisher, seconds, hand, lift, tap))
+    props.extend(_contact_flecks(seconds))
 
-    close = smooth(seconds, .61, 1.55) * (1. - smooth(seconds, 5.48, 6.4))
-    drift = smooth(seconds, 1.64, 5.22)
-    eye = place(mix(-1.16, -.43 + .25 * drift, close), mix(1.42, 1.21, close), mix(-3., -2.16, close))
-    aim = place(mix(-.08, .034, close), mix(.77, .971, close), -.04)
+    close = smooth(seconds, .51, 1.57) * (1. - smooth(seconds, 5.16, 6.08))
+    drift = smooth(seconds, 1.61, 4.64)
+    eye = place(mix(-1.16, .70 - .25 * drift, close), mix(1.42, 1.19, close), mix(-3., -1.63, close))
+    aim = place(mix(-.08, .075, close), mix(.77, 1.013, close), mix(-.04, -.105, close))
     subtitle = CAPTION if LINE_START <= seconds < LINE_END else ''
-    return Frame(Camera(eye, aim, fov=mix(49., 45., close)), (fisher,), tuple(props), dusk=.31, subtitle=subtitle)
+    return Frame(Camera(eye, aim, fov=mix(49., 42., close)), (fisher,), tuple(props), dusk=.31, subtitle=subtitle)
 
 
 SHOTS = {'canal_fisherman': (DURATION, canal_fisherman)}

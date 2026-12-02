@@ -3,7 +3,8 @@ package ru.pearl.walk;
 /** Persistent discoveries and the temporary notice shown after a new encounter. */
 final class EasterEggProgress {
     enum Egg {
-        CLINIC(1), HAT_SHOP(2), BOAT(4), ELEPHANT(8), CHALK_CIRCLE(16), FISHERMAN(32), POLICE_WINDOW(64), ROOF_HAY(128);
+        CLINIC(1), HAT_SHOP(2), BOAT(4), ELEPHANT(8), CHALK_CIRCLE(16), FISHERMAN(32),
+        POLICE_WINDOW(64), ROOF_HAY(128), PLAZA_WEB(256);
 
         final int bit;
         Egg(int bit) { this.bit = bit; }
@@ -21,7 +22,8 @@ final class EasterEggProgress {
 
     int mask() { return completed; }
 
-    synchronized void restore(int saved) {
+    synchronized void restore(int saved, int traversal) {
+        if ((traversal & FoodCourtGlass.WEB_LEARNED) != 0) saved |= Egg.PLAZA_WEB.bit;
         completed = shown = saved & VALID_MASK;
         hideAt = 0;
         activeNotice = null;

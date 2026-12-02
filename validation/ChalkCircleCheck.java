@@ -75,10 +75,15 @@ public final class ChalkCircleCheck {
         LiveCutscene speaking = new LiveCutscene(shot, 3_100);
         require(!speaking.followsAudio() && !speaking.inGameplay() && speaking.speaker() == LiveCutscene.Speaker.WOMAN
                         && ("Женщина: " + ChalkCircle.LINE).equals(speaking.caption()),
-                "the native side scene needs the woman's exact silent subtitle");
+                "the native side scene should caption the recorded voice");
         require(ChalkCircle.LINE.equals("Ну ты и тряпка") && ChalkCircle.LINE_START > .65f
                         && ChalkCircle.LINE_END < ChalkCircle.DURATION,
                 "the native shot must follow the smoke beat with the requested line");
+        require(new LiveCutscene(shot, 2_240).caption() == null
+                        && ("Женщина: " + ChalkCircle.LINE).equals(new LiveCutscene(shot, 2_260).caption())
+                        && ("Женщина: " + ChalkCircle.LINE).equals(new LiveCutscene(shot, 3_630).caption())
+                        && new LiveCutscene(shot, 3_860).caption() == null,
+                "the caption should cover the memo's words and clear after a short reading beat");
         for (int i = 0; i < 12; i++) {
             float time = ChalkCircle.DURATION * i / 12f;
             ChalkCircle.compose(time, hero, view);
