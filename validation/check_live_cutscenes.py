@@ -47,9 +47,10 @@ def check_exteriors(root):
 def check(apk):
     check_exteriors(ROOT)
     stages = {p.stem for p in (ROOT / 'story').glob('*.bin')} - {'props'}
-    if len(stages) != 17:
-        raise ValueError(f'Expected 17 3D sets, got {len(stages)}')
-    native = {'arrival', 'vlad_dance', 'park_mark', 'mark_bond', 'vlad_again', 'seryoga_ashtray', 'grisha_call'}
+    if len(stages) != 18:
+        raise ValueError(f'Expected 18 3D sets, got {len(stages)}')
+    native = {'arrival', 'vlad_dance', 'park_mark', 'mark_bond', 'vlad_again', 'seryoga_ashtray', 'grisha_call',
+              'hat_shop', 'chalk_circle'}
     audio = {f'story-audio/{name}.m4a' for name in stages | native}
     scenes = {f'story/{name}.bin' for name in stages | {'props'}} | {'story/ink.png', 'seryoga-thimble.bin'}
     scenes.update(f'story/{name}' for name in EXTERIORS)
@@ -57,6 +58,7 @@ def check(apk):
     scenes.update({'mark-dog.bin', 'grisha-hall.json', 'grisha-hall-poses.bin', 'artem-jacket-motion.bin'})
     music = 'story-audio/grisha_hall_fight.ogg'
     play_voice = {f'res/raw/denis_{scene}.ogg' for scene in ('mark_chase', 'clinic_bench', 'grisha_wait', 'grisha_balcony')}
+    play_voice.update(f'res/raw/{name}.ogg' for name in ('clinic_nurse_reply', 'boat_denis_intro', 'boat_passenger_reply', 'boat_denis_outro'))
 
     with ZipFile(apk) as archive:
         if any(name.lower().endswith('.mp4') for name in archive.namelist()):

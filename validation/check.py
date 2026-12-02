@@ -10,13 +10,15 @@ import urllib.request
 
 root=Path(__file__).resolve().parents[1]
 sources=sorted((root/'validation').rglob('*.java'))
-sources.append(root/'tools/tests/HeroCombatSmoke.java')
+sources.extend(root/'tools/tests'/name for name in ('HeroCombatSmoke.java','ClinicConversationCheck.java','SchoolElephantCheck.java'))
 sources.extend(root/'app/src/main/java/ru/pearl/walk'/name for name in (
     'GroundRelief.java','World.java','IndoorSupport.java','Runner.java','FenceClimb.java','StrideDynamics.java','FootPlacement.java','GaitPose.java',
-    'FrameClock.java','RenderProfile.java','RideSystem.java','BikeRig.java','WaterSystem.java','SwimPose.java',
+    'FrameClock.java','RenderProfile.java','RideSystem.java','BikeRig.java','WaterSystem.java','SwimPose.java','BoatDialogue.java',
     'ChaseCamera.java','HeroVitals.java','ImpactEffects.java','ImpactAudio.java',
     'NpcSystem.java','NpcRagdoll.java','TerritorySystem.java','CourierCyclist.java','CourierTerritories.java','BirthdayScenario.java',
     'LiveCutscene.java','BirthdayStageData.java','BirthdayCheckpoint.java','MarkEncounter.java','VladCrowd.java','GrishaHall.java',
+    'EasterEggProgress.java','EasterEggCheckpoint.java','ClinicConversation.java','HatShop.java','SchoolElephant.java',
+    'ChalkCircle.java','ChalkCircleFigure.java','CanalFisherman.java',
     'SeryogaStaging.java','HallMoves.java',
     'HeroCombat.java','HeroMelee.java','HeroInventory.java','TideBladeMesh.java','TideBladeGeometry.java','BladeTrail.java','AndroidRelease.java'))
 def jdk(tool):
@@ -36,5 +38,7 @@ with tempfile.TemporaryDirectory() as tmp:
                  'RunReleaseCheck','RideCheck','RideWaterCheck','ImpactEffectsCheck','ImpactAudioCheck',
                  'CameraCheck','HeroVitalsCheck','InteriorCheck','RailContract','FenceClimbCheck',
                  'TerritoryCheck','BirthdayScenarioCheck','LiveCutsceneCheck','GrishaHallCheck','HallMovesCheck','HeroCombatSmoke',
+                 'EasterEggProgressCheck','EasterEggCheckpointCheck','ClinicConversationCheck','HatShopCheck',
+                 'SchoolElephantCheck','ChalkCircleCheck','CanalFishermanCheck',
                  'NpcPhysicsCheck','StreetCrowdCheck','DistrictRoutes','AndroidReleaseCheck'):
         subprocess.run([jdk('java'),'-cp',str(tmp)+os.pathsep+str(jar),'ru.pearl.walk.'+test],cwd=root,check=True)

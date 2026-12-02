@@ -356,7 +356,7 @@ public final class LiveCutsceneCheck {
                 require(scale(data.sample(15.37f), 3) > .95f, "Seryoga regains full height");
             }
         }
-        require(shots == 16 && LiveCutscene.Shot.values().length == 24, "The complete story stays in the game engine");
+        require(shots == 17 && LiveCutscene.Shot.values().length == 27, "The story and optional encounters stay in the game engine");
         System.out.println("All " + shots + " authored 3D scenes and " + frameCount + " keyframes read by the game.");
     }
 

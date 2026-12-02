@@ -18,6 +18,7 @@ ASSETS = ROOT / 'app/src/main/assets'
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'birthday_films'))
 
 import balcony_shot
+import canal_fisherman
 import extra_shots
 import staged
 from cast import CAST, Hero, _npc_pose, accessories, npc_hand, style_for
@@ -76,6 +77,7 @@ def post_credits(seconds):
 def shots():
     result = {name: entry for name, entry in (staged.SHOTS | extra_shots.SHOTS).items()
               if name not in NATIVE_SHOTS}
+    result.update(canal_fisherman.SHOTS)
     result['grisha_balcony'] = (balcony_shot.DURATION, balcony_shot.grisha_balcony)
     result['post_credits'] = (staged.POST_CREDITS_DURATION, post_credits)
     return result

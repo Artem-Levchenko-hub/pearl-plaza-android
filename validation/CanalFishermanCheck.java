@@ -1,0 +1,108 @@
+package ru.pearl.walk;
+
+import android.content.Context;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+/** Exercises the actual dry approach and the packaged fisherman animation. */
+public final class CanalFishermanCheck {
+    private static final float[][] APPROACH = {{-82.42f, 359.70f}, {-76.80f, 356f}, {-66.20f, 353f},
+            {-60.40f, 351.16f}, {-54.30f, 349.40f}, {-40.90f, 349.55f}};
+
+    private static void require(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+
+    private static void reachPier(World world) throws Exception {
+        WaterSystem water = new WaterSystem(world, world.waterData);
+        Runner runner = new Runner(world);
+        runner.x = -82.15f;
+        runner.z = 364.20f;
+        runner.y = world.floor(runner.x, runner.z);
+        runner.grounded = true;
+        CanalFisherman fisher = new CanalFisherman();
+        require(!fisher.request(runner, true), "The action must stay hidden away from the pier");
+        for (float[] point : APPROACH) {
+            boolean arrived = false;
+            for (int step = 0; step < 2_800; step++) {
+                float dx = point[0] - runner.x, dz = point[1] - runner.z;
+                float distance = (float) Math.hypot(dx, dz);
+                if (distance < .16f) {
+                    arrived = true;
+                    break;
+                }
+                runner.step(dx / distance * .82f, dz / distance * .82f, 1f / 120f);
+                require(!water.vehicleOverWater(runner.x, runner.z), "The approach must be dry end to end");
+            }
+            require(arrived, "Could not reach dry waypoint " + point[0] + ", " + point[1]);
+        }
+        require(CanalFisherman.inReach(runner) && !fisher.request(runner, false),
+                "The fisherman is reachable on foot and does not interrupt another activity");
+        require(fisher.request(runner, true) && !fisher.request(runner, true)
+                        && CanalFisherman.ID.equals(fisher.poll()) && fisher.poll() == null,
+                "One interaction opens one conversation");
+        require(runner.vx == 0f && runner.vz == 0f, "The player remains at the interaction position");
+        runner.y = 0f;
+        require(!CanalFisherman.inReach(runner), "The action must not reach through the upper embankment");
+    }
+
+    private static float[] cap(BirthdayStageData.Frame frame) {
+        for (int i = 0; i < frame.propCount; i++) {
+            BirthdayStageData.Prop prop = frame.props[i];
+            if (Math.abs(prop.rgba[0] - 55f / 255f) > .001f || Math.abs(prop.rgba[1] - 83f / 255f) > .001f)
+                continue;
+            float[] a = prop.affine;
+            float size2 = a[0] * a[0] + a[1] * a[1] + a[2] * a[2]
+                    + a[4] * a[4] + a[5] * a[5] + a[6] * a[6]
+                    + a[8] * a[8] + a[9] * a[9] + a[10] * a[10];
+            if (size2 < .004f) return new float[] {a[3], a[7], a[11]};
+        }
+        return null;
+    }
+
+    private static double distance(float[] a, float[] b) {
+        return Math.hypot(Math.hypot(a[0] - b[0], a[1] - b[1]), a[2] - b[2]);
+    }
+
+    private static void checkScene(World world) throws Exception {
+        Path asset = Path.of("app/src/main/assets/story", CanalFisherman.ID + ".bin");
+        require(Files.isRegularFile(asset), "The fisherman must be seated in a packaged game scene");
+        BirthdayStageData data = BirthdayStageData.read(Files.newInputStream(asset));
+        BirthdayStageData.Frame idle = data.sample(0f);
+        require(data.duration() == CanalFisherman.DURATION && (idle.flags & BirthdayStageData.WORLD) != 0
+                        && idle.npcCount == 1 && !idle.hero.present,
+                "The optional scene keeps the real canal and Denis's position");
+        float[] root = idle.npcs[0].pose;
+        require(root[0] == CanalFisherman.X && root[1] == CanalFisherman.Y && root[2] == CanalFisherman.Z
+                        && Math.abs(root[1] - world.floor(root[0], root[2])) < .008f
+                        && Math.abs(root[5] - .34f) < .01f && cap(idle) == null,
+                "The gameplay opening actor is seated on the dry landing, with the fork put away");
+        float[] firstContact = null;
+        for (float time : new float[] {46f / 24f, 58f / 24f, 70f / 24f}) {
+            float[] windup = cap(data.sample(time - .16f));
+            float[] contact = cap(data.sample(time));
+            float[] recoil = cap(data.sample(time + .17f));
+            require(windup != null && contact != null && recoil != null
+                            && distance(windup, contact) > .15 && distance(recoil, contact) > .15,
+                    "Every tap needs a separate visible approach and recoil");
+            if (firstContact == null) firstContact = contact;
+            require(distance(firstContact, contact) < .02, "All three taps land on the same vest pad");
+        }
+        require(cap(data.sample(CanalFisherman.DURATION)) == null,
+                "The fork is put back before returning to normal controls");
+        LiveCutscene.Shot shot = LiveCutscene.Shot.forClip(CanalFisherman.ID);
+        require(shot != null && shot.authored && shot.easterEgg() == EasterEggProgress.Egg.FISHERMAN,
+                "The pier interaction opens the 3D scene for the fisherman Easter egg");
+        require(new LiveCutscene(shot, 2_950).caption() == null
+                        && CanalFisherman.CAPTION.equals(new LiveCutscene(shot, 3_010).caption())
+                        && new LiveCutscene(shot, 5_240).caption() == null,
+                "The requested line appears only after the third vest tap");
+    }
+
+    public static void main(String[] args) throws Exception {
+        World world = new World(new Context());
+        reachPier(world);
+        checkScene(world);
+        System.out.println("Fisherman: dry on-foot approach, one action, three vest taps, and subtitle verified.");
+    }
+}

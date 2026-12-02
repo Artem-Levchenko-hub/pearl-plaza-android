@@ -19,18 +19,26 @@ final class DenisStoryVoice {
 
     DenisStoryVoice(Context context) { this.context = context; }
 
-    void update(String currentCaption) {
+    void update(String currentCaption, BoatDialogue.Line boat, float boatTime) {
         if (Objects.equals(caption, currentCaption)) {
             if (paused && track != null) start();
             return;
         }
         releaseTrack();
         caption = currentCaption;
-        int resource = resourceFor(caption);
+        int resource = boat == null ? resourceFor(caption) : resourceFor(boat);
         if (resource == 0) return;
         try {
             track = MediaPlayer.create(context, resource, SPEECH, AudioManager.AUDIO_SESSION_ID_GENERATE);
             if (track == null) return;
+            if (boat != null && boatTime > .12f) {
+                int offset = Math.round(1_000f * boatTime);
+                if (offset >= track.getDuration() - 35) {
+                    releaseTrack();
+                    return;
+                }
+                track.seekTo(offset);
+            }
             track.setOnCompletionListener(player -> {
                 if (track == player) releaseTrack();
             });
@@ -76,11 +84,20 @@ final class DenisStoryVoice {
         if (player != null) player.release();
     }
 
+    private static int resourceFor(BoatDialogue.Line line) {
+        switch (line) {
+            case QUESTION: return R.raw.boat_denis_intro;
+            case REPLY: return R.raw.boat_passenger_reply;
+            default: return R.raw.boat_denis_outro;
+        }
+    }
+
     private static int resourceFor(String caption) {
         if (caption == null) return 0;
         switch (caption) {
             case "Денис: Вывернулся! Догоню тебя на повороте.": return R.raw.denis_mark_chase;
             case "Денис: Артём, просыпайся!": return R.raw.denis_clinic_bench;
+            case ClinicConversation.REPLY: return R.raw.clinic_nurse_reply;
             case "Денис: Пойду постучу.": return R.raw.denis_grisha_wait;
             case "Денис: Все в сборе. Поехали ко мне.": return R.raw.denis_grisha_balcony;
             default: return 0;

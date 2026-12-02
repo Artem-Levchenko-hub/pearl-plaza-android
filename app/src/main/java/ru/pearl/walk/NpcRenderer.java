@@ -41,6 +41,7 @@ final class NpcRenderer {
     private static final Style GRISHA = new Style(0x202124, 0x353b46, 0xd3a991, 0x231e1d, 1f, 1f);
     private static final Style ARTEM = new Style(0x5d7d8a, 0x353b47, 0xc29c83, 0x403238, 1f, 1.19f);
     private static final Style SERYOGA = new Style(0xd3c7d6, 0x343238, 0xca9d85, 0x422c24, .98f, .95f);
+    private static final Style CLINIC_NURSE = new Style(0xccd8d7, 0x487a84, 0xc49879, 0x3c2c26, .99f, .90f);
 
     private enum Model { HUMAN, RIVAL, GRISHA }
 
@@ -96,6 +97,7 @@ final class NpcRenderer {
     private ArtemMotion worldArtemMotion, storyArtemMotion;
     private LiveCutscene artemMotionClip;
     private int humanIndices, rivalIndices, grishaIndices, grishaGlassIndices, artemIndices;
+    private int clinicNurseStart, clinicNurseIndices;
     private int portraitTexture, artemTexture, bodyTexture;
     private int[] pedestrianStarts, pedestrianCounts;
     private BirthdayStageData.Npc sleepingArtem;
@@ -116,6 +118,8 @@ final class NpcRenderer {
             grishaIndices = mesh.grishaIndices;
             grishaGlassIndices = head.glassIndices;
             artemIndices = mesh.artemIndices;
+            clinicNurseStart = mesh.clinicNurseStart;
+            clinicNurseIndices = mesh.clinicNurseIndices;
             pedestrianStarts = mesh.pedestrianStarts;
             pedestrianCounts = mesh.pedestrianCounts;
             program = scene.link(VERTEX, FRAGMENT);
@@ -339,6 +343,7 @@ final class NpcRenderer {
             boolean rival = a.kind == NpcSystem.Kind.RIVAL;
             boolean grisha = a.kind == NpcSystem.Kind.STORY && a.appearance == NpcSystem.GRISHA_APPEARANCE;
             boolean artem = a.kind == NpcSystem.Kind.STORY && a.appearance == NpcSystem.ARTEM_APPEARANCE;
+            boolean nurse = a.kind == NpcSystem.Kind.STORY && a.appearance == ClinicConversation.NURSE_APPEARANCE;
             boolean spectator = a.storySpectator >= 0;
             int pedestrian = spectator ? VladCrowd.model(a.storySpectator)
                     : a.kind == NpcSystem.Kind.HUMAN ? a.appearance - NpcSystem.STREET_APPEARANCE : -1;
@@ -347,7 +352,7 @@ final class NpcRenderer {
                     && (spectator || dx * dx + dz * dz <= PEDESTRIAN_DETAIL_DISTANCE_SQUARED);
             Style[] styles = rival ? COURIERS : HUMANS;
             int index = a.appearance % styles.length;
-            Style style = grisha ? GRISHA : artem ? ARTEM : detailedPedestrian
+            Style style = grisha ? GRISHA : artem ? ARTEM : nurse ? CLINIC_NURSE : detailedPedestrian
                     ? (spectator ? SPECTATORS[a.storySpectator] : PEDESTRIAN_STYLE)
                     : styles[index < 0 ? index + styles.length : index];
             float seat = scene.birthday.mark.guestSeat(a);
@@ -367,6 +372,9 @@ final class NpcRenderer {
                 first = humanIndices + rivalIndices + grishaIndices;
                 count = artemIndices;
                 texture = artemTexture;
+            } else if (nurse) {
+                first = clinicNurseStart;
+                count = clinicNurseIndices;
             } else if (detailedPedestrian) {
                 first = pedestrianStarts[pedestrian];
                 count = pedestrianCounts[pedestrian];
@@ -377,6 +385,7 @@ final class NpcRenderer {
             }
             SeryogaStaging staging = scene.seryogaStaging;
             boolean isPasser = a.id == staging.passerId;
+            boolean clinicSpeaker = scene.clinic.speaking(a.id);
             boolean artemCloth = artem && artemIndices > 0 && worldArtemMotion != null && !a.storyAsleep;
             try {
                 if (artemCloth) {
@@ -389,10 +398,11 @@ final class NpcRenderer {
                 }
                 if (seat > 0f) glUniform1f(markSeatUniform, seat);
                 if (isPasser) glUniform2f(seryogaFaceUniform, staging.headPitch, 0f);
+                else if (clinicSpeaker) glUniform2f(seryogaFaceUniform, scene.clinic.nod(), -scene.clinic.jaw());
                 glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
             } finally {
                 if (artemCloth) glUniform2f(artemClothUniform, 0f, 0f);
-                if (isPasser) glUniform2f(seryogaFaceUniform, 0f, 0f);
+                if (isPasser || clinicSpeaker) glUniform2f(seryogaFaceUniform, 0f, 0f);
                 if (seat > 0f) glUniform1f(markSeatUniform, 0f);
                 if (a.storyAsleep) resetStoryPose();
                 if (texture != 0) glBindTexture(GL_TEXTURE_2D, bodyTexture);
@@ -924,6 +934,7 @@ final class NpcRenderer {
         private static final float[] ARTEM_CHEST_DEPTH = {0f,.044f,.114f,.182f,.222f,.205f,.169f,.117f,.054f,0f};
         final ByteBuffer vertices, indices;
         final int humanIndices, rivalIndices, grishaIndices, artemIndices;
+        final int clinicNurseStart, clinicNurseIndices;
         final int[] pedestrianStarts, pedestrianCounts;
 
         MeshData(PortraitMesh head, PortraitMesh body) {
@@ -944,8 +955,8 @@ final class NpcRenderer {
                 extraIndices += pedestrian.indexCount;
             }
             // Artëm shares the original legs and hands, with a fitted jacket.
-            int generatedVertexBytes = artem == null ? 90_000 : 96_000;
-            int generatedIndexBytes = artem == null ? 39_000 : 78_000;
+            int generatedVertexBytes = artem == null ? 92_000 : 98_000;
+            int generatedIndexBytes = artem == null ? 49_000 : 88_000;
             vertices = ByteBuffer.allocateDirect(generatedVertexBytes + (head.vertexCount + bodyVertices + extraVertices) * STRIDE)
                     .order(ByteOrder.nativeOrder());
             indices = ByteBuffer.allocateDirect(generatedIndexBytes + (head.indexCount + bodyIndices + extraIndices) * Short.BYTES)
@@ -971,8 +982,22 @@ final class NpcRenderer {
                 pedestrianCounts[i] = pedestrians[i].indexCount;
                 appendMesh(pedestrians[i]);
             }
+            clinicNurseStart = indices.position() / Short.BYTES;
+            appendClinicNurse();
+            clinicNurseIndices = indices.position() / Short.BYTES - clinicNurseStart;
+            if (vertexCount() > 65_536) throw new IllegalStateException("NPC mesh exceeds unsigned short index range");
             vertices.flip();
             indices.flip();
+        }
+
+        private void appendClinicNurse() {
+            for (int i = 0; i < humanIndices; i++) indices.putShort(indices.getShort(i * Short.BYTES));
+            // The shared bank also holds all street portraits, so keep this bun within the short-index limit.
+            profile(HEAD, HAIR, WHITE, 8, 0f,
+                    1.633f,.116f,.018f,.013f, 1.685f,.128f,.044f,.040f, 1.729f,.110f,.014f,.013f);
+            strip(TORSO, PAINT, 0xf2f6ef, -.102f,1.309f,-.106f, -.053f,1.309f,-.114f,.034f);
+            strip(TORSO, PAINT, 0x397d79, -.091f,1.309f,-.109f, -.064f,1.309f,-.114f,.005f);
+            strip(TORSO, PAINT, 0x397d79, -.078f,1.320f,-.113f, -.078f,1.298f,-.113f,.005f);
         }
 
         private void appendArtemClothes() {
@@ -1422,10 +1447,12 @@ final class NpcRenderer {
             "        float lift=.30*sweep;vec2 tilt=vec2(cos(lift),side*sin(lift));\n" +
             "        p.xy=root.xy+rot(p.xy-root.xy,tilt);n.xy=rot(n.xy,tilt);\n" +
             "      }\n" +
-            "      if(uSeryogaFace.y>0.){\n" +
-            "        float jaw=smoothstep(1.486,1.523,p.y)*(1.-smoothstep(1.529,1.539,p.y));\n" +
+            // Ambient actors use the stock head, whose mouth sits higher than Seryoga's.
+            "      if(uSeryogaFace.y!=0.){\n" +
+            "        float y=p.y-(uSeryogaFace.y<0.?.018:0.);\n" +
+            "        float jaw=smoothstep(1.486,1.523,y)*(1.-smoothstep(1.529,1.539,y));\n" +
             "        float lip=(1.-smoothstep(.015,.041,abs(p.x)))*smoothstep(.059,.088,-p.z);\n" +
-            "        p.y-=.014*jaw*lip*uSeryogaFace.y;\n" +
+            "        p.y-=.014*jaw*lip*abs(uSeryogaFace.y);\n" +
             "      }\n" +
             "      float headPitch=uSeryogaFace.x+uStoryPose.y;\n" +
             "      if(headPitch!=0.){\n" +

@@ -7,7 +7,7 @@ final class LiveCutscene {
     private static final int CANAL_LIFT_BASE_MS = 16_700, CANAL_GRISHA_START_MS = 8_960, CANAL_GRISHA_EXTRA_MS = 2_176;
     private static final float CANAL_GRISHA_EXTRA = CANAL_GRISHA_EXTRA_MS / 1000f;
 
-    enum Speaker { NONE, DENIS, VLAD, GIRL, SERYOGA, PASSERBY, ARTEM, GRISHA, LIZA, MARK, WOMAN }
+    enum Speaker { NONE, DENIS, VLAD, GIRL, SERYOGA, PASSERBY, ARTEM, GRISHA, LIZA, MARK, WOMAN, HAT_VENDOR }
 
     enum Shot {
         OPENING("arrival", 8.6f,
@@ -118,7 +118,15 @@ final class LiveCutscene {
         POST_CREDITS("post_credits", 7.0f, true,
                 new Cue(.10f, 1.20f, Speaker.NONE, "Чуть раньше, у КБ"),
                 new Cue(1.20f, 3.86f, Speaker.SERYOGA, "Серёга: Джинна встретите? Пошлите его нахуй!"),
-                new Cue(4.00f, 6.86f, Speaker.SERYOGA, "Серёга: Ну что, до встречи во второй части!"));
+                new Cue(4.00f, 6.86f, Speaker.SERYOGA, "Серёга: Ну что, до встречи во второй части!")),
+        HAT_SHOP("hat_shop", 11.50f,
+                new Cue(.62f, 5.08f, Speaker.DENIS, "Денис: Я хочу какую-то шапку, там не въебательскую, необычную очень."),
+                new Cue(5.52f, 7.74f, Speaker.HAT_VENDOR, "Продавщица: Есть папаха. Хотите купить?"),
+                new Cue(8.31f, 10.55f, Speaker.DENIS, "Денис: По пизде себе дай, дура.")),
+        CHALK_CIRCLE(ChalkCircle.SHOT_ID, ChalkCircle.DURATION,
+                new Cue(ChalkCircle.LINE_START, ChalkCircle.LINE_END, Speaker.WOMAN, "Женщина: " + ChalkCircle.LINE)),
+        CANAL_FISHERMAN(CanalFisherman.ID, CanalFisherman.DURATION, true,
+                new Cue(CanalFisherman.LINE_START, CanalFisherman.LINE_END, Speaker.PASSERBY, CanalFisherman.CAPTION));
 
         private static final Shot[] ALL = values();
         final String id;
@@ -135,6 +143,15 @@ final class LiveCutscene {
             this.duration = duration;
             this.authored = authored;
             this.cues = cues;
+        }
+
+        EasterEggProgress.Egg easterEgg() {
+            switch (this) {
+                case HAT_SHOP: return EasterEggProgress.Egg.HAT_SHOP;
+                case CHALK_CIRCLE: return EasterEggProgress.Egg.CHALK_CIRCLE;
+                case CANAL_FISHERMAN: return EasterEggProgress.Egg.FISHERMAN;
+                default: return null;
+            }
         }
 
         static Shot forClip(String id) {
@@ -221,6 +238,7 @@ final class LiveCutscene {
     boolean atVlad() { return shot == Shot.VLAD_FIRST || shot == Shot.VLAD_RETURN; }
     boolean atMark() { return shot == Shot.MARK_MEET || shot == Shot.MARK_BOND; }
     boolean atSeryoga() { return shot == Shot.SERYOGA; }
+    boolean atHatShop() { return shot == Shot.HAT_SHOP; }
     boolean poursWater() { return shot == Shot.CANAL_SNAKE; }
     boolean inGameplay() { return mountedPocketRoute || poursWater() || shot == Shot.GRISHA_CALL || shot == Shot.GRISHA_HALL; }
     float seconds() { return time; }

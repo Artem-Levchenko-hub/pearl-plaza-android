@@ -35,6 +35,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private static final int VOICE_PERMISSION=41;
     private static final long VOICE_CHECK_NANOS=200_000_000L;
     private static final String BIRTHDAY_PROGRESS="birthdayProgress";
+    private static final String EASTER_EGGS="completedEasterEggs";
     private static final String BIRTHDAY_CUTSCENE="birthdayFilm", CUTSCENE_POSITION="birthdayFilmPosition";
     private static final String LIVE_TIMELINE="birthdayTimelineRevision", LEGACY_TIMELINE="birthdayLiveTimeline";
     private static final String LIVE_POSE_CLIP="birthdayLivePose", MARK_CHASE="birthdayMarkChase";
@@ -52,7 +53,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private HallMusic hallMusic;
     private HallDoorAudio hallDoorAudio;
     private Controls controls;
-    private Button checkpointButton;
+    private Button checkpointButton,easterEggButton;
     private final DesktopInput.MouseDrag mouseDrag=new DesktopInput.MouseDrag();
     private AlertDialog panel;
     private String pendingCutscene;
@@ -61,7 +62,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private long spaceReadySince=Long.MAX_VALUE,handledSpaceTime=-1;
     private RenderProfile profile;
     private int bufferWidth,bufferHeight;
-    private int savedBirthdayProgress;
+    private int savedBirthdayProgress,savedEasterEggs;
     private Bundle ordinaryRun;
     private boolean checkpointBusy;
     private int displayId=-1,hintedFps=-1;
@@ -86,11 +87,16 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         hallMusic=new HallMusic(this);
         hallDoorAudio=new HallDoorAudio(this);
         SharedPreferences saved=getPreferences(MODE_PRIVATE);
+        int completedEggs=saved.getInt(EASTER_EGGS,0);
+        scene.easterEggs.restore(state==null?completedEggs:state.getInt(EASTER_EGGS,completedEggs));
+        savedEasterEggs=scene.easterEggs.mask();
         int birthdayProgress=saved.getInt(BIRTHDAY_PROGRESS,0);
         scene.birthday.restoreState(state==null?birthdayProgress:state.getInt(BIRTHDAY_PROGRESS,birthdayProgress));
         savedBirthdayProgress=scene.birthday.saveState();
-        pendingCutscene=scene.birthday.restorableClip(state!=null&&state.containsKey(BIRTHDAY_CUTSCENE)
-                ?state.getString(BIRTHDAY_CUTSCENE):saved.getString(BIRTHDAY_CUTSCENE,null));
+        String savedClip=state!=null&&state.containsKey(BIRTHDAY_CUTSCENE)
+                ?state.getString(BIRTHDAY_CUTSCENE):saved.getString(BIRTHDAY_CUTSCENE,null);
+        LiveCutscene.Shot optionalShot=LiveCutscene.Shot.forClip(savedClip);
+        pendingCutscene=optionalShot!=null&&optionalShot.easterEgg()!=null?savedClip:scene.birthday.restorableClip(savedClip);
         restoredCutscenePosition=pendingCutscene==null?0:state==null?saved.getInt(CUTSCENE_POSITION,0)
                 :state.getInt(CUTSCENE_POSITION,saved.getInt(CUTSCENE_POSITION,0));
         LiveCutscene.Shot restoredShot=LiveCutscene.Shot.forClip(pendingCutscene);
@@ -158,7 +164,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         });
         // Only the GL buffer is scaled. Input and the map use the entire window.
         root.addView(surface,-1,-1);root.addView(controls,-1,-1);
-        if((getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)!=0)addCheckpointButton(root);
+        if((getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)!=0)addCheckpointButtons(root);
         FrameLayout.LayoutParams updatePosition=new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,FrameLayout.LayoutParams.WRAP_CONTENT,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
         updatePosition.topMargin=Math.round(3*getResources().getDisplayMetrics().density);
@@ -190,10 +196,14 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         updateStatus.setVisibility(message==null?View.GONE:View.VISIBLE);
     }
 
-    private void addCheckpointButton(FrameLayout root){
+    private void addCheckpointButtons(FrameLayout root){
+        checkpointButton=addCheckpointButton(root,"Этапы",104,84,view->showBirthdayCheckpoints());
+        easterEggButton=addCheckpointButton(root,"Пасхалки",192,96,view->showEasterEggCheckpoints());
+    }
+
+    private Button addCheckpointButton(FrameLayout root,String text,int left,int width,View.OnClickListener click){
         Button button=new Button(this);
-        checkpointButton=button;
-        button.setText("Этапы");
+        button.setText(text);
         button.setAllCaps(false);
         button.setTextSize(12);
         button.setTextColor(Color.WHITE);
@@ -201,29 +211,55 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         button.setMinHeight(0);
         button.setMinimumHeight(0);
         button.setPadding(0,0,0,0);
-        button.setOnClickListener(view->showBirthdayCheckpoints());
+        button.setOnClickListener(click);
         float density=getResources().getDisplayMetrics().density;
-        FrameLayout.LayoutParams position=new FrameLayout.LayoutParams(Math.round(84*density),
+        FrameLayout.LayoutParams position=new FrameLayout.LayoutParams(Math.round(width*density),
                 Math.round(40*density),Gravity.TOP|Gravity.START);
-        position.setMarginStart(Math.round(104*density));
+        position.setMarginStart(Math.round(left*density));
         position.topMargin=Math.round(4*density);
         root.addView(button,position);
+        return button;
+    }
+
+    private void setCheckpointButtonsVisibility(int visibility){
+        if(checkpointButton!=null)checkpointButton.setVisibility(visibility);
+        if(easterEggButton!=null)easterEggButton.setVisibility(visibility);
     }
 
     private void showBirthdayCheckpoints(){
-        if((getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)==0
-                ||!scene.ready||checkpointBusy||inCutscene())return;
         BirthdayCheckpoint[] entries=BirthdayCheckpoint.values();
         String[] labels=new String[entries.length];
         for(int i=0;i<entries.length;i++)labels[i]=entries[i].label;
-        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Этапы сценария")
-                .setItems(labels,(d,index)->beginBirthdayCheckpoint(entries[index]))
-                .setNegativeButton("Закрыть",null);
+        showCheckpointPanel("Этапы сценария",labels,(d,index)->beginBirthdayCheckpoint(entries[index]));
+    }
+
+    private void showEasterEggCheckpoints(){
+        EasterEggCheckpoint[] entries=EasterEggCheckpoint.values();
+        String[] labels=new String[entries.length];
+        for(int i=0;i<entries.length;i++)labels[i]=entries[i].label;
+        showCheckpointPanel("Пасхалки",labels,(d,index)->beginEasterEggCheckpoint(entries[index]));
+    }
+
+    private void showCheckpointPanel(String title,String[] labels,android.content.DialogInterface.OnClickListener click){
+        if((getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)==0
+                ||!scene.ready||checkpointBusy||inCutscene())return;
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(title)
+                .setItems(labels,click).setNegativeButton("Закрыть",null);
         if(ordinaryRun!=null)dialog.setNeutralButton("Вернуться к прохождению",(d,id)->returnToBirthdayRun());
         openPanel(dialog.create());
     }
 
+    private interface CheckpointPlacement{boolean place();}
+
     private void beginBirthdayCheckpoint(BirthdayCheckpoint checkpoint){
+        beginCheckpoint(()->scene.jumpToBirthdayCheckpoint(checkpoint));
+    }
+
+    private void beginEasterEggCheckpoint(EasterEggCheckpoint checkpoint){
+        beginCheckpoint(()->scene.jumpToEasterEggCheckpoint(checkpoint));
+    }
+
+    private void beginCheckpoint(CheckpointPlacement destination){
         if(checkpointBusy||inCutscene())return;
         checkpointBusy=true;
         resetInteraction();nextFrame();
@@ -234,7 +270,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             persistRun(ordinaryRun);
         }
         surface.queueEvent(()->{
-            boolean placed=scene.jumpToBirthdayCheckpoint(checkpoint);
+            boolean placed=destination.place();
             runOnUiThread(()->{
                 if(isDestroyed())return;
                 if(placed){pendingCutscene=null;restoredCutscenePosition=0;}
@@ -254,6 +290,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         Bundle saved=ordinaryRun;
         surface.queueEvent(()->{
             scene.birthday.restoreState(saved.getInt(BIRTHDAY_PROGRESS));
+            scene.easterEggs.restore(saved.getInt(EASTER_EGGS));
             scene.birthday.restoreMarkChase(saved.getFloatArray(MARK_CHASE));
             scene.inventory.restoreState(saved.getInt("inventory"));
             scene.vitals.restore(saved.getInt("health",HeroVitals.MAX_HEALTH));
@@ -268,6 +305,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 pendingCutscene=saved.getString(BIRTHDAY_CUTSCENE);
                 restoredCutscenePosition=saved.getInt(CUTSCENE_POSITION);
                 savedBirthdayProgress=saved.getInt(BIRTHDAY_PROGRESS);
+                savedEasterEggs=saved.getInt(EASTER_EGGS);
                 ordinaryRun=null;
                 resumeAfterCheckpoint();
             });
@@ -583,6 +621,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             LiveCutscene live=scene.liveCutscene;
             boolean finished=live!=null&&live.finishedForSave();
             b.putInt(BIRTHDAY_PROGRESS,scene.birthday.saveAfterCutscene(finished?pendingCutscene:null));
+            b.putInt(EASTER_EGGS,scene.easterEggs.mask());
             b.putFloatArray(MARK_CHASE,scene.birthday.saveMarkChase());
             b.putString(BIRTHDAY_CUTSCENE,finished?null:pendingCutscene);
             b.putInt(CUTSCENE_POSITION,finished?0:birthdayCutscenePosition());
@@ -614,6 +653,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 .putInt("inventory",b.getInt("inventory")).putInt("health",b.getInt("health"))
                 .putInt("territoryProgress",b.getInt("territoryProgress"))
                 .putInt(BIRTHDAY_PROGRESS,b.getInt(BIRTHDAY_PROGRESS))
+                .putInt(EASTER_EGGS,b.getInt(EASTER_EGGS,savedEasterEggs))
                 .putString(BIRTHDAY_CUTSCENE,id).putInt(CUTSCENE_POSITION,b.getInt(CUTSCENE_POSITION))
                 .putInt(LIVE_TIMELINE,LiveCutscene.TIMELINE_REVISION);
         String tag=storyPoseTag(id,b.getInt(BIRTHDAY_PROGRESS));
@@ -801,6 +841,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         Bundle saved=ordinaryRun;
         if(saved==null){saved=new Bundle();saveRun(saved);}
         persistRun(saved);
+        storeEasterEggProgress();
         scene.audio.pause();super.onPause();
     }
     @Override protected void onDestroy(){
@@ -822,7 +863,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private void storeBirthdayProgress(){
         if(ordinaryRun!=null)return;
         savedBirthdayProgress=scene.birthday.saveState();
-        if(scene.ready&&scene.birthday.hasUnreadSeryogaNote()){
+        if(scene.ready&&(scene.birthday.hasUnreadSeryogaNote()||LiveCutscene.Shot.HAT_SHOP.id.equals(pendingCutscene))){
             Bundle handoff=new Bundle();
             saveRun(handoff);
             persistRun(handoff);
@@ -840,11 +881,12 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         if(playing!=null){
             if(!playing.finished())return false;
             scene.liveCutscene=null;
-            if(checkpointButton!=null)checkpointButton.setVisibility(View.VISIBLE);
+            setCheckpointButtonsVisibility(View.VISIBLE);
             finishBirthdayCutscene(!playing.inGameplay());
             return !playing.inGameplay();
         }
         if(pendingCutscene==null)pendingCutscene=scene.birthday.pollClip();
+        if(pendingCutscene==null)pendingCutscene=scene.pollEasterCutscene();
         if(pendingCutscene==null)return false;
         LiveCutscene.Shot shot=LiveCutscene.Shot.forClip(pendingCutscene);
         if(!scene.ready)return false;
@@ -856,12 +898,12 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         denisVoice.pause();
         stopVoice();
         LiveCutscene story=new LiveCutscene(shot,restoredCutscenePosition,scene.markRiding);
-        if(story.poursWater()||shot==LiveCutscene.Shot.GRISHA_BALCONY
+        if(story.poursWater()||shot.easterEgg()!=null||shot==LiveCutscene.Shot.GRISHA_BALCONY
                 ||shot==LiveCutscene.Shot.CANAL_LIFT||shot==LiveCutscene.Shot.EPILOGUE)story.followAudio();
         if(!story.inGameplay()){
             resetInteraction();
             scene.audio.pause();
-            if(checkpointButton!=null)checkpointButton.setVisibility(View.GONE);
+            setCheckpointButtonsVisibility(View.GONE);
         }
         scene.liveCutscene=story;
         return false;
@@ -869,7 +911,12 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
 
     private void finishBirthdayCutscene(boolean controlsWereBlocked){
         birthdayAudio.stop();
-        scene.birthday.completeClip(pendingCutscene);
+        LiveCutscene.Shot shot=LiveCutscene.Shot.forClip(pendingCutscene);
+        EasterEggProgress.Egg egg=shot==null?null:shot.easterEgg();
+        if(egg!=null){
+            scene.completeEasterCutscene(egg);
+            storeEasterEggProgress();
+        }else scene.birthday.completeClip(pendingCutscene);
         pendingCutscene=null;
         restoredCutscenePosition=0;
         storeBirthdayProgress();
@@ -884,16 +931,36 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         immersive();
     }
 
+    private void storeEasterEggProgress(){
+        if(ordinaryRun!=null)return;
+        int completed=scene.easterEggs.mask();
+        if(completed==savedEasterEggs)return;
+        savedEasterEggs=completed;
+        getPreferences(MODE_PRIVATE).edit().putInt(EASTER_EGGS,completed).apply();
+    }
+
     @Override public void doFrame(long now){
-        if(!active||!hasSurface||panel!=null||checkpointBusy||showBirthdayCutscene())return;
+        if(!active||!hasSurface||panel!=null||checkpointBusy)return;
+        if(showBirthdayCutscene())return;
+        storeEasterEggProgress();
         if(scene.ready&&scene.liveCutscene==null&&scene.birthday.hasUnreadSeryogaNote()){
             showSeryogaNote(true);
             return;
         }
         if(scene.ready&&ordinaryRun==null&&scene.liveCutscene==null&&pendingCutscene==null
                 &&!scene.insideGrishaHall()&&hasWindowFocus()&&updates.offerIfReady())return;
-        if(hasWindowFocus())denisVoice.update(scene.liveCutscene==null&&pendingCutscene==null
-                &&scene.hallDoorCaption==null?scene.birthday.subtitle():null);
+        if(hasWindowFocus()){
+            String spoken=null;
+            BoatDialogue.Line boat=null;
+            if(scene.liveCutscene==null&&pendingCutscene==null&&scene.hallDoorCaption==null){
+                spoken=scene.birthday.subtitle();
+                if(spoken==null){
+                    boat=scene.boatSpeech;
+                    spoken=boat==null?scene.ambientStoryCaption():boat.speaker+": "+boat.text;
+                }
+            }
+            denisVoice.update(spoken,boat,scene.boatSpeechOffset);
+        }
         birthdayAudio.update(scene.liveCutscene);
         hallMusic.update(scene.insideGrishaHall(),scene.hallFighting);
         hallDoorAudio.update(scene.insideGrishaHall(),scene.hallDoorAudioLevel,scene.hallDoorCue);
@@ -1007,6 +1074,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 label(c,territory,w/2,55*d,11*d,0xfffaf4e4,true,true);
             }
             drawBirthday(c,birthday,w/2,d);
+            drawEasterEggNotice(c,w/2,d);
             fill(0x862a383a);c.drawRoundRect(w-122*d,13*d,w-14*d,34*d,8*d,8*d,paint);
             label(c,"Карта района  ⓘ",w-68*d,27*d,11*d,0xfff6f3e5,false,true);
             fill(0x862a383a);c.drawRoundRect(w-212*d,13*d,w-130*d,34*d,8*d,8*d,paint);
@@ -1108,10 +1176,22 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             if(second!=null)label(c,second,w/2,baseline,14*d,0xfffff3df,true,true);
         }
 
+        private void drawEasterEggNotice(Canvas c,float centre,float d){
+            String notice=scene.easterEggs.notice(android.os.SystemClock.uptimeMillis());
+            if(notice==null)return;
+            paint.setTypeface(bold);paint.setTextSize(13*d);
+            float half=paint.measureText(notice)*.5f+12*d, bottom=c.getHeight()-52*d;
+            fill(0xde203332);
+            c.drawRoundRect(centre-half,bottom-27*d,centre+half,bottom,8*d,8*d,paint);
+            label(c,notice,centre,bottom-9*d,13*d,0xffffdd96,true,true);
+        }
+
         private void drawBirthday(Canvas c,BirthdayScenario.Stage stage,float centre,float d){
             LiveCutscene live=scene.liveCutscene;
             String doorLine=scene.hallDoorCaption;
             String line=doorLine!=null?doorLine:live!=null&&live.inGameplay()?live.caption():scene.birthday.subtitle();
+            String ambientLine=line==null&&live==null?scene.ambientStoryCaption():null;
+            if(ambientLine!=null)line=ambientLine;
             if(line==null&&live==null)line=scene.vladCrowd.caption();
             float width=Math.min(centre-6*d,144*d);
             fill(0xca293b39);c.drawRoundRect(centre-width,66*d,centre+width,105*d,7*d,7*d,paint);
@@ -1121,7 +1201,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             String objective=scene.hallGrabbed?"Захват · дважды нажми «Вырваться»":remaining<0?stage.objective:
                     remaining==0?doorObjective:"Соперниц осталось "+remaining+" из 5";
             if(objective!=null)label(c,objective,centre,97*d,11*d,0xfff8f5e7,false,true);
-            if(line!=null&&(doorLine!=null||live!=null&&live.inGameplay())){
+            if(ambientLine!=null){
+                drawCutsceneCaption(c,ambientLine,2*centre,153*d,d);
+            }else if(line!=null&&(doorLine!=null||live!=null&&live.inGameplay())){
                 drawCutsceneCaption(c,line,2*centre,138*d,d);
             }else if(line!=null){
                 paint.setTypeface(plain);paint.setTextSize(12*d);

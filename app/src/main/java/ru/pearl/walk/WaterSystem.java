@@ -17,13 +17,14 @@ final class WaterSystem {
     private static final float SWIM_DEPTH = .80f;
     private static final float BOARD_LENGTH = 3.10f, BOARD_WIDTH = .80f, BOARD_DECK = .08f;
     private static final float BOARD_SPEED = 2.85f, EXIT_SPEED = .48f, BOARD_REACH = .78f;
+    private static final float BOAT_X = -48.77f, BOAT_Z = 338.10f;
+    private static final float BOAT_LENGTH = 3.46f, BOAT_WIDTH = 1.21f, BOAT_DECK = .108f;
+    static final float BOAT_RIDER_Z = .57f, BOAT_PASSENGER_Z = -.86f;
     private static final float MOUNT_RISE_SECONDS = .42f, MOUNT_SLIDE_SECONDS = .36f;
     private static final float MOUNT_SECONDS = MOUNT_RISE_SECONDS + MOUNT_SLIDE_SECONDS;
     private static final float MOUNT_CLEARANCE = .10f, DISMOUNT_DROP_SECONDS = .27f;
     private static final int HULL_SLICES = 5;
-    private static final float HULL_SLICE = BOARD_LENGTH / HULL_SLICES;
-    private static final float HULL_RADIUS = .5f * (float) Math.hypot(BOARD_WIDTH, HULL_SLICE);
-    private static final int SAVE_VERSION = 1, SAVE_HEADER = 22;
+    private static final int SAVE_VERSION = 1, BOAT_SAVE_VERSION = 2, SAVE_HEADER = 22;
     private static final int LAND = 0, WADE = 1, SWIM = 2, SUP = 3, LEAVING_SUP = 4, BOARDING_SUP = 5;
     private static final int ENTERING_BANK = 6, LEAVING_BANK = 7;
     private static final float BANK_NEAR = .50f, BANK_REACH = 1.10f, BANK_SAMPLE = .075f;
@@ -37,31 +38,44 @@ final class WaterSystem {
 
     static final class Board {
         float x, z, heading, speed, y;
+        final boolean boat;
+        final float length, width, deck, maxSpeed, sliceLength, hullRadius;
 
-        Board(float x, float z, float heading, float level) {
+        Board(float x, float z, float heading, float level, boolean boat) {
             this.x = x;
             this.z = z;
             this.heading = heading;
             y = level;
+            this.boat = boat;
+            length = boat ? BOAT_LENGTH : BOARD_LENGTH;
+            width = boat ? BOAT_WIDTH : BOARD_WIDTH;
+            deck = boat ? BOAT_DECK : BOARD_DECK;
+            maxSpeed = boat ? 2.32f : BOARD_SPEED;
+            sliceLength = length / HULL_SLICES;
+            hullRadius = .5f * (float) Math.hypot(width, sliceLength);
         }
+
+        float seatX() { return boat ? x - BOAT_RIDER_Z * (float) Math.sin(heading) : x; }
+        float seatZ() { return boat ? z + BOAT_RIDER_Z * (float) Math.cos(heading) : z; }
 
         float gapSquared(float px, float pz) {
             float dx = px - x, dz = pz - z;
             float s = (float) Math.sin(heading), c = (float) Math.cos(heading);
-            float side = Math.max(0, Math.abs(dx * c + dz * s) - BOARD_WIDTH * .5f);
-            float along = Math.max(0, Math.abs(dx * s - dz * c) - BOARD_LENGTH * .5f);
+            float side = Math.max(0, Math.abs(dx * c + dz * s) - width * .5f);
+            float along = Math.max(0, Math.abs(dx * s - dz * c) - length * .5f);
             return side * side + along * along;
         }
 
         /** Nearest centre among the same slices used to sweep a moving hull. */
-        boolean overlapsHullSlice(float px, float pz) {
+        boolean overlapsHullSlice(float px, float pz, float movingRadius) {
             float dx = px - x, dz = pz - z;
             float s = (float) Math.sin(heading), c = (float) Math.cos(heading);
             float side = dx * c + dz * s, along = dx * s - dz * c;
-            float first = (HULL_SLICE - BOARD_LENGTH) * .5f;
-            int slice = Math.max(0, Math.min(HULL_SLICES - 1, Math.round((along - first) / HULL_SLICE)));
-            float gap = along - (first + slice * HULL_SLICE);
-            return side * side + gap * gap < 4 * HULL_RADIUS * HULL_RADIUS;
+            float first = (sliceLength - length) * .5f;
+            int slice = Math.max(0, Math.min(HULL_SLICES - 1, Math.round((along - first) / sliceLength)));
+            float gap = along - (first + slice * sliceLength);
+            float separation = hullRadius + movingRadius;
+            return side * side + gap * gap < separation * separation;
         }
     }
 
@@ -119,6 +133,9 @@ final class WaterSystem {
     private final byte[] shoreCells;
     private final Access[] accesses;
     private final Board[] boards;
+    private final int supCount;
+    private final BoatDialogue boatDialogue = new BoatDialogue();
+    private boolean boatDialogueCompleted;
     private final Set<World.Solid> shoreGuards = new HashSet<>();
     private final World.Contact contact = new World.Contact();
     private Runner player;
@@ -146,6 +163,7 @@ final class WaterSystem {
             shoreCells = new byte[0];
             accesses = new Access[0];
             boards = new Board[0];
+            supCount = 0;
             return;
         }
         level = (float) data.getDouble("level");
@@ -168,24 +186,40 @@ final class WaterSystem {
         loadShoreGuards(data.optJSONArray("shoreGuards"));
 
         JSONArray spawns = data.getJSONArray("boards");
-        boards = new Board[spawns.length()];
-        for (int i = 0; i < boards.length; i++) {
+        supCount = spawns.length();
+        // This mooring is authored beside the mapped rear Plaza slipway.
+        boolean plazaSlip = extendedShore && accesses.length != 0
+                && distanceSquared(accesses[0].x, accesses[0].z, -49.079f, 347.195f) < .04f;
+        boards = new Board[supCount + (plazaSlip ? 1 : 0)];
+        for (int i = 0; i < supCount; i++) {
             JSONArray spawn = spawns.getJSONArray(i);
             float x = (float) spawn.getDouble(0), z = (float) spawn.getDouble(1);
             float yaw = (float) spawn.getDouble(2);
             if (!finite(x) || !finite(z) || !finite(yaw)) throw new IllegalArgumentException("Invalid SUP spawn");
-            boards[i] = new Board(x, z, wrap(yaw), level);
+            boards[i] = new Board(x, z, wrap(yaw), level, false);
         }
+        if (plazaSlip) boards[supCount] = new Board(BOAT_X, BOAT_Z, 0, level, true);
         for (int i = 0; i < boards.length; i++) {
             Board b = boards[i];
             if (!boardFits(boards, i, b.x, b.z, b.heading))
-                throw new IllegalArgumentException("SUP spawn lacks hull clearance: " + i);
+                throw new IllegalArgumentException("Canal craft spawn lacks hull clearance: " + i);
         }
     }
 
     float level() { return level; }
-    int boardCount() { return boards.length; }
+    int boardCount() { return supCount; }
+    int craftCount() { return boards.length; }
     Board board(int index) { return boards[index]; }
+    Board boat() { return supCount < boards.length ? boards[supCount] : null; }
+    boolean ridingBoat() { return occupied == supCount && boat() != null; }
+    BoatDialogue.Line boatLine() { return ridingBoat() ? boatDialogue.line() : null; }
+    float boatLineSeconds() { return ridingBoat() ? boatDialogue.lineSeconds() : 0f; }
+    boolean pollBoatDialogueCompleted() {
+        boolean completed = boatDialogueCompleted;
+        boatDialogueCompleted = false;
+        return completed;
+    }
+    float passengerTime() { return clock; }
     int activeBoard() { return occupied; }
     int poseBoard() { return occupied >= 0 ? occupied : departing; }
     boolean swimming() { return floating; }
@@ -306,6 +340,14 @@ final class WaterSystem {
         return nearbyBoard(runner) >= 0 ? Action.MOUNT : Action.NONE;
     }
 
+    String interactionLabel(Runner runner) {
+        if (riding()) return ridingBoat() ? "Выйти из лодки" : "Сойти с SUP";
+        if (bank != null) return null;
+        int nearby = nearbyBoard(runner);
+        if (nearby < 0) return null;
+        return boards[nearby].boat ? "Сесть в лодку" : "Сесть на SUP";
+    }
+
     boolean interact(Runner runner) {
         if (bank != null) return false;
         if (riding()) {
@@ -327,6 +369,7 @@ final class WaterSystem {
             mountZ = runner.z;
             mountY = runner.y;
         }
+        boatDialogue.restore(0);
         player = runner;
         return true;
     }
@@ -653,17 +696,18 @@ final class WaterSystem {
         } else {
             float separation = drive > 0 ? wrap(yaw(dx, dz) - b.heading) : 0;
             float steer = Math.max(-1, Math.min(1, separation * 2.1f));
-            float goal = wrap(b.heading + steer * (1.86f - .20f * b.speed) * dt);
+            float goal = wrap(b.heading + steer * (1.86f - .20f * b.speed) * (b.boat ? .85f : 1f) * dt);
             float alignment = Math.max(0, (float) Math.cos(separation));
-            float target = BOARD_SPEED * drive * (.18f + .82f * alignment);
+            float target = b.maxSpeed * drive * (.18f + .82f * alignment);
             float oldSpeed = b.speed;
-            float rate = target > oldSpeed ? 1.46f : .30f + .63f * oldSpeed;
+            float rate = target > oldSpeed ? (b.boat ? 1.17f : 1.46f) : .30f + .63f * oldSpeed;
             b.speed = approach(oldSpeed, target, rate * dt);
             float heading = b.heading + wrap(goal - b.heading) * .5f;
             float distance = (oldSpeed + b.speed) * .5f * dt;
             float x = b.x + (float) Math.sin(heading) * distance;
             float z = b.z - (float) Math.cos(heading) * distance;
-            if (boardFits(boards, occupied, x, z, goal)) {
+            boolean moved = boardFits(boards, occupied, x, z, goal);
+            if (moved) {
                 b.x = x;
                 b.z = z;
                 b.heading = goal;
@@ -671,9 +715,13 @@ final class WaterSystem {
                 b.speed = 0;
                 if (boardFits(boards, occupied, b.x, b.z, goal)) b.heading = goal;
             }
-            r.x = b.x;
-            r.z = b.z;
-            r.y = b.y + BOARD_DECK;
+            if (b.boat && !boatDialogue.finished()) {
+                boatDialogue.step(dt, moved && drive > .12f && b.speed > .35f);
+                boatDialogueCompleted |= boatDialogue.finished();
+            }
+            r.x = b.seatX();
+            r.z = b.seatZ();
+            r.y = b.y + b.deck;
             r.heading = b.heading;
             r.vx = (float) Math.sin(b.heading) * b.speed;
             r.vz = -(float) Math.cos(b.heading) * b.speed;
@@ -694,9 +742,10 @@ final class WaterSystem {
         float slide = (mountTime - MOUNT_RISE_SECONDS) / MOUNT_SLIDE_SECONDS;
         float across = mountAcross(mountTime);
         float settle = smooth((slide - .55f) / .45f);
-        r.x = mix(mountX, b.x, across);
-        r.z = mix(mountZ, b.z, across);
-        r.y = mix(mountY, b.y + BOARD_DECK + MOUNT_CLEARANCE, rise) - MOUNT_CLEARANCE * settle;
+        float clearance = b.boat ? .20f : MOUNT_CLEARANCE;
+        r.x = mix(mountX, b.seatX(), across);
+        r.z = mix(mountZ, b.seatZ(), across);
+        r.y = mix(mountY, b.y + b.deck + clearance, rise) - clearance * settle;
     }
 
     private static float mountAcross(float elapsed) {
@@ -710,7 +759,7 @@ final class WaterSystem {
         for (int i = 0; i < boards.length; i++) {
             Board board = boards[i];
             float distance = board.gapSquared(r.x, r.z);
-            if (distance < best && clearSwimLine(boards, r.x, r.z, board.x, board.z, i)) {
+            if (distance < best && clearSwimLine(boards, r.x, r.z, board.seatX(), board.seatZ(), i)) {
                 best = distance;
                 index = i;
             }
@@ -724,12 +773,13 @@ final class WaterSystem {
         float s = (float) Math.sin(b.heading), c = (float) Math.cos(b.heading);
         float best = Float.POSITIVE_INFINITY;
         for (int i = 0; i < EXIT_SIDE.length; i++) {
-            float side = EXIT_SIDE[i] * (BOARD_WIDTH * .5f + RADIUS + .14f);
+            float side = EXIT_SIDE[i] * (b.width * .5f + RADIUS + .14f);
             float along = EXIT_ALONG[i];
+            if (EXIT_SIDE[i] == 0) along += Math.copySign((b.length - BOARD_LENGTH) * .5f, along);
             float x = b.x + c * side + s * along, z = b.z + s * side - c * along;
             float score = exitScore(b, x, z);
             if (score >= best || b.gapSquared(x, z) < RADIUS * RADIUS ||
-                    !clearSwimLine(boards, b.x, b.z, x, z, occupied)) continue;
+                    !clearSwimLine(boards, b.seatX(), b.seatZ(), x, z, occupied)) continue;
             best = score;
             exitX = x;
             exitZ = z;
@@ -745,7 +795,7 @@ final class WaterSystem {
             float distance = (float) Math.hypot(tx - x, tz - z);
             float candidate = distance;
             // Prefer the side that lets the swimmer head straight for the ramp.
-            for (float d = .20f; d < Math.min(distance, BOARD_LENGTH + 1); d += .20f) {
+            for (float d = .20f; d < Math.min(distance, b.length + 1); d += .20f) {
                 float t = d / distance;
                 if (b.gapSquared(mix(x, tx, t), mix(z, tz, t)) < RADIUS * RADIUS) {
                     candidate += 100;
@@ -768,8 +818,8 @@ final class WaterSystem {
         Access a = wetAccess(exitX, exitZ);
         float depth = a == null ? SWIM_DEPTH : level - rampFloor(a, exitX, exitZ);
         float y = Math.max(level - SWIM_DEPTH, level - depth);
-        float x = mix(b.x, exitX, across), z = mix(b.z, exitZ, across);
-        y = mix(b.y + BOARD_DECK, y, drop);
+        float x = mix(b.seatX(), exitX, across), z = mix(b.seatZ(), exitZ, across);
+        y = mix(b.y + b.deck, y, drop);
         r.vx = (x - r.x) / dt;
         r.vz = (z - r.z) / dt;
         r.vy = (y - r.y) / dt;
@@ -787,7 +837,7 @@ final class WaterSystem {
     }
 
     private static float dismountSlideSeconds(Board b, float x, float z) {
-        return .09f + .24f * (float) Math.hypot(x - b.x, z - b.z);
+        return .09f + .24f * (float) Math.hypot(x - b.seatX(), z - b.seatZ());
     }
 
     private boolean clearSwimLine(Board[] fleet, float x, float z, float endX, float endZ, int ignoreBoard) {
@@ -800,19 +850,21 @@ final class WaterSystem {
     }
 
     private boolean boardFits(Board[] fleet, int moving, float x, float z, float heading) {
+        Board hull = fleet[moving];
+        float radius = hull.hullRadius;
         float s = (float) Math.sin(heading), c = (float) Math.cos(heading);
         for (int i = 0; i < HULL_SLICES; i++) {
-            float along = (i + .5f) * HULL_SLICE - BOARD_LENGTH * .5f;
+            float along = (i + .5f) * hull.sliceLength - hull.length * .5f;
             float px = x + s * along, pz = z - c * along;
-            if (!inWater(px, pz, HULL_RADIUS) ||
-                    hitsCollider(px, pz, HULL_RADIUS, level - .06f, level - .12f)) return false;
+            if (!inWater(px, pz, radius) ||
+                    hitsCollider(px, pz, radius, level - .06f, level - .12f)) return false;
             for (Access a : accesses) {
-                float position = a.along(px, pz) - HULL_RADIUS;
-                if (position < a.length && Math.abs(a.side(px, pz)) < a.width * .5f + HULL_RADIUS &&
+                float position = a.along(px, pz) - radius;
+                if (position < a.length && Math.abs(a.side(px, pz)) < a.width * .5f + radius &&
                         a.slopeFloor(position) > level - .11f) return false;
             }
             for (int j = 0; j < fleet.length; j++) {
-                if (j != moving && fleet[j].overlapsHullSlice(px, pz)) return false;
+                if (j != moving && fleet[j].overlapsHullSlice(px, pz, radius)) return false;
             }
         }
         return true;
@@ -1120,8 +1172,9 @@ final class WaterSystem {
     }
 
     float[] snapshot() {
-        float[] out = new float[SAVE_HEADER + boards.length * 4];
-        out[0] = SAVE_VERSION;
+        boolean hasBoat = boat() != null;
+        float[] out = new float[SAVE_HEADER + boards.length * 4 + (hasBoat ? 1 : 0)];
+        out[0] = hasBoat ? BOAT_SAVE_VERSION : SAVE_VERSION;
         boolean boarding = riding() && mountTime < MOUNT_SECONDS;
         out[1] = boarding ? BOARDING_SUP : riding() ? SUP :
                 departing >= 0 ? LEAVING_SUP : bank != null ? (bank.entering ? ENTERING_BANK : LEAVING_BANK) :
@@ -1150,14 +1203,19 @@ final class WaterSystem {
             int p = SAVE_HEADER + i * 4;
             out[p] = b.x; out[p + 1] = b.z; out[p + 2] = b.heading; out[p + 3] = b.speed;
         }
+        if (hasBoat) out[out.length - 1] = boatDialogue.snapshot();
         return out;
     }
 
     /** Call after the host's land restore. A false result leaves its Runner position alone. */
     boolean restore(float[] src, Runner r) {
-        if (areas.length == 0 || src == null || src.length != SAVE_HEADER + boards.length * 4 ||
-                src[0] != SAVE_VERSION) return false;
+        if (areas.length == 0 || src == null || src.length < SAVE_HEADER) return false;
+        boolean legacy = src.length == SAVE_HEADER + supCount * 4 && src[0] == SAVE_VERSION;
+        boolean hasBoat = boat() != null;
+        if (!legacy && (!hasBoat || src.length != SAVE_HEADER + boards.length * 4 + 1 ||
+                src[0] != BOAT_SAVE_VERSION)) return false;
         for (float value : src) if (!finite(value)) return false;
+        int savedCraft = legacy ? supCount : boards.length;
         int mode = (int) src[1], accessIndex = (int) src[15], boardIndex = (int) src[16];
         boolean boarding = mode == BOARDING_SUP;
         boolean onBoard = mode == SUP || boarding, leaving = mode == LEAVING_SUP;
@@ -1165,14 +1223,16 @@ final class WaterSystem {
         if (src[1] != mode || mode < LAND || mode > LEAVING_BANK || (crossing && !extendedShore) ||
                 src[15] != accessIndex || src[16] != boardIndex ||
                 (mode == WADE ? accessIndex < 0 || accessIndex >= accesses.length : accessIndex != -1) ||
-                (onBoard || leaving ? boardIndex < 0 || boardIndex >= boards.length : boardIndex != -1)) return false;
+                (onBoard || leaving ? boardIndex < 0 || boardIndex >= savedCraft : boardIndex != -1)) return false;
 
         Board[] restored = new Board[boards.length];
-        for (int i = 0; i < boards.length; i++) {
+        for (int i = 0; i < savedCraft; i++) {
             int p = SAVE_HEADER + i * 4;
-            restored[i] = new Board(src[p], src[p + 1], wrap(src[p + 2]), level);
-            restored[i].speed = mode == SUP && i == boardIndex ? Math.max(0, Math.min(BOARD_SPEED, src[p + 3])) : 0;
+            Board b = new Board(src[p], src[p + 1], wrap(src[p + 2]), level, boards[i].boat);
+            b.speed = mode == SUP && i == boardIndex ? Math.max(0, Math.min(b.maxSpeed, src[p + 3])) : 0;
+            restored[i] = b;
         }
+        if (legacy && hasBoat && !placeLegacyBoat(restored, src, mode)) return false;
         for (int i = 0; i < restored.length; i++) {
             Board b = restored[i];
             if (!boardFits(restored, i, b.x, b.z, b.heading)) return false;
@@ -1194,19 +1254,19 @@ final class WaterSystem {
                     gap < (RADIUS - .001f) * (RADIUS - .001f) || gap >= BOARD_REACH * BOARD_REACH ||
                     fromY < level - 1.1f || fromY > level + .14f ||
                     !swimFits(restored, fromX, fromZ, boardIndex) ||
-                    !clearSwimLine(restored, fromX, fromZ, b.x, b.z, boardIndex) ||
-                    distanceSquared(x, z, mix(fromX, b.x, across), mix(fromZ, b.z, across)) > .0004f ||
-                    y < level - 1.1f || y > level + .21f) return false;
+                    !clearSwimLine(restored, fromX, fromZ, b.seatX(), b.seatZ(), boardIndex) ||
+                    distanceSquared(x, z, mix(fromX, b.seatX(), across), mix(fromZ, b.seatZ(), across)) > .0004f ||
+                    y < level - 1.1f || y > level + (b.boat ? .34f : .21f)) return false;
         }
         if (leaving) {
             Board b = restored[boardIndex];
             float slide = dismountSlideSeconds(b, src[19], src[20]);
             float t = smooth(src[18] / slide);
             if (src[18] < 0 || src[18] >= slide + DISMOUNT_DROP_SECONDS ||
-                    distanceSquared(b.x, b.z, src[19], src[20]) > 4.1f ||
+                    distanceSquared(b.x, b.z, src[19], src[20]) > (b.boat ? 4.63f : 4.1f) ||
                     b.gapSquared(src[19], src[20]) < RADIUS * RADIUS ||
-                    !clearSwimLine(restored, b.x, b.z, src[19], src[20], boardIndex) ||
-                    distanceSquared(x, z, mix(b.x, src[19], t), mix(b.z, src[20], t)) > .0004f ||
+                    !clearSwimLine(restored, b.seatX(), b.seatZ(), src[19], src[20], boardIndex) ||
+                    distanceSquared(x, z, mix(b.seatX(), src[19], t), mix(b.seatZ(), src[20], t)) > .0004f ||
                     y < level - 1.1f || y > level + .14f) return false;
         }
 
@@ -1222,6 +1282,8 @@ final class WaterSystem {
         floating = mode == SWIM || mode == LEAVING_BANK || leaving;
         occupied = onBoard ? boardIndex : -1;
         departing = leaving ? boardIndex : -1;
+        boatDialogue.restore(!legacy && ridingBoat() ? src[src.length - 1] : 0);
+        boatDialogueCompleted = false;
         dismountTime = src[18]; exitX = src[19]; exitZ = src[20];
         haveDryAnchor = false;
         if (bank!=null) {
@@ -1251,7 +1313,7 @@ final class WaterSystem {
             Board b = boards[occupied];
             mountTime = MOUNT_SECONDS;
             swimWeight = 0;
-            r.x = b.x; r.z = b.z; r.y = b.y + BOARD_DECK; r.heading = b.heading;
+            r.x = b.seatX(); r.z = b.seatZ(); r.y = b.y + b.deck; r.heading = b.heading;
             r.vx = (float) Math.sin(b.heading) * b.speed;
             r.vz = -(float) Math.cos(b.heading) * b.speed;
             r.vy = 0;
@@ -1259,6 +1321,30 @@ final class WaterSystem {
         r.speed = (float) Math.hypot(r.vx, r.vz);
         publishStance(r);
         return true;
+    }
+
+    /** Retain legacy swimmers and SUP positions when adding the new mooring. */
+    private boolean placeLegacyBoat(Board[] fleet, float[] source, int mode) {
+        Board boat = new Board(BOAT_X, BOAT_Z, 0, level, true);
+        fleet[supCount] = boat;
+        float radiusSquared = RADIUS * RADIUS;
+        for (float offsetZ : new float[] {0, -2.75f, -5.5f, 2f, -8.25f}) {
+            for (float offsetX : new float[] {0, -1.85f, 1.85f, -3.7f, 3.7f}) {
+                boat.x = BOAT_X + offsetX;
+                boat.z = BOAT_Z + offsetZ;
+                if (!boardFits(fleet, supCount, boat.x, boat.z, boat.heading)) continue;
+                if (mode != LAND && boat.gapSquared(source[2], source[3]) < radiusSquared) continue;
+                if (mode != BOARDING_SUP && mode != LEAVING_SUP && mode != ENTERING_BANK && mode != LEAVING_BANK)
+                    return true;
+                if (boat.gapSquared(source[19], source[20]) >= radiusSquared) {
+                    if (mode != BOARDING_SUP && mode != LEAVING_SUP) return true;
+                    Board board = fleet[(int) source[16]];
+                    if (clearSwimLine(fleet, source[19], source[20], board.x, board.z, (int) source[16]))
+                        return true;
+                }
+            }
+        }
+        return false;
     }
 
     private BankCrossing restoreBank(float[] src, Board[] fleet, boolean entering) {

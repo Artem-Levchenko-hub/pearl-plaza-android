@@ -16,11 +16,13 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import static android.opengl.GLES20.*;
 
-/** SUP geometry and the canal surface drawn against the city's depth buffer. */
+/** Canal craft and the water surface drawn against the city's depth buffer. */
 final class WaterRenderer {
     private static final int STRIDE=20;
     private static final int PAINT=0, PAD=64, HARDWARE=127;
+    private static final int ROWBOAT_STYLE=2;
     private static final float PADDLE_REST_X=-.135f, PADDLE_REST_Y=.119f, PADDLE_REST_Z=.04f;
+    private static final float BOAT_PADDLE_X=-.43f, BOAT_PADDLE_Y=.334f, BOAT_PADDLE_Z=.29f;
     private static final float[][] TOURING={
         {-1.55f,.042f,.081f,.078f}, {-1.47f,.143f,.071f,.062f}, {-1.32f,.235f,.052f,.042f},
         {-1.12f,.309f,.030f,.023f}, {-.90f,.358f,.014f,.010f}, {-.63f,.387f,.004f,.002f},
@@ -42,8 +44,9 @@ final class WaterRenderer {
 
     private final int program, projection, transform, eye, ambient, buffer, array;
     private final Canal canal;
-    private final int[] hullFirst=new int[2], hullCount=new int[2];
-    private final int[] paddleFirst=new int[2], paddleCount=new int[2];
+    private final BoatPassenger passenger=new BoatPassenger();
+    private final int[] hullFirst=new int[3], hullCount=new int[3];
+    private final int[] paddleFirst=new int[3], paddleCount=new int[3];
     private final float[] model=new float[16], grips=new float[6];
 
     WaterRenderer(Context context,JSONObject waterData)throws IOException,JSONException{
@@ -60,10 +63,11 @@ final class WaterRenderer {
         Builder mesh=new Builder();
         for(int i=0;i<hullFirst.length;i++){
             hullFirst[i]=mesh.count();
-            board(mesh,i);
+            if(i==ROWBOAT_STYLE)rowboat(mesh);
+            else board(mesh,i);
             hullCount[i]=mesh.count()-hullFirst[i];
             paddleFirst[i]=mesh.count();
-            paddle(mesh,PALETTES[i][1]);
+            paddle(mesh,i==ROWBOAT_STYLE?0xCB9158:PALETTES[i][1]);
             paddleCount[i]=mesh.count()-paddleFirst[i];
         }
 
@@ -100,7 +104,7 @@ final class WaterRenderer {
     void draw(float[] vp,WaterSystem water,SwimPose pose,Runner runner,float eyeX,float eyeY,float eyeZ,
               float[] lighting){
         boolean bound=false;
-        for(int i=0;i<water.boardCount();i++){
+        for(int i=0;i<water.craftCount();i++){
             WaterSystem.Board board=water.board(i);
             float dx=board.x-eyeX, dz=board.z-eyeZ;
             if(dx*dx+dz*dz>125*125)continue;
@@ -117,7 +121,7 @@ final class WaterRenderer {
                 }
                 bound=true;
             }
-            int variant=i%hullFirst.length;
+            int variant=board.boat?ROWBOAT_STYLE:i%PALETTES.length;
             float c=(float)Math.cos(board.heading), s=(float)Math.sin(board.heading);
             column(0,1,0,0,c,s);
             column(4,0,1,0,c,s);
@@ -132,7 +136,8 @@ final class WaterRenderer {
                 column(0,0,0,-1,c,s);
                 column(4,-1,0,0,c,s);
                 column(8,0,1,0,c,s);
-                position(board,PADDLE_REST_X,PADDLE_REST_Y,PADDLE_REST_Z,c,s);
+                position(board,board.boat?BOAT_PADDLE_X:PADDLE_REST_X,board.boat?BOAT_PADDLE_Y:PADDLE_REST_Y,
+                        board.boat?BOAT_PADDLE_Z:PADDLE_REST_Z,c,s);
             }
             glUniformMatrix4fv(transform,1,false,model,0);
             glDrawArrays(GL_TRIANGLES,paddleFirst[variant],paddleCount[variant]);
@@ -149,11 +154,16 @@ final class WaterRenderer {
         if(canal!=null)canal.draw(vp,water,eyeX,eyeY,eyeZ,lighting);
     }
 
+    void drawPassenger(Scene scene,NpcRenderer renderer,WaterSystem water,float eyeX,float eyeY,float eyeZ,
+                       float[] lighting){
+        passenger.draw(scene,renderer,water,eyeX,eyeY,eyeZ,lighting);
+    }
+
     private static final class Canal {
         private static final int STRIDE=4*Float.BYTES;
         private static final float VIEW_DISTANCE=110, WAKE_BIAS=.003f;
         private final Surface surface;
-        private final Trail[] trails={new Trail(),new Trail()};
+        private final Trail[] trails={new Trail(),new Trail(),new Trail()};
         private final FloatBuffer wakes;
         private final int program, vpUniform, eyeUniform, dayUniform, surfaceUniform, phaseUniform, wakeUniform;
         private final int surfaceBuffer, wakeBuffer, array;
@@ -182,7 +192,7 @@ final class WaterRenderer {
             ((Buffer)vertices).flip();
             glBindBuffer(GL_ARRAY_BUFFER,surfaceBuffer);
             glBufferData(GL_ARRAY_BUFFER,vertices.remaining()*Float.BYTES,vertices,GL_STATIC_DRAW);
-            // Two ribbons with six vertices per link. Each trail has at most one live link.
+            // Two ribbons per craft with six vertices per link.
             wakes=buffer(trails.length*Trail.CAPACITY*12*4);
             glBindBuffer(GL_ARRAY_BUFFER,wakeBuffer);
             glBufferData(GL_ARRAY_BUFFER,wakes.capacity()*Float.BYTES,null,GL_DYNAMIC_DRAW);
@@ -197,7 +207,7 @@ final class WaterRenderer {
             float level=water.level();
             if(eyeY<=level||!surface.near(eyeX,eyeZ,VIEW_DISTANCE))return;
             double now=(System.nanoTime()-start)*1.e-9;
-            int count=Math.min(water.boardCount(),trails.length);
+            int count=Math.min(water.craftCount(),trails.length);
             for(int i=0;i<count;i++)trails[i].observe(water.board(i),now);
             if(!surface.visible(vp,level,level+WAKE_BIAS))return;
 
@@ -461,7 +471,8 @@ final class WaterRenderer {
             }
 
             float s=(float)Math.sin(board.heading),c=(float)Math.cos(board.heading);
-            live.set(board.x-1.43f*s,board.z+1.43f*c,c,s,
+            float stern=board.length*.5f-.12f;
+            live.set(board.x-stern*s,board.z+stern*c,c,s,
                     .28f*Math.min(1,(board.speed-.28f)/1.55f),time);
             Sample previous=size>0?sample(size-1):null;
             if(previous==null||time-previous.time>.54||
@@ -526,13 +537,16 @@ final class WaterRenderer {
         float delta=runner.heading-board.heading;
         float dc=(float)Math.cos(delta), ds=(float)Math.sin(delta);
         float influence=pose.seatedWeight();
+        float restX=board.boat?BOAT_PADDLE_X:PADDLE_REST_X;
+        float restY=board.boat?BOAT_PADDLE_Y:PADDLE_REST_Y;
+        float restZ=board.boat?BOAT_PADDLE_Z:PADDLE_REST_Z;
         // Blend stowed and held grip points in board space. They remain rigidly
         // joined by a single shaft during boarding and during the return to the deck.
         for(int offset=0;offset<6;offset+=3){
             float gx=grips[offset], gz=grips[offset+2];
-            grips[offset]=mix(PADDLE_REST_X,x+dc*gx-ds*gz,influence);
-            grips[offset+1]=mix(PADDLE_REST_Y,y+grips[offset+1],influence);
-            grips[offset+2]=mix(PADDLE_REST_Z+(offset==0?-.27f:.27f),z+ds*gx+dc*gz,influence);
+            grips[offset]=mix(restX,x+dc*gx-ds*gz,influence);
+            grips[offset+1]=mix(restY,y+grips[offset+1],influence);
+            grips[offset+2]=mix(restZ+(offset==0?-.27f:.27f),z+ds*gx+dc*gz,influence);
         }
         float ax=grips[0]-grips[3], ay=grips[1]-grips[4], az=grips[2]-grips[5];
         float length=(float)Math.sqrt(ax*ax+ay*ay+az*az);
@@ -564,6 +578,63 @@ final class WaterRenderer {
         model[12]=board.x+c*x-s*z;
         model[13]=board.y+y;
         model[14]=board.z+s*x+c*z;
+    }
+
+    private static void rowboat(Builder mesh){
+        // Lengthwise stations from the high stem to the gently rounded transom.
+        float[][] profile={
+                {-1.73f,.035f,.480f}, {-1.60f,.165f,.433f}, {-1.38f,.333f,.396f},
+                {-1.09f,.466f,.368f}, {-.74f,.547f,.347f}, {-.37f,.594f,.335f},
+                {0,.605f,.331f}, {.41f,.598f,.337f}, {.82f,.563f,.348f},
+                {1.18f,.488f,.365f}, {1.48f,.382f,.391f}, {1.65f,.289f,.417f}, {1.73f,.222f,.429f}
+        };
+        V[][] rows=new V[profile.length][10];
+        for(int i=0;i<profile.length;i++){
+            float z=profile[i][0], width=profile[i][1], sheer=profile[i][2];
+            float rocker=(sheer-.33f)*.85f, floor=.105f+rocker*.48f;
+            float inner=Math.max(.015f,width-.042f);
+            rows[i]=new V[]{
+                    v(-width*.64f,-.148f+rocker,z),v(-width*.91f,.045f+rocker,z),v(-width,sheer,z),
+                    v(-inner,sheer-.016f,z),v(-inner*.68f,floor,z),v(inner*.68f,floor,z),
+                    v(inner,sheer-.016f,z),v(width,sheer,z),v(width*.91f,.045f+rocker,z),v(width*.64f,-.148f+rocker,z)
+            };
+        }
+        int[] colors={0x204754,0x286170,0xE6D1AC,0x456C6B,0xA77C51,0x456C6B,0xE6D1AC,0x286170,0x204754,0x203D48};
+        for(int i=0;i+1<rows.length;i++){
+            for(int side=0;side<colors.length;side++){
+                int next=(side+1)%colors.length;
+                mesh.quad(rows[i][side],rows[i+1][side],rows[i+1][next],rows[i][next],colors[side],PAINT);
+            }
+        }
+        V[] bow=rows[0], stern=rows[rows.length-1];
+        mesh.quad(bow[0],bow[2],bow[7],bow[9],0x286170,PAINT);
+        mesh.quad(stern[0],stern[9],stern[7],stern[2],0x286170,PAINT);
+        mesh.quad(stern[3],stern[2],stern[7],stern[6],0xE6D1AC,HARDWARE);
+        for(int i=-2;i<=2;i++){
+            float x=i*.125f;
+            mesh.quad(v(x-.052f,.124f,-.93f),v(x-.052f,.124f,1.04f),
+                    v(x+.052f,.124f,1.04f),v(x+.052f,.124f,-.93f),0xB4885B+(i+2)*0x030201,PAD);
+        }
+        bench(mesh,WaterSystem.BOAT_RIDER_Z,.492f,.246f);
+        bench(mesh,WaterSystem.BOAT_PASSENGER_Z,.473f,BoatPassenger.BENCH_TOP);
+        for(int side:new int[]{-1,1}){
+            float x=side*.566f;
+            mesh.tube(v(x,.328f,.70f),v(x,.398f,.70f),.021f,0x5A6566,HARDWARE,8);
+            mesh.tube(v(x-.037f,.395f,.70f),v(x+.037f,.395f,.70f),.014f,0x768D8D,HARDWARE,8);
+        }
+    }
+
+    private static void bench(Builder mesh,float z,float halfWidth,float y){
+        for(int side:new int[]{-1,1}){
+            float x=side*(halfWidth-.13f);
+            mesh.tube(v(x*.92f,.133f,z),v(x,y-.032f,z),.033f,0x795C47,PAD,4);
+        }
+        float middle=y-.018f;
+        V[] top={v(-halfWidth,middle,z-.117f),v(-halfWidth,middle,z+.117f),
+                v(halfWidth,middle,z+.117f),v(halfWidth,middle,z-.117f)};
+        mesh.plate(top,v(0,.018f,0),0xB88755,PAD);
+        mesh.quad(v(-halfWidth+.022f,y+.001f,z-.107f),v(-halfWidth+.022f,y+.001f,z+.107f),
+                v(halfWidth-.022f,y+.001f,z+.107f),v(halfWidth-.022f,y+.001f,z-.107f),0xCA9D6F,PAD);
     }
 
     private static void board(Builder mesh,int variant){

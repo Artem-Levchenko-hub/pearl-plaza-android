@@ -1,0 +1,162 @@
+"""The optional fisherman conversation on the east end of the Matisov pier."""
+from math import acos, atan2, cos, hypot, sin, sqrt
+
+from cast import _poses, actor_point
+from stagekit import Actor, Camera, Frame, Prop, beam, clamp, local, mix, smooth
+
+
+# Fixed to the same dry landing as CanalFisherman.java.
+SEAT = (-39.25, -3.65, 349.32)
+YAW = -1.08
+DURATION = 6.5
+LINE_START, LINE_END = 3., 5.23
+CONTACTS = (46 / 24, 58 / 24, 70 / 24)
+CAPTION = 'Рыбак\nХуй вам, а не каноэ!'
+
+METAL = '#737c70'
+VEST = '#aba275'
+FORK_STEEL = '#c2d3d9'
+FORK_BUTT = '#37535a'
+BUTT_LENGTH = .104
+PAD_Y, PAD_Z = 1.197, -.150
+REST_HAND = (.961, -.261)
+POCKET_HAND = (1.045, -.159)
+
+
+def unit(direction):
+    length = sqrt(sum(axis ** 2 for axis in direction))
+    return tuple(axis / length for axis in direction)
+
+
+FORK_AXIS = unit((.32, .85, -.40))
+TAP_HAND = (PAD_Y + FORK_AXIS[1] * BUTT_LENGTH, PAD_Z + FORK_AXIS[2] * BUTT_LENGTH)
+PAD_X = .196 - FORK_AXIS[0] * BUTT_LENGTH
+
+
+def place(x, y, z):
+    return local(SEAT, YAW, x, y, z)
+
+
+def _landing_props():
+    def box(x, y, z, size, color, **material):
+        return Prop('box', place(x, y, z), size, color, yaw=YAW, **material)
+
+    props = [box(0., .423, .042, (.55, .044, .52), '#3e5a53'),
+             box(0., .689, .267, (.53, .284, .038), '#42625b', pitch=-.12)]
+    for x in (-.242, .242):
+        props.extend((beam(place(x, .019, -.206), place(x, .80, .24), .037, METAL, shine=.34),
+                      beam(place(x, .019, .275), place(x, .414, -.219), .036, METAL, shine=.34),
+                      box(x, .024, -.206, (.056, .043, .057), '#343c35'),
+                      box(x, .024, .275, (.056, .043, .057), '#343c35')))
+    props.extend((beam(place(-.24, .212, .088), place(.24, .212, .088), .028, METAL),
+                  box(-.56, .12, .11, (.38, .24, .28), '#344b4c'),
+                  box(-.56, .243, .11, (.39, .047, .30), '#566964'),
+                  box(-.56, .245, -.045, (.088, .039, .016), '#b6a66d', shine=.34)))
+
+    # The rod stays in its rest while both hands are free to mime the punchline.
+    handle = place(-.365, .169, .083)
+    support = place(-.470, .48, -.462)
+    middle = place(-.682, .92, -1.54)
+    tip = place(-.805, 1.13, -2.77)
+    float_at = (-44.82, -3.809, 344.73)
+    props.extend((beam(place(-.47, .008, -.462), support, .026, METAL),
+                  beam(handle, support, .035, '#62533f'),
+                  beam(support, middle, .017, '#3f4a43', shine=.28),
+                  beam(middle, tip, .010, '#635b43', shine=.35),
+                  Prop('torus', place(-.38, .315, -.095), (.088, .018, .088), '#7e9893',
+                       yaw=YAW, pitch=1.23, shine=.47),
+                  beam(tip, float_at, .0035, '#a4b6b4', alpha=.68),
+                  Prop('sphere', float_at, (.045, .075, .045), '#c17448', shine=.45)))
+    return tuple(props)
+
+
+LANDING_PROPS = _landing_props()
+
+
+def _arm(grip):
+    """Solve the authored upper arm and forearm angles for the fork grip."""
+    y, z = grip
+    upper, lower = .283, hypot(.246, .005)
+    down = 1.395 - y
+    radius = hypot(down, z)
+    bend = acos(clamp((upper * upper + radius * radius - lower * lower) / (2. * upper * radius), -1., 1.))
+    shoulder = atan2(-z, down) - bend
+    forearm = atan2(-z - upper * sin(shoulder), down - upper * cos(shoulder)) - atan2(.005, .246)
+    return shoulder, forearm
+
+
+def _fisher(seconds, tap):
+    notice = smooth(seconds, .15, .77) * (1. - smooth(seconds, 5.69, 6.42))
+    voice = smooth(seconds, LINE_START, 3.21) * (1. - smooth(seconds, 4.98, LINE_END))
+    grab = smooth(seconds, .46, .87) * (1. - smooth(seconds, 1.33, 1.58))
+    lift = smooth(seconds, .87, 1.54) * (1. - smooth(seconds, 5.08, 5.76))
+    stow = smooth(seconds, 5.13, 5.69) * (1. - smooth(seconds, 5.79, 6.32))
+    offered = (1.265 + .032 * voice * sin(4.8 * seconds), -.392 + .026 * voice)
+    hand = mix(mix(REST_HAND, POCKET_HAND, grab), offered, lift)
+    hand = mix(mix(hand, POCKET_HAND, stow), TAP_HAND, tap)
+    left_arm = mix((.29, .68), (.51, 1.27), voice * (.58 + .28 * sin(5.7 * seconds)))
+    fisher = Actor('fisher', SEAT, yaw=YAW, drop=.34, lean=.075 + .023 * notice - .050 * tap,
+                   legs=(1.40, -.21, 1.35, -.30), arms=(*left_arm, *_arm(hand)),
+                   gaze=.09 + .19 * notice, head_pitch=.055 - .08 * notice + .075 * tap
+                   + .035 * voice * sin(9.4 * seconds), roll=.017 * voice - .017 * tap,
+                   head_lift=voice * (.012 + .012 * sin(19.1 * seconds)))
+    return fisher, hand, lift
+
+
+def _vest(fisher, seconds, tap):
+    _, lean, _, _ = _poses(fisher, seconds)
+
+    def detail(x, y, z, size, color):
+        return Prop('box', actor_point(fisher, (x, y, z), seconds), size, color,
+                    yaw=fisher.yaw, pitch=lean, roll=fisher.roll)
+
+    props = []
+    for side in (-1., 1.):
+        x = .093 * side
+        props.extend((detail(x, 1.198, -.080, (.153, .318, .086), VEST),
+                      detail(.112 * side, 1.365, -.069, (.081, .091, .078), VEST),
+                      detail(x, 1.072, -.121, (.141, .113, .042), '#888362'),
+                      detail(x, 1.128, -.143, (.145, .023, .015), '#c0b088')))
+    props.append(detail(PAD_X - .010, PAD_Y, PAD_Z + .011 + .003 * tap,
+                        (.070, .064, .024), '#988f6c'))
+    return tuple(props)
+
+
+def _fork(fisher, seconds, hand, lift):
+    # The blunt cap presses the exterior of the vest. The four tines point up and away.
+    axis = unit(mix((.30, .57, .77), FORK_AXIS, lift))
+    across = unit((axis[1], -axis[0], 0.))
+
+    def point(shaft, drift=0.):
+        grip = (.196, *hand)
+        position = tuple(origin + shaft * along + drift * side
+                         for origin, along, side in zip(grip, axis, across, strict=True))
+        return actor_point(fisher, position, seconds)
+
+    props = [beam(point(-BUTT_LENGTH), point(.040), (.028, .019), FORK_BUTT, shine=.45),
+             Prop('sphere', point(-BUTT_LENGTH), (.030, .023, .029), FORK_BUTT, shine=.48),
+             beam(point(.032), point(.098), (.020, .014), FORK_STEEL, shine=.80),
+             beam(point(.091), point(.124), (.082, .013), FORK_STEEL, kind='box', shine=.79)]
+    for offset in (-.033, -.011, .011, .033):
+        props.append(beam(point(.115, offset * .9), point(.178 - abs(offset) * .16, offset),
+                          (.011, .010), FORK_STEEL, shine=.77))
+    return props
+
+
+def canal_fisherman(seconds):
+    tap = sum(smooth(seconds, hit - .108, hit) * (1. - smooth(seconds, hit, hit + .147))
+              for hit in CONTACTS)
+    fisher, hand, lift = _fisher(seconds, tap)
+    props = [*LANDING_PROPS, *_vest(fisher, seconds, tap)]
+    if .88 <= seconds < 5.74:
+        props.extend(_fork(fisher, seconds, hand, lift))
+
+    close = smooth(seconds, .61, 1.55) * (1. - smooth(seconds, 5.48, 6.4))
+    drift = smooth(seconds, 1.64, 5.22)
+    eye = place(mix(-1.16, -.43 + .25 * drift, close), mix(1.42, 1.21, close), mix(-3., -2.16, close))
+    aim = place(mix(-.08, .034, close), mix(.77, .971, close), -.04)
+    subtitle = CAPTION if LINE_START <= seconds < LINE_END else ''
+    return Frame(Camera(eye, aim, fov=mix(49., 45., close)), (fisher,), tuple(props), dusk=.31, subtitle=subtitle)
+
+
+SHOTS = {'canal_fisherman': (DURATION, canal_fisherman)}

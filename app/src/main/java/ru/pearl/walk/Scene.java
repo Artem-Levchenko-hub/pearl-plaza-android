@@ -51,6 +51,16 @@ final class Scene implements GLSurfaceView.Renderer {
     final HeroInventory inventory=new HeroInventory(-47.7f,0f,445.1f);
     final NpcKeyStore npcKeys;
     final NpcEncounters encounters;
+    final ClinicConversation clinic;
+    final EasterEggProgress easterEggs=new EasterEggProgress();
+    private final SchoolElephant elephant;
+    private final ChalkCircle chalkCircle;
+    private final ChalkCircleRenderer chalkRenderer=new ChalkCircleRenderer();
+    private final CanalFisherman fisherman=new CanalFisherman();
+    private final CanalFishermanRenderer fishermanRenderer=new CanalFishermanRenderer();
+    private final SchoolElephantRenderer elephantRenderer=new SchoolElephantRenderer();
+    volatile BoatDialogue.Line boatSpeech;
+    volatile float boatSpeechOffset;
     private final float[] lighting=new float[4];
     private final float[] combatPose=new float[32];
     private final SwimPose swimPose=new SwimPose();
@@ -66,6 +76,9 @@ final class Scene implements GLSurfaceView.Renderer {
     private final BladeTrailRenderer bladeTrailRenderer=new BladeTrailRenderer();
     private final NpcRenderer npcRenderer=new NpcRenderer();
     private final BirthdaySiteRenderer birthdayProps=new BirthdaySiteRenderer();
+    private final HatShop hatShop=new HatShop();
+    private boolean waitForClinicPreviewStep;
+    private final HatShopRenderer hatShopRenderer=new HatShopRenderer();
     private final MarkNoteProp markNote=new MarkNoteProp();
     private final TerritoryRenderer territoryRenderer=new TerritoryRenderer();
     private final HeroCombat combat=new HeroCombat();
@@ -196,6 +209,9 @@ final class Scene implements GLSurfaceView.Renderer {
         couriers=new CourierTerritories(w,npcs,rides,npcGround);
         npcKeys=new NpcKeyStore(c);
         encounters=new NpcEncounters(npcs,new NpcDialogue(npcKeys),this::npcLineClear);
+        clinic=new ClinicConversation(npcs);
+        elephant=new SchoolElephant(world);
+        chalkCircle=new ChalkCircle(world);
         map=new DistrictMap(c);
         try(InputStream in=c.getAssets().open("gait.bin")){skeleton=new GaitPose(in);}
     }
@@ -207,6 +223,13 @@ final class Scene implements GLSurfaceView.Renderer {
             if(world.solidAt(px,pz,.08f,py)||rides.carSolidAt(px,pz,.08f,py))return false;
         }
         return true;
+    }
+    String ambientStoryCaption(){
+        if(liveCutscene!=null||insideGrishaHall())return null;
+        BoatDialogue.Line line=boatSpeech;
+        if(line!=null)return line.speaker+": "+line.text;
+        String clinicLine=clinic.caption();
+        return clinicLine!=null?clinicLine:elephant.caption();
     }
     boolean territoryMode(){return territoryMode;}
     void setTerritoryMode(boolean enabled){territoryMode=enabled;}
@@ -239,6 +262,23 @@ final class Scene implements GLSurfaceView.Renderer {
     }
     private void requestInteraction(){interactionPresses=Math.min(3,interactionPresses+1);}
     synchronized void interact(){requestInteraction();interactHeld=true;}
+    String pollEasterCutscene(){
+        String clip=chalkCircle.poll();
+        if(clip==null)clip=hatShop.poll();
+        return clip!=null?clip:fisherman.poll();
+    }
+    void completeEasterCutscene(EasterEggProgress.Egg egg){
+        if(egg==EasterEggProgress.Egg.CHALK_CIRCLE)chalkCircle.finishCutscene();
+        easterEggs.complete(egg);
+    }
+    private void clearEasterEncounters(){
+        hatShop.clear();
+        fisherman.clear();
+        chalkCircle.reset();
+        clinic.resetVisit();
+        elephant.cancelReply();
+        waitForClinicPreviewStep=false;
+    }
     synchronized void knockHallDoor(){if(insideGrishaHall())requestInteraction();}
     synchronized void endInteraction(){interactHeld=false;}
     synchronized void attack(){
@@ -425,6 +465,9 @@ final class Scene implements GLSurfaceView.Renderer {
             impactRenderer.load(this,vertexArrays);
             npcRenderer.load(this,vertexArrays,bodyTexture);
             birthdayProps.load(this,vertexArrays);
+            hatShopRenderer.load(vertexArrays,this::link);
+            elephantRenderer.load(this,vertexArrays);
+            chalkRenderer.load(this,vertexArrays);
             stageProps=new BirthdayStageProps();
             stagePropsLoaded=false;
             stageData=null;
@@ -491,6 +534,7 @@ final class Scene implements GLSurfaceView.Renderer {
             utterance=voicePhrase;voicePhrase=null;
         }
         LiveCutscene timed=liveCutscene;
+        if(timed!=null||insideGrishaHall())clinic.hide();
         LiveCutscene live=timed!=null&&!timed.inGameplay()?timed:null;
         boolean pouring=timed!=null&&timed.poursWater();
         if(timed!=directedCutscene){
@@ -626,7 +670,11 @@ final class Scene implements GLSurfaceView.Renderer {
                     if(runner.climb.active())water.dryOnLand(step);
                     else{
                         rides.guardWalker(runner,startX,startZ);
-                        if(live==null&&onGround&&runner.grounded&&!runner.fallen&&vitals.alive()){
+                        HatShop.guardWalker(runner,startX,startY,startZ);
+                        elephant.guardWalker(runner,startX,startZ);
+                        boolean recentered=chalkCircle.advance(runner,dx,dz,live==null&&vitals.alive());
+                        if(recentered)skeleton.afterRide();
+                        else if(live==null&&onGround&&runner.grounded&&!runner.fallen&&vitals.alive()){
                             float contact=npcs.playerSweep(startX,startY,startZ,runner.x,runner.y,runner.z,step);
                             if(contact>0f)runner.bodyBump(contact);
                         }
@@ -643,6 +691,20 @@ final class Scene implements GLSurfaceView.Renderer {
         boolean npcOnFoot=vehicle==null&&!mounted&&!water.ownsRunner()&&vitals.alive();
         boolean storyOnFoot=npcOnFoot&&live==null;
         birthday.update(dt,runner,storyOnFoot,live!=null&&live.atVlad()?live.dance():1f);
+        if(timed==null){
+            if(waitForClinicPreviewStep){
+                EasterEggCheckpoint start=EasterEggCheckpoint.CLINIC;
+                waitForClinicPreviewStep=Math.hypot(runner.x-start.x,runner.z-start.z)<.32;
+            }
+            clinic.update(cutsceneElapsed,runner,vitals.alive()&&!afloat&&!waitForClinicPreviewStep
+                    &&!runner.fallen&&!runner.climb.active()&&birthday.subtitle()==null);
+            elephant.advance(cutsceneElapsed);
+            if(clinic.pollCompleted())easterEggs.complete(EasterEggProgress.Egg.CLINIC);
+            if(elephant.pollCompleted())easterEggs.complete(EasterEggProgress.Egg.ELEPHANT);
+            if(water.pollBoatDialogueCompleted())easterEggs.complete(EasterEggProgress.Egg.BOAT);
+        }
+        boatSpeechOffset=timed==null?water.boatLineSeconds():0f;
+        boatSpeech=timed==null?water.boatLine():null;
         birthday.approach(runner,storyOnFoot||mounted&&live==null&&vitals.alive()
                 &&birthday.stage()==BirthdayScenario.Stage.DENIS_ROUTE);
         NpcSystem.Actor vlad=birthday.vladActor();
@@ -758,6 +820,9 @@ final class Scene implements GLSurfaceView.Renderer {
             combatPose[17]=.72f;
             combatPose[18]=.12f;
         }
+        if(live!=null&&live.atHatShop())HatShop.poseDenis(live.seconds(),live.cameraWeight(),combatPose);
+        if(live!=null&&live.shot==LiveCutscene.Shot.CHALK_CIRCLE)
+            ChalkCircle.poseDenis(live.seconds(),live.cameraWeight(),combatPose);
         float pet=live==null?0f:live.markPet();
         if(pet>0f){
             combatPose[9]-=.18f*pet;
@@ -849,9 +914,16 @@ final class Scene implements GLSurfaceView.Renderer {
             drawSeryoga(null,eyeX,eyeY,eyeZ,(now/1_000_000L%60_000L)*.001f);
         }
         birthdayProps.draw(this,birthday.stage(),eyeX,eyeZ,lighting);
+        hatShopRenderer.draw(this,npcRenderer,runner,live,eyeX,eyeY,eyeZ,lighting,now);
+        elephantRenderer.draw(this,elephant,eyeX,eyeY,eyeZ,lighting);
+        chalkRenderer.draw(this,eyeX,eyeY,eyeZ,lighting,live);
+        fishermanRenderer.drawIdle(this,npcRenderer,eyeX,eyeY,eyeZ,lighting);
         if(carryingBucket&&coverage>0f)birthdayProps.drawCarriedBucket(this,runner,lighting);
         birthdayProps.drawFacades(this,eyeX,eyeY,eyeZ,lighting);
-        if(waterRenderer!=null)waterRenderer.draw(vp,water,swimPose,runner,eyeX,eyeY,eyeZ,lighting);
+        if(waterRenderer!=null){
+            waterRenderer.draw(vp,water,swimPose,runner,eyeX,eyeY,eyeZ,lighting);
+            waterRenderer.drawPassenger(this,npcRenderer,water,eyeX,eyeY,eyeZ,lighting);
+        }
         if(pourFrame!=null)stageProps.draw(vp,lighting,eyeX,eyeY,eyeZ,stageData,pourFrame,true);
         float daylight=1f-.68f*lighting[0];
         impactRenderer.draw(this,impacts,eyeX,eyeY,eyeZ,daylight);
@@ -1098,9 +1170,12 @@ final class Scene implements GLSurfaceView.Renderer {
     }
 
     private void prepareAuthoredCutscene(LiveCutscene live){
-        try(InputStream data=context.getAssets().open("story/"+live.shot.id+".bin")){
+        try{
             authoredProps();
-            stageData=BirthdayStageData.read(data);
+            if(live.shot==LiveCutscene.Shot.CANAL_FISHERMAN)stageData=fishermanRenderer.load(this);
+            else try(InputStream data=context.getAssets().open("story/"+live.shot.id+".bin")){
+                stageData=BirthdayStageData.read(data);
+            }
             if(live.shot==LiveCutscene.Shot.GRISHA_BALCONY)prepareGrishaLanding(stageData.sample(live.shot.duration));
             if(live.shot==LiveCutscene.Shot.CANAL_BUCKET||live.poursWater()){
                 synchronized(rides){
@@ -1144,7 +1219,10 @@ final class Scene implements GLSurfaceView.Renderer {
         if(heroPose.present)drawAuthoredHero(heroPose,frame.lighting,ex,ey,ez,!outside);
         drawAuthoredCast(frame,frame.lighting,ex,ey,ez,!outside);
         if(live.shot==LiveCutscene.Shot.POST_CREDITS)birthdayProps.draw(this,birthday.stage(),ex,ez,frame.lighting);
-        if(outside&&waterRenderer!=null)waterRenderer.draw(vp,water,swimPose,runner,ex,ey,ez,frame.lighting);
+        if(outside&&waterRenderer!=null){
+            waterRenderer.draw(vp,water,swimPose,runner,ex,ey,ez,frame.lighting);
+            waterRenderer.drawPassenger(this,npcRenderer,water,ex,ey,ez,frame.lighting);
+        }
         stageProps.draw(vp,frame.lighting,ex,ey,ez,stageData,frame,true);
     }
 
@@ -1240,13 +1318,15 @@ final class Scene implements GLSurfaceView.Renderer {
 
     private boolean cameraSolid(float x,float z,float radius,float y){
         return water.cameraSolid(x,z,radius,y,rides.droppingIntoWater())||
-                rides.carSolidAt(x,z,radius,y);
+                rides.carSolidAt(x,z,radius,y)||HatShop.blocksCamera(x,z,radius,y);
     }
 
     private boolean placeDirectedCamera(LiveCutscene live,NpcSystem.Actor subject,float pivotX,float pivotZ,float dt){
         float blend=live.cameraWeight();
         if(blend<=0f||(live.atVlad()||live.atMark())&&subject==null)return false;
-        if(live.atSeryoga()){
+        if(live.atHatShop())HatShop.compose(live.seconds(),runner,shotPosition);
+        else if(live.shot==LiveCutscene.Shot.CHALK_CIRCLE)ChalkCircle.compose(live.seconds(),runner,shotPosition);
+        else if(live.atSeryoga()){
             float floor=seryogaFloor();
             live.composeSeryoga(BirthdayScenario.ASHTRAY_X,floor,BirthdayScenario.ASHTRAY_Z,
                     runner.x,runner.y,runner.z,shotPosition);
@@ -1330,6 +1410,11 @@ final class Scene implements GLSurfaceView.Renderer {
     }
 
     private void prepareLiveCutscene(LiveCutscene live){
+        if(live.atHatShop()){
+            if(hatShopReachable())HatShop.faceVendor(runner);
+            else live.requestSkip();
+            return;
+        }
         if(!live.atVlad()&&!live.atMark()&&!live.atSeryoga())return;
         boolean bonding=live.shot==LiveCutscene.Shot.MARK_BOND;
         BirthdayScenario.Stage place=live.atSeryoga()?BirthdayScenario.Stage.SERYOGA:live.atVlad()?BirthdayScenario.Stage.VLAD:
@@ -1410,6 +1495,7 @@ final class Scene implements GLSurfaceView.Renderer {
     }
 
     private void respawnAtStart(){
+        clearEasterEncounters();
         birthday.mark.stopRiding();
         runner=new Runner(world);
         yaw=world.spawnYaw;pitch=.035f;
@@ -1444,10 +1530,31 @@ final class Scene implements GLSurfaceView.Renderer {
                 return false;
             }
             if(rides.active!=null)rides.restoreParked(rides.snapshot());
+            clearEasterEncounters();
             abandonGrishaHall();
             vladDialoguePending=vladMountPending=false;
             runner=target;
             vitals.respawn();
+            resetBirthdayView(target.heading,.035f,3.85f);
+            return true;
+        }
+    }
+
+    boolean jumpToEasterEggCheckpoint(EasterEggCheckpoint checkpoint){
+        synchronized(rides){
+            Runner target=checkpoint.approach(world,rides,water);
+            if(target==null)return false;
+            if(checkpoint==EasterEggCheckpoint.BOAT||water.ownsRunner())water.restore(dryBirthdayCheckpoint,target);
+            if(water.ownsRunner())return false;
+            if(rides.active!=null)rides.restoreParked(rides.snapshot());
+            birthday.restoreState(BirthdayScenario.Stage.VLAD.saveCode);
+            clearEasterEncounters();
+            water.pollBoatDialogueCompleted();
+            abandonGrishaHall();
+            vladDialoguePending=vladMountPending=false;
+            runner=target;
+            vitals.respawn();
+            waitForClinicPreviewStep=checkpoint==EasterEggCheckpoint.CLINIC;
             resetBirthdayView(target.heading,.035f,3.85f);
             return true;
         }
@@ -1502,6 +1609,7 @@ final class Scene implements GLSurfaceView.Renderer {
             target.heading=heading;
             if(water.restore(savedWater,target))rides.restoreParked(savedRides);
             else rides.restore(savedRides,target);
+            clearEasterEncounters();
             abandonGrishaHall();
             vladDialoguePending=vladMountPending=false;
             runner=target;
@@ -1543,7 +1651,13 @@ final class Scene implements GLSurfaceView.Renderer {
     }
 
     private String interactionLabel(RideSystem.Vehicle vehicle,RideSystem.Vehicle nearby){
-        if(birthday.stage()==BirthdayScenario.Stage.CANAL_POUR)return null;
+        if(birthday.stage()==BirthdayScenario.Stage.CANAL_POUR||chalkCircle.trapped())return null;
+        if(hatShopReachable())return HatShop.ACTION;
+        if(sideEncounterOnFoot()){
+            if(CanalFisherman.inReach(runner))return CanalFisherman.ACTION;
+            String elephantAction=elephant.action(runner);
+            if(elephantAction!=null)return elephantAction;
+        }
         if(birthday.stage().phoneAction())return birthday.action(runner,vitals.alive());
         if(runner.climb.active())return null;
         if(vehicle!=null)return "Выйти";
@@ -1552,8 +1666,8 @@ final class Scene implements GLSurfaceView.Renderer {
             if(pocketRoute!=null)return pocketRoute;
             return balconyFromMark()?birthday.stage().action:MarkEncounter.DISMOUNT;
         }
-        if(water.riding())return "Сойти с SUP";
-        if(water.action(runner)==WaterSystem.Action.MOUNT)return "Сесть на SUP";
+        String waterAction=water.interactionLabel(runner);
+        if(waterAction!=null)return waterAction;
         if(water.ownsRunner())return null;
         String storyAction=birthday.action(runner,vitals.alive());
         if(storyAction!=null)return storyAction;
@@ -1591,7 +1705,27 @@ final class Scene implements GLSurfaceView.Renderer {
                 &&birthday.action(runner,vitals.alive())!=null;
     }
 
+    private boolean sideEncounterOnFoot(){
+        return vitals.alive()&&rides.active==null&&!birthday.mark.riding()&&!water.ownsRunner();
+    }
+
+    private boolean hatShopReachable(){
+        return sideEncounterOnFoot()&&HatShop.inReach(runner);
+    }
+
     private void interactInWorld(){
+        if(chalkCircle.trapped())return;
+        if(hatShopReachable()){
+            if(hatShop.request(runner,true)){cancelFight();rideNotice=null;noticeTime=0f;}
+            return;
+        }
+        if(sideEncounterOnFoot()){
+            if(fisherman.request(runner,true)){
+                cancelFight();rideNotice=null;noticeTime=0f;
+                return;
+            }
+            if(elephant.interact(runner)!=null)return;
+        }
         if(birthday.stage().phoneAction()){
             birthday.interact(runner,vitals.alive());
             return;

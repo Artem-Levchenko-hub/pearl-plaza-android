@@ -15,7 +15,7 @@ JAVA = ROOT / 'app/src/main/java/ru/pearl/walk'
 SOURCES = [
     'World.java', 'IndoorSupport.java', 'GroundRelief.java', 'Runner.java', 'FenceClimb.java',
     'StrideDynamics.java', 'FootPlacement.java', 'GaitPose.java', 'RideSystem.java', 'BikeRig.java',
-    'WaterSystem.java', 'SwimPose.java',
+    'WaterSystem.java', 'SwimPose.java', 'BoatDialogue.java',
 ]
 JSON_URL = 'https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar'
 JSON_SHA256 = '3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed'
