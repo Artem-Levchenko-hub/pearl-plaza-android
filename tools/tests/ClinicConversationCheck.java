@@ -69,15 +69,40 @@ public final class ClinicConversationCheck {
                 "Only the requesting man should animate first");
         clinic.update(6.04f, runner, true);
         require(clinic.caption() == null && !clinic.pollCompleted(), "Expected a pause before the answer");
-        clinic.update(.56f, runner, true);
-        require(ClinicConversation.REPLY.equals(clinic.caption()) && clinic.speaking(nurse.id)
-                        && !clinic.speaking(man.id) && clinic.jaw() > 0f && nurse.storyCheer > 0f && man.storyCheer == 0f,
-                "Only the nurse should animate during the recorded answer");
-        clinic.update(3.17f, runner, true);
-        require(clinic.caption() != null && !clinic.pollCompleted(), "An active answer must not count early");
-        clinic.update(.41f, runner, true);
-        require(clinic.caption() == null && clinic.pollCompleted() && !clinic.pollCompleted(),
-                "Only a full answer earns exactly one completion event");
+        String[] replies = {
+                "Медсестра: Да не-не-не, вы чё, нельзя.",
+                "Мужчина: Ну блядь, я любые деньги отдам, любые вообще любые деньги.",
+                "Медсестра: Чё, прям любые?",
+                "Мужчина: Да-да-да, любые вообще любые.",
+                "Медсестра: Ладно, я найду вам вариант."
+        };
+        int seen = 0;
+        String previous = null;
+        boolean speakingAnimated = false, finished = false;
+        for (int frame = 0; frame < 500 && !finished; frame++) {
+            clinic.update(.05f, runner, true);
+            String caption = clinic.caption();
+            if (caption != null) {
+                if (!caption.equals(previous)) {
+                    require(previous == null && seen < replies.length && replies[seen].equals(caption),
+                            "Unexpected turn " + (seen + 1) + ": " + caption);
+                    seen++;
+                    speakingAnimated = false;
+                }
+                NpcSystem.Actor speaker = seen % 2 == 1 ? nurse : man;
+                NpcSystem.Actor listener = speaker == nurse ? man : nurse;
+                require(clinic.speaking(speaker.id) && !clinic.speaking(listener.id) && listener.storyCheer == 0f,
+                        "Only the current speaker should gesture");
+                speakingAnimated |= clinic.jaw() > 0f && speaker.storyCheer > 0f;
+            } else if (previous != null) {
+                require(speakingAnimated, "Speaking motion missing for " + previous);
+            }
+            previous = caption;
+            finished = clinic.pollCompleted();
+            require(!finished || caption == null && seen == replies.length,
+                    "Clinic should count only after the last reply finishes");
+        }
+        require(finished && !clinic.pollCompleted(), "The full dialogue should complete exactly once");
         clinic.update(1f, runner, true);
         require(clinic.caption() == null, "The exchange should not replay while the player stands by");
 

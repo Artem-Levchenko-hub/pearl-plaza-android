@@ -75,7 +75,7 @@ public final class HatShopCheck {
         LiveCutscene.Shot shot = LiveCutscene.Shot.forClip(id);
         require(shot != null && !shot.authored && shot.cues.length == 3 && shot.duration == 11.5f, "Wrong live hat shop timeline");
         require(shot.cues[0].caption.equals("Денис: Я хочу какую-то шапку, там не въебательскую, необычную очень.")
-                && shot.cues[1].caption.equals("Продавщица: Есть папаха. Хотите купить?")
+                && shot.cues[1].caption.equals("Продавщица: Может вам папаху?")
                 && shot.cues[2].caption.equals("Денис: По пизде себе дай, дура."), "The subtitles must match the script verbatim");
         float x = runner.x, z = runner.z;
         HatShop.faceVendor(runner);

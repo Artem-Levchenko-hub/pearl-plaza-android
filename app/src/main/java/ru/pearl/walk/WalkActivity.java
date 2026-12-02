@@ -952,14 +952,18 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         if(hasWindowFocus()){
             String spoken=null;
             BoatDialogue.Line boat=null;
+            PoliceWindow.Sound window=null;
             if(scene.liveCutscene==null&&pendingCutscene==null&&scene.hallDoorCaption==null){
                 spoken=scene.birthday.subtitle();
                 if(spoken==null){
                     boat=scene.boatSpeech;
-                    spoken=boat==null?scene.ambientStoryCaption():boat.speaker+": "+boat.text;
+                    if(boat==null){
+                        spoken=scene.ambientStoryCaption();
+                        window=scene.policeWindow.sound();
+                    }else spoken=boat.speaker+": "+boat.text;
                 }
             }
-            denisVoice.update(spoken,boat,scene.boatSpeechOffset);
+            denisVoice.update(spoken,boat,scene.boatSpeechOffset,window);
         }
         birthdayAudio.update(scene.liveCutscene);
         hallMusic.update(scene.insideGrishaHall(),scene.hallFighting);

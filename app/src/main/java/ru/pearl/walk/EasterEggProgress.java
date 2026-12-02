@@ -3,7 +3,7 @@ package ru.pearl.walk;
 /** Persistent discoveries and the temporary notice shown after a new encounter. */
 final class EasterEggProgress {
     enum Egg {
-        CLINIC(1), HAT_SHOP(2), BOAT(4), ELEPHANT(8), CHALK_CIRCLE(16), FISHERMAN(32);
+        CLINIC(1), HAT_SHOP(2), BOAT(4), ELEPHANT(8), CHALK_CIRCLE(16), FISHERMAN(32), POLICE_WINDOW(64);
 
         final int bit;
         Egg(int bit) { this.bit = bit; }

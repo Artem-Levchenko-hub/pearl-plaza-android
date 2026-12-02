@@ -11,9 +11,9 @@ public final class EasterEggCheckpointCheck {
         RideSystem rides = new RideSystem(world);
         WaterSystem water = new WaterSystem(world, world.waterData, rides::overlapsVehicles);
         String[] labels = {"Поликлиника", "Папахи · Плаза, 3-й этаж", "Лодка у Плазы",
-                "Слон · школа №547", "Меловой круг · Decathlon", "Рыбак у канала"};
+                "Слон · школа №547", "Меловой круг · Decathlon", "Рыбак у канала", "Отдел полиции · окно"};
         EasterEggCheckpoint[] checkpoints = EasterEggCheckpoint.values();
-        require(checkpoints.length == labels.length, "All six preview destinations must be on the menu");
+        require(checkpoints.length == labels.length, "All seven preview destinations must be on the menu");
         for (EasterEggCheckpoint checkpoint : checkpoints) {
             Runner runner = checkpoint.approach(world, rides, water);
             require(labels[checkpoint.ordinal()].equals(checkpoint.label), "Wrong menu label");
@@ -22,6 +22,13 @@ public final class EasterEggCheckpointCheck {
                             && !water.vehicleOverWater(runner.x, runner.z),
                     "No dry support for " + checkpoint.label);
         }
+        Runner clinic = EasterEggCheckpoint.CLINIC.approach(world, rides, water);
+        double rightX = Math.cos(clinic.heading), rightZ = Math.sin(clinic.heading);
+        double nurseSide = (ClinicConversation.NURSE_X - clinic.x) * rightX
+                + (ClinicConversation.NURSE_Z - clinic.z) * rightZ;
+        double manSide = (ClinicConversation.MAN_X - clinic.x) * rightX
+                + (ClinicConversation.MAN_Z - clinic.z) * rightZ;
+        require(nurseSide < -.35 && manSide > .35, "Both clinic actors should be visible beside the player");
         Runner hat = EasterEggCheckpoint.HAT_SHOP.approach(world, rides, water);
         require(HatShop.inReach(hat) && new HatShop().poll() == null,
                 "The preview should put the player in range of the seller without queuing the scene");
@@ -55,6 +62,46 @@ public final class EasterEggCheckpointCheck {
         water.restore(dry, bank);
         require(!water.ownsRunner() && Math.abs(water.boat().z - 338.10f) < .005f,
                 "The dry preview snapshot restores the original boat anchor");
-        System.out.println("Easter previews: six dry starts, hat and pier interaction prompts, elephant reply cleanup, chalk approach and boat anchor.");
+        policeWindow(world, rides, water);
+        System.out.println("Easter previews: seven dry starts, hat and pier interaction prompts, elephant reply cleanup, chalk approach and boat anchor.");
+    }
+
+    private static void policeWindow(World world, RideSystem rides, WaterSystem water) {
+        Runner runner = EasterEggCheckpoint.POLICE_WINDOW.approach(world, rides, water);
+        PoliceWindow window = new PoliceWindow();
+        float approachX = runner.x, yaw = runner.heading;
+        require(world.solidAt(PoliceWindow.X - .24f, PoliceWindow.Z, .06f, PoliceWindow.Y)
+                        && !world.solidAt(PoliceWindow.X + .24f, PoliceWindow.Z, .06f, PoliceWindow.Y),
+                "The sound source belongs on the actual station wall");
+        window.update(.016f, runner, yaw, true);
+        require(window.sound() == null, "Arrival at the preview must wait for an approach");
+        for (int frame = 0; frame < 180 && window.sound() == null; frame++) {
+            runner.step(-.70f, 0f, 1f / 60f);
+            window.update(1f / 60f, runner, yaw, true);
+        }
+        PoliceWindow.Sound approach = window.sound();
+        require(approach != null && window.caption() == null && !window.pollCompleted(),
+                "Walking to the window starts its background audio before the shout");
+        runner.x = PoliceWindow.X + 2f;
+        window.update(1.75f, runner, 0f, true);
+        PoliceWindow.Sound close = window.sound();
+        require(close.left > close.right && close.left > approach.left && close.right > 0f
+                        && "Из окна: Тринадцатая колония отдыхает!".equals(window.caption()),
+                "The shout should be louder nearby and balanced toward the window");
+        window.update(3f, runner, yaw, true);
+        require(window.sound() != null && window.caption() == null && !window.pollCompleted(),
+                "The music and background cries continue past the caption");
+        runner.x = approachX + 5f;
+        window.update(.1f, runner, yaw, true);
+        require(window.sound() == null && !window.pollCompleted(), "Leaving early should stop the audio without credit");
+        runner.x = PoliceWindow.X + 3f;
+        window.update(0f, runner, yaw, true);
+        require(window.sound() != null, "Returning to the window should replay the clip");
+        window.update(7.45f, runner, yaw, true);
+        require(window.sound() == null && window.pollCompleted() && !window.pollCompleted(),
+                "The full clip should complete exactly once");
+        window.update(.016f, runner, yaw, true);
+        require(window.sound() == null, "Standing in place must not loop the encounter");
+        System.out.println("Police window: dry approach, stereo and distance, shout timing, early exit and completed visit.");
     }
 }

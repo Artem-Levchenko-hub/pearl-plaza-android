@@ -41,7 +41,7 @@ final class NpcRenderer {
     private static final Style GRISHA = new Style(0x202124, 0x353b46, 0xd3a991, 0x231e1d, 1f, 1f);
     private static final Style ARTEM = new Style(0x5d7d8a, 0x353b47, 0xc29c83, 0x403238, 1f, 1.19f);
     private static final Style SERYOGA = new Style(0xd3c7d6, 0x343238, 0xca9d85, 0x422c24, .98f, .95f);
-    private static final Style CLINIC_NURSE = new Style(0xccd8d7, 0x487a84, 0xc49879, 0x3c2c26, .99f, .90f);
+    private static final Style CLINIC_NURSE = new Style(0xe2ece8, 0x487a84, 0xc49879, 0x3c2c26, .99f, .90f);
 
     private enum Model { HUMAN, RIVAL, GRISHA }
 
@@ -83,6 +83,7 @@ final class NpcRenderer {
 
     private final MarkDogRenderer markDog = new MarkDogRenderer();
     private final int[] buffers = new int[2], vao = new int[1];
+    private final int[] clinicBuffers = new int[2], clinicVao = new int[1];
     private final int[] seryogaBuffers = new int[2], seryogaVao = new int[1];
     private final float[] pose = new float[32];
     private final float[] grips = new float[32];
@@ -97,7 +98,7 @@ final class NpcRenderer {
     private ArtemMotion worldArtemMotion, storyArtemMotion;
     private LiveCutscene artemMotionClip;
     private int humanIndices, rivalIndices, grishaIndices, grishaGlassIndices, artemIndices;
-    private int clinicNurseStart, clinicNurseIndices;
+    private int clinicNurseIndices;
     private int portraitTexture, artemTexture, bodyTexture;
     private int[] pedestrianStarts, pedestrianCounts;
     private BirthdayStageData.Npc sleepingArtem;
@@ -105,6 +106,7 @@ final class NpcRenderer {
     /** Recreates handles in the current context, including after GLSurfaceView context loss. */
     void load(Scene scene, boolean useVao, int bodyTexture) throws Exception {
         program = buffers[0] = buffers[1] = vao[0] = portraitTexture = artemTexture = 0;
+        clinicNurseIndices = clinicBuffers[0] = clinicBuffers[1] = clinicVao[0] = 0;
         seryogaIndices = thimbleIndices = seryogaBuffers[0] = seryogaBuffers[1] = seryogaVao[0] = 0;
         this.bodyTexture = bodyTexture;
         if (sleepingArtem == null) sleepingArtem = readSleepingArtem(scene);
@@ -118,8 +120,7 @@ final class NpcRenderer {
             grishaIndices = mesh.grishaIndices;
             grishaGlassIndices = head.glassIndices;
             artemIndices = mesh.artemIndices;
-            clinicNurseStart = mesh.clinicNurseStart;
-            clinicNurseIndices = mesh.clinicNurseIndices;
+            clinicNurseIndices = mesh.clinicIndices.remaining() / Short.BYTES;
             pedestrianStarts = mesh.pedestrianStarts;
             pedestrianCounts = mesh.pedestrianCounts;
             program = scene.link(VERTEX, FRAGMENT);
@@ -138,19 +139,8 @@ final class NpcRenderer {
             lightingUniform = glGetUniformLocation(program, "uLighting");
             sunUniform = glGetUniformLocation(program, "uSun");
             eyeUniform = glGetUniformLocation(program, "uEye");
-            glGenBuffers(2, buffers, 0);
-            if (useVao) {
-                GLES30.glGenVertexArrays(1, vao, 0);
-                GLES30.glBindVertexArray(vao[0]);
-            }
-            bindBuffers(buffers);
-            glBufferData(GL_ARRAY_BUFFER, mesh.vertices.remaining(), mesh.vertices, GL_STATIC_DRAW);
-            glBufferData(GL_ELEMENT_ARRAY_BUFFER, mesh.indices.remaining(), mesh.indices, GL_STATIC_DRAW);
-            if (useVao) {
-                attributes();
-                GLES30.glBindVertexArray(0);
-            } else glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-            glBindBuffer(GL_ARRAY_BUFFER, 0);
+            uploadMesh(useVao, buffers, vao, mesh.vertices, mesh.indices);
+            uploadMesh(useVao, clinicBuffers, clinicVao, mesh.clinicVertices, mesh.clinicIndices);
             try {
                 portraitTexture = scene.texture("grisha-portrait.webp", PORTRAIT_UNIT, false);
                 if (artem != null) artemTexture = scene.texture(ARTEM_ATLAS, PORTRAIT_UNIT, false);
@@ -228,13 +218,17 @@ final class NpcRenderer {
         }
         vertices.flip();
         indices.flip();
-        // This standalone model has its own unsigned-short index range.
-        glGenBuffers(2, seryogaBuffers, 0);
+        uploadMesh(useVao, seryogaBuffers, seryogaVao, vertices, indices);
+        seryogaIndices = mesh.indexCount;
+    }
+
+    private static void uploadMesh(boolean useVao, int[] handles, int[] arrays, ByteBuffer vertices, ByteBuffer indices) {
+        glGenBuffers(2, handles, 0);
         if (useVao) {
-            GLES30.glGenVertexArrays(1, seryogaVao, 0);
-            GLES30.glBindVertexArray(seryogaVao[0]);
+            GLES30.glGenVertexArrays(1, arrays, 0);
+            GLES30.glBindVertexArray(arrays[0]);
         }
-        bindBuffers(seryogaBuffers);
+        bindBuffers(handles);
         glBufferData(GL_ARRAY_BUFFER, vertices.remaining(), vertices, GL_STATIC_DRAW);
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.remaining(), indices, GL_STATIC_DRAW);
         if (useVao) {
@@ -242,7 +236,6 @@ final class NpcRenderer {
             GLES30.glBindVertexArray(0);
         } else glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
-        seryogaIndices = mesh.indexCount;
     }
 
     private static PortraitMesh readOptional(Scene scene, String name, boolean body) throws IOException {
@@ -270,12 +263,15 @@ final class NpcRenderer {
         markDog.release();
         if (vao[0] != 0) GLES30.glDeleteVertexArrays(1, vao, 0);
         if (buffers[0] != 0 || buffers[1] != 0) glDeleteBuffers(2, buffers, 0);
+        if (clinicVao[0] != 0) GLES30.glDeleteVertexArrays(1, clinicVao, 0);
+        if (clinicBuffers[0] != 0 || clinicBuffers[1] != 0) glDeleteBuffers(2, clinicBuffers, 0);
         if (seryogaVao[0] != 0) GLES30.glDeleteVertexArrays(1, seryogaVao, 0);
         if (seryogaBuffers[0] != 0 || seryogaBuffers[1] != 0) glDeleteBuffers(2, seryogaBuffers, 0);
         if (program != 0) glDeleteProgram(program);
         if (portraitTexture != 0) glDeleteTextures(1, new int[]{portraitTexture}, 0);
         if (artemTexture != 0) glDeleteTextures(1, new int[]{artemTexture}, 0);
         program = buffers[0] = buffers[1] = vao[0] = portraitTexture = artemTexture = bodyTexture = 0;
+        clinicNurseIndices = clinicBuffers[0] = clinicBuffers[1] = clinicVao[0] = 0;
         seryogaIndices = thimbleIndices = seryogaBuffers[0] = seryogaBuffers[1] = seryogaVao[0] = 0;
     }
 
@@ -372,9 +368,6 @@ final class NpcRenderer {
                 first = humanIndices + rivalIndices + grishaIndices;
                 count = artemIndices;
                 texture = artemTexture;
-            } else if (nurse) {
-                first = clinicNurseStart;
-                count = clinicNurseIndices;
             } else if (detailedPedestrian) {
                 first = pedestrianStarts[pedestrian];
                 count = pedestrianCounts[pedestrian];
@@ -400,6 +393,11 @@ final class NpcRenderer {
                 if (isPasser) glUniform2f(seryogaFaceUniform, staging.headPitch, 0f);
                 else if (clinicSpeaker) glUniform2f(seryogaFaceUniform, scene.clinic.nod(), -scene.clinic.jaw());
                 glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
+                if (nurse) {
+                    bindMesh(clinicVao[0], clinicBuffers);
+                    glDrawElements(GL_TRIANGLES, clinicNurseIndices, GL_UNSIGNED_SHORT, 0);
+                    bindMesh(vao[0], buffers);
+                }
             } finally {
                 if (artemCloth) glUniform2f(artemClothUniform, 0f, 0f);
                 if (isPasser || clinicSpeaker) glUniform2f(seryogaFaceUniform, 0f, 0f);
@@ -932,10 +930,10 @@ final class NpcRenderer {
                 1.315f,1.349f,1.380f,1.405f,1.435f};
         private static final float[] ARTEM_CHEST_LIFT = {0f,-.009f,-.011f,.002f,.014f,.021f,.021f,.017f,.008f,0f};
         private static final float[] ARTEM_CHEST_DEPTH = {0f,.044f,.114f,.182f,.222f,.205f,.169f,.117f,.054f,0f};
-        final ByteBuffer vertices, indices;
+        final ByteBuffer vertices, indices, clinicVertices, clinicIndices;
         final int humanIndices, rivalIndices, grishaIndices, artemIndices;
-        final int clinicNurseStart, clinicNurseIndices;
         final int[] pedestrianStarts, pedestrianCounts;
+        private int indexBase;
 
         MeshData(PortraitMesh head, PortraitMesh body) {
             this(head, body, null);
@@ -982,22 +980,60 @@ final class NpcRenderer {
                 pedestrianCounts[i] = pedestrians[i].indexCount;
                 appendMesh(pedestrians[i]);
             }
-            clinicNurseStart = indices.position() / Short.BYTES;
-            appendClinicNurse();
-            clinicNurseIndices = indices.position() / Short.BYTES - clinicNurseStart;
             if (vertexCount() > 65_536) throw new IllegalStateException("NPC mesh exceeds unsigned short index range");
+            // Clinic accessories can share the human rig while using their own short indices.
+            int clinicVertexStart = vertices.position(), clinicIndexStart = indices.position();
+            indexBase = vertexCount();
+            appendClinicNurse();
             vertices.flip();
             indices.flip();
+            clinicVertices = splitTail(vertices, clinicVertexStart);
+            clinicIndices = splitTail(indices, clinicIndexStart);
+        }
+
+        private static ByteBuffer splitTail(ByteBuffer buffer, int split) {
+            ByteBuffer tail = buffer.duplicate();
+            tail.position(split);
+            buffer.limit(split);
+            return tail.slice().order(buffer.order());
         }
 
         private void appendClinicNurse() {
-            for (int i = 0; i < humanIndices; i++) indices.putShort(indices.getShort(i * Short.BYTES));
-            // The shared bank also holds all street portraits, so keep this bun within the short-index limit.
             profile(HEAD, HAIR, WHITE, 8, 0f,
                     1.633f,.116f,.018f,.013f, 1.685f,.128f,.044f,.040f, 1.729f,.110f,.014f,.013f);
+            profile(HEAD, PAINT, 0xf1f5f2, 12, 0f,
+                    1.710f,.012f,.090f,.099f, 1.720f,.012f,.097f,.108f,
+                    1.812f,.010f,.111f,.114f, 1.824f,.010f,.108f,.111f);
+            profile(HEAD, PAINT, 0x5d9598, 12, 0f,
+                    1.721f,.012f,.099f,.110f, 1.732f,.012f,.101f,.112f);
+            nurseCapCross(0f, -1f, .032f);
+            // Conversation is usually seen in profile from the approach to the clinic.
+            nurseCapCross(1f, 0f, .022f);
+            nurseCapCross(-1f, 0f, .022f);
             strip(TORSO, PAINT, 0xf2f6ef, -.102f,1.309f,-.106f, -.053f,1.309f,-.114f,.034f);
             strip(TORSO, PAINT, 0x397d79, -.091f,1.309f,-.109f, -.064f,1.309f,-.114f,.005f);
             strip(TORSO, PAINT, 0x397d79, -.078f,1.320f,-.113f, -.078f,1.298f,-.113f,.005f);
+        }
+
+        private void nurseCapCross(float nx, float nz, float reach) {
+            float bar = reach * .34f;
+            nurseCapStripe(nx, nz, -reach, reach, -bar, bar);
+            nurseCapStripe(nx, nz, -bar, bar, bar, reach);
+            nurseCapStripe(nx, nz, -bar, bar, -reach, -bar);
+        }
+
+        private void nurseCapStripe(float nx, float nz, float left, float right, float low, float high) {
+            float y = 1.775f, z = .011f;
+            // Match the taper of the cap so the ink rests on the fabric.
+            float lowX = nx * (.107f + .15f * low), highX = nx * (.107f + .15f * high);
+            float lowZ = z + nz * (.113f + .065f * low), highZ = z + nz * (.113f + .065f * high);
+            int base = vertexCount(), ink = 0x17616a;
+            vertex(lowX - nz*left, y + low, lowZ + nx*left, nx,0f,nz, HEAD,PAINT,ink);
+            vertex(highX - nz*left, y + high, highZ + nx*left, nx,0f,nz, HEAD,PAINT,ink);
+            vertex(highX - nz*right, y + high, highZ + nx*right, nx,0f,nz, HEAD,PAINT,ink);
+            vertex(lowX - nz*right, y + low, lowZ + nx*right, nx,0f,nz, HEAD,PAINT,ink);
+            triangle(base, base + 1, base + 2);
+            triangle(base, base + 2, base + 3);
         }
 
         private void appendArtemClothes() {
@@ -1374,7 +1410,7 @@ final class NpcRenderer {
         private int vertexCount() { return vertices.position() / STRIDE; }
 
         private void triangle(int a, int b, int c) {
-            indices.putShort((short) a).putShort((short) b).putShort((short) c);
+            indices.putShort((short)(a - indexBase)).putShort((short)(b - indexBase)).putShort((short)(c - indexBase));
         }
 
         private void vertex(float x, float y, float z, float nx, float ny, float nz, int part, int material, int color) {

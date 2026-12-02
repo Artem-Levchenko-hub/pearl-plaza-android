@@ -2,12 +2,13 @@ package ru.pearl.walk;
 
 /** Debug starts beside optional encounters, with the player still on dry ground. */
 enum EasterEggCheckpoint {
-    CLINIC("Поликлиника", -89.90f, 0f, -246.50f, ClinicConversation.NURSE_X, ClinicConversation.NURSE_Z),
+    CLINIC("Поликлиника", -89.90f, 0f, -246.50f, ClinicConversation.CENTER_X, ClinicConversation.CENTER_Z),
     HAT_SHOP("Папахи · Плаза, 3-й этаж", -48.32f, HatShop.Y, 419.20f, HatShop.VENDOR_X, HatShop.VENDOR_Z),
     BOAT("Лодка у Плазы", -49.0787f, -3.65f, 347.17f, -48.77f, 338.10f),
     ELEPHANT("Слон · школа №547", 421.35f, 0f, 160.40f, SchoolElephant.X, SchoolElephant.Z),
     CHALK_CIRCLE("Меловой круг · Decathlon", 57.32f, .10f, -237.56f, ChalkCircle.X, ChalkCircle.Z),
-    FISHERMAN("Рыбак у канала", -40.90f, CanalFisherman.Y, 349.55f, CanalFisherman.X, CanalFisherman.Z);
+    FISHERMAN("Рыбак у канала", -40.90f, CanalFisherman.Y, 349.55f, CanalFisherman.X, CanalFisherman.Z),
+    POLICE_WINDOW("Отдел полиции · окно", -204.75f, 0f, PoliceWindow.Z, PoliceWindow.X, PoliceWindow.Z);
 
     final String label;
     final float x, y, z;

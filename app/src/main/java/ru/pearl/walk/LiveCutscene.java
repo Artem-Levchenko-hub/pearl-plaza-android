@@ -121,7 +121,7 @@ final class LiveCutscene {
                 new Cue(4.00f, 6.86f, Speaker.SERYOGA, "Серёга: Ну что, до встречи во второй части!")),
         HAT_SHOP("hat_shop", 11.50f,
                 new Cue(.62f, 5.08f, Speaker.DENIS, "Денис: Я хочу какую-то шапку, там не въебательскую, необычную очень."),
-                new Cue(5.52f, 7.74f, Speaker.HAT_VENDOR, "Продавщица: Есть папаха. Хотите купить?"),
+                new Cue(5.52f, 7.74f, Speaker.HAT_VENDOR, "Продавщица: Может вам папаху?"),
                 new Cue(8.31f, 10.55f, Speaker.DENIS, "Денис: По пизде себе дай, дура.")),
         CHALK_CIRCLE(ChalkCircle.SHOT_ID, ChalkCircle.DURATION,
                 new Cue(ChalkCircle.LINE_START, ChalkCircle.LINE_END, Speaker.WOMAN, "Женщина: " + ChalkCircle.LINE)),

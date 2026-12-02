@@ -3,19 +3,54 @@ package ru.pearl.walk;
 /** A short exchange off the path to the clinic bench. Owned by the simulation thread. */
 final class ClinicConversation {
     static final String REQUEST = "Мужчина: Мне нужна вот роженица, месяцев восемь-девять, девятый месяц. Вот чтобы скоро рожала.";
-    static final String REPLY = "Медсестра: У нас поликлиника. По этому вопросу вам в роддом.";
+    static final String REFUSAL = "Медсестра: Да не-не-не, вы чё, нельзя.";
+    static final String PRICE = "Медсестра: Чё, прям любые?";
+    static final String AGREEMENT = "Медсестра: Ладно, я найду вам вариант.";
     static final int NURSE_APPEARANCE = 8;
     static final float MAN_X = -91.05f, MAN_Z = -244.05f;
     static final float NURSE_X = -89.75f, NURSE_Z = -244.25f;
-    private static final float REQUEST_SECONDS = 6.25f, REPLY_START = 6.63f, REPLY_SECONDS = 3.80f;
+    static final float CENTER_X = (MAN_X + NURSE_X) * .5f, CENTER_Z = (MAN_Z + NURSE_Z) * .5f;
     private static final float HEAR_RANGE = 8f, RETURN_RANGE = 13f, ACTOR_RANGE = 40f;
-    // Mouth envelope of clinic_nurse_reply at 20 samples per second.
-    private static final byte[] REPLY_JAW = {
-            1,74,60,100,100,100,64,0,80,97,81,48,6,48,63,61,68,52,25,13,
-            0,29,47,29,10,0,0,0,0,0,0,0,99,100,100,87,75,4,50,66,60,79,
-            44,100,22,2,30,82,96,59,62,32,85,38,74,85,62,56,40,96,100,33,
-            12,9,50,43,29,24,15,3,0
+    private static final float PAUSE = .32f;
+    // Recorded lines have mouth envelopes sampled at 20 Hz. The man has temporary speaking motion.
+    private static final Line[] SCRIPT = {
+            new Line(REQUEST, 6.25f, false),
+            new Line(REFUSAL, 3.04f, true,
+                    0,60,100,100,96,68,81,76,73,69,13,0,13,82,86,72,70,33,1,0,
+                    57,70,85,68,57,7,0,0,0,30,63,100,34,100,100,100,96,60,26,0,
+                    0,0,0,0,0,58,71,83,80,52,53,57,46,30,15,0,0),
+            new Line("Мужчина: Ну блядь, я любые деньги отдам, любые вообще любые деньги.", 4.40f, false),
+            new Line(PRICE, 1.60f, true,
+                    17,84,59,100,100,60,32,3,0,0,54,100,100,93,51,41,71,66,30,41,
+                    70,64,47,22,10,5,0,0),
+            new Line("Мужчина: Да-да-да, любые вообще любые.", 2.88f, false),
+            new Line(AGREEMENT, 2.82f, true,
+                    17,71,87,100,100,100,36,48,65,64,44,17,3,0,0,0,0,0,0,0,
+                    0,30,22,75,100,100,53,81,96,85,44,34,76,67,41,100,73,61,38,88,
+                    76,70,65,59,41,33,26,22,6,0,1,0)
     };
+
+    private static final class Line {
+        final String caption;
+        final float duration;
+        final boolean nurse;
+        final int[] mouthSamples;
+
+        Line(String caption, float duration, boolean nurse, int... mouthSamples) {
+            this.caption = caption;
+            this.duration = duration;
+            this.nurse = nurse;
+            this.mouthSamples = mouthSamples;
+        }
+
+        float mouth(float seconds) {
+            if (mouthSamples.length == 0) return .32f + .55f * Math.max(0f, (float)Math.sin(28f * seconds));
+            float at = seconds * 20f;
+            int i = (int) at;
+            if (i >= mouthSamples.length - 1) return 0f;
+            return (mouthSamples[i] + (mouthSamples[i + 1] - mouthSamples[i]) * (at - i)) * .01f;
+        }
+    }
 
     private final NpcSystem cast;
     private int manId = -1, nurseId = -1, speakerId = -1;
@@ -37,7 +72,7 @@ final class ClinicConversation {
     }
 
     void update(float elapsed, Runner runner, boolean listen) {
-        float dx = runner.x - (MAN_X + NURSE_X) * .5f, dz = runner.z - (MAN_Z + NURSE_Z) * .5f;
+        float dx = runner.x - CENTER_X, dz = runner.z - CENTER_Z;
         float distanceSquared = dx * dx + dz * dz;
         if (distanceSquared > RETURN_RANGE * RETURN_RANGE) heardThisVisit = false;
         if (distanceSquared > ACTOR_RANGE * ACTOR_RANGE) {
@@ -74,19 +109,22 @@ final class ClinicConversation {
         } else if (time >= 0f) {
             time += elapsed;
         }
-        if (time >= 0f && time < REQUEST_SECONDS) {
-            float syllable = .32f + .55f * Math.max(0f, (float)Math.sin(28f * time));
-            speak(man, REQUEST, time, REQUEST_SECONDS, syllable);
-        } else if (time >= REPLY_START && time < REPLY_START + REPLY_SECONDS) {
-            float local = time - REPLY_START;
-            speak(nurse, REPLY, local, REPLY_SECONDS, replyJaw(local));
-        } else {
-            clearLine();
-            if (time >= REPLY_START + REPLY_SECONDS) {
-                time = -1f;
-                completed = true;
+        if (time < 0f) return;
+        float local = time;
+        for (Line line : SCRIPT) {
+            if (local < 0f) {
+                clearLine();
+                return;
             }
+            if (local < line.duration) {
+                speak(line.nurse ? nurse : man, line.caption, local, line.duration, line.mouth(local));
+                return;
+            }
+            local -= line.duration + PAUSE;
         }
+        clearLine();
+        time = -1f;
+        completed = true;
     }
 
     void hide() {
@@ -116,13 +154,6 @@ final class ClinicConversation {
         jaw = ease * mouth;
         nod = ease * (.018f + .051f * (float)Math.sin(local * 5.8f));
         subtitle = line;
-    }
-
-    private static float replyJaw(float seconds) {
-        float position = seconds * 20f;
-        int i = (int) position;
-        if (i >= REPLY_JAW.length - 1) return 0f;
-        return (REPLY_JAW[i] + (REPLY_JAW[i + 1] - REPLY_JAW[i]) * (position - i)) * .01f;
     }
 
     private static float facing(float x, float z, float towardX, float towardZ) {

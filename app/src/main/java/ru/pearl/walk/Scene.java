@@ -52,6 +52,7 @@ final class Scene implements GLSurfaceView.Renderer {
     final NpcKeyStore npcKeys;
     final NpcEncounters encounters;
     final ClinicConversation clinic;
+    final PoliceWindow policeWindow=new PoliceWindow();
     final EasterEggProgress easterEggs=new EasterEggProgress();
     private final SchoolElephant elephant;
     private final ChalkCircle chalkCircle;
@@ -229,7 +230,9 @@ final class Scene implements GLSurfaceView.Renderer {
         BoatDialogue.Line line=boatSpeech;
         if(line!=null)return line.speaker+": "+line.text;
         String clinicLine=clinic.caption();
-        return clinicLine!=null?clinicLine:elephant.caption();
+        if(clinicLine!=null)return clinicLine;
+        String windowLine=policeWindow.caption();
+        return windowLine!=null?windowLine:elephant.caption();
     }
     boolean territoryMode(){return territoryMode;}
     void setTerritoryMode(boolean enabled){territoryMode=enabled;}
@@ -276,6 +279,7 @@ final class Scene implements GLSurfaceView.Renderer {
         fisherman.clear();
         chalkCircle.reset();
         clinic.resetVisit();
+        policeWindow.reset();
         elephant.cancelReply();
         waitForClinicPreviewStep=false;
     }
@@ -691,6 +695,9 @@ final class Scene implements GLSurfaceView.Renderer {
         boolean npcOnFoot=vehicle==null&&!mounted&&!water.ownsRunner()&&vitals.alive();
         boolean storyOnFoot=npcOnFoot&&live==null;
         birthday.update(dt,runner,storyOnFoot,live!=null&&live.atVlad()?live.dance():1f);
+        policeWindow.update(cutsceneElapsed,runner,yaw,storyOnFoot&&timed==null&&!insideGrishaHall()
+                &&!runner.fallen&&!runner.climb.active()&&birthday.subtitle()==null);
+        if(policeWindow.pollCompleted())easterEggs.complete(EasterEggProgress.Egg.POLICE_WINDOW);
         if(timed==null){
             if(waitForClinicPreviewStep){
                 EasterEggCheckpoint start=EasterEggCheckpoint.CLINIC;
