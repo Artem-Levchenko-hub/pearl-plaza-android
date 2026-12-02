@@ -89,7 +89,10 @@ final class Runner {
         takeoffFloor=y;
         mountedVault=vaultRequested;
         vaultRequested=false;
-        y+=gait.offset;vy=(mountedVault?3.43f:JUMP_SPEED)+gait.velocity;
+        // Near a frame, take off from the collision sole. The gallop's
+        // compressed spring can otherwise put the pair below the deck.
+        if(mountedVault)vy=3.43f;
+        else {y+=gait.offset;vy=JUMP_SPEED+gait.velocity;}
         gait.suspend();publishGait();
         grounded=false;coyote=0;jumpBuffer=0;jumps++;
         explicitJump=true;

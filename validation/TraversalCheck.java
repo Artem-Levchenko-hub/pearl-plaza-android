@@ -16,7 +16,8 @@ public final class TraversalCheck {
             testWindow(world,glass,web,i,false);
             testWindow(world,glass,web,i,true);
         }
-        testMountedAtSill(world,glass);
+        testMountedLaunch(world,glass,false);
+        testMountedLaunch(world,glass,true);
         testRoof(world);
         System.out.println("Traversal: 17 window impacts, 15 foot and mounted exits, web holds and clear roof landing passed.");
     }
@@ -79,7 +80,7 @@ public final class TraversalCheck {
                 &&runner.y==site.hayFloor,"grounded inside hay with controls restored");
     }
 
-    private static void testMountedAtSill(World world,FoodCourtGlass glass)throws Exception{
+    private static void testMountedLaunch(World world,FoodCourtGlass glass,boolean atRest)throws Exception{
         glass.restore(0);
         RideSystem rides=new RideSystem(world);
         WaterSystem water=new WaterSystem(world,world.waterData,rides::overlapsVehicles);
@@ -93,8 +94,11 @@ public final class TraversalCheck {
         rider.x=-58f;rider.z=383.8f;rider.y=FoodCourtWindow.FLOOR_Y;rider.heading=0f;
         mark.stageForHandoff(rider.x,rider.z,rider.heading);
         require(mark.mount(rider,rides,water),"Mark mounts on the dining deck");
-        // Reach the nose contact at full driving stick, then leave with a jump.
-        for(int i=0;i<180;i++)mark.stepRiding(rider,rides,water,0f,-1f,DT);
+        // Test the gallop phase recorded on Android and the settled nose contact.
+        for(int i=0;i<180;i++){
+            mark.stepRiding(rider,rides,water,0f,-1f,DT);
+            if(!atRest&&rider.z<379.95f)break;
+        }
         require(rider.z<380f&&rider.grounded&&!glass.learned(),"intact window stops the mounted run");
         rider.jumpMounted(0f,-1f);
         for(int i=0;i<150&&!glass.learned();i++){

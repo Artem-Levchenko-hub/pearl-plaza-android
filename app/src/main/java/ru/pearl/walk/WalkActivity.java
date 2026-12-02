@@ -1047,7 +1047,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         float actionY(){return jumpY-2.0f*jumpR;}
         float actionX(){return getWidth()-2.10f*stickRadius;}
         float pocketHintY(){return actionY()-1.50f*jumpR;}
-        float webY(){return scene.actionLabel==null?actionY():pocketHintY();}
+        float webY(){
+            if(scene.mountedPocketHintAvailable())return pocketHintY()-1.50f*jumpR;
+            return scene.actionLabel==null?actionY():pocketHintY();
+        }
         float attackX(){return jumpX-2.16f*jumpR;}
         float guardX(){return attackX()-2.16f*jumpR;}
         boolean actionHit(float x,float y,float centreY){
