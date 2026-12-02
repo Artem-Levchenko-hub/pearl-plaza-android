@@ -381,7 +381,7 @@ final class BirthdaySiteRenderer {
 
     private static final class Geometry {
         private static final int RING_SIDES = 20;
-        final ByteBuffer vertices = ByteBuffer.allocateDirect(4096 * STRIDE).order(ByteOrder.nativeOrder());
+        ByteBuffer vertices = ByteBuffer.allocateDirect(4096 * STRIDE).order(ByteOrder.nativeOrder());
         private float x, y, z;
         private float[] bounds;
         private int first;
@@ -494,6 +494,12 @@ final class BirthdaySiteRenderer {
         }
 
         private void vertex(Point p, byte red, byte green, byte blue, byte glow) {
+            if (vertices.remaining() < STRIDE) {
+                ByteBuffer larger = ByteBuffer.allocateDirect(vertices.capacity() * 2).order(vertices.order());
+                vertices.flip();
+                larger.put(vertices);
+                vertices = larger;
+            }
             float px = x + p.x, py = y + p.y, pz = z + p.z;
             vertices.putFloat(px).putFloat(py).putFloat(pz);
             vertices.put(red).put(green).put(blue).put(glow);
