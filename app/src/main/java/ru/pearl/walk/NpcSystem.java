@@ -94,7 +94,7 @@ final class NpcSystem {
         float storyDance, storyCrouch, storyCheer, storyGrapple;
         int storySpectator = -1;
         boolean onBicycle, storyDog, storyDogMounted, storyOnMark, storyAsleep;
-        float storyDogScale, storyDogAir;
+        float storyDogScale, storyDogAir, storyDogCarry;
         NpcRagdoll ragdoll;
         Cue cue = Cue.NONE;
         int cueRevision;
@@ -290,7 +290,7 @@ final class NpcSystem {
         slot.storyDog = slot.storyDogMounted = slot.storyOnMark = false;
         slot.storyAsleep = false;
         slot.storyDogScale = 1f;
-        slot.storyDogAir = 0f;
+        slot.storyDogAir = slot.storyDogCarry = 0f;
         if (slot.ragdoll != null) slot.ragdoll.stop();
         slot.health = kind == Kind.HUMAN ? SURVIVOR_HEALTH : 0;
         slot.targetId = slot.blockedTargetId = NO_TARGET;

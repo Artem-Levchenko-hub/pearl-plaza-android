@@ -3,6 +3,8 @@ package ru.pearl.walk;
 import android.content.Context;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Exercises the actual dry approach and the packaged fisherman animation. */
 public final class CanalFishermanCheck {
@@ -49,8 +51,7 @@ public final class CanalFishermanCheck {
     private static float[] cap(BirthdayStageData.Frame frame) {
         for (int i = 0; i < frame.propCount; i++) {
             BirthdayStageData.Prop prop = frame.props[i];
-            if (Math.abs(prop.rgba[0] - 55f / 255f) > .001f || Math.abs(prop.rgba[1] - 83f / 255f) > .001f)
-                continue;
+            if (!paint(prop, 0x37535A)) continue;
             float[] a = prop.affine;
             float size2 = a[0] * a[0] + a[1] * a[1] + a[2] * a[2]
                     + a[4] * a[4] + a[5] * a[5] + a[6] * a[6]
@@ -58,6 +59,41 @@ public final class CanalFishermanCheck {
             if (size2 < .004f) return new float[] {a[3], a[7], a[11]};
         }
         return null;
+    }
+
+    private static boolean paint(BirthdayStageData.Prop prop, int rgb) {
+        for (int channel = 0; channel < 3; channel++) {
+            float expected = ((rgb >> (16 - 8 * channel)) & 255) / 255f;
+            if (Math.abs(prop.rgba[channel] - expected) > .001f) return false;
+        }
+        return true;
+    }
+
+    private static List<float[]> tineTips(BirthdayStageData.Frame frame) {
+        List<float[]> tips = new ArrayList<>(4);
+        for (int i = 0; i < frame.propCount; i++) {
+            BirthdayStageData.Prop prop = frame.props[i];
+            if (!paint(prop, 0xC2D3D9)) continue;
+            float[] a = prop.affine;
+            double width = Math.hypot(Math.hypot(a[0], a[4]), a[8]);
+            if (width > .009 && width < .014)
+                tips.add(new float[] {a[3] + .5f * a[1], a[7] + .5f * a[5], a[11] + .5f * a[9]});
+        }
+        return tips;
+    }
+
+    private static float[] vestPad(BirthdayStageData.Frame frame) {
+        for (int i = 0; i < frame.propCount; i++) {
+            BirthdayStageData.Prop prop = frame.props[i];
+            if (paint(prop, 0x988F6C)) return prop.affine;
+        }
+        throw new AssertionError("The clothed contact pad must be visible");
+    }
+
+    private static float coordinate(float[] point, float[] affine, int axis) {
+        float x = affine[axis], y = affine[axis + 4], z = affine[axis + 8];
+        return ((point[0] - affine[3]) * x + (point[1] - affine[7]) * y + (point[2] - affine[11]) * z)
+                / (x * x + y * y + z * z);
     }
 
     private static double distance(float[] a, float[] b) {
@@ -77,16 +113,23 @@ public final class CanalFishermanCheck {
                         && Math.abs(root[1] - world.floor(root[0], root[2])) < .008f
                         && Math.abs(root[5] - .34f) < .01f && cap(idle) == null,
                 "The gameplay opening actor is seated on the dry landing, with the fork put away");
-        float[] firstContact = null;
         for (float time : new float[] {46f / 24f, 58f / 24f, 70f / 24f}) {
-            float[] windup = cap(data.sample(time - .16f));
-            float[] contact = cap(data.sample(time));
-            float[] recoil = cap(data.sample(time + .17f));
-            require(windup != null && contact != null && recoil != null
-                            && distance(windup, contact) > .15 && distance(recoil, contact) > .15,
-                    "Every tap needs a separate visible approach and recoil");
-            if (firstContact == null) firstContact = contact;
-            require(distance(firstContact, contact) < .02, "All three taps land on the same vest pad");
+            List<float[]> windup = tineTips(data.sample(time - .16f));
+            List<float[]> recoil = tineTips(data.sample(time + .17f));
+            BirthdayStageData.Frame contact = data.sample(time);
+            List<float[]> tips = tineTips(contact);
+            float[] pad = vestPad(contact), handle = cap(contact);
+            require(windup.size() == 4 && tips.size() == 4 && recoil.size() == 4 && handle != null,
+                    "Each fork tap keeps all four tines and the handle visible");
+            for (int i = 0; i < tips.size(); i++) {
+                float[] tip = tips.get(i);
+                require(Math.abs(coordinate(tip, pad, 0)) < .5f && Math.abs(coordinate(tip, pad, 1)) < .5f
+                                && Math.abs(coordinate(tip, pad, 2) + .5f) < .16f,
+                        "Each tine meets the exterior face of the clothed pad at " + time);
+                require(coordinate(handle, pad, 2) < -3f && distance(windup.get(i), tip) > .055
+                                && distance(recoil.get(i), tip) > .055,
+                        "Each tap has room for the grip, a distinct approach and a distinct recoil");
+            }
         }
         require(cap(data.sample(CanalFisherman.DURATION)) == null,
                 "The fork is put back before returning to normal controls");

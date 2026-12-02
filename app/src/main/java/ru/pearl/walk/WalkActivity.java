@@ -36,6 +36,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private static final long VOICE_CHECK_NANOS=200_000_000L;
     private static final String BIRTHDAY_PROGRESS="birthdayProgress";
     private static final String EASTER_EGGS="completedEasterEggs";
+    private static final String TRAVERSAL="plazaTraversal";
     private static final String BIRTHDAY_CUTSCENE="birthdayFilm", CUTSCENE_POSITION="birthdayFilmPosition";
     private static final String LIVE_TIMELINE="birthdayTimelineRevision", LEGACY_TIMELINE="birthdayLiveTimeline";
     private static final String LIVE_POSE_CLIP="birthdayLivePose", MARK_CHASE="birthdayMarkChase";
@@ -48,6 +49,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private Scene scene;
     private BirthdayStageAudio birthdayAudio;
     private DenisStoryVoice denisVoice;
+    private MotorcycleAmbience motorcycleAmbience;
     private GameUpdates updates;
     private TextView updateStatus;
     private HallMusic hallMusic;
@@ -62,7 +64,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private long spaceReadySince=Long.MAX_VALUE,handledSpaceTime=-1;
     private RenderProfile profile;
     private int bufferWidth,bufferHeight;
-    private int savedBirthdayProgress,savedEasterEggs;
+    private int savedBirthdayProgress,savedEasterEggs,savedTraversal;
     private Bundle ordinaryRun;
     private boolean checkpointBusy;
     private int displayId=-1,hintedFps=-1;
@@ -84,12 +86,16 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         try{scene=new Scene(this,new World(this));}catch(Exception e){throw new IllegalStateException(e);}
         birthdayAudio=new BirthdayStageAudio(this);
         denisVoice=new DenisStoryVoice(this);
+        motorcycleAmbience=new MotorcycleAmbience(this);
         hallMusic=new HallMusic(this);
         hallDoorAudio=new HallDoorAudio(this);
         SharedPreferences saved=getPreferences(MODE_PRIVATE);
         int completedEggs=saved.getInt(EASTER_EGGS,0);
         scene.easterEggs.restore(state==null?completedEggs:state.getInt(EASTER_EGGS,completedEggs));
         savedEasterEggs=scene.easterEggs.mask();
+        int traversal=saved.getInt(TRAVERSAL,0);
+        scene.restoreTraversalProgress(state==null?traversal:state.getInt(TRAVERSAL,traversal));
+        savedTraversal=scene.traversalProgress();
         int birthdayProgress=saved.getInt(BIRTHDAY_PROGRESS,0);
         scene.birthday.restoreState(state==null?birthdayProgress:state.getInt(BIRTHDAY_PROGRESS,birthdayProgress));
         savedBirthdayProgress=scene.birthday.saveState();
@@ -158,7 +164,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             @Override public void surfaceChanged(SurfaceHolder holder,int format,int width,int height){}
             @Override public void surfaceDestroyed(SurfaceHolder holder){
                 hasSurface=false;hintedFps=-1;
-                birthdayAudio.stop();denisVoice.pause();hallMusic.stop();hallDoorAudio.pause();
+                birthdayAudio.stop();denisVoice.pause();motorcycleAmbience.pause();hallMusic.stop();hallDoorAudio.pause();
                 stopVoice();resetInteraction();nextFrame();
             }
         });
@@ -228,9 +234,14 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
 
     private void showBirthdayCheckpoints(){
         BirthdayCheckpoint[] entries=BirthdayCheckpoint.values();
-        String[] labels=new String[entries.length];
+        TraversalCheckpoint[] traversal=TraversalCheckpoint.values();
+        String[] labels=new String[entries.length+traversal.length];
         for(int i=0;i<entries.length;i++)labels[i]=entries[i].label;
-        showCheckpointPanel("Этапы сценария",labels,(d,index)->beginBirthdayCheckpoint(entries[index]));
+        for(int i=0;i<traversal.length;i++)labels[entries.length+i]=traversal[i].label;
+        showCheckpointPanel("Этапы сценария",labels,(d,index)->{
+            if(index<entries.length)beginBirthdayCheckpoint(entries[index]);
+            else beginCheckpoint(()->scene.jumpToTraversalCheckpoint(traversal[index-entries.length]));
+        });
     }
 
     private void showEasterEggCheckpoints(){
@@ -291,6 +302,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         surface.queueEvent(()->{
             scene.birthday.restoreState(saved.getInt(BIRTHDAY_PROGRESS));
             scene.easterEggs.restore(saved.getInt(EASTER_EGGS));
+            scene.restoreTraversalProgress(saved.getInt(TRAVERSAL));
             scene.birthday.restoreMarkChase(saved.getFloatArray(MARK_CHASE));
             scene.inventory.restoreState(saved.getInt("inventory"));
             scene.vitals.restore(saved.getInt("health",HeroVitals.MAX_HEALTH));
@@ -306,6 +318,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 restoredCutscenePosition=saved.getInt(CUTSCENE_POSITION);
                 savedBirthdayProgress=saved.getInt(BIRTHDAY_PROGRESS);
                 savedEasterEggs=saved.getInt(EASTER_EGGS);
+                savedTraversal=saved.getInt(TRAVERSAL);
                 ordinaryRun=null;
                 resumeAfterCheckpoint();
             });
@@ -358,7 +371,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             if(event.getAction()==KeyEvent.ACTION_DOWN&&event.getRepeatCount()==0)d.dismiss();
             return true;
         });
-        birthdayAudio.stop();denisVoice.pause();hallMusic.stop();hallDoorAudio.pause();
+        birthdayAudio.stop();denisVoice.pause();motorcycleAmbience.pause();hallMusic.stop();hallDoorAudio.pause();
         stopVoice();resetInteraction();applyProfile();nextFrame();
         dialog.setOnDismissListener(d->{
             if(panel!=dialog)return;
@@ -622,6 +635,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             boolean finished=live!=null&&live.finishedForSave();
             b.putInt(BIRTHDAY_PROGRESS,scene.birthday.saveAfterCutscene(finished?pendingCutscene:null));
             b.putInt(EASTER_EGGS,scene.easterEggs.mask());
+            b.putInt(TRAVERSAL,scene.traversalProgress());
             b.putFloatArray(MARK_CHASE,scene.birthday.saveMarkChase());
             b.putString(BIRTHDAY_CUTSCENE,finished?null:pendingCutscene);
             b.putInt(CUTSCENE_POSITION,finished?0:birthdayCutscenePosition());
@@ -654,6 +668,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 .putInt("territoryProgress",b.getInt("territoryProgress"))
                 .putInt(BIRTHDAY_PROGRESS,b.getInt(BIRTHDAY_PROGRESS))
                 .putInt(EASTER_EGGS,b.getInt(EASTER_EGGS,savedEasterEggs))
+                .putInt(TRAVERSAL,b.getInt(TRAVERSAL,savedTraversal))
                 .putString(BIRTHDAY_CUTSCENE,id).putInt(CUTSCENE_POSITION,b.getInt(CUTSCENE_POSITION))
                 .putInt(LIVE_TIMELINE,LiveCutscene.TIMELINE_REVISION);
         String tag=storyPoseTag(id,b.getInt(BIRTHDAY_PROGRESS));
@@ -786,7 +801,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             nextVoiceCheck=0;
             immersive();
         }else if(controls!=null){
-            denisVoice.pause();
+            denisVoice.pause();motorcycleAmbience.pause();
             stopVoice();
             mouseDrag.reset();
             controls.reset();
@@ -831,7 +846,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
     @Override protected void onPause(){
         birthdayAudio.stop();
-        denisVoice.pause();
+        denisVoice.pause();motorcycleAmbience.pause();
         hallMusic.stop();
         hallDoorAudio.pause();
         active=false;stopVoice();displayManager.unregisterDisplayListener(this);
@@ -847,6 +862,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     @Override protected void onDestroy(){
         if(birthdayAudio!=null)birthdayAudio.stop();
         if(denisVoice!=null)denisVoice.stop();
+        if(motorcycleAmbience!=null)motorcycleAmbience.release();
         if(hallMusic!=null)hallMusic.stop();
         if(hallDoorAudio!=null)hallDoorAudio.release();
         if(updates!=null)updates.close();
@@ -895,7 +911,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             return true;
         }
         storeBirthdayProgress();
-        denisVoice.pause();
+        denisVoice.pause();motorcycleAmbience.pause();
         stopVoice();
         LiveCutscene story=new LiveCutscene(shot,restoredCutscenePosition,scene.markRiding);
         if(story.poursWater()||shot.easterEgg()!=null||shot==LiveCutscene.Shot.GRISHA_BALCONY
@@ -943,6 +959,11 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         if(!active||!hasSurface||panel!=null||checkpointBusy)return;
         if(showBirthdayCutscene())return;
         storeEasterEggProgress();
+        int traversal=scene.traversalProgress();
+        if(ordinaryRun==null&&savedTraversal!=traversal){
+            savedTraversal=traversal;
+            getPreferences(MODE_PRIVATE).edit().putInt(TRAVERSAL,traversal).apply();
+        }
         if(scene.ready&&scene.liveCutscene==null&&scene.birthday.hasUnreadSeryogaNote()){
             showSeryogaNote(true);
             return;
@@ -964,6 +985,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 }
             }
             denisVoice.update(spoken,boat,scene.boatSpeechOffset,window);
+            if(scene.liveCutscene!=null||pendingCutscene!=null||scene.insideGrishaHall())motorcycleAmbience.pause();
+            else motorcycleAmbience.update(scene.motorVolumeLeft,scene.motorVolumeRight);
         }
         birthdayAudio.update(scene.liveCutscene);
         hallMusic.update(scene.insideGrishaHall(),scene.hallFighting);
@@ -1001,7 +1024,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         final float density;
         float baseX,baseY,kx,ky,lastX,lastY,stickRadius,jumpX,jumpY,jumpR;
         int moveId=-1,lookId=-1,jumpId=-1,attackId=-1,guardId=-1;
-        int interactId=-1,pocketHintId=-1;
+        int interactId=-1,pocketHintId=-1,webId=-1;
         int stickGeneration;
         int pinchId=-1;
         float previousSpan;
@@ -1014,7 +1037,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         }
         void rest(){kx=ky=0;baseX=stickRadius*1.62f;baseY=getHeight()-stickRadius*1.42f;}
         void reset(){
-            moveId=lookId=jumpId=attackId=guardId=pinchId=interactId=pocketHintId=-1;
+            moveId=lookId=jumpId=attackId=guardId=pinchId=interactId=pocketHintId=webId=-1;
             previousSpan=0;rest();scene.release();
         }
         void syncRideInput(){
@@ -1024,6 +1047,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         float actionY(){return jumpY-2.0f*jumpR;}
         float actionX(){return getWidth()-2.10f*stickRadius;}
         float pocketHintY(){return actionY()-1.50f*jumpR;}
+        float webY(){return scene.actionLabel==null?actionY():pocketHintY();}
         float attackX(){return jumpX-2.16f*jumpR;}
         float guardX(){return attackX()-2.16f*jumpR;}
         boolean actionHit(float x,float y,float centreY){
@@ -1033,7 +1057,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             float x=actionX();
             fill(pressed?0xd28a7352:0xc3314945);
             c.drawRoundRect(x-1.67f*jumpR,y-.55f*jumpR,x+1.67f*jumpR,y+.55f*jumpR,.45f*jumpR,.45f*jumpR,paint);
-            label(c,caption,x,y+3.5f*density,11*density,0xfffaf3dd,true,true);
+            paint.setTypeface(bold);paint.setTextSize(11*density);
+            float font=11*density*Math.min(1f,3.02f*jumpR/paint.measureText(caption));
+            label(c,caption,x,y+font*.31f,font,0xfffaf3dd,true,true);
         }
         void drawFightButton(Canvas c,float x,String name,boolean held){
             fill(held?0xd28a7352:0xaf34433e);c.drawCircle(x,jumpY,jumpR,paint);
@@ -1078,7 +1104,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 label(c,territory,w/2,55*d,11*d,0xfffaf4e4,true,true);
             }
             drawBirthday(c,birthday,w/2,d);
-            drawEasterEggNotice(c,w/2,d);
+            if(scene.webNotice)drawWebNotice(c,w/2,d);
+            else drawEasterEggNotice(c,w/2,d);
             fill(0x862a383a);c.drawRoundRect(w-122*d,13*d,w-14*d,34*d,8*d,8*d,paint);
             label(c,"Карта района  ⓘ",w-68*d,27*d,11*d,0xfff6f3e5,false,true);
             fill(0x862a383a);c.drawRoundRect(w-212*d,13*d,w-130*d,34*d,8*d,8*d,paint);
@@ -1113,6 +1140,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             NpcEncounters.Speech speech=scene.encounters.speech();
             if(speech!=null)drawSpeech(c,speech.caption,w,h,d);
             if(scene.mountedPocketHintAvailable())drawActionButton(c,Scene.ASK_SERYOGA,pocketHintY(),pocketHintId>=0);
+            if(scene.webAvailable)drawActionButton(c,"Паутина",webY(),webId>=0);
             if(actionLabel!=null){
                 float x=actionX(),y=actionY();
                 drawActionButton(c,actionLabel,y,interactId>=0);
@@ -1133,6 +1161,14 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 label(c,hint,w/2,h-20*d,12*d,0xfffcf6e7,false,true);
             }
         }
+        private void drawWebNotice(Canvas c,float x,float d){
+            paint.setTypeface(bold);paint.setTextSize(12*d);
+            float half=paint.measureText(Scene.WEB_UNLOCK)*.5f+14*d;
+            fill(0xdd253f43);c.drawRoundRect(x-half,111*d,x+half,152*d,8*d,8*d,paint);
+            label(c,Scene.WEB_UNLOCK,x,128*d,12*d,0xfffaf6e7,true,true);
+            label(c,"Удерживай кнопку «Паутина» или T",x,144*d,10*d,0xffd3e5e2,false,true);
+        }
+
         private void drawCutscene(Canvas c,LiveCutscene live,float w,float h,float d){
             float bar=h*.065f*live.cameraWeight();
             fill(0xff14201f);
@@ -1317,7 +1353,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 }
                 if(action==MotionEvent.ACTION_DOWN&&(mapTap||x>getWidth()-125*density&&y<42*density)){reset();((WalkActivity)getContext()).showMap();return true;}
                 boolean onFoot=scene.riding==null&&!scene.inWater;
-                if(scene.actionLabel!=null&&actionHit(x,y,actionY())){
+                if(scene.webAvailable&&actionHit(x,y,webY())){
+                    if(webId<0){webId=id;scene.holdWeb(true);}
+                }else if(scene.actionLabel!=null&&actionHit(x,y,actionY())){
                     if(interactId<0){interactId=id;scene.interact();}
                 }else if(doorHit(x,y)){
                     scene.knockHallDoor();
@@ -1359,6 +1397,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 if(id==attackId)attackId=-1;
                 if(id==guardId){guardId=-1;scene.guard(false);}
                 if(id==pocketHintId)pocketHintId=-1;
+                if(id==webId){webId=-1;scene.holdWeb(false);}
                 if(id==interactId){interactId=-1;scene.endInteraction();}
             }
             return true;

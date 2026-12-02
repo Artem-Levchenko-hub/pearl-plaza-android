@@ -104,6 +104,7 @@ final class DenisStoryVoice {
             case ClinicConversation.REFUSAL: return R.raw.clinic_nurse_reply;
             case ClinicConversation.PRICE: return R.raw.clinic_nurse_price;
             case ClinicConversation.AGREEMENT: return R.raw.clinic_nurse_agreement;
+            case SchoolElephant.LINE: return R.raw.school_elephant;
             case "Денис: Пойду постучу.": return R.raw.denis_grisha_wait;
             case "Денис: Все в сборе. Поехали ко мне.": return R.raw.denis_grisha_balcony;
             default: return 0;

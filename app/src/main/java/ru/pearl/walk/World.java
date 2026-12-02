@@ -14,6 +14,8 @@ final class World {
     static final int CELL=16;
     private static final float WALK_RADIUS=.28f, STEP_UP=.17f, CONTACT_SKIN=.001f;
     private final IndoorSupport interior;
+    final FoodCourtGlass foodCourtGlass;
+    private final Solid roofHayHull;
     final ArrayList<ArrayList<Solid>> cells = new ArrayList<>();
     final int columns,rows;
     final float originX,originZ;
@@ -45,6 +47,8 @@ final class World {
         supports=new float[boxes.length()][5];
         for(int j=0;j<supports.length;j++)for(int k=0;k<5;k++)supports[j][k]=(float)boxes.getJSONArray(j).getDouble(k);
         JSONArray obstaclesJson = scene.getJSONArray("obstacles");
+        foodCourtGlass=new FoodCourtGlass(context,indoor!=null&&asset.equals("world.json")
+                &&obstaclesJson.length()>412&&indoor.getJSONArray("walls").length()>283);
         JSONArray raised=scene.optJSONArray("raised");
         Solid[] obstacleSolids=new Solid[obstaclesJson.length()];
         Solid[] raisedSolids=new Solid[raised==null?0:raised.length()];
@@ -61,6 +65,15 @@ final class World {
             }
             indexSolid(s,true);
         }
+        Solid roof=null;
+        if(interior!=null){
+            for(Solid s:obstacleSolids){
+                s.foodCourtWall=foodCourtGlass.wallHull(s);
+                if(roof==null&&s.contains(RoofHaySite.ROOF_X,RoofHaySite.ROOF_Z)
+                        &&Math.abs(s.minX-289.909f)<.02f&&Math.abs(s.minZ-375.017f)<.02f)roof=s;
+            }
+        }
+        roofHayHull=roof;
         breakables=readBreakables(scene.optJSONArray("breakables"),obstacleSolids,raisedSolids);
         climbFences=readClimbFences(scene.optJSONArray("climbFences"),raisedSolids);
         JSONArray parking=scene.optJSONArray("vehicles");
@@ -79,6 +92,23 @@ final class World {
         for(int z=top;z<=bottom;z++)for(int x=left;x<=right;x++){
             ArrayList<Solid> cell=cells.get(z*columns+x);
             if(add)cell.add(solid);else cell.remove(solid);
+        }
+    }
+
+    void registerParkedMotorcycle(Solid solid){indexSolid(solid,true);}
+    boolean roofHayAvailable(){return roofHayHull!=null;}
+
+    private void roofRimContact(float x,float z,float radius,Contact out){
+        if(x<roofHayHull.minX-radius||x>roofHayHull.maxX+radius
+                ||z<roofHayHull.minZ-radius||z>roofHayHull.maxZ+radius)return;
+        out.nearestReset();
+        for(float[] ring:roofHayHull.rings)out.nearest(ring,x,z);
+        float nx=out.edgeZ,nz=-out.edgeX;
+        if(!roofHayHull.contains(out.nearX+nx*.002f,out.nearZ+nz*.002f)){nx=-nx;nz=-nz;}
+        float distance=(x-out.nearX)*nx+(z-out.nearZ)*nz;
+        float depth=.55f+radius-distance;
+        if(distance>=-radius&&depth>out.depth){
+            out.nx=nx;out.nz=nz;out.depth=depth;out.obstacle=true;out.solid=roofHayHull;
         }
     }
 
@@ -220,6 +250,7 @@ final class World {
         Breakable breakable;
         float height=Float.POSITIVE_INFINITY;
         boolean step=true;
+        boolean foodCourtWall;
         private float ground00,ground10,ground11,ground01;
         float minX=Float.MAX_VALUE,maxX=-Float.MAX_VALUE,minZ=Float.MAX_VALUE,maxZ=-Float.MAX_VALUE;
         Solid(JSONArray src)throws Exception{
@@ -478,9 +509,9 @@ final class World {
         return contact(x,z,radius,maxFloor,maxFloor,out);
     }
     boolean contact(float x,float z,float radius,float maxFloor,float sole,Contact out){
-        return contact(x,z,radius,maxFloor,sole,out,null,null);
+        return contact(x,z,radius,maxFloor,sole,false,out,null,null);
     }
-    private boolean contact(float x,float z,float radius,float maxFloor,float sole,Contact out,
+    private boolean contact(float x,float z,float radius,float maxFloor,float sole,boolean passPane,Contact out,
                             Set<Solid> ignored,Footprint footprint){
         out.depth=0;out.obstacle=false;out.solid=null;
         out.nearestReset();out.nearest(boundary,x,z);
@@ -494,6 +525,11 @@ final class World {
             for(int i=0;i<nearby.size();i++){
                 Solid s=nearby.get(i);
                 if(ignored!=null&&ignored.contains(s))continue;
+                if(passPane&&s.foodCourtWall)continue;
+                if(s==roofHayHull&&sole>=RoofHaySite.ROOF_Y-CONTACT_SKIN){
+                    if(sole<RoofHaySite.EDGE_Y)roofRimContact(x,z,radius,out);
+                    continue;
+                }
                 if(Float.isInfinite(s.height))s.contact(x,z,radius,out,footprint);
                 else if(s.step){
                     if(localFloor+s.height>maxFloor+.001f)s.contact(x,z,radius,out,footprint);
@@ -502,21 +538,33 @@ final class World {
                     // than the runner's side of a sharp terrain transition.
                     out.nearestReset();
                     for(float[] ring:s.rings)out.nearest(ring,x,z);
-                    float top=s.railTop(out.nearX,out.nearZ);
-                    if(top>sole+.001f)s.contact(x,z,radius,out,footprint);
+                    float railTop=s.railTop(out.nearX,out.nearZ);
+                    if(railTop>sole+.001f)s.contact(x,z,radius,out,footprint);
                 }
             }
         }
         for(float[] b:supports)
             if(b[4]>maxFloor+.001f&&(footprint==null||footprint.overlapsBox(b)))out.box(b,x,z,radius);
+        if(roofHayHull!=null&&sole>=RoofHaySite.ROOF_Y-CONTACT_SKIN&&sole<60.55f
+                &&x>290f&&x<298f&&z>375f&&z<383f)RoofHaySite.contactProps(x,z,radius,sole,out);
         return out.depth>0;
     }
     boolean solid(float x,float z,float r){
+        return solid(x,z,r,Float.NEGATIVE_INFINITY,false);
+    }
+    private boolean solid(float x,float z,float r,float y,boolean passPane){
         int cx=(int)Math.floor((x-originX)/CELL),cz=(int)Math.floor((z-originZ)/CELL);
         if(cx<0||cz<0||cx>=columns||cz>=rows)return false;
         ArrayList<Solid> nearby=cells.get(cz*columns+cx);
         for(int i=0;i<nearby.size();i++){
             Solid s=nearby.get(i);
+            if(passPane&&s.foodCourtWall)continue;
+            if(s==roofHayHull&&y>=RoofHaySite.ROOF_Y){
+                if(y<RoofHaySite.EDGE_Y&&s.hit(x,z,r)){
+                    for(float[] ring:s.rings)if(near(ring,x,z,r+.55f))return true;
+                }
+                continue;
+            }
             if(Float.isInfinite(s.height)&&s.hit(x,z,r))return true;
         }
         return false;
@@ -548,11 +596,14 @@ final class World {
 
     /** The radius applies to solid prop tops; decks and ramps use the centre. */
     float floorBelow(float x,float z,float maxY,float radius){
+        if(roofHayHull!=null&&maxY>=RoofHaySite.ROOF_Y-CONTACT_SKIN&&roofHayHull.contains(x,z))
+            return RoofHaySite.ROOF_Y;
         return interiorAt(x,z)?interior.floorBelow(x,z,maxY,radius):floor(x,z);
     }
 
     float ceilingAbove(float x,float z,float radius,float fromY){
-        return interior==null?Float.POSITIVE_INFINITY:interior.ceilingAbove(x,z,radius,fromY);
+        float windowTop=foodCourtGlass.ceilingAbove(x,z,radius,fromY);
+        return interior==null?windowTop:Math.min(windowTop,interior.ceilingAbove(x,z,radius,fromY));
     }
 
     /** Adds finite indoor contacts against the occupied body interval. */
@@ -568,10 +619,11 @@ final class World {
     }
     private boolean contactHeight(float x,float z,float radius,float maxFloor,float bottom,float top,
                                   Contact out,Set<Solid> ignored,boolean mounted){
-        boolean legacy=contact(x,z,radius,maxFloor,bottom,out,ignored,null);
+        boolean passPane=foodCourtGlass.permitsPass(x,z,radius,bottom,top);
+        boolean legacy=contact(x,z,radius,maxFloor,bottom,passPane,out,ignored,null);
         if(interior==null)return legacy;
         float limit=mounted?interior.mountedFloorLimit(x,z,radius,bottom,maxFloor):maxFloor;
-        return interior.contact(x,z,radius,limit,bottom+CONTACT_SKIN,top-CONTACT_SKIN,out)||legacy;
+        return interior.contact(x,z,radius,limit,bottom+CONTACT_SKIN,top-CONTACT_SKIN,out,null,passPane)||legacy;
     }
 
     float mountedProbeY(float x,float z,float y,float probeX,float probeZ){
@@ -580,17 +632,20 @@ final class World {
 
     boolean vehicleContact(float x,float z,float radius,float maxFloor,float bottom,Contact out,
                            Footprint footprint){
-        boolean legacy=contact(x,z,radius,maxFloor,bottom,out,null,footprint);
+        boolean legacy=contact(x,z,radius,maxFloor,bottom,false,out,null,footprint);
         return interior!=null&&interior.contact(x,z,radius,maxFloor,bottom+CONTACT_SKIN,
                 bottom+Runner.STANDING_HEIGHT-CONTACT_SKIN,out,footprint)||legacy;
     }
 
     boolean solidAt(float x,float z,float radius,float y){
-        return solid(x,z,radius)||interior!=null&&interior.contact(x,z,radius,Float.NEGATIVE_INFINITY,
-                y-CONTACT_SKIN,y+CONTACT_SKIN,null);
+        boolean passPane=foodCourtGlass.permitsPass(x,z,radius,y,y);
+        return solid(x,z,radius,y,passPane)||interior!=null&&interior.contact(x,z,radius,Float.NEGATIVE_INFINITY,
+                y-CONTACT_SKIN,y+CONTACT_SKIN,null,null,passPane);
     }
 
     boolean walkable(float x,float z,float y){
+        if(roofHayHull!=null&&Math.abs(y-RoofHaySite.ROOF_Y)<.18f&&roofHayHull.contains(x,z))
+            return !contactHeight(x,z,WALK_RADIUS,y+STEP_UP,y,y+Runner.STANDING_HEIGHT,new Contact());
         if(!walkable(x,z))return false;
         boolean indoors=interiorAt(x,z);
         float support=indoors?floorNear(x,z,y):floor(x,z);

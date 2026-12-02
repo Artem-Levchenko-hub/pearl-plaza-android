@@ -45,7 +45,10 @@ final class IndoorSupport {
             World.Solid shape = new World.Solid(entry.getJSONArray(0));
             float top = (float) entry.getDouble(walkable ? 1 : 2);
             float bottom = walkable ? top - THICKNESS : (float) entry.getDouble(1);
-            list[i] = new Slab(shape, bottom, top);
+            boolean diningFacade=!walkable&&(i==30&&Math.abs(top-11.43f)<.004f
+                    &&Math.abs(shape.minX+56.2803f)<.004f
+                    ||i==283&&Math.abs(top-16.40f)<.004f&&Math.abs(shape.minX+49.344f)<.004f);
+            list[i] = new Slab(shape, bottom, top,diningFacade);
             include(shape);
         }
         return list;
@@ -159,9 +162,15 @@ final class IndoorSupport {
 
     boolean contact(float x, float z, float radius, float maxFloor, float bottom, float top,
                     World.Contact out, World.Footprint footprint) {
+        return contact(x,z,radius,maxFloor,bottom,top,out,footprint,false);
+    }
+
+    boolean contact(float x,float z,float radius,float maxFloor,float bottom,float top,
+                    World.Contact out,World.Footprint footprint,boolean passPane) {
         if (!inBounds(x, z, radius)) return false;
         SlabSet local = slabsNear(x, radius);
         for (Slab wall : local.walls) {
+            if(passPane&&wall.diningFacade)continue;
             if (wall.top > bottom && wall.bottom < top && hit(wall.shape, x, z, radius, out, footprint)) return true;
         }
         for (Slab deck : local.decks) {
@@ -233,7 +242,9 @@ final class IndoorSupport {
         final World.Solid shape;
         final float bottom, top;
 
-        Slab(World.Solid shape, float bottom, float top) {
+        final boolean diningFacade;
+        Slab(World.Solid shape, float bottom, float top,boolean diningFacade) {
+            this.diningFacade=diningFacade;
             this.shape = shape;
             this.bottom = bottom;
             this.top = top;

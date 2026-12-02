@@ -11,6 +11,7 @@ package ru.pearl.walk;
 final class Runner {
     static final float RADIUS=.28f;
     static final float MOUNT_RADIUS=.51f,MOUNT_HEIGHT=2.37f;
+    static final float MOUNT_VAULT_HEIGHT=1.79f;
     private static final float MOUNT_TROT=2.415f,MOUNT_TOP_SPEED=40f/3.6f;
     private static final float STEP_UP=.17f,SNAP_DOWN=.18f;
     private static final float GRAVITY=9.81f,JUMP_SPEED=4.8f,MAX_DT=1f/120;
@@ -34,6 +35,9 @@ final class Runner {
     int jumps,impacts;
     private float coyote=COYOTE_TIME,jumpBuffer,jumpDebounce;
     private float jumpAimX,jumpAimZ,takeoffFloor;
+    private boolean explicitJump;
+    boolean foodCourtDeparture;
+    private boolean vaultRequested,mountedVault;
     private float fallHeading,fallSeverity,restTime,fallCrouch,bodyNX,bodyNZ;
     private boolean recovering,incapacitated,backwardInput,backwardFacing;
     private final World.Contact contact=new World.Contact();
@@ -56,13 +60,18 @@ final class Runner {
         return true;
     }
 
-    void clearBufferedJump(){jumpBuffer=jumpDebounce=0;}
+    void clearBufferedJump(){jumpBuffer=jumpDebounce=0;vaultRequested=mountedVault=false;}
 
     /** One press event, not a held-button state. Duplicate touch events debounce. */
     void jump(){jump(0,0);}
-    void jump(float aimX,float aimZ){
+    void jump(float aimX,float aimZ){requestJump(aimX,aimZ,false);}
+    void jumpMounted(float aimX,float aimZ){
+        requestJump(aimX,aimZ,world.foodCourtGlass.mountedApproach(this,aimX,aimZ));
+    }
+    private void requestJump(float aimX,float aimZ,boolean vault){
         if(fallen||climb.active()||jumpDebounce>0)return;
         jumpAimX=aimX;jumpAimZ=aimZ;
+        vaultRequested=vault;
         jumpDebounce=JUMP_DEBOUNCE;jumpBuffer=JUMP_BUFFER;
         if(grounded?!strideAir:coyote>0)launchJump();
     }
@@ -73,13 +82,18 @@ final class Runner {
         float input=(float)Math.hypot(jumpAimX,jumpAimZ);
         if(grounded&&input>.10f){
             float nx=jumpAimX/input,nz=jumpAimZ/input;
-            float push=Math.max(0,1.72f*Math.min(1,input)-(vx*nx+vz*nz));
-            if(vx*vx+vz*vz<2.96f){vx+=nx*push;vz+=nz*push;}
+            float takeoff=vaultRequested?3.65f:1.72f*Math.min(1,input);
+            float push=Math.max(0,takeoff-(vx*nx+vz*nz));
+            if(vaultRequested||vx*vx+vz*vz<2.96f){vx+=nx*push;vz+=nz*push;}
         }
         takeoffFloor=y;
-        y+=gait.offset;vy=JUMP_SPEED+gait.velocity;
+        mountedVault=vaultRequested;
+        vaultRequested=false;
+        y+=gait.offset;vy=(mountedVault?3.43f:JUMP_SPEED)+gait.velocity;
         gait.suspend();publishGait();
         grounded=false;coyote=0;jumpBuffer=0;jumps++;
+        explicitJump=true;
+        foodCourtDeparture=false;
     }
 
     void step(float dx,float dz,float dt){
@@ -87,6 +101,8 @@ final class Runner {
     }
 
     void stepMounted(float dx,float dz,float dt){step(dx,dz,false,dt,true);}
+    boolean mountedVault(){return mountedVault;}
+    float mountedHeight(){return mountedVault?MOUNT_VAULT_HEIGHT:MOUNT_HEIGHT;}
 
     void bodyBump(float strength){
         float retain=1f-.17f*strength;
@@ -126,8 +142,7 @@ final class Runner {
         int count=Math.max(1,(int)Math.ceil(dt/MAX_DT-1e-5f));
         float sub=dt/count;
         float radius=mounted?MOUNT_RADIUS:RADIUS;
-        float height=mounted?MOUNT_HEIGHT:STANDING_HEIGHT;
-        for(int i=0;i<count;i++)integrate(dx,dz,backwards,sub,radius,height,mounted);
+        for(int i=0;i<count;i++)integrate(dx,dz,backwards,sub,radius,mounted?mountedHeight():STANDING_HEIGHT,mounted);
     }
 
     private void integrate(float desiredX,float desiredZ,boolean backwards,float dt,float radius,float height,boolean mounted){
@@ -146,6 +161,9 @@ final class Runner {
         jumpBuffer=Math.max(0,jumpBuffer-dt);
         if(grounded&&!strideAir)coyote=COYOTE_TIME;else coyote=Math.max(0,coyote-dt);
         if(!fallen&&jumpBuffer>0&&(grounded?!strideAir:coyote>0))launchJump();
+        FoodCourtGlass glazing=world.foodCourtGlass;
+        if(!fallen&&!grounded&&explicitJump)
+            glazing.airborneImpact(this,radius,height,mounted,jumpAimX,jumpAimZ);
 
         float oldX=x,oldZ=z,oldY=y,oldVX=vx,oldVZ=vz,oldSpeed=(float)Math.hypot(vx,vz);
         boolean wasGrounded=grounded;
@@ -234,10 +252,13 @@ final class Runner {
                 compression=Math.max(compression,Math.min(1,landingSpeed*.16f));
                 landingImpact=Math.min(1,Math.max(0,(landingSpeed-3)/5));
                 float retain=1-.22f*landingImpact;vx*=retain;vz*=retain;
-                y=floor;grounded=true;vy=0;coyote=COYOTE_TIME;
+                y=floor;grounded=true;vy=0;coyote=COYOTE_TIME;explicitJump=false;foodCourtDeparture=false;
+                mountedVault=false;
                 if(!fallen&&jumpBuffer>0)launchJump();
             }
         }
+        if(!mounted&&explicitJump&&!grounded&&!fallen&&!foodCourtDeparture)
+            foodCourtDeparture=glazing.crosses(oldX,oldY,oldZ,x,y,z,radius,height);
         compression=Math.max(0,compression-dt*2.9f);
         landingImpact*=(float)Math.exp(-5*dt);stepOffset*=(float)Math.exp(-14*dt);
         updateStumble(dt);
@@ -293,6 +314,11 @@ final class Runner {
         float ceiling=world.ceilingAbove(x,z,radius,y+height);
         // Roundoff at an already touching head cannot pull the sole down.
         return Math.max(y,ceiling-height);
+    }
+
+    void recordMountedCrossing(float oldX,float oldY,float oldZ){
+        if(explicitJump&&!grounded&&!fallen&&!foodCourtDeparture)
+            foodCourtDeparture=world.foodCourtGlass.crosses(oldX,oldY,oldZ,x,y,z,MOUNT_RADIUS,mountedHeight());
     }
 
     private void publishGait(){

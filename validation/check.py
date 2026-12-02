@@ -19,7 +19,7 @@ sources.extend(root/'app/src/main/java/ru/pearl/walk'/name for name in (
     'LiveCutscene.java','BirthdayStageData.java','BirthdayCheckpoint.java','MarkEncounter.java','VladCrowd.java','GrishaHall.java',
     'EasterEggProgress.java','EasterEggCheckpoint.java','ClinicConversation.java','HatShop.java','SchoolElephant.java','PoliceWindow.java',
     'ChalkCircle.java','ChalkCircleFigure.java','CanalFisherman.java',
-    'SeryogaStaging.java','HallMoves.java',
+    'SeryogaStaging.java','HallMoves.java','FoodCourtWindow.java','FoodCourtGlass.java','RoofHaySite.java','RoofHayLeap.java','WebSwing.java',
     'HeroCombat.java','HeroMelee.java','HeroInventory.java','TideBladeMesh.java','TideBladeGeometry.java','BladeTrail.java','AndroidRelease.java'))
 def jdk(tool):
     if os.environ.get('JAVA_HOME'):
@@ -39,6 +39,6 @@ with tempfile.TemporaryDirectory() as tmp:
                  'CameraCheck','HeroVitalsCheck','InteriorCheck','RailContract','FenceClimbCheck',
                  'TerritoryCheck','BirthdayScenarioCheck','LiveCutsceneCheck','GrishaHallCheck','HallMovesCheck','HeroCombatSmoke',
                  'EasterEggProgressCheck','EasterEggCheckpointCheck','ClinicConversationCheck','HatShopCheck',
-                 'SchoolElephantCheck','ChalkCircleCheck','CanalFishermanCheck',
+                 'SchoolElephantCheck','ChalkCircleCheck','CanalFishermanCheck','TraversalCheck',
                  'NpcPhysicsCheck','StreetCrowdCheck','DistrictRoutes','AndroidReleaseCheck'):
         subprocess.run([jdk('java'),'-cp',str(tmp)+os.pathsep+str(jar),'ru.pearl.walk.'+test],cwd=root,check=True)

@@ -320,10 +320,16 @@ float shadowTap(vec2 uv,float depth){
     vec3 mask=texture2D(uFace,uv).rgb;
     return mask.r*smoothstep(-.035,.018,mask.g/max(mask.r,.001)-depth);
 }
+#ifdef ENVIRONMENT_PASS
+// @food-court-cut
+#endif
 void main(){
     #ifdef ENVIRONMENT_PASS
     if(uStageCutSize.x>0. && all(greaterThan(vStagePoint,vec3(0.)))
         && all(lessThan(vStagePoint,uStageCutSize)))discard;
+    float architecturalMaterial=floor(vMat+.5);
+    if(uStageCutSize.x<0. && (architecturalMaterial==50.||architecturalMaterial==0.||architecturalMaterial==4.)
+        && foodCourtAperture(vStagePoint,architecturalMaterial))discard;
     #endif
     #ifdef ACTOR_PASS
     if(uActorCoverage<1.){

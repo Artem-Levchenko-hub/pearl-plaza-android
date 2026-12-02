@@ -1,0 +1,13 @@
+Motorcycle ambience (res/raw/motorcycle_ambience.ogg)
+
+Jawa350 motorbike exhaust sound.ogg
+Viktor Khodyeyev, 17 March 2018
+Own recording, released by the author into the public domain worldwide.
+https://commons.wikimedia.org/wiki/File:Jawa350_motorbike_exhaust_sound.ogg#Licensing
+
+Motorbike 1.ogg
+ezwa, 12 November 2008
+PDSounds recording released by the author into the public domain, preserved by Wikimedia Commons.
+https://commons.wikimedia.org/wiki/File:Motorbike_1.ogg#Licensing
+
+Selected passages were trimmed, filtered, levelled and crossfaded into a mono loop.

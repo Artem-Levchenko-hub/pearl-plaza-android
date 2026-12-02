@@ -60,7 +60,7 @@ def check(apk):
     play_voice = {f'res/raw/denis_{scene}.ogg' for scene in ('mark_chase', 'clinic_bench', 'grisha_wait', 'grisha_balcony')}
     play_voice.update(f'res/raw/{name}.ogg' for name in (
         'clinic_nurse_reply', 'clinic_nurse_price', 'clinic_nurse_agreement',
-        'boat_denis_intro', 'boat_passenger_reply', 'boat_denis_outro', 'police_window'))
+        'boat_denis_intro', 'boat_passenger_reply', 'boat_denis_outro', 'police_window', 'school_elephant'))
 
     with ZipFile(apk) as archive:
         if any(name.lower().endswith('.mp4') for name in archive.namelist()):

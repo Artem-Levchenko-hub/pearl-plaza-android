@@ -15,6 +15,7 @@ final class MarkDogRenderer {
     private static final String ASSET = "mark-dog.bin";
     private static final int STRIDE = 36, TEXTURE_UNIT = 2;
     private static final int IDLE = 0, WALK = 1, RUN = 2, LEAP = 3, GAME_CLIPS = 4;
+    private static final float CARRY_PIVOT_Y = .67f;
     private static final String[] ATTRIBUTES = {"aPos", "aNormal", "aUv", "aJoints", "aColor", "aWeights"};
     private static final int[] SIZES = {3, 3, 2, 4, 4, 4};
     private static final int[] TYPES = {GL_FLOAT, GL_BYTE, GL_FLOAT, GL_UNSIGNED_BYTE, GL_UNSIGNED_BYTE, GL_UNSIGNED_BYTE};
@@ -180,6 +181,34 @@ final class MarkDogRenderer {
             // The lift frame of the lunge already has the forelegs tucked.
             clips[LEAP].sample(.27f, run);
             for (int i = 0; i < pose.length; i++) pose[i] += actor.storyDogAir * (run[i] - pose[i]);
+        }
+        if (actor.storyDogCarry > 0f) {
+            float sway = (float) Math.sin(actor.elapsed * Math.PI);
+            idle.sample(actor.elapsed / idle.duration, walk);
+            clips[WALK].sample(.30f + .12f * sway, run);
+            for (int i = 0; i < pose.length; i++) {
+                float dangle = walk[i] + .36f * (run[i] - walk[i]);
+                pose[i] += actor.storyDogCarry * (dangle - pose[i]);
+            }
+            tiltCarryPose((.52f + .052f * sway) * actor.storyDogCarry,
+                    (.16f - .042f * sway) * actor.storyDogCarry);
+        }
+    }
+
+    private void tiltCarryPose(float roll, float pitch) {
+        float cr = (float) Math.cos(roll), sr = (float) Math.sin(roll);
+        float cp = (float) Math.cos(pitch), sp = (float) Math.sin(pitch);
+        // Rotate the skinned dog around his ribs, including each bone's translation.
+        for (int bone = 0; bone < pose.length; bone += 12) {
+            pose[bone + 7] -= CARRY_PIVOT_Y;
+            for (int i = bone; i < bone + 4; i++) {
+                float x = pose[i], y = pose[i + 4], z = pose[i + 8];
+                float pitchedY = cp * y - sp * z;
+                pose[i] = cr * x - sr * pitchedY;
+                pose[i + 4] = sr * x + cr * pitchedY;
+                pose[i + 8] = sp * y + cp * z;
+            }
+            pose[bone + 7] += CARRY_PIVOT_Y;
         }
     }
 

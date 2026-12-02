@@ -7,6 +7,7 @@ final class DesktopInput {
     private static final int W=1, A=2, S=4, D=8, SHIFT_LEFT=16, SHIFT_RIGHT=32;
     static final int INTERACT=64;
     private static final int GUARD=128;
+    private static final int WEB=256;
     private static final float WALK_STICK=.70f, DIAGONAL=.7071068f;
 
     private int held;
@@ -21,6 +22,7 @@ final class DesktopInput {
             case KEYCODE_SHIFT_RIGHT: return SHIFT_RIGHT;
             case KEYCODE_E: return INTERACT;
             case KEYCODE_G: return GUARD;
+            case KEYCODE_T: return WEB;
             default: return 0;
         }
     }
@@ -38,6 +40,7 @@ final class DesktopInput {
     boolean braking(){return down(W)&&down(S);}
     boolean interacting(){return down(INTERACT);}
     boolean guarding(){return down(GUARD);}
+    boolean webHeld(){return down(WEB);}
 
     float lateral(boolean driving){
         int turn=axis(D,A);

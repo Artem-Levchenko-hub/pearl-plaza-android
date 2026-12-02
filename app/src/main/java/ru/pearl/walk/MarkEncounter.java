@@ -12,6 +12,8 @@ final class MarkEncounter {
     private static final float CATCH_DISTANCE = 1.6f, MOUNT_DISTANCE = 1.85f;
     private static final float MOUNT_SCALE = 1.52f;
     private static final float REAR_SEAT = .64f, BOARD_SECONDS = .96f;
+    private static final float CARRY_SCALE = .93f, CARRY_IN = .20f, CARRY_OUT = .24f;
+    private static final float CARRY_X = .47f, CARRY_Y = .55f, CARRY_Z = -.075f;
     private static final float[] FOOTPRINT = {-.72f, .68f};
     private static final float[] SIDE_ANGLES = {(float) Math.PI / 2f, -(float) Math.PI / 2f, (float) Math.PI};
 
@@ -19,7 +21,8 @@ final class MarkEncounter {
     private final World.Contact collision = new World.Contact();
     private final float[] riderPose = new float[32];
     private int markId = -1, guestId = -1, nextPoint = 1;
-    private boolean riding;
+    private boolean riding, webCarry;
+    private float carryBlend, webAimX, webAimY = 1f, webAimZ;
     private float boardTime, boardX, boardY, boardZ, boardHeading;
 
     MarkEncounter(NpcSystem cast) { this.cast = cast; }
@@ -27,6 +30,7 @@ final class MarkEncounter {
     NpcSystem.Actor actor() { return cast.find(markId); }
     NpcSystem.Actor guest() { return cast.find(guestId); }
     boolean riding() { return riding; }
+    boolean carryingOnWeb() { return webCarry; }
 
     float guestSeat(NpcSystem.Actor actor) {
         return riding && actor.id == guestId ? ease(boardTime / BOARD_SECONDS) : 0f;
@@ -37,12 +41,14 @@ final class MarkEncounter {
         cast.removeStoryActor(markId);
         markId = -1;
         nextPoint = 1;
-        riding = false;
+        riding = webCarry = false;
+        carryBlend = 0f;
     }
 
     void startNextRun() { nextPoint = 1; }
     void stopRiding() {
-        riding = false;
+        riding = webCarry = false;
+        carryBlend = 0f;
         boardTime = 0f;
         NpcSystem.Actor guest = guest();
         if (guest != null) guest.storyOnMark = false;
@@ -50,6 +56,8 @@ final class MarkEncounter {
         if (dog != null) {
             dog.storyDogMounted = false;
             dog.storyDogAir = 0f;
+            if (dog.storyDogCarry > 0f) dog.storyDogScale = MOUNT_SCALE;
+            dog.storyDogCarry = 0f;
             cast.stopStoryActor(dog);
         }
     }
@@ -310,7 +318,7 @@ final class MarkEncounter {
     }
 
     boolean dismount(Runner runner, RideSystem rides, WaterSystem water) {
-        if (!riding || !runner.grounded || runner.speed > .62f) return false;
+        if (!riding || webCarry || !runner.grounded || runner.speed > .62f) return false;
         for (float side : SIDE_ANGLES) {
             float direction = runner.heading + side;
             float x = runner.x + 1.16f * (float) Math.sin(direction);
@@ -318,6 +326,10 @@ final class MarkEncounter {
             float y = runner.world.floorNear(x, z, runner.y);
             if (Math.abs(y - runner.y) > .26f || !clearTransfer(runner, rides, water, x, y, z)) continue;
             if (!landGuest(runner, rides, water, x, z)) continue;
+            if (carryBlend > 0f) {
+                carryBlend = 0f;
+                syncMountedActor(runner, 0f);
+            }
             place(runner, x, y, z);
             stopRiding();
             return true;
@@ -342,28 +354,87 @@ final class MarkEncounter {
 
     void stepRiding(Runner runner, RideSystem rides, WaterSystem water, float dx, float dz, float dt) {
         NpcSystem.Actor dog = actor();
-        if (dog == null) { riding = false; return; }
+        if (dog == null) { stopRiding(); return; }
         float x = runner.x, y = runner.y, z = runner.z, heading = runner.heading, vy = runner.vy;
         boolean grounded = runner.grounded;
         runner.stepMounted(dx, dz, dt);
-        if (!clearRide(runner.world, rides, water, runner.x, runner.y, runner.z, runner.heading)) {
+        if (!clearRide(runner.world, rides, water, runner.x, runner.y, runner.z, runner.heading,runner.mountedHeight())) {
             runner.x = x;
             runner.z = z;
             runner.heading = heading;
             runner.vx = runner.vz = runner.speed = 0f;
-            if (!clearRide(runner.world, rides, water, x, runner.y, z, heading)) {
+            boolean centerClear=runner.mountedVault()&&!runner.world.contactHeight(x,z,Runner.MOUNT_RADIUS,
+                    runner.y+.17f,runner.y,runner.y+runner.mountedHeight(),collision,true);
+            if (!centerClear&&!clearRide(runner.world, rides, water, x, runner.y, z, heading,runner.mountedHeight())) {
                 runner.y = y;
                 runner.vy = grounded ? 0f : Math.min(0f, vy);
                 runner.grounded = grounded;
             }
         }
+        syncMountedActor(dog, runner, dt);
+    }
+
+    boolean beginWebCarry(Runner runner) {
+        if (!riding || runner.grounded || runner.fallen || actor() == null) return false;
+        if (!webCarry && carryBlend == 0f) {
+            webAimX = webAimZ = 0f;
+            webAimY = 1f;
+        }
+        webCarry = true;
+        return true;
+    }
+
+    void stepWebCarry(Runner runner, float dt) {
+        if (webCarry) syncMountedActor(runner, dt);
+    }
+
+    void finishWebCarry(Runner runner) {
+        if (!webCarry) return;
+        webCarry = false;
+        syncMountedActor(runner, 0f);
+    }
+
+    /** Follows a position already committed by the jump or web solver. */
+    void syncMountedActor(Runner runner, float dt) {
+        if (!riding) return;
+        NpcSystem.Actor dog = actor();
+        if (dog == null) { stopRiding(); return; }
+        syncMountedActor(dog, runner, dt);
+    }
+
+    private void syncMountedActor(NpcSystem.Actor dog, Runner runner, float dt) {
+        if (dt > 0f) carryBlend = webCarry ? Math.min(1f, carryBlend + dt / CARRY_IN)
+                : Math.max(0f, carryBlend - dt / CARRY_OUT);
+        float carry = ease(carryBlend);
         dog.x = runner.x;
-        dog.y = runner.y;
+        dog.y = runner.y + carry * CARRY_Y;
         dog.z = runner.z;
-        dog.heading = runner.heading;
+        if (carry > 0f) {
+            float sin = (float) Math.sin(runner.heading), cos = (float) Math.cos(runner.heading);
+            dog.x += carry * (cos * CARRY_X - sin * CARRY_Z);
+            dog.z += carry * (sin * CARRY_X + cos * CARRY_Z);
+        }
+        dog.heading = runner.heading + .11f * carry;
+        dog.storyDogScale = MOUNT_SCALE + carry * (CARRY_SCALE - MOUNT_SCALE);
+        dog.storyDogCarry = carry;
         dog.speed = runner.speed;
         if (runner.grounded) dog.phase = (dog.phase + runner.speed * dt / 2.35f) % 1f;
         dog.storyDogAir = runner.grounded ? 0f : Math.min(1f, Math.abs(runner.vy) * .18f + .46f);
+    }
+
+    float[] webCarryPose(Runner runner, float anchorX, float anchorY, float anchorZ) {
+        float sin = (float) Math.sin(runner.heading), cos = (float) Math.cos(runner.heading);
+        float dx = anchorX - runner.x, dz = anchorZ - runner.z;
+        float x = cos * dx + sin * dz + .238f;
+        float y = anchorY - (runner.y + 1.456f);
+        float z = cos * dz - sin * dx + .03f;
+        float span = (float) Math.sqrt(x * x + y * y + z * z);
+        if (span > .001f && Float.isFinite(span)) {
+            webAimX = x / span;
+            webAimY = y / span;
+            webAimZ = z / span;
+        }
+        return pose(runner);
     }
 
     float[] pose(Runner runner) {
@@ -386,7 +457,40 @@ final class MarkEncounter {
             riderPose[hand + 1] = 1.35f + .55f * body;
             riderPose[hand + 2] = -.53f;
         }
+        if(runner.mountedVault()&&carryBlend==0f){
+            riderPose[9]-=.20f;
+            riderPose[12]-=.61f;
+            riderPose[17]-=.22f;riderPose[21]-=.22f;
+            riderPose[18]-=.14f;riderPose[22]-=.14f;
+        }
+        if (carryBlend > 0f) carryPose(runner);
         return riderPose;
+    }
+
+    private void carryPose(Runner runner) {
+        float carry = ease(carryBlend);
+        float flex = .009f * Math.max(-8f, Math.min(8f, runner.vy));
+        blendPose(9, .015f, carry);
+        blendPose(10, .014f, carry);
+        blendPose(12, -.08f, carry);
+        blendPose(14, .105f, carry);
+        blendPose(28, .043f, carry);
+        blendTarget(0, .155f, .195f + flex, .095f, carry);
+        blendTarget(4, -.18f, .31f - flex, .25f, carry);
+        // The left palm meets Mark's ribs while the other hand reaches for the tether.
+        blendTarget(16, CARRY_X + .17f, CARRY_Y + .60f, CARRY_Z - .065f, carry);
+        blendTarget(20, Math.min(-.10f, -.238f + .58f * webAimX), 1.456f + .58f * webAimY,
+                -.03f + .58f * webAimZ, carry);
+    }
+
+    private void blendTarget(int index, float x, float y, float z, float weight) {
+        blendPose(index, x, weight);
+        blendPose(index + 1, y, weight);
+        blendPose(index + 2, z, weight);
+    }
+
+    private void blendPose(int index, float target, float weight) {
+        riderPose[index] += (target - riderPose[index]) * weight;
     }
 
     private float saddleBounce(Runner runner) {
@@ -401,7 +505,12 @@ final class MarkEncounter {
 
     private boolean clearRide(World world, RideSystem rides, WaterSystem water,
                               float x, float y, float z, float heading) {
-        if (!clear(world, rides, water, x, y, z, Runner.MOUNT_RADIUS, Runner.MOUNT_HEIGHT, true)) return false;
+        return clearRide(world,rides,water,x,y,z,heading,Runner.MOUNT_HEIGHT);
+    }
+
+    private boolean clearRide(World world,RideSystem rides,WaterSystem water,
+                              float x,float y,float z,float heading,float height) {
+        if (!clear(world, rides, water, x, y, z, Runner.MOUNT_RADIUS, height, true)) return false;
         float sin = (float) Math.sin(heading), cos = (float) Math.cos(heading);
         for (float length : FOOTPRINT) {
             float probeX = x + sin * length, probeZ = z - cos * length;

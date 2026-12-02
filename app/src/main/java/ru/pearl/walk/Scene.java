@@ -44,7 +44,7 @@ final class Scene implements GLSurfaceView.Renderer {
     private float hallKnockViewBlend;
     private BirthdayStageData stageData;
     private BirthdayStageProps stageProps;
-    private boolean stagePropsLoaded, stageCutoutActive;
+    private boolean stagePropsLoaded;
     private final float[] stageProjection=new float[16];
     final DayCycle day=new DayCycle();
     final HeroVitals vitals=new HeroVitals();
@@ -53,6 +53,22 @@ final class Scene implements GLSurfaceView.Renderer {
     final NpcEncounters encounters;
     final ClinicConversation clinic;
     final PoliceWindow policeWindow=new PoliceWindow();
+    private final PolicePartyWindowRenderer partyWindowRenderer=new PolicePartyWindowRenderer();
+    private final FoodCourtWindowRenderer foodCourtRenderer=new FoodCourtWindowRenderer();
+    private final WebRopeRenderer webRenderer=new WebRopeRenderer();
+    private final HaystackRenderer haystackRenderer=new HaystackRenderer();
+    private final RoofHayDetailsRenderer roofDetailsRenderer=new RoofHayDetailsRenderer();
+    private final RoofHaySite roofHay;
+    private final GrishaMotorcycles motorcycles;
+    private final GrishaMotorcycleRenderer motorcycleRenderer=new GrishaMotorcycleRenderer();
+    private final float[] motorSound=new float[3];
+    private float motorElapsed;
+    volatile float motorVolumeLeft,motorVolumeRight;
+    private final WebSwing web;
+    private boolean webHeld;
+    private float webNoticeTime,markWebAssist,hayEffectAge=-1f;
+    volatile boolean webAvailable,webNotice;
+    static final String WEB_UNLOCK="Новый вид перемещения — паутина";
     final EasterEggProgress easterEggs=new EasterEggProgress();
     private final SchoolElephant elephant;
     private final ChalkCircle chalkCircle;
@@ -147,6 +163,10 @@ final class Scene implements GLSurfaceView.Renderer {
     volatile int frames;
     Scene(Context c,World w)throws Exception {
         context=c;world=w;runner=new Runner(w);rides=new RideSystem(w);yaw=w.spawnYaw;
+        roofHay=new RoofHaySite(w);
+        web=new WebSwing(c,w);
+        motorcycles=new GrishaMotorcycles(w);
+        for(World.Solid bike:motorcycles.parkedSolids())w.registerParkedMotorcycle(bike);
         water=new WaterSystem(w,w.waterData,rides::overlapsVehicles);
         dryBirthdayCheckpoint=water.snapshot();
         climbObstruction=(x,z,radius)->rides.overlapsParked(x,z,radius)||water.blocksFenceClimb(x,z,radius);
@@ -260,6 +280,13 @@ final class Scene implements GLSurfaceView.Renderer {
         if(ratio>.3f&&ratio<3)desiredDistance=Math.max(.88f,Math.min(5.65f,desiredDistance/ratio));
     }
     synchronized void jump(){jumpRequested=true;climbOnlyJump=false;}
+    synchronized void holdWeb(boolean held){webHeld=held;}
+    int traversalProgress(){return world.foodCourtGlass.snapshot();}
+    void restoreTraversalProgress(int mask){
+        world.foodCourtGlass.restore(mask);
+        web.release();
+        markWebAssist=webNoticeTime=0f;webNotice=webAvailable=false;
+    }
     synchronized void climbOnSpaceRelease(){
         if(!jumpRequested){jumpRequested=true;climbOnlyJump=true;}
     }
@@ -303,6 +330,7 @@ final class Scene implements GLSurfaceView.Renderer {
     synchronized void presentAt(long timestamp,int fps){requestedFrame=timestamp;requestedFps=fps;}
     synchronized void release(){
         desktopInput.reset();
+        webHeld=false;
         stickX=stickY=lookX=lookY=0;
         jumpRequested=climbOnlyJump=interactHeld=guardHeld=false;
         interactionPresses=attackPresses=0;
@@ -404,7 +432,8 @@ final class Scene implements GLSurfaceView.Renderer {
             if(glGetString(GL_EXTENSIONS).contains("GL_EXT_texture_filter_anisotropic")){
                 float[] max=new float[1];glGetFloatv(0x84FF,max,0);anisotropy=Math.min(4,max[0]);
             }else anisotropy=1;
-            String vertex=World.text(context,"world.vert"),fragment=World.text(context,"world.frag");
+            String vertex=World.text(context,"world.vert");
+            String fragment=World.text(context,"world.frag").replace("// @food-court-cut",world.foodCourtGlass.shaderCut());
             program=link(vertex,"#define ACTOR_PASS\n"+fragment);
             String environment="#define ENVIRONMENT_PASS\n";
             String dents="#define IMPACT_DEFORMATION\n";
@@ -417,7 +446,6 @@ final class Scene implements GLSurfaceView.Renderer {
             streetsDentContact=glGetUniformLocation(streetsProgram,"uDentContact[0]");
             streetsDentSurface=glGetUniformLocation(streetsProgram,"uDentSurface[0]");
             hadVisibleDents=false;
-            stageCutoutActive=false;
             stageCutOrigin=glGetUniformLocation(streetsProgram,"uStageCutOrigin");
             stageCutSize=glGetUniformLocation(streetsProgram,"uStageCutSize");
             streetsVP=glGetUniformLocation(streetsProgram,"uVP");streetsEye=glGetUniformLocation(streetsProgram,"uEye");
@@ -471,6 +499,12 @@ final class Scene implements GLSurfaceView.Renderer {
             birthdayProps.load(this,vertexArrays);
             hatShopRenderer.load(vertexArrays,this::link);
             elephantRenderer.load(this,vertexArrays);
+            partyWindowRenderer.load(this,vertexArrays);
+            foodCourtRenderer.load(this,vertexArrays);
+            webRenderer.load(this,vertexArrays);
+            haystackRenderer.load(this,vertexArrays);
+            roofDetailsRenderer.load(this,vertexArrays);
+            motorcycleRenderer.load(this,vertexArrays);
             chalkRenderer.load(this,vertexArrays);
             stageProps=new BirthdayStageProps();
             stagePropsLoaded=false;
@@ -510,6 +544,7 @@ final class Scene implements GLSurfaceView.Renderer {
         int attacks,interactions;
         float sx,sy;boolean pressedJump,climbOnly,interact,holdAction,guard,guardedAttack,cancelCombat,brake,respawn;
         String utterance;
+        boolean holdWeb;
         synchronized(this){
             // Coalesced GL draws consume the latest display timestamp once.
             // A late driver wakeup should not change the length of a stride.
@@ -532,13 +567,17 @@ final class Scene implements GLSurfaceView.Renderer {
             attacks=attackPresses;attackPresses=0;
             guardedAttack=guardedAttackQueued;guardedAttackQueued=false;
             guard=guardHeld||desktopInput.guarding();
+            holdWeb=webHeld||desktopInput.webHeld();
             brake=driving&&desktopInput.braking();
             cancelCombat=combatCancelRequested;combatCancelRequested=false;
             respawn=respawnRequested;respawnRequested=false;
             utterance=voicePhrase;voicePhrase=null;
         }
         LiveCutscene timed=liveCutscene;
-        if(timed!=null||insideGrishaHall())clinic.hide();
+        if(timed!=null||insideGrishaHall()){
+            clinic.hide();
+            web.release();webAvailable=false;webNotice=false;
+        }
         LiveCutscene live=timed!=null&&!timed.inGameplay()?timed:null;
         boolean pouring=timed!=null&&timed.poursWater();
         if(timed!=directedCutscene){
@@ -577,7 +616,21 @@ final class Scene implements GLSurfaceView.Renderer {
         }
         if(!holdAction||interact)paintAction=false;
         vitals.advance(dt);
+        world.foodCourtGlass.advance(dt);
+        markWebAssist=Math.max(0f,markWebAssist-dt);
+        webNoticeTime=Math.max(0f,webNoticeTime-dt);
+        if(hayEffectAge>=0f&&!roofHay.active())hayEffectAge+=dt;
         day.advance(elapsed);day.sampleLighting(lighting);
+        motorElapsed+=elapsed;
+        if(Math.abs(runner.x+551f)<145f&&Math.abs(runner.z-290f)<155f){
+            motorcycles.advance(motorElapsed);
+            motorElapsed=0f;
+            motorcycles.sampleAudio(runner.x,runner.z,yaw,motorSound);
+            float gain=motorSound[0]*(.72f+.22f*motorSound[2]);
+            float pan=motorSound[1];
+            motorVolumeLeft=gain*(1f-.63f*Math.max(0f,pan));
+            motorVolumeRight=gain*(1f+.63f*Math.min(0f,pan));
+        }else motorVolumeLeft=motorVolumeRight=0f;
         boolean scenario=territoryMode;
         float sn=(float)Math.sin(yaw),cs=(float)Math.cos(yaw);
         float dx=sx*cs+sy*sn,dz=sx*sn-sy*cs;
@@ -592,6 +645,7 @@ final class Scene implements GLSurfaceView.Renderer {
             dx=distance>0f?ax*sy/distance:0f;
             dz=distance>0f?az*sy/distance:0f;
         }
+        boolean knewWeb=world.foodCourtGlass.learned();
         float priorSpeed=runner.speed;
         int steps=Math.max(1,(int)Math.ceil(dt*120));
         RideSystem.Vehicle vehicle;
@@ -606,7 +660,7 @@ final class Scene implements GLSurfaceView.Renderer {
                     sn=(float)Math.sin(yaw);cs=(float)Math.cos(yaw);
                 }
             }
-            if(interact&&(!runner.climb.active()||birthday.stage().phoneAction())){
+            if(interact&&!roofHay.active()&&(!runner.climb.active()||birthday.stage().phoneAction())){
                 RideSystem.Vehicle previousRide=rides.active;
                 boolean wasPaddling=water.riding(),wasMounted=birthday.mark.riding();
                 interactInWorld();
@@ -622,14 +676,29 @@ final class Scene implements GLSurfaceView.Renderer {
             }
             vehicle=rides.active;
             mounted=birthday.mark.riding();
-            if(mounted){
-                if(pressedJump&&!climbOnly)runner.jump(dx,dz);
+            boolean canSwing=knewWeb&&timed==null&&canSwingNow();
+            web.control(runner,canSwing&&(holdWeb||markWebAssist>0f),sn,-cs,dt);
+            if(mounted&&web.attached())birthday.mark.beginWebCarry(runner);
+            if(pressedJump&&!climbOnly&&sn<-.3f&&sideEncounterOnFoot()&&RoofHaySite.LEAP.equals(roofHay.action(runner))){
+                beginHayLeap();
+            }
+            if(roofHay.active()){
+                web.release();
+                for(int i=0;i<steps;i++)rides.stepUnoccupied(dt/steps);
+                roofHay.step(runner,dt);
+                hayEffectAge=roofHay.active()?roofHay.leapAge():roofHay.leap.duration;
+                water.dryOnLand(dt);
+                skeleton.update(world,runner,dt);
+            }else if(mounted){
+                if(pressedJump&&!climbOnly)jumpTowardWindow(dx,dz,sn,-cs);
                 float step=dt/steps;
                 for(int i=0;i<steps;i++){
                     rides.stepUnoccupied(step);
                     float fromX=runner.x,fromY=runner.y,fromZ=runner.z,fromHeading=runner.heading;
-                    birthday.mark.stepRiding(runner,rides,water,dx,dz,step);
-                    if(live==null&&vitals.alive())npcs.markSweep(fromX,fromY,fromZ,fromHeading,
+                    stepWithMark(dx,dz,sx,sy,step);
+                    runner.recordMountedCrossing(fromX,fromY,fromZ);
+                    if(!birthday.mark.riding())break;
+                    if(live==null&&vitals.alive()&&!birthday.mark.carryingOnWeb())npcs.markSweep(fromX,fromY,fromZ,fromHeading,
                             runner.x,runner.y,runner.z,runner.heading,step,impacts);
                     water.dryOnLand(step);
                 }
@@ -653,14 +722,19 @@ final class Scene implements GLSurfaceView.Renderer {
                 water.dryOnLand(dt);
             }else{
                 boolean movingInWater=water.ownsRunner();
-                fightInput(attacks>0,guard,live==null&&canAttack());
+                if(attacks>0&&windowBreakAvailable()){
+                    FoodCourtWindow pane=windowAhead(sn,-cs,true,false);
+                    if(pane!=null){breakFoodCourtPane(pane);attacks=0;}
+                }
+                fightInput(attacks>0,guard,live==null&&canAttack()&&!web.attached());
                 if(pressedJump&&!movingInWater&&!combat.isAttacking()&&!melee.attacking()&&!melee.guarding()&&
-                        !runner.beginFenceClimb(dx,dz,climbObstruction)&&!climbOnly)runner.jump(dx,dz);
+                        !runner.beginFenceClimb(dx,dz,climbObstruction)&&!climbOnly)jumpTowardWindow(dx,dz,sn,-cs);
                 for(int i=0;i<steps;i++){
                     float step=dt/steps;
                     rides.stepUnoccupied(step);
                     if(!runner.climb.active()&&vitals.alive()&&water.step(runner,dx,dz,step)){
                         runner.resetBackwardRun();
+                        web.release();
                         if(!movingInWater){runner.clearBufferedJump();skeleton.afterRide();}
                         movingInWater=water.ownsRunner();
                         continue;
@@ -670,7 +744,9 @@ final class Scene implements GLSurfaceView.Renderer {
                     float startX=runner.x,startY=runner.y,startZ=runner.z;
                     boolean onGround=runner.grounded&&!runner.fallen;
                     float scale=combat.movementScale()*melee.movementScale();
+                    web.steer(runner,dx,dz,step);
                     runner.stepOnFoot(dx*scale,dz*scale,sx,sy,step);
+                    web.finishStep(runner,step);
                     if(runner.climb.active())water.dryOnLand(step);
                     else{
                         rides.guardWalker(runner,startX,startZ);
@@ -690,6 +766,17 @@ final class Scene implements GLSurfaceView.Renderer {
             boolean targetsHero=live==null&&!pouring&&vehicle==null&&!mounted&&!water.ownsRunner()&&vitals.alive()&&runner.grounded&&!runner.fallen;
             couriers.update(dt,runner,scenario,targetsHero,rivalDamage);
         }
+        if(!knewWeb&&world.foodCourtGlass.learned()){
+            webNoticeTime=4.8f;
+            rideNotice=null;noticeTime=0f;
+            if(birthday.mark.riding()&&runner.foodCourtDeparture&&canSwingNow()){
+                markWebAssist=1.55f;
+                web.control(runner,true,sn,-cs,dt);
+                if(web.attached())birthday.mark.beginWebCarry(runner);
+            }
+        }
+        webNotice=timed==null&&webNoticeTime>0f;
+        webAvailable=world.foodCourtGlass.learned()&&timed==null&&canSwingNow();
         impacts.advance(world,dt);
         boolean afloat=water.swimming()||water.riding();
         boolean npcOnFoot=vehicle==null&&!mounted&&!water.ownsRunner()&&vitals.alive();
@@ -866,7 +953,9 @@ final class Scene implements GLSurfaceView.Renderer {
             float clear=SeryogaStaging.seatCoverage(eyeX,eyeZ,runner.x,runner.z);
             coverage=Math.min(coverage,1f-.78f*near*(1f-clear));
         }
-        float[] rig=mounted?birthday.mark.pose(runner):vehicle==null?swimPose.uniforms:rides.riderPose();
+        boolean carryingMark=mounted&&birthday.mark.carryingOnWeb();
+        float[] rig=carryingMark&&web.attached()?birthday.mark.webCarryPose(runner,web.anchorX,web.anchorY,web.anchorZ)
+                :mounted?birthday.mark.pose(runner):vehicle==null?swimPose.uniforms:rides.riderPose();
         if(climbing)rig=fencePose.uniforms;
         float tip=runner.tip, actorY=runner.y;
         glEnable(GL_DEPTH_TEST);glUseProgram(program);
@@ -939,6 +1028,8 @@ final class Scene implements GLSurfaceView.Renderer {
             itemRenderer.drawHeld(vp,combat,rig,runner.x,actorY,runner.z,runner.heading,tip,daylight,coverage);
         if(scenario)territoryRenderer.draw(this,couriers.progress,eyeX,eyeZ,daylight,paintProgress>0f?painting:-1);
         if(holding)bladeTrailRenderer.draw(vp,combat.trail);
+        foodCourtRenderer.draw(this,world.foodCourtGlass,eyeX,eyeY,eyeZ,daylight);
+        if(web.attached())drawWeb(rig,carryingMark,actorY,eyeX,eyeY,eyeZ);
         hudX=runner.x;hudZ=runner.z;hudYaw=yaw;hudHeading=runner.heading;
         territoryStatus=scenario?couriers.status(inventory.isEquipped()):null;
         RideSystem.Vehicle nearby=vehicle==null&&!mounted&&!water.ownsRunner()?rides.nearby(runner):null;
@@ -1297,8 +1388,10 @@ final class Scene implements GLSurfaceView.Renderer {
         if(cut!=null){
             glUniform3fv(stageCutOrigin,1,cut,0);
             glUniform3f(stageCutSize,cut[3]-cut[0],cut[4]-cut[1],cut[5]-cut[2]);
-        }else if(stageCutoutActive)glUniform3f(stageCutSize,0f,0f,0f);
-        stageCutoutActive=cut!=null;
+        }else{
+            glUniform3f(stageCutOrigin,FoodCourtGlass.MASK_X,FoodCourtWindow.BOTTOM_Y,FoodCourtGlass.MASK_Z);
+            glUniform3f(stageCutSize,-1f,0f,0f);
+        }
         if(streetsDentContact>=0){
             boolean visibleDents=impacts.visibleDents(ex,ey,ez)>0;
             if(visibleDents||hadVisibleDents){
@@ -1316,10 +1409,18 @@ final class Scene implements GLSurfaceView.Renderer {
             if(gx*gx+gz*gz<32*32&&mesh.visible(planes))mesh.draw(p,uv,col);
         }
         if(!vertexArrays){glDisableVertexAttribArray(p);glDisableVertexAttribArray(uv);glDisableVertexAttribArray(col);}
+        partyWindowRenderer.draw(this,ex,ey,ez,light,now);
+        motorcycleRenderer.draw(this,motorcycles,ex,ey,ez,light);
+        if(roofHay.ready()){
+            roofDetailsRenderer.draw(this,ex,ey,ez,light);
+            haystackRenderer.draw(this,RoofHaySite.HAY_X,roofHay.hayFloor,RoofHaySite.HAY_Z,
+                    ex,ey,ez,light,roofHay.leap,hayEffectAge);
+        }
     }
 
     private float cameraFloor(float x,float z){
-        float floor=world.interiorAt(x,z)?world.floorNear(x,z,runner.y):GroundRelief.height(x,z);
+        float floor=world.interiorAt(x,z)||runner.y>=RoofHaySite.ROOF_Y-.20f
+                ?world.floorNear(x,z,runner.y):GroundRelief.height(x,z);
         return water.cameraFloor(x,z,floor,rides.droppingIntoWater());
     }
 
@@ -1567,6 +1668,38 @@ final class Scene implements GLSurfaceView.Renderer {
         }
     }
 
+    boolean jumpToTraversalCheckpoint(TraversalCheckpoint checkpoint){
+        synchronized(rides){
+            float floor=world.floorNear(checkpoint.x,checkpoint.z,checkpoint.y);
+            if(!Float.isFinite(floor)||Math.abs(floor-checkpoint.y)>.18f
+                    ||!world.walkable(checkpoint.x,checkpoint.z,floor)
+                    ||rides.overlapsParked(checkpoint.x,checkpoint.z,Runner.RADIUS))return false;
+            Runner target=new Runner(world);
+            target.x=checkpoint.x;target.y=floor;target.z=checkpoint.z;target.heading=checkpoint.heading;
+            if(water.ownsRunner())water.restore(dryBirthdayCheckpoint,target);
+            if(water.ownsRunner())return false;
+            if(rides.active!=null)rides.restoreParked(rides.snapshot());
+            boolean atGlass=checkpoint==TraversalCheckpoint.FOOD_COURT||checkpoint==TraversalCheckpoint.FOOD_COURT_MARK;
+            birthday.restoreState(checkpoint==TraversalCheckpoint.FOOD_COURT_MARK
+                    ?BirthdayScenario.Stage.SERYOGA.saveCode:BirthdayScenario.Stage.VLAD.saveCode);
+            clearEasterEncounters();
+            abandonGrishaHall();
+            vladDialoguePending=vladMountPending=false;
+            if(atGlass)restoreTraversalProgress(0);
+            if(checkpoint==TraversalCheckpoint.FOOD_COURT_MARK){
+                birthday.mark.stageForHandoff(-56.7f,target.z,target.heading);
+                NpcSystem.Actor dog=birthday.mark.actor();
+                if(dog==null)return false;
+                dog.x=target.x;dog.z=target.z;dog.y=floor;
+                if(!birthday.mark.mount(target,rides,water))return false;
+            }
+            runner=target;
+            vitals.respawn();
+            resetBirthdayView(target.heading,.08f,3.85f);
+            return true;
+        }
+    }
+
     private void prepareGrishaLanding(BirthdayStageData.Frame last){
         synchronized(rides){
             BirthdayScenario.Stage place=BirthdayScenario.Stage.GRISHA_BALCONY;
@@ -1627,6 +1760,8 @@ final class Scene implements GLSurfaceView.Renderer {
 
     private void resetBirthdayView(float viewYaw,float viewPitch,float distance){
         release();
+        web.release();webAvailable=false;markWebAssist=0f;
+        roofHay.reset();hayEffectAge=-1f;
         cancelFight();
         respawnRequested=paintAction=false;
         couriers.progress.cancelPaint();
@@ -1653,12 +1788,17 @@ final class Scene implements GLSurfaceView.Renderer {
     private boolean canAttack(){
         BirthdayScenario.Stage stage=birthday.stage();
         return vitals.alive()&&rides.active==null&&!birthday.mark.riding()&&!water.ownsRunner()
-                &&runner.grounded&&!runner.fallen&&!runner.climb.active()&&!paintAction
+                &&runner.grounded&&!runner.fallen&&!runner.climb.active()&&!paintAction&&!roofHay.active()
                 &&stage!=BirthdayScenario.Stage.CANAL_DOUSE&&stage!=BirthdayScenario.Stage.CANAL_POUR;
     }
 
     private String interactionLabel(RideSystem.Vehicle vehicle,RideSystem.Vehicle nearby){
-        if(birthday.stage()==BirthdayScenario.Stage.CANAL_POUR||chalkCircle.trapped())return null;
+        if(birthday.stage()==BirthdayScenario.Stage.CANAL_POUR||chalkCircle.trapped()||roofHay.active())return null;
+        if(windowBreakAvailable())return "Выбить стекло";
+        if(sideEncounterOnFoot()){
+            String roofAction=roofHay.action(runner);
+            if(roofAction!=null)return roofAction;
+        }
         if(hatShopReachable())return HatShop.ACTION;
         if(sideEncounterOnFoot()){
             if(CanalFisherman.inReach(runner))return CanalFisherman.ACTION;
@@ -1720,8 +1860,111 @@ final class Scene implements GLSurfaceView.Renderer {
         return sideEncounterOnFoot()&&HatShop.inReach(runner);
     }
 
+    private boolean windowBreakAvailable(){
+        return sideEncounterOnFoot()&&runner.grounded&&!runner.fallen&&!runner.climb.active()
+                &&windowAhead(0f,0f,false,false)!=null;
+    }
+
+    private FoodCourtWindow windowAhead(float dx,float dz,boolean aim,boolean broken){
+        return world.foodCourtGlass.findPane(runner.x,runner.y,runner.z,dx,dz,aim,broken);
+    }
+
+    private void jumpTowardWindow(float dx,float dz,float viewX,float viewZ){
+        if(Math.abs(dx)+Math.abs(dz)<.08f){
+            FoodCourtWindow pane=windowAhead(viewX,viewZ,true,true);
+            if(pane==null)pane=windowAhead(viewX,viewZ,true,false);
+            if(pane!=null){dx=pane.normalX(runner.x);dz=pane.normalZ(runner.x);}
+        }
+        if(birthday.mark.riding())runner.jumpMounted(dx,dz);
+        else runner.jump(dx,dz);
+    }
+
+    private void breakFoodCourtPane(FoodCourtWindow pane){
+        if(pane==null||!pane.breakPane())return;
+        cancelFight();
+        rideNotice="Прыгни через окно";noticeTime=4f;
+    }
+
+    private boolean canSwingNow(){
+        if(!vitals.alive()||rides.active!=null||water.ownsRunner()||runner.fallen||runner.climb.active()
+                ||roofHay.active()||chalkCircle.trapped())return false;
+        MarkEncounter mark=birthday.mark;
+        return !mark.riding()||!runner.grounded&&mark.guest()==null;
+    }
+
+    private void stepWithMark(float dx,float dz,float sx,float sy,float dt){
+        MarkEncounter mark=birthday.mark;
+        if(!mark.carryingOnWeb()&&!runner.foodCourtDeparture){
+            mark.stepRiding(runner,rides,water,dx,dz,dt);
+            return;
+        }
+        if(mark.carryingOnWeb()){
+            web.steer(runner,dx,dz,dt);
+            runner.stepOnFoot(dx,dz,sx,sy,dt);
+            web.finishStep(runner,dt);
+            if(runner.grounded)mark.finishWebCarry(runner);
+            mark.syncMountedActor(runner,dt);
+        }else{
+            runner.stepMounted(dx,dz,dt);
+            mark.syncMountedActor(runner,dt);
+        }
+        if(runner.y<=water.level()+.35f&&water.step(runner,dx,dz,dt)){
+            mark.stopRiding();
+            mark.releaseGuest();
+            web.release();
+            skeleton.afterRide();
+        }
+    }
+
+    private void drawWeb(float[] rig,boolean carrying,float actorY,float eyeX,float eyeY,float eyeZ){
+        float hx=runner.x,hy=runner.y+WebSwing.HAND_HEIGHT,hz=runner.z,length=web.length;
+        if(carrying){
+            float c=(float)Math.cos(runner.heading),s=(float)Math.sin(runner.heading);
+            hx+=c*rig[20]-s*rig[22];hy=actorY+rig[21];hz+=s*rig[20]+c*rig[22];
+            float vertical=web.anchorY-runner.y-WebSwing.HAND_HEIGHT;
+            float physics=(float)Math.hypot(Math.hypot(web.anchorX-runner.x,web.anchorZ-runner.z),vertical);
+            float visual=(float)Math.hypot(Math.hypot(web.anchorX-hx,web.anchorZ-hz),web.anchorY-hy);
+            length=visual+Math.max(0f,length-physics);
+        }
+        webRenderer.draw(this,hx,hy,hz,web.anchorX,web.anchorY,web.anchorZ,length,eyeX,eyeY,eyeZ);
+    }
+
+    private void beginHayLeap(){
+        cancelFight();
+        web.release();
+        roofHay.begin(runner);
+        hayEffectAge=-1f;
+        skeleton.afterRide();
+    }
+
+    private boolean interactWithRoof(){
+        if(!sideEncounterOnFoot())return false;
+        String action=roofHay.action(runner);
+        if(action==null)return false;
+        if(RoofHaySite.LEAP.equals(action)){
+            beginHayLeap();
+            return true;
+        }
+        boolean upstairs=RoofHaySite.UP.equals(action);
+        Runner target=new Runner(world);
+        target.x=upstairs?RoofHaySite.ROOF_X:RoofHaySite.ENTRY_X;
+        target.z=upstairs?RoofHaySite.ROOF_Z:RoofHaySite.DOOR_Z;
+        target.y=world.floorNear(target.x,target.z,upstairs?RoofHaySite.ROOF_Y:roofHay.hayFloor);
+        target.heading=(float)(-Math.PI*.5);
+        if(!world.walkable(target.x,target.z,target.y)||rides.overlapsVehicles(target.x,target.z,.30f,target.y)){
+            rideNotice="Проход занят";noticeTime=1.6f;
+            return true;
+        }
+        runner=target;
+        resetBirthdayView(target.heading,upstairs?.18f:.035f,3.85f);
+        if(upstairs){rideNotice="Подойди к краю над стогом";noticeTime=4f;}
+        return true;
+    }
+
     private void interactInWorld(){
-        if(chalkCircle.trapped())return;
+        if(chalkCircle.trapped()||roofHay.active())return;
+        if(windowBreakAvailable()){breakFoodCourtPane(windowAhead(0f,0f,false,false));return;}
+        if(interactWithRoof())return;
         if(hatShopReachable()){
             if(hatShop.request(runner,true)){cancelFight();rideNotice=null;noticeTime=0f;}
             return;

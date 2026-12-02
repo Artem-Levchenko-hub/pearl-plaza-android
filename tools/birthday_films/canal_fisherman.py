@@ -18,7 +18,9 @@ VEST = '#aba275'
 FORK_STEEL = '#c2d3d9'
 FORK_BUTT = '#37535a'
 BUTT_LENGTH = .104
+GRIP_X, TINE_END = .196, .174
 PAD_Y, PAD_Z = 1.197, -.150
+PAD_DEPTH, PAD_GIVE = .024, .003
 REST_HAND = (.961, -.261)
 POCKET_HAND = (1.045, -.159)
 
@@ -28,9 +30,9 @@ def unit(direction):
     return tuple(axis / length for axis in direction)
 
 
-FORK_AXIS = unit((.32, .85, -.40))
-TAP_HAND = (PAD_Y + FORK_AXIS[1] * BUTT_LENGTH, PAD_Z + FORK_AXIS[2] * BUTT_LENGTH)
-PAD_X = .196 - FORK_AXIS[0] * BUTT_LENGTH
+FORK_AXIS = unit((-.21, .39, .89))
+PAD_X = GRIP_X + FORK_AXIS[0] * TINE_END
+TAP_HAND = (PAD_Y - FORK_AXIS[1] * TINE_END, PAD_Z + PAD_GIVE - FORK_AXIS[2] * TINE_END)
 
 
 def place(x, y, z):
@@ -117,28 +119,28 @@ def _vest(fisher, seconds, tap):
                       detail(.112 * side, 1.365, -.069, (.081, .091, .078), VEST),
                       detail(x, 1.072, -.121, (.141, .113, .042), '#888362'),
                       detail(x, 1.128, -.143, (.145, .023, .015), '#c0b088')))
-    props.append(detail(PAD_X - .010, PAD_Y, PAD_Z + .011 + .003 * tap,
-                        (.070, .064, .024), '#988f6c'))
+    props.append(detail(PAD_X, PAD_Y, PAD_Z + PAD_DEPTH * .5 + PAD_GIVE * tap,
+                        (.070, .064, PAD_DEPTH), '#988f6c'))
     return tuple(props)
 
 
 def _fork(fisher, seconds, hand, lift):
-    # The blunt cap presses the exterior of the vest. The four tines point up and away.
+    # Place the four tips on the vest's exterior face at the peak of each tap.
     axis = unit(mix((.30, .57, .77), FORK_AXIS, lift))
     across = unit((axis[1], -axis[0], 0.))
 
     def point(shaft, drift=0.):
-        grip = (.196, *hand)
+        grip = (GRIP_X, *hand)
         position = tuple(origin + shaft * along + drift * side
                          for origin, along, side in zip(grip, axis, across, strict=True))
         return actor_point(fisher, position, seconds)
 
     props = [beam(point(-BUTT_LENGTH), point(.040), (.028, .019), FORK_BUTT, shine=.45),
              Prop('sphere', point(-BUTT_LENGTH), (.030, .023, .029), FORK_BUTT, shine=.48),
-             beam(point(.032), point(.098), (.020, .014), FORK_STEEL, shine=.80),
-             beam(point(.091), point(.124), (.082, .013), FORK_STEEL, kind='box', shine=.79)]
+             beam(point(.032), point(.112), (.020, .014), FORK_STEEL, shine=.80),
+             beam(point(.112, -.036), point(.112, .036), (.023, .015), FORK_STEEL, kind='box', shine=.79)]
     for offset in (-.033, -.011, .011, .033):
-        props.append(beam(point(.115, offset * .9), point(.178 - abs(offset) * .16, offset),
+        props.append(beam(point(.115, offset * .9), point(TINE_END, offset),
                           (.011, .010), FORK_STEEL, shine=.77))
     return props
 
