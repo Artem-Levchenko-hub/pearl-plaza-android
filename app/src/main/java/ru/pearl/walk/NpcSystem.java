@@ -90,6 +90,8 @@ final class NpcSystem {
     private static final float CLEAR_DELAY = 2.6f;
     private static final float STARTLE_SECONDS = .24f;
     private static final float CONVERSATION_RANGE = 5f, CONVERSATION_LEVEL = .65f, CONVERSATION_LINGER = .24f;
+    private static final float GUIDE_DETOUR_AHEAD = 2.4f;
+    private static final float[] GUIDE_DETOUR_OFFSETS = {.85f, 1.2f};
     private static final float SPACE_DISTANCE = 2.55f, THREAT_CLOSE = 1.15f, PURSUIT_DISTANCE = 2.70f;
     private static final float GESTURE_COOLDOWN = .75f;
     static final float DAILY_RANGE = 12f;
@@ -361,11 +363,11 @@ final class NpcSystem {
         final Actor actor;
         final int id;
         final NpcNavigation.Destination destination;
-        final float[] points;
+        float[] points;
         final float startX, startZ;
         int next;
-        float lost, blocked, arrivalTime, bypassX, bypassZ;
-        boolean waiting, arrived, bypass, playerInWay;
+        float blocked, recoverIn, arrivalTime;
+        boolean waiting, arrived, obstructed;
 
         Guide(Actor actor, NpcNavigation.Destination destination, float[] points) {
             this.actor = actor;
@@ -774,14 +776,18 @@ final class NpcSystem {
 
     float[] routeForGuide(Actor actor, NpcNavigation.Destination destination) {
         if (actor == null || destination == null || !canConverseMotion(actor)) return null;
-        if (navigation == null) navigation = new NpcNavigation(environment, new float[0][]);
-        float[] route = navigation.route(actor.x, actor.y, actor.z, destination);
+        float[] route = guideNavigation().route(actor.x, actor.y, actor.z, destination);
         if (route == null) return null;
         float radius = destination.approachRadius;
         if (occupied(actor, destination.x, destination.y, destination.z, RADIUS)) radius = Math.max(radius, .98f);
         if (radius <= 0f) return route;
         float[] approach = stopShortOfMarker(actor, route, destination, radius);
         return approach == null ? stopShortOfMarker(actor, route, destination, radius + .25f) : approach;
+    }
+
+    private NpcNavigation guideNavigation() {
+        if (navigation == null) navigation = new NpcNavigation(environment, new float[0][]);
+        return navigation;
     }
 
     /** Shorten the verified walk to the edge of the marker's approach area. */
@@ -824,7 +830,7 @@ final class NpcSystem {
                 || distance2(actor.x, actor.z, heroX, heroZ) > CONVERSATION_RANGE * CONVERSATION_RANGE) return false;
         checkNearbyDanger(actor);
         if (!canConverseMotion(actor) || actor.conversationJump != ConversationJump.NONE
-                || !walkablePath(actor, route[0], route[1], true)) return false;
+                || !finite(guideNavigation().passageFloor(actor.x, actor.y, actor.z, route[0], route[1], null))) return false;
         stopGuide();
         cancelGesture(actor);
         activeGuide = new Guide(actor, destination, route);
@@ -1414,12 +1420,6 @@ final class NpcSystem {
         }
         float gap = distance2(a.x, a.z, heroX, heroZ);
         float level = Math.abs(a.y - heroY);
-        boolean far = gap > 14f * 14f || level > 1.25f;
-        guide.lost = far ? guide.lost + dt : 0f;
-        if (guide.lost > 5.5f) {
-            stopGuide();
-            return true;
-        }
         boolean closeToEnd = level < .80f && gap <= 2.20f * 2.20f;
         if (guide.arrived) {
             a.speed = 0f;
@@ -1428,53 +1428,38 @@ final class NpcSystem {
             if (guide.arrivalTime > 8f || closeToEnd && guide.arrivalTime > 1.2f) stopGuide();
             return true;
         }
-        boolean wait = far || gap > (guide.waiting ? 3.05f * 3.05f : 4.25f * 4.25f);
-        if (wait != guide.waiting) {
-            guide.waiting = wait;
-            guideView = new GuideView(guide.destination, a.dialoguePersona, wait, false, false);
-        }
+        boolean wait = level > 1.25f || gap > (guide.waiting ? 3.05f * 3.05f : 4.25f * 4.25f);
         if (wait) {
+            showGuideProgress(guide, true, false);
             a.speed = 0f;
             turn(a, bearing(heroX - a.x, heroZ - a.z), dt * 2.7f);
             a.socialListen = approach(a.socialListen, .65f, dt * 4f);
             return true;
         }
+        if (guide.waiting) showGuideProgress(guide, false, false);
         a.socialListen = approach(a.socialListen, 0f, dt * 3f);
-        float x = guide.bypass ? guide.bypassX : guide.points[guide.next];
-        float z = guide.bypass ? guide.bypassZ : guide.points[guide.next + 1];
+        float x = guide.points[guide.next], z = guide.points[guide.next + 1];
         float distance = (float) Math.hypot(x - a.x, z - a.z);
         boolean last = guide.next + 2 == guide.points.length;
-        boolean destinationOccupied = !guide.bypass && last && level < 1.25f
+        boolean destinationOccupied = last && level < 1.25f
                 && distance2(x, z, heroX, heroZ) <= .45f * .45f;
         if (destinationOccupied && (distance <= .80f || distance <= 1.15f && gap <= .69f * .69f)) {
             arrive(guide);
             return true;
         }
-        if (!guide.bypass && last && distance <= .80f && occupied(a, x, a.y, z, RADIUS)
+        if (last && distance <= .80f && occupied(a, x, a.y, z, RADIUS)
                 && environment.lineClear(a.x, a.y + 1.20f, a.z, x, a.y + 1.20f, z)) {
             arrive(guide);
             return true;
         }
-        boolean rayBlocked = !destinationOccupied && level < 1.25f && playerBlocksGuide(a, x, z, heroX, heroZ);
-        if (rayBlocked && !guide.bypass && beginGuideBypass(guide, x, z, heroX, heroZ)) {
-            x = guide.bypassX;
-            z = guide.bypassZ;
-            distance = (float) Math.hypot(x - a.x, z - a.z);
-            rayBlocked = false;
-        }
-        if (rayBlocked != guide.playerInWay) {
-            guide.playerInWay = rayBlocked;
-            guideView = new GuideView(guide.destination, a.dialoguePersona, false, false, rayBlocked);
-        }
-        if (rayBlocked) {
-            a.speed = 0f;
+        if (distance <= .17f) {
+            if (last) arrive(guide);
+            else guide.next += 2;
+            guide.blocked = guide.recoverIn = 0f;
             return true;
         }
-        if (distance <= .17f) {
-            if (guide.bypass) guide.bypass = false;
-            else if (last) arrive(guide);
-            else guide.next += 2;
-            guide.blocked = 0f;
+        if (!destinationOccupied && level < 1.25f && playerBlocksGuide(a, x, z, heroX, heroZ)) {
+            recoverGuidePassage(guide, dt, x, z, distance, heroX, heroY, heroZ);
             return true;
         }
         float direction = bearing(x - a.x, z - a.z);
@@ -1482,9 +1467,18 @@ final class NpcSystem {
             a.speed = 0f;
             return true;
         }
-        if (advance(a, dt, 1.32f, distance, direction, heroX, heroY, heroZ)) guide.blocked = 0f;
-        else if ((guide.blocked += dt) > 2.5f) stopGuide();
+        if (advance(a, dt, 1.32f, distance, direction, heroX, heroY, heroZ)) {
+            guide.blocked = guide.recoverIn = 0f;
+            showGuideProgress(guide, false, false);
+        } else recoverGuidePassage(guide, dt, x, z, distance, heroX, heroY, heroZ);
         return true;
+    }
+
+    private void showGuideProgress(Guide guide, boolean waiting, boolean blocked) {
+        if (guide.waiting == waiting && guide.obstructed == blocked) return;
+        guide.waiting = waiting;
+        guide.obstructed = blocked;
+        guideView = new GuideView(guide.destination, guide.actor.dialoguePersona, waiting, false, blocked);
     }
 
     private void arrive(Guide guide) {
@@ -1497,31 +1491,87 @@ final class NpcSystem {
         float dx = x - actor.x, dz = z - actor.z;
         float length2 = dx * dx + dz * dz;
         if (length2 <= .0001f) return false;
+        float length = (float) Math.sqrt(length2);
         float projection = ((heroX - actor.x) * dx + (heroZ - actor.z) * dz) / length2;
-        if (projection <= 0f) return false;
-        float lookAhead = Math.min(1f, 1.3f / (float) Math.sqrt(length2));
+        if (projection * length <= .04f) return false;
+        float lookAhead = Math.min(1f, 1.3f / length);
         float nearest = Math.min(lookAhead, projection);
         return distance2(actor.x + dx * nearest, actor.z + dz * nearest, heroX, heroZ) < .71f * .71f;
     }
 
-    private boolean beginGuideBypass(Guide guide, float x, float z, float heroX, float heroZ) {
+    private void recoverGuidePassage(Guide guide, float dt, float x, float z, float distance,
+                                     float heroX, float heroY, float heroZ) {
         Actor actor = guide.actor;
-        float dx = x - actor.x, dz = z - actor.z;
-        float length = (float) Math.hypot(dx, dz);
-        if (length <= .18f) return false;
-        dx /= length;
-        dz /= length;
-        for (int side = 1; side >= -1; side -= 2) {
-            float candidateX = actor.x + dx * .15f - dz * side * 1.20f;
-            float candidateZ = actor.z + dz * .15f + dx * side * 1.20f;
-            if (playerBlocksGuide(actor, candidateX, candidateZ, heroX, heroZ)
-                    || !walkablePath(actor, candidateX, candidateZ, true)) continue;
-            guide.bypassX = candidateX;
-            guide.bypassZ = candidateZ;
-            guide.bypass = true;
-            return true;
+        actor.speed = 0f;
+        showGuideProgress(guide, false, true);
+        guide.blocked += dt;
+        if ((guide.recoverIn -= dt) > 0f) return;
+        guide.recoverIn = .8f;
+        float dx = (x - actor.x) / distance, dz = (z - actor.z) / distance;
+        if (detourGuide(guide, dx, dz, distance, heroX, heroY, heroZ)) return;
+
+        // A stationary obstacle in the world can invalidate a baked leg. Retry the graph less
+        // often than a nearby pedestrian check, and keep waiting if no verified path is open.
+        float probe = Math.min(distance, 1.05f);
+        if (guide.blocked < 1.4f || finite(guideNavigation().passageFloor(actor.x, actor.y, actor.z,
+                actor.x + dx * probe, actor.z + dz * probe, null))) return;
+        guide.recoverIn = 2.5f;
+        float[] replacement = routeForGuide(actor, guide.destination);
+        if (replacement != null) spliceGuideRoute(guide, replacement, guide.points.length);
+    }
+
+    private boolean detourGuide(Guide guide, float dx, float dz, float distance, float heroX, float heroY, float heroZ) {
+        Actor actor = guide.actor;
+        float forward = Math.min(distance, GUIDE_DETOUR_AHEAD);
+        float joinX = actor.x + forward * dx, joinZ = actor.z + forward * dz;
+        int resume = guide.next;
+        if (distance <= GUIDE_DETOUR_AHEAD) {
+            resume += 2;
+            if (resume < guide.points.length) {
+                float nextX = guide.points[resume] - joinX, nextZ = guide.points[resume + 1] - joinZ;
+                float nextDistance = (float) Math.hypot(nextX, nextZ);
+                float fraction = Math.min(1f, 1.5f / Math.max(nextDistance, .001f));
+                joinX += nextX * fraction;
+                joinZ += nextZ * fraction;
+                if (fraction == 1f) resume += 2;
+            }
+        }
+
+        float playerDistance = distance2(actor.x, actor.z, heroX, heroZ);
+        float playerClearance = Math.min(.71f * .71f, playerDistance);
+        NpcNavigation.Clearance clear = (x, y, z) -> !occupied(actor, x, y, z, RADIUS)
+                && (Math.abs(y - heroY) >= 1.45f || distance2(x, z, heroX, heroZ) >= playerClearance);
+        NpcNavigation nav = guideNavigation();
+        for (float offset : GUIDE_DETOUR_OFFSETS) {
+            for (int side = 1; side >= -1; side -= 2) {
+                float sideX = -dz * offset * side, sideZ = dx * offset * side;
+                if (Math.abs(actor.y - heroY) < 1.45f && playerDistance < .61f * .61f
+                        && (heroX - actor.x) * sideX + (heroZ - actor.z) * sideZ > 0f) continue;
+                float firstX = actor.x + sideX, firstZ = actor.z + sideZ;
+                float firstY = nav.passageFloor(actor.x, actor.y, actor.z, firstX, firstZ, clear);
+                if (!finite(firstY)) continue;
+                float secondX = joinX + sideX, secondZ = joinZ + sideZ;
+                float secondY = nav.passageFloor(firstX, firstY, firstZ, secondX, secondZ, clear);
+                if (!finite(secondY) || !finite(nav.passageFloor(secondX, secondY, secondZ, joinX, joinZ, clear))) continue;
+                spliceGuideRoute(guide, new float[]{firstX, firstZ, secondX, secondZ, joinX, joinZ}, resume);
+                return true;
+            }
         }
         return false;
+    }
+
+    private void spliceGuideRoute(Guide guide, float[] detour, int resume) {
+        // Retain the portion already walked, including the detour origin, for the resident's way back.
+        int prefix = guide.next + 2;
+        float[] points = Arrays.copyOf(guide.points, prefix + detour.length + guide.points.length - resume);
+        points[guide.next] = guide.actor.x;
+        points[guide.next + 1] = guide.actor.z;
+        System.arraycopy(detour, 0, points, prefix, detour.length);
+        System.arraycopy(guide.points, resume, points, prefix + detour.length, guide.points.length - resume);
+        guide.points = points;
+        guide.next = prefix;
+        guide.blocked = 0f;
+        showGuideProgress(guide, false, false);
     }
 
     private boolean returnFromGuide(Actor a, float dt, float heroX, float heroY, float heroZ) {
@@ -1740,7 +1790,7 @@ final class NpcSystem {
 
     /** A close encounter with the player is secondary to a survivor's own danger response. */
     boolean reactHuman(Actor a, float sourceX, float sourceZ, float alarm, float speed, float seconds, Cue cue) {
-        if (!a.livingHuman() || a.reactingToImpact() || a.dangerId >= 0 ||
+        if (!a.livingHuman() || isGuiding(a) || a.reactingToImpact() || a.dangerId >= 0 ||
                 a.state == State.STARTLED || a.state == State.RETREAT || a.state == State.HOLD) return false;
         a.dangerX = sourceX;
         a.dangerY = a.y;
@@ -2270,7 +2320,7 @@ final class NpcSystem {
         for (Actor a : actors) {
             if (a.id < 0 || !a.streamedResident) continue;
             if (!a.reactingToImpact() && distance2(heroX, heroZ, a.x, a.z) > STREET_REMOVE * STREET_REMOVE) {
-                if (a.mobilityTrip != null && a.mobilityTrip.withPlayer()) { count++; continue; }
+                if (isGuiding(a) || a.mobilityTrip != null && a.mobilityTrip.withPlayer()) { count++; continue; }
                 if (mobility != null) mobility.remove(a);
                 interruptDailyWork(a, false);
                 stopConversationMotion(a);
@@ -2316,7 +2366,7 @@ final class NpcSystem {
             Actor resident = find(plazaResidents[i]);
             if (resident != null) {
                 if (!resident.reactingToImpact() && distance2(heroX, heroZ, resident.x, resident.z) > STREET_REMOVE * STREET_REMOVE) {
-                    if (resident.mobilityTrip != null && resident.mobilityTrip.withPlayer()) continue;
+                    if (isGuiding(resident) || resident.mobilityTrip != null && resident.mobilityTrip.withPlayer()) continue;
                     if (mobility != null) mobility.remove(resident);
                     interruptDailyWork(resident, false);
                     stopConversationMotion(resident);

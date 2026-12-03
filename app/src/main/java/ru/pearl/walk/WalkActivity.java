@@ -580,7 +580,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     private NpcEncounters.Speech npcCaption(){
-        if(npcOutput.isSpeaking()&&playingNpcSpeech!=null&&!playingNpcSpeech.cancelled)return playingNpcSpeech;
+        if(npcOutput.isSpeaking()&&playingNpcSpeech!=null&&!playingNpcSpeech.cancelled)
+            return npcOutput.playbackStarted()?playingNpcSpeech:null;
+        if(scene.encounters.hasSpokenReply())return null;
         NpcEncounters.Speech current=scene.encounters.speech();
         return current!=null&&current.spoken?current:null;
     }

@@ -40,7 +40,7 @@ def run(json_jar=None):
         # Tests exercise the real game classes with Android asset and credential stubs.
         sources = [NPC / name for name in ("NpcSystem.java", "NpcRagdoll.java", "NpcEncounters.java", "NpcDialogue.java")]
         suites = ("NpcAgentCheck", "NpcAgencyCheck", "NpcConversationMotionCheck", "NpcDailyCheck", "NpcDailyAssetCheck", "NpcInteractionCheck", "NpcNavigationCheck", "NpcDriveNavigationCheck",
-                  "NpcQualityCheck", "NpcSurvivalCheck", "NpcTraversalCheck", "NpcVehicleCheck")
+                  "NpcQualityCheck", "NpcSurvivalCheck", "NpcTraversalCheck", "NpcVehicleCheck", "NpcNeuralTextCheck")
         sources.extend((ROOT / "validation/android").rglob("*.java"))
         sources.append(keystore_stub(work))
         sources.extend(ROOT / "tests" / "npc" / (suite + ".java") for suite in suites)

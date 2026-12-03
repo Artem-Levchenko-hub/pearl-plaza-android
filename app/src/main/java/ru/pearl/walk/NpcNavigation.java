@@ -13,6 +13,11 @@ import java.util.regex.Pattern;
 
 /** Resolves a spoken escort request and plans a walk on the district's pedestrian paths. */
 final class NpcNavigation {
+    @FunctionalInterface
+    interface Clearance {
+        boolean clear(float x, float y, float z);
+    }
+
     private static final float STEP = .18f, SAMPLE = .16f;
     private static final float NEIGHBOUR_RANGE = 31f, APPROACH_RANGE = 78f;
     private static final int MAX_LINK_CHECKS = 12_000;
@@ -303,17 +308,28 @@ final class NpcNavigation {
     }
 
     private boolean walkableLink(float x, float y, float z, float tx, float ty, float tz) {
-        if (!environment.lineClear(x, y + 1f, z, tx, ty + 1f, tz)) return false;
+        return environment.lineClear(x, y + 1f, z, tx, ty + 1f, tz)
+                && Math.abs(traceFloor(x, y, z, tx, tz, null) - ty) <= .025f;
+    }
+
+    /** Returns the landing floor of a checked walk, or NaN if the passage is blocked. */
+    float passageFloor(float x, float y, float z, float tx, float tz, Clearance clearance) {
+        if (!Float.isFinite(tx) || !Float.isFinite(tz)) return Float.NaN;
+        float endY = traceFloor(x, y, z, tx, tz, clearance);
+        return Float.isFinite(endY) && environment.lineClear(x, y + 1f, z, tx, endY + 1f, tz) ? endY : Float.NaN;
+    }
+
+    private float traceFloor(float x, float y, float z, float tx, float tz, Clearance clearance) {
         int samples = Math.max(1, (int) Math.ceil(Math.hypot(tx - x, tz - z) / SAMPLE));
         for (int i = 1; i <= samples; i++) {
             float t = (float) i / samples;
             float px = x + (tx - x) * t, pz = z + (tz - z) * t;
             float nextY = support(px, pz, y);
             if (!Float.isFinite(nextY) || !environment.canOccupy(px, pz, NpcSystem.RADIUS, y)
-                    || !bodyClear(px, nextY, pz)) return false;
+                    || !bodyClear(px, nextY, pz) || clearance != null && !clearance.clear(px, nextY, pz)) return Float.NaN;
             y = nextY;
         }
-        return Math.abs(y - ty) <= .025f;
+        return y;
     }
 
     private final class Search {

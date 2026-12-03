@@ -101,6 +101,57 @@ def packSpeechModel = tasks.register('packSpeechModel', Sync) {
     }
 }
 
+def npcSpeechSha256 = '52427c7cba5cd0ae92634d93fd52ed7fb42935617bb3393f0d89a9d069210f42'
+def npcSpeechSize = 21_398_935L
+def npcSpeechUrl = 'https://huggingface.co/egnch/tiny-voca-ru/resolve/406538817cc365e55b6571c12b81ca74e4cb878c/onnx/model.onnx'
+def npcSpeechArchive = new File(gradle.gradleUserHomeDir, "caches/pearl-speech/${npcSpeechSha256}.onnx")
+def npcSpeechAssets = layout.buildDirectory.dir('generated/npcSpeechAssets')
+
+def fetchNpcSpeechModel = tasks.register('fetchNpcSpeechModel') {
+    inputs.property('source', npcSpeechUrl)
+    inputs.property('sha256', npcSpeechSha256)
+    inputs.property('size', npcSpeechSize)
+    outputs.file(npcSpeechArchive)
+    doLast {
+        if (npcSpeechArchive.isFile() && npcSpeechArchive.length() == npcSpeechSize
+                && archiveSha256(npcSpeechArchive) == npcSpeechSha256) return
+        if (speechOffline) {
+            throw new GradleException("Missing verified offline NPC speech model at ${npcSpeechArchive}")
+        }
+        java.nio.file.Files.createDirectories(npcSpeechArchive.parentFile.toPath())
+        def pending = java.nio.file.Files.createTempFile(npcSpeechArchive.parentFile.toPath(), 'tiny-voca-', '.onnx')
+        def connection = (HttpURLConnection) URI.create(npcSpeechUrl).toURL().openConnection()
+        try {
+            connection.connectTimeout = 20_000
+            connection.readTimeout = 120_000
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                throw new GradleException("NPC speech download returned HTTP ${connection.responseCode}")
+            }
+            connection.inputStream.withCloseable { input ->
+                pending.toFile().withOutputStream { output -> input.transferTo(output) }
+            }
+            if (pending.toFile().length() != npcSpeechSize || archiveSha256(pending.toFile()) != npcSpeechSha256) {
+                throw new GradleException('The downloaded NPC speech model does not match the pinned SHA-256.')
+            }
+            java.nio.file.Files.move(pending, npcSpeechArchive.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        } finally {
+            connection.disconnect()
+            java.nio.file.Files.deleteIfExists(pending)
+        }
+    }
+}
+
+def packNpcSpeechModel = tasks.register('packNpcSpeechModel', Sync) {
+    dependsOn(fetchNpcSpeechModel)
+    into(npcSpeechAssets)
+    from(npcSpeechArchive) {
+        rename { 'model.onnx' }
+        into 'npc_neural'
+    }
+}
+
 // The public demo can opt in to packaging a shared test key from a local file.
 def plazaPublicTestKey = providers.gradleProperty('plazaPublicTestKeyFile')
         .map { rootProject.file(it) }.getOrNull()
@@ -133,9 +184,11 @@ android {
     compileSdk 36
     sourceSets.main.assets.srcDir(packedDir)
     sourceSets.main.assets.srcDir(speechAssets)
+    sourceSets.main.assets.srcDir(npcSpeechAssets)
     sourceSets.main.assets.srcDir(plazaPublicTestAssets)
     androidResources.ignoreAssetsPatterns.addAll(meshNames)
     androidResources.noCompress.add('m4a')
+    androidResources.noCompress.add('onnx')
     packaging {
         jniLibs { useLegacyPackaging = true }
     }
@@ -143,8 +196,8 @@ android {
         applicationId 'ru.pearl.walk'
         minSdk 23
         targetSdk 35
-        versionCode 68
-        versionName '0.7.48-guide-and-hints'
+        versionCode 69
+        versionName '0.7.49-native-dialogue'
         ndk {
             abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
         }
@@ -153,5 +206,6 @@ android {
 dependencies {
     implementation 'com.alphacephei:vosk-android:0.3.75@aar'
     implementation 'net.java.dev.jna:jna:5.18.1@aar'
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.20.0@aar'
 }
-tasks.named('preBuild').configure { dependsOn(packGameMeshes, packSpeechModel, packPlazaPublicTestKey) }
+tasks.named('preBuild').configure { dependsOn(packGameMeshes, packSpeechModel, packNpcSpeechModel, packPlazaPublicTestKey) }

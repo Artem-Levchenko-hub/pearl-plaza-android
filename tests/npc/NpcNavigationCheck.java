@@ -216,6 +216,62 @@ public final class NpcNavigationCheck {
                 NpcNavigation.destination("Проводи к следующей цели", BirthdayScenario.Stage.GRISHA_HALL));
         checkMapRoute(nav, env, -69.80f, 465.925f,
                 NpcNavigation.destination("Проводи к следующей цели", BirthdayScenario.Stage.DENIS_HOME));
+        followVladThroughPlaza(world, rides, env, vlad, -69.80f, 465.925f, -71.05f, 466.05f, false);
+        followVladThroughPlaza(world, rides, env, vlad, -47.5f, 438.2f, -47.5f, 440.1f, true);
+    }
+
+    private static void followVladThroughPlaza(World world, RideSystem rides, NpcSystem.Environment env,
+                                              NpcNavigation.Destination destination, float startX, float startZ,
+                                              float playerX, float playerZ, boolean crossing) throws Exception {
+        NpcSystem npcs = new NpcSystem(env, rides);
+        try (java.io.InputStream in = Files.newInputStream(Path.of("app/src/main/assets/pedestrian-routes.bin"))) {
+            npcs.loadStreetRoutes(in);
+        }
+        Runner hero = new Runner(world);
+        hero.x = playerX;
+        hero.z = playerZ;
+        hero.y = env.floor(playerX, playerZ);
+        NpcSystem.Actor guide = npcs.find(npcs.spawn(NpcSystem.Kind.HUMAN, startX, startZ, 0f, 0));
+        int storyActor = npcs.spawn(NpcSystem.Kind.STORY, destination.x, destination.z, 0f, 0);
+        require(guide != null && storyActor >= 0, "Place a resident and Vlad in the real district");
+        require(npcs.startGuide(guide, destination, npcs.routeForGuide(guide, destination), hero.x, hero.z),
+                "The real Plaza route accepts the named escort");
+
+        NpcDialogue dialogue = new NpcDialogue(() -> null, (key, payload) -> {
+            throw new AssertionError("Following the guide should not need another provider call");
+        });
+        float dt = 1f / 60f;
+        NpcSystem.Actor bystander = null;
+        try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, env::lineClear)) {
+            for (int frame = 0; frame < 135 * 60; frame++) {
+                if (crossing && frame == 8 * 60) {
+                    bystander = npcs.find(npcs.spawn(NpcSystem.Kind.STORY, -47.599f, 426.092f, 0f, 0));
+                    require(bystander != null, "Place a bystander in the gallery after the guide has started");
+                }
+                float dx = guide.x - hero.x, dz = guide.z - hero.z;
+                float gap = (float) Math.hypot(dx, dz);
+                float input = gap > .37f ? .62f / gap : 0f;
+                float oldX = hero.x, oldY = hero.y, oldZ = hero.z;
+                boolean grounded = hero.grounded && !hero.fallen;
+                hero.stepOnFoot(dx * input, dz * input, 0f, .62f, dt);
+                rides.guardWalker(hero, oldX, oldZ);
+                if (grounded && hero.grounded && !hero.fallen) {
+                    float bump = npcs.playerSweep(oldX, oldY, oldZ, hero.x, hero.y, hero.z, dt);
+                    if (bump > 0f) hero.bodyBump(bump);
+                }
+                npcs.step(dt, hero.x, hero.y, hero.z, true, hero.speed, hero.phase, hero.grounded);
+                encounters.update(dt, hero.x, hero.y, hero.z, hero.speed, true, false);
+                require(npcs.guideListener() == guide, "Ordinary walking stopped the Vlad escort at " + guide.x + ", " + guide.z);
+                if (bystander != null) require(Math.hypot(bystander.x - guide.x, bystander.z - guide.z) >= .598f,
+                        "The guide cannot walk through a bystander");
+                if (npcs.guidance().caption.contains("у цели")) {
+                    require(Math.hypot(guide.x - destination.x, guide.z - destination.z) <= 1.35f,
+                            "The escort must reach Vlad's rear entrance");
+                    return;
+                }
+            }
+        }
+        throw new AssertionError("The guide did not reach Vlad from " + startX + ", " + startZ);
     }
 
     private static float[] checkMapRoute(NpcNavigation nav, NpcSystem.Environment env, float x, float z,

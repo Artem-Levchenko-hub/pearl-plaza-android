@@ -96,7 +96,6 @@ final class NpcEncounters implements AutoCloseable {
     private static final float SHOUT_RANGE = 8.7f;
     private static final float VOICE_LEVEL = .65f;
     private static final float DIALOGUE_IDLE_SECONDS = 25f;
-    private static final String WAITING_FOR_REPLY = "Ожидаем ответ DeepSeek…";
 
     private static final class Conversation {
         final NpcSystem.Actor actor;
@@ -316,7 +315,7 @@ final class NpcEncounters implements AutoCloseable {
         conversation.idle = DIALOGUE_IDLE_SECONDS;
         voiceTurn = turn;
         if (currentEvent == null || currentEvent == NpcDialogue.Event.APPROACH) dismiss();
-        voiceStatus = WAITING_FOR_REPLY;
+        voiceStatus = null;
         return true;
     }
 

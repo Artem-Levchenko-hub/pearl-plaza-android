@@ -40,7 +40,7 @@ final class NpcSpokenOutput implements AutoCloseable {
 
     private enum EngineState { NEW, INITIALIZING, READY, UNAVAILABLE }
     private enum Gender { FEMININE, MASCULINE, UNKNOWN }
-    private enum Backend { CLIP, SYSTEM, BUNDLED }
+    private enum Backend { NEURAL, CLIP, SYSTEM, BUNDLED }
 
     private static final class Line {
         final String text, id;
@@ -79,9 +79,19 @@ final class NpcSpokenOutput implements AutoCloseable {
                 default: return 1f;
             }
         }
+
+        float modelPitchShift() {
+            double logPitch = Math.log(PITCH[voiceIndex] * moodPitch());
+            return (float) Math.max(-.085, Math.min(.085, logPitch));
+        }
+
+        float modelPitchRange() {
+            return mood == NpcAgent.Mood.SCARED ? 1.10f : mood == NpcAgent.Mood.DEFENSIVE ? .92f : 1f;
+        }
     }
 
     private final Context context;
+    private final NpcNeuralVoice neuralVoice;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService synthesis = Executors.newSingleThreadExecutor(task -> new Thread(task, "npc-voice"));
     private final Runnable timeout = this::tryNextBackend;
@@ -108,12 +118,13 @@ final class NpcSpokenOutput implements AutoCloseable {
     private TextToSpeech engine;
     private List<Voice> feminineVoices, masculineVoices;
     private MediaPlayer clip;
-    private Line current;
+    private volatile Line current;
     private long nextLine;
     private boolean closed;
 
     NpcSpokenOutput(Context context) {
         this.context = context.getApplicationContext();
+        neuralVoice = new NpcNeuralVoice(this.context.getAssets());
     }
 
     void play(String line, int voiceIndex, NpcAgent.Mood mood) {
@@ -125,11 +136,31 @@ final class NpcSpokenOutput implements AutoCloseable {
 
         Line request = new Line(text, ++nextLine, voiceIndex, mood);
         current = request;
-        main.postDelayed(timeout, START_TIMEOUT_MS);
+        playNeural(request);
+    }
+
+    private void playNeural(Line request) {
+        request.backend = Backend.NEURAL;
+        synthesis.execute(() -> {
+            if (current != request) return;
+            byte[] wave = neuralVoice.synthesize(request.text, request.feminine(),
+                    RATE[request.voiceIndex] * request.moodRate(), request.modelPitchShift(), request.modelPitchRange());
+            main.post(() -> {
+                if (current != request || request.backend != Backend.NEURAL) return;
+                if (wave == null) playFallback(request);
+                else playGenerated(request, wave);
+            });
+        });
+    }
+
+    private void playFallback(Line request) {
+        request.backend = Backend.CLIP;
+        startupDeadline();
         if (!playClip(request)) synthesize(request);
     }
 
     boolean isSpeaking() { return current != null; }
+    boolean playbackStarted() { return current != null && current.startedAt >= 0; }
 
     /** Caption timing follows media playback. System voices may only supply a sentence clock. */
     float playbackProgress() {
@@ -177,7 +208,8 @@ final class NpcSpokenOutput implements AutoCloseable {
         if (closed) return;
         closed = true;
         stop();
-        synthesis.shutdownNow();
+        synthesis.execute(neuralVoice::close);
+        synthesis.shutdown();
         main.removeCallbacksAndMessages(null);
         shutdownEngine();
     }
@@ -200,7 +232,7 @@ final class NpcSpokenOutput implements AutoCloseable {
             if (clip != player || current != request) return;
             try {
                 player.start();
-                if (request.mood != NpcAgent.Mood.CALM) {
+                if (request.backend != Backend.NEURAL && request.mood != NpcAgent.Mood.CALM) {
                     try {
                         player.setPlaybackParams(new PlaybackParams().setSpeed(request.moodRate()).setPitch(request.moodPitch()));
                     } catch (IllegalArgumentException | IllegalStateException unavailable) {
@@ -228,7 +260,8 @@ final class NpcSpokenOutput implements AutoCloseable {
         request.startedAt = -1;
         request.progress = -1f;
         releaseClip();
-        if (request.backend == Backend.CLIP) synthesize(request);
+        if (request.backend == Backend.NEURAL) playFallback(request);
+        else if (request.backend == Backend.CLIP) synthesize(request);
         else if (request.backend == Backend.SYSTEM) bundled(request);
         else clearLine();
     }
@@ -281,6 +314,7 @@ final class NpcSpokenOutput implements AutoCloseable {
         // The bounded native render runs off-thread. Time the media startup once the WAV is ready.
         main.removeCallbacks(timeout);
         synthesis.execute(() -> {
+            if (current != request) return;
             byte[] wave;
             try {
                 wave = NpcRussianVoice.synthesize(request.text, request.voiceIndex);
@@ -288,11 +322,11 @@ final class NpcSpokenOutput implements AutoCloseable {
                 wave = null;
             }
             byte[] rendered = wave;
-            main.post(() -> playBundled(request, rendered));
+            main.post(() -> playGenerated(request, rendered));
         });
     }
 
-    private void playBundled(Line request, byte[] wave) {
+    private void playGenerated(Line request, byte[] wave) {
         if (request != current) return;
         if (wave == null) {
             clearLine();
@@ -315,7 +349,7 @@ final class NpcSpokenOutput implements AutoCloseable {
             });
             prepareClip(request);
         } catch (RuntimeException unavailable) {
-            clearLine();
+            tryNextBackend();
         }
     }
 

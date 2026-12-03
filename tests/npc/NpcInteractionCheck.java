@@ -41,6 +41,8 @@ final class NpcInteractionCheck {
         verifyEscort();
         verifyFleeingResidentCanReply();
         verifyGuideCanPassDenis();
+        verifyGuideWaitsForAPath();
+        verifyGuideWaitsForDenisToReturn();
         verifyGuideStopsBesideAnOccupiedMarker();
         verifyAutonomousApproach();
         System.out.println("NPC interaction: audio timing, wall cancellation, escort waits and arrival, and online activity motion passed.");
@@ -181,6 +183,50 @@ final class NpcInteractionCheck {
             if (npcs.guidance() != null && npcs.guidance().caption.contains("у цели")) reached = true;
         }
         require(reached, "the guide can finish beside Denis when he reaches the same point first");
+    }
+
+    private static void verifyGuideWaitsForAPath() {
+        NpcSystem.Environment narrow = new NpcSystem.Environment() {
+            @Override public float floor(float x, float z) { return 0f; }
+            @Override public boolean canOccupy(float x, float z, float radius, float y) { return Math.abs(x) + radius < .67f; }
+            @Override public boolean lineClear(float x, float y, float z, float tx, float ty, float tz) { return true; }
+        };
+        NpcSystem npcs = new NpcSystem(narrow);
+        NpcSystem.Actor guide = npcs.find(npcs.spawn(NpcSystem.Kind.HUMAN, 0f, 0f, 0f, 0));
+        NpcNavigation.Destination end = new NpcNavigation.Destination("Двор", 0f, 0f, 8f);
+        require(npcs.startGuide(guide, end, npcs.routeForGuide(guide, end), 0f, -1.4f), "The clear corridor accepts the escort");
+        for (int i = 0; i < 20; i++) npcs.step(.05f, 0f, 0f, guide.z - 1.4f, true);
+        int crossing = npcs.spawn(NpcSystem.Kind.STORY, 0f, 4f, 0f, 0);
+        require(crossing >= 0, "Place a bystander in the corridor after the escort starts");
+        for (int i = 0; i < 160; i++) {
+            npcs.step(.05f, 0f, 0f, guide.z - 1.4f, true);
+            require(guide.z <= 3.405f, "The guide keeps clearance from the bystander");
+        }
+        require(npcs.guideListener() == guide && npcs.guidance().caption.contains("ждёт свободного прохода"),
+                "A guide waits when a temporary blockage lasts beyond the old cancellation time");
+        npcs.removeStoryActor(crossing);
+        for (int i = 0; i < 120 && !npcs.guidance().caption.contains("у цели"); i++) {
+            npcs.step(.05f, 0f, 0f, guide.z - 1.4f, true);
+        }
+        require(npcs.guidance().caption.contains("у цели") && guide.z >= 7.82f,
+                "The guide continues to the same destination when the corridor clears");
+    }
+
+    private static void verifyGuideWaitsForDenisToReturn() {
+        NpcSystem npcs = new NpcSystem(new Floor());
+        NpcSystem.Actor guide = npcs.find(npcs.spawn(NpcSystem.Kind.HUMAN, 0f, 0f, 0f, 0));
+        NpcNavigation.Destination end = new NpcNavigation.Destination("Аллея", 0f, 0f, 8f);
+        require(npcs.startGuide(guide, end, npcs.routeForGuide(guide, end), 0f, -1.4f), "The nearby guide starts walking");
+        for (int i = 0; i < 20; i++) npcs.step(.05f, 0f, 0f, guide.z - 1.4f, true);
+        float waitedAt = guide.z;
+        for (int i = 0; i < 170; i++) npcs.step(.05f, 0f, 0f, -17f, true);
+        require(npcs.guideListener() == guide && npcs.guidance().caption.contains("ждёт тебя") && guide.z == waitedAt,
+                "A guide waits in place when Denis takes a longer detour");
+        for (int i = 0; i < 150 && !npcs.guidance().caption.contains("у цели"); i++) {
+            npcs.step(.05f, 0f, 0f, guide.z - 1.4f, true);
+        }
+        require(npcs.guidance().caption.contains("у цели") && guide.z >= 7.82f,
+                "The original escort resumes when Denis catches up");
     }
 
     private static void verifyGuideStopsBesideAnOccupiedMarker() {

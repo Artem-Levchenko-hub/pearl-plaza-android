@@ -813,6 +813,8 @@ public final class NpcAgentCheck {
                     "disconnected chat shows a status without transmitting the player's words");
             encounters.setRemoteEnabled(true, true);
             check(encounters.hearPlayer(0f, 0f, 0f, "Привет!"), "accept a live request with network enabled");
+            check(encounters.voiceStatus() == null && !encounters.hasSpokenReply(),
+                    "a new turn clears the old diagnostic and leaves the conversation quiet while the resident listens");
             check(encounters.awaitingReply() && !encounters.hearPlayer(0f, 0f, 0f, "Повтор"),
                     "a pending turn rejects a duplicate utterance");
             settle(encounters, 0f, 0f);
