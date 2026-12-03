@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 
 /** Game facts and the permitted effects of a DeepSeek conversation turn. */
 final class NpcAgent {
-    enum Action { TALK, JUMP, GOODBYE, GUIDE, DRIVE_TO }
+    enum Action { TALK, JUMP, GOODBYE, GUIDE, DRIVE_TO, CLARIFY }
 
     enum Gesture { NONE, NOD, SHAKE_HEAD, WAVE, POINT }
 
@@ -21,9 +21,10 @@ final class NpcAgent {
     private static final int MAX_PHRASE = 240;
     private static final EasterEggCheckpoint[] EGGS = EasterEggCheckpoint.values();
     // These patterns run on normalized words separated by a single space on both Android and the JVM.
-    private static final Pattern JUMP = Pattern.compile("(?:^| )(?:прыгни|прыгните|прыгай|подпрыгни|подпрыгните|"
-            + "подскочи|прыгнешь|подпрыгнешь|сделай прыжок|(?:можешь|сможешь|давай|мог бы|могла бы) (?:под)?прыгнуть)(?: |$)");
-    private static final Pattern NO_JUMP = Pattern.compile("(?:^| )(?:не (?:надо |нужно )?(?:под)?прыг(?:ай|ать|ни|нуть)|"
+    private static final Pattern JUMP = Pattern.compile("(?:^| )(?:прыгни|прыгните|(?:по)?прыгай(?:те)?|подпрыгни|подпрыгните|"
+            + "подскочи|прыгнешь|подпрыгнешь|попрыгаешь|сделай прыжок|"
+            + "(?:можешь|можете|сможешь|давай|мог бы|могла бы) (?:(?:под)?прыгнуть|попрыгать))(?: |$)");
+    private static final Pattern NO_JUMP = Pattern.compile("(?:^| )(?:не (?:надо |нужно )?(?:под|по)?прыг(?:ай(?:те)?|аешь|ать|ни(?:те)?|нешь|нуть)|"
             + "без прыжков|как (?:мне|нам) (?:под)?прыгнуть)(?: |$)");
     private static final Pattern JUMP_PARAPHRASE = Pattern.compile("(?:^| )(?:оторвись от земли|покажи (?:свой )?прыжок|"
             + "(?:попробуй|сумеешь|сможешь|можешь) (?:оторваться от земли|подскочить))(?: |$)");
@@ -65,7 +66,7 @@ final class NpcAgent {
             + "отхожу|отойду|ухожу|уйду)|извини(?:те)?|прости(?:те)?|моя вина|мне жаль|"
             + "(?:я )?(?:больше )?не буду (?:(?:к тебе|к вам) )?"
             + "(?:мешать|подходить|приближаться|(?:тебя|вас) трогать|(?:тебе|вам) угрожать))(?: |$)");
-    private static final Pattern COMPLETED_JUMP = Pattern.compile("(?:^| )(?:я (?:уже |только что )?|вот |уже |только что )"
+    private static final Pattern COMPLETED_JUMP = Pattern.compile("(?:^| )(?:(?<!чтобы )(?<!чтоб )(?<!если )я (?:уже |только что )?|вот |уже |только что )"
             + "(?:под)?прыгнул[аи]?(?: |$)|^(?:под)?прыгнул[аи]?(?: |$)");
     private static final Pattern COMPLETED_ESCORT = Pattern.compile("(?:^| )(?:мы (?:уже )?(?:пришли|дошли|на месте)|вот и дошли|"
             + "я (?:уже )?(?:проводил[аи]?|довел[аи]?) (?:тебя|вас)|я (?:уже )?(?:тебя|вас) (?:проводил[аи]?|довел[аи]?))(?: |$)");
@@ -242,7 +243,7 @@ final class NpcAgent {
             jumpRequested = permitsJump(this.phrase, previous);
             boolean travelRequested = !this.driveRequest.isEmpty() || !this.escortRequest.isEmpty();
             this.jumpPossible = mood == Mood.CALM && !travelRequested && jumpRequested && jumpPossible;
-            hint = mood == Mood.CALM && !travelRequested && mapPlace == null && !hintGiven && assignedHint != null
+            hint = mood == Mood.CALM && !travelRequested && !jumpRequested && mapPlace == null && !hintGiven && assignedHint != null
                     && (discovered & assignedHint.egg.bit) == 0 ? assignedHint : null;
         }
 
@@ -250,7 +251,9 @@ final class NpcAgent {
             if (action == Action.GUIDE) return escortReady;
             if (escortReady) return false;
             if (action == Action.JUMP) return jumpPossible;
+            if (jumpPossible) return false;
             if (action == Action.DRIVE_TO) return driveReady;
+            if (action == Action.CLARIFY) return !jumpRequested && !driveReady;
             return action == Action.TALK || action == Action.GOODBYE;
         }
 
@@ -275,7 +278,7 @@ final class NpcAgent {
                             : DRIVE_PROMISE.matcher(spoken).find()))) return null;
             String verifiedHint = clueFor(plan, discovered);
             return new Plan(plan.action, verifiedHint.isEmpty() ? null : plan.egg, line, verifiedHint,
-                    mood == Mood.CALM ? plan.remember : "", gestureFor(plan, discovered));
+                    mood == Mood.CALM && plan.action != Action.CLARIFY ? plan.remember : "", gestureFor(plan, discovered));
         }
 
         Gesture gestureFor(Plan plan, int discoveredNow) {
@@ -284,7 +287,7 @@ final class NpcAgent {
             if (plan.action == Action.JUMP) {
                 return !hesitated && gesture == Gesture.SHAKE_HEAD ? gesture : Gesture.NONE;
             }
-            if (plan.action == Action.GUIDE || plan.action == Action.DRIVE_TO) return Gesture.NONE;
+            if (plan.action == Action.GUIDE || plan.action == Action.DRIVE_TO || plan.action == Action.CLARIFY) return Gesture.NONE;
             if (gesture == Gesture.POINT) {
                 boolean pointsAtClue = plan.egg != null || !plan.hint.isEmpty();
                 boolean hasTarget = pointsAtClue ? !clueFor(plan, discoveredNow).isEmpty() : hasPointTarget();
@@ -414,8 +417,8 @@ final class NpcAgent {
 
     private static boolean mentionsKnownClue(String words) {
         for (EasterEggCheckpoint egg : EGGS) {
-            for (String alias : egg.aliases) {
-                if (words.contains(alias)) return true;
+            for (String term : egg.spoilerTerms) {
+                if (words.contains(term)) return true;
             }
         }
         return false;

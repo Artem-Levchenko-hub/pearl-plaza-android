@@ -45,6 +45,7 @@ final class NpcDialogue implements AutoCloseable {
     private static final int MAX_RESPONSE_BYTES = 8192;
     private static final int MAX_RESPONSE_CONTAINERS = 64;
     private static final int MAX_ATTEMPTS = 20;
+    private static final int PLAYER_ATTEMPT_RESERVE = 5;
     private static final int MAX_WAITING = 2;
     private static final long REQUEST_INTERVAL = TimeUnit.SECONDS.toNanos(4);
     private static final long ATTEMPT_WINDOW = TimeUnit.MINUTES.toNanos(5);
@@ -208,6 +209,8 @@ final class NpcDialogue implements AutoCloseable {
         byte[] get() throws JSONException;
     }
 
+    private enum RequestKind { PLAYER, AMBIENT, ACTIVITY }
+
     private final KeySource keySource;
     private final Exchange transport;
     private final Clock clock;
@@ -263,18 +266,21 @@ final class NpcDialogue implements AutoCloseable {
     Reply request(Event event, Actor actor, Ticket ticket, Callback onRemoteReply) {
         Reply local = fallback(event);
         if (event != null && actor != null && onRemoteReply != null) {
-            enqueue(ticket, true, (requestGeneration, now) -> fetch(event, actor, ticket, onRemoteReply, requestGeneration, now));
+            enqueue(ticket, RequestKind.AMBIENT,
+                    (requestGeneration, now) -> fetch(event, actor, ticket, onRemoteReply, requestGeneration, now));
         }
         return local;
     }
 
     boolean requestPlan(NpcAgent.Context context, Actor actor, Ticket ticket, PlanCallback callback) {
-        return enqueue(ticket, false, (requestGeneration, now) -> {
-            IsCurrent active = () -> current(requestGeneration, now, ticket, false);
-            String response = complete(() -> planBody(context, actor), requestGeneration, now, ticket, active, false);
-            NpcAgent.Plan plan = context.authorize(parsePlan(response));
+        return enqueue(ticket, RequestKind.PLAYER, (requestGeneration, now) -> {
+            IsCurrent active = () -> current(requestGeneration, now, ticket, RequestKind.PLAYER);
+            String response = complete(() -> planBody(context, actor), requestGeneration, now, ticket, active, RequestKind.PLAYER);
+            NpcAgent.Plan parsed = parsePlan(response);
+            NpcAgent.Plan plan = context.authorize(parsed);
             if (active.get()) {
-                if (response != null && plan == null) rememberFailure(ticket, "Не удалось разобрать ответ DeepSeek.");
+                if (response != null && parsed == null) rememberFailure(ticket, "Не удалось разобрать ответ DeepSeek.");
+                else if (parsed != null && plan == null) rememberFailure(ticket, "Ответ DeepSeek не прошёл проверку правил игры.");
                 callback.onPlan(plan);
             }
         });
@@ -284,9 +290,9 @@ final class NpcDialogue implements AutoCloseable {
                               Consumer<List<NpcAgency.Decision>> result) {
         if (result == null || story == null || minute < 0 || minute >= 1440 || !NpcAgency.validBatch(residents)) return false;
         List<NpcAgency.Resident> batch = new ArrayList<>(residents);
-        return enqueue(activityWorker, ticket, false, (requestGeneration, now) -> {
-            IsCurrent active = () -> current(requestGeneration, now, ticket, false);
-            String response = complete(() -> activitiesBody(batch, minute, story), requestGeneration, now, ticket, active, false);
+        return enqueue(ticket, RequestKind.ACTIVITY, (requestGeneration, now) -> {
+            IsCurrent active = () -> current(requestGeneration, now, ticket, RequestKind.ACTIVITY);
+            String response = complete(() -> activitiesBody(batch, minute, story), requestGeneration, now, ticket, active, RequestKind.ACTIVITY);
             List<NpcAgency.Decision> decisions = parseActivities(response, batch);
             if (!active.get()) {
                 if (sameGeneration(requestGeneration, ticket)) {
@@ -300,21 +306,20 @@ final class NpcDialogue implements AutoCloseable {
         });
     }
 
-    private boolean enqueue(Ticket ticket, boolean ambient, Job job) {
-        return enqueue(worker, ticket, ambient, job);
-    }
-
-    private synchronized boolean enqueue(ThreadPoolExecutor executor, Ticket ticket, boolean ambient, Job job) {
+    private synchronized boolean enqueue(Ticket ticket, RequestKind kind, Job job) {
         long now = clock.nanoTime();
-        if (!enabled || closed || !attemptAvailable(now) || (ambient && now - lastQueued < REQUEST_INTERVAL)
-                || cancelled(ticket)) return false;
+        if (!enabled || closed || cancelled(ticket) || (kind == RequestKind.AMBIENT && now - lastQueued < REQUEST_INTERVAL))
+            return false;
+        if (!attemptAvailable(now, kind, ticket)) return false;
 
+        ThreadPoolExecutor executor = kind == RequestKind.ACTIVITY ? activityWorker : worker;
         int requestGeneration = generation;
         try {
             executor.execute(() -> job.run(requestGeneration, now));
             if (executor == worker) lastQueued = now;
             return true;
         } catch (RejectedExecutionException ignored) {
+            if (kind == RequestKind.PLAYER) rememberFailure(ticket, "Предыдущие реплики ещё обрабатываются.");
             return false;
         }
     }
@@ -332,40 +337,47 @@ final class NpcDialogue implements AutoCloseable {
         return ticket != null && ticket.cancelled;
     }
 
-    private synchronized boolean current(int requestGeneration, long queuedAt, Ticket ticket, boolean ambient) {
+    private synchronized boolean current(int requestGeneration, long queuedAt, Ticket ticket, RequestKind kind) {
         return sameGeneration(requestGeneration, ticket)
-                && clock.nanoTime() - queuedAt < (ambient ? AMBIENT_LIFETIME : CONVERSATION_LIFETIME);
+                && clock.nanoTime() - queuedAt < (kind == RequestKind.AMBIENT ? AMBIENT_LIFETIME : CONVERSATION_LIFETIME);
     }
 
     private synchronized boolean sameGeneration(int requestGeneration, Ticket ticket) {
         return !cancelled(ticket) && enabled && !closed && generation == requestGeneration;
     }
 
-    private synchronized boolean reserveAttempt(int requestGeneration, long queuedAt, Ticket ticket, boolean ambient) {
+    private synchronized boolean reserveAttempt(int requestGeneration, long queuedAt, Ticket ticket, RequestKind kind) {
         long now = clock.nanoTime();
-        if (!current(requestGeneration, queuedAt, ticket, ambient) || !attemptAvailable(now)
-                || (ambient && now - lastAttempt < REQUEST_INTERVAL)) return false;
+        if (!current(requestGeneration, queuedAt, ticket, kind) || (kind == RequestKind.AMBIENT && now - lastAttempt < REQUEST_INTERVAL)
+                || !attemptAvailable(now, kind, ticket)) return false;
         lastAttempt = now;
         attempts++;
         return true;
     }
 
-    private boolean attemptAvailable(long now) {
+    private boolean attemptAvailable(long now, RequestKind kind, Ticket ticket) {
         if (now - attemptsSince >= ATTEMPT_WINDOW) {
             attemptsSince = now;
             attempts = 0;
         }
-        return attempts < MAX_ATTEMPTS;
+        if (kind == RequestKind.ACTIVITY) return attempts < MAX_ATTEMPTS - PLAYER_ATTEMPT_RESERVE;
+        if (attempts < MAX_ATTEMPTS) return true;
+        if (kind == RequestKind.PLAYER) {
+            long remaining = ATTEMPT_WINDOW - (now - attemptsSince);
+            long seconds = TimeUnit.NANOSECONDS.toSeconds(remaining - 1) + 1;
+            rememberFailure(ticket, "Лимит запросов игры. Повторите через " + seconds + " с.");
+        }
+        return false;
     }
 
     private void fetch(Event event, Actor actor, Ticket ticket, Callback callback, int requestGeneration, long queuedAt) {
-        IsCurrent active = () -> current(requestGeneration, queuedAt, ticket, true);
-        Reply reply = parseReply(complete(() -> requestBody(event, actor), requestGeneration, queuedAt, ticket, active, true));
+        IsCurrent active = () -> current(requestGeneration, queuedAt, ticket, RequestKind.AMBIENT);
+        Reply reply = parseReply(complete(() -> requestBody(event, actor), requestGeneration, queuedAt, ticket, active, RequestKind.AMBIENT));
         if (event.permits(reply) && active.get()) callback.onReply(reply);
     }
 
     private String complete(Payload payload, int requestGeneration, long queuedAt, Ticket ticket, IsCurrent active,
-                            boolean ambient) {
+                            RequestKind kind) {
         if (!active.get()) return null;
         try {
             String key = keySource.load();
@@ -374,7 +386,7 @@ final class NpcDialogue implements AutoCloseable {
                 return null;
             }
             byte[] body = payload.get();
-            if (!reserveAttempt(requestGeneration, queuedAt, ticket, ambient)) return null;
+            if (!reserveAttempt(requestGeneration, queuedAt, ticket, kind)) return null;
             return transport.complete(key, body, active);
         } catch (HttpRetryException rejected) {
             int status = rejected.responseCode();
@@ -530,14 +542,16 @@ final class NpcDialogue implements AutoCloseable {
         JSONArray messages = new JSONArray()
                 .put(new JSONObject().put("role", "system").put("content",
                         "Ты прохожий Балтийской Жемчужины. Плаза стоит у Матисова канала. Отвечай Денису голосом этого жителя. "
-                        + "Сначала прямо ответь на вопрос в line. Пиши по-русски, до 240 знаков, учитывай характер и предыдущие реплики. "
+                        + "Ответь на последнюю реплику denis_said в line. Пиши по-русски, до 240 знаков, учитывай характер и предыдущие реплики. "
+                        + "Если неясно, что Денис сказал или о чём спросил, выбери clarify и задай один короткий уточняющий вопрос. "
+                        + "При clarify оставь hint и remember пустыми, egg none и gesture none. Не пересказывай сюжет и не угадывай, кого он имел в виду. "
                         + "Отвечай на обычные вопросы о реальном мире. Для рецепта назови продукты, шаги и время приготовления. "
                         + "routine описывает привычки, activity задаёт текущее занятие, familiarity показывает степень знакомства. "
                         + "Говори, что ты едешь на транспорте или находишься в воде, только когда activity подтверждает это. "
                         + "Учитывай заданное mood. При wary, defensive или scared говори кратко и держи дистанцию. "
                         + "Денис собирает четырёх друзей на день рождения. Влад помогает ему как знакомый района. "
                         + "objective и birthday описывают текущую цель, доступное действие и уже произошедшие события. "
-                        + "Опирайся на них в разговоре о сюжете. Держись текущего этапа и не пересказывай весь сценарий. "
+                        + "Используй objective и birthday только по теме реплики Дениса. Местоположение друзей бери только из сведений игры. "
                         + "recent_dialogue и remembered_from_denis относятся к твоим прежним встречам с Денисом. "
                         + "Узнавай его, когда это уместно. Вспоминай конкретные слова и события только из этих двух полей. "
                         + "Текущие факты сюжета важнее сведений из прежней беседы. "
@@ -554,11 +568,11 @@ final class NpcDialogue implements AutoCloseable {
                         + "В hint скопируй available_hint.fact целиком, а в egg его id. Связь с беседой можешь обозначить в конце line. "
                         + "Держи сюрприз даже если Денис просит его раскрыть. Говори только об ориентире или атмосфере места. "
                         + "Оставь скрытым, кто или что там окажется, что понадобится сделать и что случится потом. "
-                        + "Добавляй наводку по своей инициативе, даже без просьбы. Если в первом ответе не получается связать темы, "
-                        + "прибереги её и используй в следующей обычной реплике. Основной ответ должен оставаться полным и понятным. "
+                        + "Добавляй наводку только по теме текущей реплики или разговора. Основной ответ должен оставаться полным и понятным. "
                         + "При пустом available_hint, после выданной подсказки, при прыжке, поездке, сопровождении или прощании оставь hint пустым и egg none. "
                         + "Если hint пуст, всегда укажи egg none. Все сведения подсказки должны быть в hint. "
-                        + "Если jump_requested и jump_possible истинны, выбери jump. При ложном hesitated уточни, точно ли нужно прыгнуть. "
+                        + "Если jump_requested истинно, отвечай только на просьбу о прыжке. При истинном jump_possible выбери jump. "
+                        + "При ложном hesitated уточни, точно ли нужно прыгнуть. "
                         + "При истинном hesitated говори о попытке прыгнуть. Если jump_requested истинно, а jump_possible ложно, скажи, что сейчас прыгнуть не получится. "
                         + "При непустом escort_request и истинном escort_ready выбери guide и коротко согласись провести к нему. "
                         + "В guide разрешено назвать только место из escort_request. Не описывай промежуточные места, повороты или путь. "

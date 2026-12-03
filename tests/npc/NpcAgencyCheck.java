@@ -251,16 +251,20 @@ public final class NpcAgencyCheck {
         }, () -> 0L)) {
             dialogue.setEnabled(true);
             NpcAgent.Context context = conversation();
-            for (int i = 0; i < 19; i++) {
+            for (int i = 0; i < 20; i++) {
+                if (i == 15) {
+                    check(!dialogue.requestActivities(residents(), 675, STORY, null, decisions -> {}),
+                            "background activities cannot take the remaining player budget");
+                }
                 CountDownLatch answered = new CountDownLatch(1);
                 check(dialogue.requestPlan(context, NpcDialogue.Actor.MIRA, null, plan -> answered.countDown())
                         && answered.await(2, TimeUnit.SECONDS), "normal turns use the configured attempt window");
             }
-            CountDownLatch answered = new CountDownLatch(1);
-            check(dialogue.requestActivities(residents(), 675, STORY, null, decisions -> answered.countDown())
-                    && answered.await(2, TimeUnit.SECONDS), "the last remaining attempt can carry agency decisions");
-            check(attempts.get() == 20 && !dialogue.requestPlan(context, NpcDialogue.Actor.MIRA, null, plan -> {}),
-                    "the agency attempt counts toward the same twenty-request ceiling");
+            NpcDialogue.Ticket limited = new NpcDialogue.Ticket();
+            check(attempts.get() == 20 && !dialogue.requestPlan(context, NpcDialogue.Actor.MIRA, limited, plan -> {}),
+                    "the 21st attempt is denied locally without reaching the provider");
+            check(limited.failure != null && limited.failure.contains("игры") && limited.failure.contains("300 с"),
+                    "a local limit gives the remaining wait rather than blaming the provider");
         }
     }
 

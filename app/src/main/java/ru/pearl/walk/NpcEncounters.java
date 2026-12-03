@@ -323,7 +323,7 @@ final class NpcEncounters implements AutoCloseable {
                 drive ? place : "", location.driveReady, location.topic);
         VoiceTurn turn = new VoiceTurn(context, epoch, destination, route);
         if (!dialogue.requestPlan(context, conversation.resident, turn.ticket, turn::complete)) {
-            showVoiceStatus("DeepSeek занят. Попробуйте чуть позже.");
+            showVoiceStatus(turn.ticket.failure == null ? "Реплика пока не отправлена. Попробуйте чуть позже." : turn.ticket.failure);
             return false;
         }
         conversation.idle = DIALOGUE_IDLE_SECONDS;

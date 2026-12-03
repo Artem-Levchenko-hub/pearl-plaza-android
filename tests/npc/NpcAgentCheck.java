@@ -403,7 +403,7 @@ public final class NpcAgentCheck {
         });
         try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear)) {
             encounters.setRemoteEnabled(true, true);
-            check(ask(encounters, 0f, 0f, "Можешь прыгнуть?").endsWith("А зачем прыгать посреди улицы?"),
+            check(ask(encounters, 0f, 0f, "Мира, попрыгай!").endsWith("А зачем прыгать посреди улицы?"),
                     "the model expresses hesitation");
             for (int i = 0; i < 24; i++) {
                 npcs.step(.05f, 0f, 0f, 0f, true);
@@ -420,7 +420,7 @@ public final class NpcAgentCheck {
                 check(Math.abs(lev.y) < .001f, "an unaddressed NPC never jumps");
             }
             check(peak > .38f && Math.abs(mira.y) < .001f, "the addressed NPC takes off and lands on the floor");
-            check(encounters.hearPlayer(0f, 0f, 0f, "Не прыгай"), "negative request is still sent as dialogue");
+            check(encounters.hearPlayer(0f, 0f, 0f, "Не надо попрыгать"), "negative request is still sent as dialogue");
             settle(encounters, 0f, 0f);
             check(encounters.pollSpokenReply() == null && calls.get() == 3, "an unauthorized jump plan is rejected");
         }
@@ -756,6 +756,69 @@ public final class NpcAgentCheck {
                 "the school hint preserves its surprise");
     }
 
+    private static void publicMapNamesAreSpoken() throws Exception {
+        String[][] routes = {
+                {"Где фудкорт?", "Фудкорт на третьем этаже Плазы."},
+                {"Где школа 547?", "Школа №547 на улице Адмирала Коновалова."},
+                {"Где Декатлон?", "Декатлон рядом с Петергофским шоссе."},
+                {"Где улица Адмирала Коновалова?", "Улица Адмирала Коновалова рядом с Плазой."}
+        };
+        for (String[] route : routes) {
+            NpcAgent.Context question = context(route[0], NpcAgent.Mood.CALM, false, false, null);
+            NpcAgent.Plan answer = request(question, new AtomicReference<>(), plan("talk", "none", route[1]));
+            check(answer != null && answer.line.equals(route[1]), "an ordinary place name must be spoken: " + route[0]);
+        }
+    }
+
+    private static void aRuleRejectionIsNotAFormatError() throws Exception {
+        String content = plan("talk", "none", "Во дворе школы №547 тебя ждёт слон.");
+        NpcDialogue.Ticket ticket = new NpcDialogue.Ticket();
+        CountDownLatch completed = new CountDownLatch(1);
+        AtomicReference<NpcAgent.Plan> accepted = new AtomicReference<>();
+        try (NpcDialogue dialogue = scripted(new AtomicInteger(), request -> content)) {
+            dialogue.setEnabled(true);
+            NpcAgent.Context question = context("Что во дворе школы?", NpcAgent.Mood.CALM, false, false, null);
+            check(dialogue.requestPlan(question, NpcDialogue.Actor.MIRA, ticket, reply -> {
+                accepted.set(reply);
+                completed.countDown();
+            }) && completed.await(2, TimeUnit.SECONDS), "check the reply after receiving a valid plan");
+            check(NpcDialogue.parsePlan(content) != null && accepted.get() == null, "the reply is structured but reveals a surprise");
+            check(ticket.failure != null && ticket.failure.contains("игры"), "a rule rejection reports the game as its source");
+        }
+    }
+
+    private static void explicitJumpCannotBecomePlotAdvice() throws Exception {
+        AtomicReference<JSONObject> sent = new AtomicReference<>();
+        NpcAgent.Context ready = new NpcAgent.Context("Мира, попрыгай!",
+                NpcAgent.Story.fromBirthday(BirthdayScenario.Stage.MARK, false), 0, false, false, NpcAgent.Action.TALK,
+                new NpcMemory().recall(NpcDialogue.Actor.MIRA), EasterEggCheckpoint.CLINIC,
+                NpcAgent.Mood.CALM, "Гуляю.", 1, true);
+        check(ready.jumpRequested && ready.jumpPossible, "the reported phrase is recognized as a jump command");
+        for (String negative : new String[]{"Не попрыгай", "Не надо попрыгать", "Произнеси слово попрыгай"}) {
+            check(!NpcAgent.permitsJump(negative, NpcAgent.Action.TALK), "no movement for a refusal or quotation: " + negative);
+        }
+        check(request(ready, sent, plan("talk", "none", "Марк в парке.")) == null,
+                "the accepted jump cannot be redirected to the current goal");
+        check(turn(sent.get()).isNull("available_hint"), "the jump gets no unsolicited local hint");
+        check(request(ready, sent, plan("jump", "none", "Хочешь, чтобы я подпрыгнула?")) != null,
+                "the NPC can ask for confirmation in response to the jump request");
+    }
+
+    private static void unclearSpeechCanBeClarifiedWithoutAHint() throws Exception {
+        AtomicReference<JSONObject> sent = new AtomicReference<>();
+        NpcAgent.Context unclear = new NpcAgent.Context("А это там... ну как его",
+                NpcAgent.Story.fromBirthday(BirthdayScenario.Stage.MARK, false), 0, false, false, NpcAgent.Action.TALK,
+                new NpcMemory().recall(NpcDialogue.Actor.MIRA), EasterEggCheckpoint.CLINIC);
+        String question = "Ты про какое место?";
+        NpcAgent.Plan reply = request(unclear, sent, plan("clarify", NpcDialogue.hintId(EasterEggCheckpoint.CLINIC),
+                question, EasterEggCheckpoint.CLINIC.hint, "ну как его", "nod"));
+        check(reply != null && reply.line.equals(question) && reply.hint.isEmpty()
+                        && reply.remember.isEmpty() && reply.gesture == NpcAgent.Gesture.NONE,
+                "unclear speech can get a single provider question without a clue, memory update, or action");
+        check(schema(sent.get()).getJSONObject("properties").getJSONObject("action").getJSONArray("enum")
+                .toList().contains("clarify"), "the provider can choose to clarify the request");
+    }
+
     private static void anAvailableEscortCannotBecomeDirections() throws Exception {
         AtomicReference<JSONObject> sent = new AtomicReference<>();
         NpcAgent.Context ready = new NpcAgent.Context("Проводи меня до Влада",
@@ -771,6 +834,10 @@ public final class NpcAgentCheck {
     }
 
     public static void main(String[] args) throws Exception {
+        publicMapNamesAreSpoken();
+        aRuleRejectionIsNotAFormatError();
+        explicitJumpCannotBecomePlotAdvice();
+        unclearSpeechCanBeClarifiedWithoutAHint();
         hintCannotInventTheDiscovery();
         anAvailableEscortCannotBecomeDirections();
         playerToneRequiresDirectSpeech();
