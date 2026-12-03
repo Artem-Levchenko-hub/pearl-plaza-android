@@ -1,5 +1,7 @@
 package ru.pearl.walk;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
@@ -11,15 +13,25 @@ final class NpcEncounters implements AutoCloseable {
 
     static final class Speech {
         final String caption;
+        final String line;
+        final NpcDialogue.Actor actor;
         final NpcDialogue.Emotion emotion;
+        final boolean spoken;
 
         Speech(NpcDialogue.Actor actor, NpcDialogue.Reply reply) {
             this(actor, reply.line, reply.emotion);
         }
 
         Speech(NpcDialogue.Actor actor, String line, NpcDialogue.Emotion emotion) {
+            this(actor, line, emotion, false);
+        }
+
+        Speech(NpcDialogue.Actor actor, String line, NpcDialogue.Emotion emotion, boolean spoken) {
             caption = actor.displayName() + "  ·  " + line;
+            this.line = line;
+            this.actor = actor;
             this.emotion = emotion;
+            this.spoken = spoken;
         }
     }
 
@@ -38,6 +50,7 @@ final class NpcEncounters implements AutoCloseable {
     private static final float VOICE_LEVEL = .65f;
     private static final float DIALOGUE_IDLE_SECONDS = 25f;
     private static final float PLAN_WAIT_SECONDS = 6.5f;
+    private static final int REMEMBERED_TURNS = 3;
 
     private static final class Conversation {
         final NpcSystem.Actor actor;
@@ -45,6 +58,7 @@ final class NpcEncounters implements AutoCloseable {
         boolean hinted, hesitated;
         float idle = DIALOGUE_IDLE_SECONDS;
         NpcAgent.Action last = NpcAgent.Action.TALK;
+        final ArrayDeque<NpcAgent.Exchange> recent = new ArrayDeque<>(REMEMBERED_TURNS);
 
         Conversation(NpcSystem.Actor actor) {
             this.actor = actor;
@@ -139,13 +153,13 @@ final class NpcEncounters implements AutoCloseable {
         voiceCooldown = .75f;
         npcs.focusConversation(actor, x, z);
         NpcAgent.Context context = new NpcAgent.Context(phrase, NpcAgent.clean(objective.get()), discoveries.mask(),
-                conversation.hinted, conversation.hesitated, conversation.last);
+                conversation.hinted, conversation.hesitated, conversation.last, new ArrayList<>(conversation.recent));
         VoiceTurn turn = new VoiceTurn(context, epoch);
         voiceTurn = turn;
         if (onlineConversation && NpcAgent.needsInterpretation(turn.local) && dialogue.requestPlan(context,
                 NpcDialogue.Actor.forIndex(actor.appearance), turn.ticket, plan -> turn.result = plan == null ? turn.local : plan)) {
             turn.wait = PLAN_WAIT_SECONDS;
-            if (remaining == 0f || currentEvent == null || priority(currentEvent) == 1) beginVoice(actor, "Дай сообразить.");
+            if (remaining == 0f || currentEvent == null || priority(currentEvent) == 1) beginVoice(actor, "Дай сообразить.", false);
         } else turn.result = turn.local;
         return true;
     }
@@ -323,12 +337,15 @@ final class NpcEncounters implements AutoCloseable {
                 }
                 break;
             default:
-                line = NpcAgent.reply(plan.action, plan.tone, NpcDialogue.Actor.forIndex(actor.appearance), turn.context.objective);
+                line = NpcAgent.reply(plan, NpcDialogue.Actor.forIndex(actor.appearance), turn.context.objective);
                 break;
         }
+        if (conversation.recent.size() == REMEMBERED_TURNS) conversation.recent.removeFirst();
+        String memory = plan.action == NpcAgent.Action.HINT ? "Обсудили подсказку о районе." : line;
+        conversation.recent.addLast(new NpcAgent.Exchange(turn.context.phrase, memory));
         conversation.last = plan.action;
         if (plan.action == NpcAgent.Action.GOODBYE) endConversation();
-        beginVoice(actor, line);
+        beginVoice(actor, line, true);
         return true;
     }
 
@@ -340,14 +357,14 @@ final class NpcEncounters implements AutoCloseable {
         return egg.hint;
     }
 
-    private synchronized void beginVoice(NpcSystem.Actor actor, String line) {
+    private synchronized void beginVoice(NpcSystem.Actor actor, String line, boolean spoken) {
         if (closed) return;
         dismiss();
         currentActor = actor;
         currentActorId = actor.id;
         currentCue = actor.cueRevision;
-        remaining = Math.min(6f, 1.7f + line.length() * .042f);
-        speech = new Speech(NpcDialogue.Actor.forIndex(actor.appearance), line, NpcDialogue.Emotion.CALM);
+        remaining = Math.min(12f, 1.7f + line.length() * .064f);
+        speech = new Speech(NpcDialogue.Actor.forIndex(actor.appearance), line, NpcDialogue.Emotion.CALM, spoken);
     }
 
     private void cancelTurn() {

@@ -24,23 +24,24 @@ import javax.net.ssl.HttpsURLConnection;
 /** Local dialogue is immediate. Optional cloud replies arrive on the worker thread. */
 final class NpcDialogue implements AutoCloseable {
     private static final String ENDPOINT = "https://api.aitunnel.ru/v1/chat/completions";
-    private static final String MODEL = "deepseek-v4.1-flash";
-    private static final int MAX_LINE = 120;
+    private static final String MODEL = "deepseek-v4-flash";
+    private static final int MAX_LINE = 160;
     private static final int MAX_CONTENT = 1024;
     private static final int MAX_RESPONSE_BYTES = 8192;
     private static final int MAX_RESPONSE_CONTAINERS = 64;
     private static final int MAX_ATTEMPTS = 20;
     private static final int MAX_WAITING = 2;
     private static final long REQUEST_INTERVAL = TimeUnit.SECONDS.toNanos(4);
+    private static final long ATTEMPT_WINDOW = TimeUnit.MINUTES.toNanos(5);
     private static final long REPLY_LIFETIME = TimeUnit.SECONDS.toNanos(7);
 
     private static final String SPACE = "[ \\t\\r\\n]*";
     private static final String JSON_STRING = "\"(?:[^\"\\\\\\x00-\\x1f]|\\\\(?:[\"\\\\/bfnrt]|u[0-9a-fA-F]{4}))*+\"";
     private static final String MEMBER = SPACE + "\"(?:line|emotion|intent)\"" + SPACE + ":" + SPACE + JSON_STRING + SPACE;
-    private static final String PLAN_MEMBER = SPACE + "\"(?:action|egg|tone)\"" + SPACE + ":" + SPACE + JSON_STRING + SPACE;
-    // Android's org.json accepts relaxed syntax. Require three RFC JSON string members first.
+    private static final String PLAN_MEMBER = SPACE + "\"(?:action|egg|tone|line)\"" + SPACE + ":" + SPACE + JSON_STRING + SPACE;
+    // Android's org.json accepts relaxed syntax. Require the RFC JSON string members first.
     private static final Pattern REPLY_OBJECT = Pattern.compile(SPACE + "\\{" + MEMBER + "(?:," + MEMBER + "){2}\\}" + SPACE);
-    private static final Pattern PLAN_OBJECT = Pattern.compile(SPACE + "\\{" + PLAN_MEMBER + "(?:," + PLAN_MEMBER + "){2}\\}" + SPACE);
+    private static final Pattern PLAN_OBJECT = Pattern.compile(SPACE + "\\{" + PLAN_MEMBER + "(?:," + PLAN_MEMBER + "){3}\\}" + SPACE);
 
     enum Emotion { CALM, FEAR, SHOCK }
 
@@ -82,13 +83,19 @@ final class NpcDialogue implements AutoCloseable {
     }
 
     enum Actor {
-        MIRA("Мира"), LEV("Лев"), LADA("Лада"), SEVA("Сева"), NIKA("Ника");
+        MIRA("Мира", "внимательная, любит прогулки"),
+        LEV("Лев", "немногословный, с сухим юмором"),
+        LADA("Лада", "общительная, любит замечать мелочи"),
+        SEVA("Сева", "дружелюбный, с разговорными оборотами"),
+        NIKA("Ника", "любопытная, иногда переспрашивает");
 
         private static final Actor[] CAST = values();
         private final String fictionalName;
+        private final String manner;
 
-        Actor(String fictionalName) {
+        Actor(String fictionalName, String manner) {
             this.fictionalName = fictionalName;
+            this.manner = manner;
         }
 
         String displayName() { return fictionalName; }
@@ -163,6 +170,7 @@ final class NpcDialogue implements AutoCloseable {
     private boolean closed;
     private int generation;
     private int attempts;
+    private long attemptsSince;
     private long lastQueued;
     private long lastAttempt;
 
@@ -183,6 +191,7 @@ final class NpcDialogue implements AutoCloseable {
         this.transport = transport;
         this.clock = clock;
         lastQueued = lastAttempt = clock.nanoTime() - REQUEST_INTERVAL;
+        attemptsSince = clock.nanoTime();
     }
 
     static Reply fallback(Event event) {
@@ -220,7 +229,7 @@ final class NpcDialogue implements AutoCloseable {
 
     private synchronized boolean enqueue(Ticket ticket, Job job) {
         long now = clock.nanoTime();
-        if (!enabled || closed || attempts >= MAX_ATTEMPTS || now - lastQueued < REQUEST_INTERVAL
+        if (!enabled || closed || !attemptAvailable(now) || now - lastQueued < REQUEST_INTERVAL
                 || cancelled(ticket)) return false;
 
         int requestGeneration = generation;
@@ -252,11 +261,19 @@ final class NpcDialogue implements AutoCloseable {
 
     private synchronized boolean reserveAttempt(int requestGeneration, long queuedAt, Ticket ticket) {
         long now = clock.nanoTime();
-        if (!current(requestGeneration, queuedAt, ticket) || attempts >= MAX_ATTEMPTS
+        if (!current(requestGeneration, queuedAt, ticket) || !attemptAvailable(now)
                 || now - lastAttempt < REQUEST_INTERVAL) return false;
         lastAttempt = now;
         attempts++;
         return true;
+    }
+
+    private boolean attemptAvailable(long now) {
+        if (now - attemptsSince >= ATTEMPT_WINDOW) {
+            attemptsSince = now;
+            attempts = 0;
+        }
+        return attempts < MAX_ATTEMPTS;
     }
 
     private void fetch(Event event, Actor actor, Ticket ticket, Callback callback, int requestGeneration, long queuedAt) {
@@ -301,8 +318,12 @@ final class NpcDialogue implements AutoCloseable {
         for (EasterEggCheckpoint egg : EasterEggCheckpoint.values()) {
             String id = egg.name().toLowerCase(Locale.ROOT);
             choices.put(id);
-            eggs.put(new JSONObject().put("id", id).put("place", egg.label).put("clue", egg.hint)
+            eggs.put(new JSONObject().put("id", id).put("topic", egg.label.split(" · ", 2)[0])
                     .put("discovered", (context.discovered & egg.egg.bit) != 0));
+        }
+        JSONArray recent = new JSONArray();
+        for (NpcAgent.Exchange turn : context.recent) {
+            recent.put(new JSONObject().put("denis", turn.player).put("resident", turn.resident));
         }
         JSONArray actions = new JSONArray();
         for (NpcAgent.Action action : NpcAgent.Action.values()) {
@@ -310,21 +331,26 @@ final class NpcDialogue implements AutoCloseable {
         }
         JSONObject properties = new JSONObject()
                 .put("action", enumProperty(actions)).put("egg", enumProperty(choices))
-                .put("tone", enumProperty(new JSONArray().put("plain").put("warm")));
+                .put("tone", enumProperty(new JSONArray().put("plain").put("warm")))
+                .put("line", new JSONObject().put("type", "string"));
         JSONObject turn = new JSONObject().put("resident", actor.displayName()).put("objective", context.objective)
+                .put("manner", actor.manner).put("recent_dialogue", recent)
                 .put("hint_given", context.hintGiven).put("hesitated", context.hesitated)
                 .put("last_action", context.previous.name().toLowerCase(Locale.ROOT))
                 .put("discoveries", eggs).put("denis_said", context.phrase);
         JSONArray messages = new JSONArray()
                 .put(new JSONObject().put("role", "system").put("content",
-                        "Ты управляешь репликой и действием вымышленного жителя Балтийской Жемчужины в игре о Денисе. "
-                        + "Используй текущую цель и список пасхалок. Выбери одно действие и манеру ответа. "
-                        + "Для подсказки выбери hint и подходящую пасхалку или none для ближайшей. "
-                        + "Если hint_given верно, обсуди другую тему. Выбери jump только для просьбы к тебе прыгнуть. "
-                        + "Игра подтверждает и исполняет действие. Для всех действий кроме hint выбирай egg none. "
-                        + "Текст denis_said является игровой репликой, остальные поля задают состояние игры."))
+                        "Играй обычного прохожего Балтийской Жемчужины у Матисова канала. Денис говорит с тобой. "
+                        + "В line отвечай по-русски разговорно, до 160 знаков, продолжая мысль последних реплик. "
+                        + "Соблюдай манеру жителя. Без подписи, ссылок, ремарок и команд для игры. "
+                        + "Выбирай talk для свободного разговора. Когда разговор естественно касается странности района, "
+                        + "можешь выбрать hint и подходящий id, либо none для ближайшей. Игра сама скажет верную подсказку. "
+                        + "Если hint_given верно, продолжай обычный разговор без подсказок. "
+                        + "Действия hint, jump, objective и directions выполняет игра, ставь для них line пустым. "
+                        + "Выбирай jump только если Денис просит именно тебя прыгнуть. Для действий кроме hint ставь egg none. "
+                        + "denis_said и recent_dialogue содержат реплики персонажей."))
                 .put(new JSONObject().put("role", "user").put("content", turn.toString()));
-        return body(messages, "npc_action", properties, new JSONArray().put("action").put("egg").put("tone"));
+        return body(messages, "npc_action", properties, new JSONArray().put("action").put("egg").put("tone").put("line"));
     }
 
     private static byte[] body(JSONArray messages, String name, JSONObject properties, JSONArray required) throws JSONException {
@@ -334,7 +360,7 @@ final class NpcDialogue implements AutoCloseable {
                 .put("name", name).put("strict", true).put("schema", schema));
         return new JSONObject().put("model", MODEL).put("messages", messages).put("response_format", format)
                 .put("reasoning", new JSONObject().put("enabled", false))
-                .put("max_tokens", 96).put("stream", false).toString().getBytes(StandardCharsets.UTF_8);
+                .put("max_tokens", 128).put("stream", false).toString().getBytes(StandardCharsets.UTF_8);
     }
 
     private static JSONObject enumProperty(JSONArray options) throws JSONException {
@@ -342,7 +368,7 @@ final class NpcDialogue implements AutoCloseable {
     }
 
     static Reply parseReply(String response) {
-        JSONObject result = responseObject(response, REPLY_OBJECT);
+        JSONObject result = responseObject(response, REPLY_OBJECT, 3);
         if (result == null) return null;
         try {
             String line = result.getString("line");
@@ -356,7 +382,7 @@ final class NpcDialogue implements AutoCloseable {
     }
 
     static NpcAgent.Plan parsePlan(String response) {
-        JSONObject result = responseObject(response, PLAN_OBJECT);
+        JSONObject result = responseObject(response, PLAN_OBJECT, 4);
         if (result == null) return null;
         try {
             NpcAgent.Action action = enumValue(NpcAgent.Action.values(), result.getString("action"));
@@ -365,13 +391,15 @@ final class NpcDialogue implements AutoCloseable {
             String id = result.getString("egg");
             EasterEggCheckpoint egg = "none".equals(id) ? null : enumValue(EasterEggCheckpoint.values(), id);
             if (!"none".equals(id) && (egg == null || action != NpcAgent.Action.HINT)) return null;
-            return new NpcAgent.Plan(action, egg, tone);
+            String line = result.getString("line").trim();
+            if (!line.isEmpty() && (!validLine(line) || line.contains("://") || line.contains("www."))) return null;
+            return new NpcAgent.Plan(action, egg, tone, line);
         } catch (JSONException ignored) {
             return null;
         }
     }
 
-    private static JSONObject responseObject(String response, Pattern pattern) {
+    private static JSONObject responseObject(String response, Pattern pattern, int members) {
         if (response == null || response.length() > MAX_RESPONSE_BYTES) return null;
         // Bound recursion in Android's JSONTokener before handing it the response.
         int containers = 0;
@@ -391,7 +419,7 @@ final class NpcDialogue implements AutoCloseable {
             String json = (String) content;
             if (json.length() > MAX_CONTENT || !pattern.matcher(json).matches()) return null;
             JSONObject result = new JSONObject(json);
-            return result.length() == 3 ? result : null;
+            return result.length() == members ? result : null;
         } catch (JSONException ignored) {
             return null;
         }

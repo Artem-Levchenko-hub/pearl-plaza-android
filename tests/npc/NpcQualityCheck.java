@@ -282,7 +282,7 @@ final class NpcQualityCheck {
             for (int i = 0; i < 50; i++) ask(dialogue, approvals);
             waitFor(() -> approvals.get() == 1);
             check(requests.get() == 1, "only one mock request in the first rate window");
-            check(body.get().getString("model").equals("deepseek-v4.1-flash"), "model is preserved");
+            check(body.get().getString("model").equals("deepseek-v4-flash"), "use budget DeepSeek V4 Flash");
             JSONObject schema = body.get().getJSONObject("response_format").getJSONObject("json_schema")
                     .getJSONObject("schema").getJSONObject("properties");
             check(schema.getJSONObject("line").getJSONArray("enum").length() == 3 &&

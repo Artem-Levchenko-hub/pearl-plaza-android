@@ -16,6 +16,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.text.InputFilter;
 import android.text.InputType;
 import android.text.Layout;
 import android.text.StaticLayout;
@@ -47,6 +48,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private static final String[] LIVE_POSE_FIELDS={"x","y","z","yaw","heading","pitch","cameraDistance"};
     private GLSurfaceView surface;
     private NpcVoiceInput voiceInput;
+    private NpcSpokenOutput npcOutput;
+    private NpcEncounters.Speech lastNpcSpeech;
     private boolean voiceEnabled,voicePermissionPrompted,lastVoiceNearby;
     private long nextVoiceCheck;
     private Scene scene;
@@ -119,7 +122,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         int captured=saved.getInt("territoryProgress",0);
         scene.couriers.progress.restore(state==null?captured:state.getInt("territoryProgress",captured));
         voiceEnabled=saved.getBoolean("voiceEnabled",true);
-        scene.voiceDetectionEnabled=voiceEnabled;
+        scene.voiceDetectionEnabled=true;
         float savedHour=saved.getFloat("dayHour",DayCycle.DEFAULT_HOUR);
         scene.day.setHour(state==null?savedHour:state.getFloat("dayHour",savedHour));
         int savedHealth=saved.getInt("health",HeroVitals.MAX_HEALTH);
@@ -144,6 +147,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         profile=new RenderProfile(memory.isLowRamDevice());
         profile.setDetailMode(saved.getBoolean("detailGraphics",false));
         controls=new Controls(this,scene);
+        npcOutput=new NpcSpokenOutput(this);
         voiceInput=new NpcVoiceInput(this,new NpcVoiceInput.Listener(){
             @Override public void onStatus(NpcVoiceInput.Status status){
                 controls.voiceStatus=status;
@@ -375,7 +379,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             return true;
         });
         birthdayAudio.stop();denisVoice.pause();motorcycleAmbience.pause();hallMusic.stop();hallDoorAudio.pause();
-        stopVoice();resetInteraction();applyProfile();nextFrame();
+        stopVoice();stopNpcSpeech();resetInteraction();applyProfile();nextFrame();
         dialog.setOnDismissListener(d->{
             if(panel!=dialog)return;
             panel=null;
@@ -449,9 +453,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 :"Пусто · клинки в центральной галерее";
         String mode=scene.territoryMode()?"Захват территорий · включён":"Захват территорий · выключен";
         SharedPreferences prefs=getPreferences(MODE_PRIVATE);
-        boolean online=prefs.getBoolean("npcRemote",false)&&prefs.getBoolean("npcAgentSpeech",false);
-        String voiceMode=voiceEnabled?"Голос рядом · автоматически":"Голос рядом · выключен";
-        String[] options={item,mode,online?"Диалоги AITunnel · включены":"Диалоги AITunnel · выключены",voiceMode,"Графика","Обновления игры"};
+        boolean online=prefs.getBoolean("npcAgentSpeech",false);
+        String voiceMode=voiceEnabled?"Микрофон рядом · автоматически":"Микрофон рядом · выключен";
+        String[] options={item,mode,online?"DeepSeek · ключ сохранён":"DeepSeek · подключить ключ",voiceMode,"Графика","Обновления игры"};
         if(scene.birthday.hasTamedMark()){
             options=Arrays.copyOf(options,options.length+1);
             options[options.length-1]=SERYOGA_NOTE_TITLE;
@@ -492,8 +496,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     private void showVoiceSettings(){
-        openPanel(new AlertDialog.Builder(this).setTitle("Голос рядом")
-                .setMessage("Игра включает микрофон рядом с выжившими в пределах пяти метров. Распознавание речи работает на устройстве.")
+        openPanel(new AlertDialog.Builder(this).setTitle("Микрофон рядом")
+                .setMessage("Распознавание работает на устройстве, когда рядом есть собеседник. Ввести реплику можно кнопкой «Поговорить».")
                 .setPositiveButton("Включить",(dialog,id)->setVoiceEnabled(true))
                 .setNegativeButton("Выключить",(dialog,id)->setVoiceEnabled(false))
                 .setNeutralButton("К игре",null).create());
@@ -501,16 +505,59 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
 
     private void setVoiceEnabled(boolean enabled){
         voiceEnabled=enabled;
-        scene.voiceDetectionEnabled=enabled;
         voicePermissionPrompted=false;
         nextVoiceCheck=0;
         getPreferences(MODE_PRIVATE).edit().putBoolean("voiceEnabled",enabled).apply();
         if(!enabled)stopVoice();
     }
 
-    private boolean canOpenVoice(){
-        return voiceEnabled&&active&&hasSurface&&panel==null&&!inCutscene()&&hasWindowFocus()
+    private boolean canTalkToNpc(){
+        return active&&hasSurface&&panel==null&&!inCutscene()&&hasWindowFocus()
                 &&scene.ready&&scene.voiceNearby&&scene.vitals.alive();
+    }
+
+    private boolean canOpenVoice(){
+        return voiceEnabled&&canTalkToNpc()&&!npcOutput.isSpeaking();
+    }
+
+    private void showNpcMessage(){
+        if(!canTalkToNpc())return;
+        EditText input=new EditText(this);
+        input.setHint("Реплика Дениса");
+        input.setSingleLine(true);
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(240)});
+        input.setSaveEnabled(false);
+        String[] message={null};
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Поговорить с прохожим")
+                .setView(input)
+                .setPositiveButton("Сказать",(d,id)->message[0]=input.getText().toString().trim())
+                .setNegativeButton("К игре",null).create();
+        openPanel(dialog,()->{
+            // Submit after the panel's input reset.
+            if(message[0]!=null&&!message[0].isEmpty())controls.post(()->scene.queueVoicePhrase(message[0]));
+        });
+        input.requestFocus();
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+    }
+
+    private void updateNpcSpeech(boolean available){
+        if(!available||!canTalkToNpc()){
+            stopNpcSpeech();
+            return;
+        }
+        NpcEncounters.Speech speech=scene.encounters.speech();
+        if(speech==lastNpcSpeech)return;
+        lastNpcSpeech=speech;
+        if(speech==null)return;
+        stopNpcSpeech();
+        if(speech.spoken){
+            voiceInput.setListening(false);
+            npcOutput.play(speech.line,speech.actor.ordinal());
+        }
+    }
+
+    private void stopNpcSpeech(){
+        if(npcOutput!=null&&npcOutput.isSpeaking())npcOutput.stop();
     }
 
     private boolean hasVoicePermission(){
@@ -525,7 +572,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
 
     private void updateVoiceInput(){
         if(!canOpenVoice()){
-            stopVoice();
+            voiceInput.setListening(false);
             return;
         }
         if(hasVoicePermission()){
@@ -547,8 +594,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     private void setNpcRemote(boolean enabled){
-        getPreferences(MODE_PRIVATE).edit().putBoolean("npcRemote",enabled)
-                .putBoolean("npcAgentSpeech",enabled).apply();
+        getPreferences(MODE_PRIVATE).edit().putBoolean("npcAgentSpeech",enabled).apply();
         scene.encounters.setRemoteEnabled(active&&enabled,enabled);
     }
 
@@ -558,11 +604,11 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         input.setSingleLine(true);
         input.setSaveEnabled(false);
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Диалоги DeepSeek через AITunnel")
-            .setMessage("Подсказки и действия доступны офлайн. При включении онлайн-диалогов AITunnel получает вымышленное имя, игровые сведения и распознанный текст реплик, которым нужно толкование. Распознавание аудио происходит на устройстве.\n\n"
-                    + "Оставь поле пустым, чтобы включить диалоги с сохранённым ключом.")
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("DeepSeek V4 Flash через AITunnel")
+            .setMessage("Прохожие разговаривают и без ключа. После настройки DeepSeek получает вымышленное имя, игровые сведения и текст нескольких реплик для свободного разговора. Микрофон распознаёт речь на устройстве.\n\n"
+                    + "Ключ сохраняется в Android Keystore. Оставь поле пустым, чтобы использовать уже сохранённый ключ.")
             .setView(input)
-            .setPositiveButton("Сохранить и включить",null)
+            .setPositiveButton("Подключить",null)
             .setNeutralButton("Удалить ключ",(d,id)->{
                 setNpcRemote(false);
                 keyWork.execute(()->{
@@ -570,13 +616,12 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                     runOnUiThread(()->{if(!isDestroyed())Toast.makeText(this,removed?"Ключ удалён":"Не удалось удалить ключ",Toast.LENGTH_SHORT).show();});
                 });
             })
-            .setNegativeButton("Выключить",(d,id)->setNpcRemote(false)).create();
+            .setNegativeButton("Закрыть",null).create();
         openPanel(dialog);
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String key=input.getText().toString();
             boolean useSaved=key.trim().isEmpty();
-            setNpcRemote(false);
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
@@ -729,6 +774,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 case KeyEvent.KEYCODE_I:
                     if(event.getRepeatCount()==0)showInventory();
                     return true;
+                case KeyEvent.KEYCODE_Y:
+                    if(!canTalkToNpc())break;
+                    if(event.getRepeatCount()==0)showNpcMessage();
+                    return true;
                 case KeyEvent.KEYCODE_F2:
                     if(event.getRepeatCount()==0)showBirthdayCheckpoints();
                     return true;
@@ -807,7 +856,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             immersive();
         }else if(controls!=null){
             denisVoice.pause();motorcycleAmbience.pause();
-            stopVoice();
+            stopVoice();stopNpcSpeech();
             mouseDrag.reset();
             controls.reset();
         }
@@ -846,7 +895,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         scene.resetPresentationTime();surface.onResume();active=true;nextVoiceCheck=0;resetInteraction();
         displayManager.registerDisplayListener(this,null);
         SharedPreferences prefs=getPreferences(MODE_PRIVATE);
-        scene.encounters.setRemoteEnabled(prefs.getBoolean("npcRemote",false),prefs.getBoolean("npcAgentSpeech",false));
+        boolean online=prefs.getBoolean("npcAgentSpeech",false);
+        scene.encounters.setRemoteEnabled(online,online);
         if(Build.VERSION.SDK_INT>=29)stopThermal=ThermalApi29.start(this);
         refreshDisplay();applyProfile();nextFrame();
     }
@@ -855,7 +905,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         denisVoice.pause();motorcycleAmbience.pause();
         hallMusic.stop();
         hallDoorAudio.pause();
-        active=false;stopVoice();displayManager.unregisterDisplayListener(this);
+        active=false;stopVoice();stopNpcSpeech();displayManager.unregisterDisplayListener(this);
         scene.encounters.setRemoteEnabled(false);
         if(stopThermal!=null){stopThermal.run();stopThermal=null;}
         applyProfile();nextFrame();resetInteraction();surface.onPause();
@@ -873,6 +923,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         if(hallDoorAudio!=null)hallDoorAudio.release();
         if(updates!=null)updates.close();
         if(voiceInput!=null)voiceInput.close();
+        if(npcOutput!=null)npcOutput.close();
         if(scene!=null){scene.audio.release();scene.encounters.close();}
         keyWork.shutdown();
         super.onDestroy();
@@ -988,6 +1039,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                     spoken=boat==null?scene.ambientStoryCaption():boat.speaker+": "+boat.text;
                 }
             }
+            updateNpcSpeech(window==null&&!storyAudio&&scene.hallDoorCaption==null&&spoken==null);
             if(window!=null&&storyAudio)denisVoice.pause();
             else denisVoice.update(spoken,boat,scene.boatSpeechOffset,window);
             if(scene.liveCutscene!=null||pendingCutscene!=null||scene.insideGrishaHall())motorcycleAmbience.pause();
@@ -1107,7 +1159,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             scene.map.drawRadar(c,radarR+13*d,radarR+12*d,radarR,scene.hudX,scene.hudZ,scene.hudYaw,scene.hudHeading,scene.world.boundary,
                     scene.territoryMode()?scene.couriers.progress:null,birthday,scene.markGoalX,scene.markGoalZ);
             drawHealth(c,health,radarR*2+22*d,d);
-            drawVoiceStatus(c,radarR*2+50*d,d);
+            if(scene.voiceNearby)drawVoiceStatus(c,radarR*2+50*d,d);
             String territory=scene.territoryStatus;
             if(territory!=null){
                 paint.setTypeface(bold);paint.setTextSize(11*d);
@@ -1279,18 +1331,14 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                     top+19*d,2*d,2*d,paint);
         }
         private void drawVoiceStatus(Canvas c,float y,float d){
-            String status;
-            switch(voiceStatus){
-                case LISTENING: status="Микрофон активен";break;
-                case LOADING: status="Подготовка голоса";break;
-                case UNAVAILABLE: status="Микрофон недоступен";break;
-                default: return;
-            }
-            paint.setTypeface(bold);paint.setTextSize(10*d);
-            float width=paint.measureText(status)+14*d;
+            boolean listening=voiceStatus==NpcVoiceInput.Status.LISTENING;
             fill(0xd72f4540);
-            c.drawRoundRect(13*d,y,13*d+width,y+18*d,6*d,6*d,paint);
-            label(c,status,20*d,y+12*d,10*d,0xfff9f5e8,true,false);
+            c.drawRoundRect(13*d,y,109*d,y+25*d,6*d,6*d,paint);
+            label(c,"Поговорить",23*d,y+17*d,11*d,0xfff9f5e8,true,false);
+            if(listening){
+                fill(0xff89dca2);
+                c.drawCircle(99*d,y+12*d,2.5f*d,paint);
+            }
         }
         private void drawDown(Canvas c,float w,float h,float d){
             c.drawColor(0x88262c2b);
@@ -1358,6 +1406,11 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                     return true;
                 }
                 float radarR=Math.min(40*density,getHeight()*.095f);
+                float talkTop=radarR*2+50*density;
+                if(action==MotionEvent.ACTION_DOWN&&scene.voiceNearby&&x>=13*density&&x<=109*density
+                        &&y>=talkTop&&y<=talkTop+25*density){
+                    reset();((WalkActivity)getContext()).showNpcMessage();return true;
+                }
                 boolean mapTap=Math.hypot(x-radarR-13*density,y-radarR-12*density)<=radarR;
                 if(action==MotionEvent.ACTION_DOWN&&y>=66*density&&y<=105*density&&Math.abs(x-getWidth()/2f)<=144*density){
                     reset();((WalkActivity)getContext()).showBirthdayChecklist();return true;

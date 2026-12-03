@@ -1,5 +1,7 @@
 package ru.pearl.walk;
 
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -24,11 +26,26 @@ final class NpcAgent {
         final Action action;
         final EasterEggCheckpoint egg;
         final Tone tone;
+        final String line;
 
         Plan(Action action, EasterEggCheckpoint egg, Tone tone) {
+            this(action, egg, tone, "");
+        }
+
+        Plan(Action action, EasterEggCheckpoint egg, Tone tone, String line) {
             this.action = action;
             this.egg = egg;
             this.tone = tone;
+            this.line = line;
+        }
+    }
+
+    static final class Exchange {
+        final String player, resident;
+
+        Exchange(String player, String resident) {
+            this.player = player;
+            this.resident = resident;
         }
     }
 
@@ -37,14 +54,21 @@ final class NpcAgent {
         final int discovered;
         final boolean hintGiven, hesitated;
         final Action previous;
+        final List<Exchange> recent;
 
         Context(String phrase, String objective, int discovered, boolean hintGiven, boolean hesitated, Action previous) {
+            this(phrase, objective, discovered, hintGiven, hesitated, previous, Collections.emptyList());
+        }
+
+        Context(String phrase, String objective, int discovered, boolean hintGiven, boolean hesitated, Action previous,
+                List<Exchange> recent) {
             this.phrase = phrase;
             this.objective = objective;
             this.discovered = discovered;
             this.hintGiven = hintGiven;
             this.hesitated = hesitated;
             this.previous = previous;
+            this.recent = recent;
         }
     }
 
@@ -77,7 +101,9 @@ final class NpcAgent {
                 || words.contains("подскажи") || words.contains("пасхал"))) return new Plan(Action.HINT, named, Tone.PLAIN);
         if (permitsJump(context.phrase, context.previous)
                 && (JUMP.matcher(words).find() || acceptsJump(words, context.previous))) return plain(Action.JUMP);
-        if (words.contains("пасхал") || words.contains("секрет") || words.contains("подсказк") || words.contains("намек"))
+        if (words.contains("пасхал") || words.contains("секрет") || words.contains("подсказк") || words.contains("намек")
+                || words.contains("что интересн") || words.contains("что необычн")
+                || words.contains("куда сходить") || words.contains("что посмотреть"))
             return new Plan(Action.HINT, named, Tone.PLAIN);
         if (words.contains("как тебя зовут") || words.contains("кто ты")) return plain(Action.INTRODUCE);
         if (words.contains("что делать") || words.contains("куда дальше") || words.contains("какая цель"))
@@ -93,7 +119,14 @@ final class NpcAgent {
     private static Plan plain(Action action) { return new Plan(action, null, Tone.PLAIN); }
 
     static boolean needsInterpretation(Plan local) {
-        return local.action == Action.TALK || local.action == Action.HELP;
+        return local.action != Action.JUMP && local.action != Action.GOODBYE && local.action != Action.HINT;
+    }
+
+    static String reply(Plan plan, NpcDialogue.Actor character, String objective) {
+        String normalized = words(plan.line);
+        if (!normalized.isEmpty() && plan.action != Action.OBJECTIVE && plan.action != Action.DIRECTIONS
+                && !normalized.contains("пасхал") && namedEgg(normalized) == null) return plan.line;
+        return reply(plan.action, plan.tone, character, objective);
     }
 
     static String reply(Action action, Tone tone, NpcDialogue.Actor character, String objective) {

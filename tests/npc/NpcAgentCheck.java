@@ -44,7 +44,7 @@ public final class NpcAgentCheck {
                 map::lineClear)) {
             String first = ask(encounters, 0f, 0f, "Где найти рыбака?");
             check(first.startsWith("Мира") && first.contains("причал"), "the nearest NPC gives the actual pier clue: " + first);
-            tick(encounters, 1f, 0f, 90);
+            tick(encounters, 1f, 0f, 190);
             String second = ask(encounters, 1f, 0f, "А где меловой круг?");
             check(second.startsWith("Мира") && !second.contains("Decathlon"),
                     "a caption ending and a nearer passerby do not reset the current NPC's allowance: " + second);
@@ -138,8 +138,12 @@ public final class NpcAgentCheck {
                 schemaActions.set(body.getJSONObject("response_format").getJSONObject("json_schema").getJSONObject("schema")
                         .getJSONObject("properties").getJSONObject("action").getJSONArray("enum"));
                 int attempt = calls.incrementAndGet();
-                return envelope(attempt == 1 ? "{\"action\":\"hint\",\"egg\":\"fisherman\",\"tone\":\"warm\"}"
-                        : "{\"action\":\"hint\",\"egg\":\"chalk_circle\",\"tone\":\"warm\"}");
+                if (attempt == 1) return envelope("{\"action\":\"talk\",\"egg\":\"none\",\"tone\":\"warm\","
+                        + "\"line\":\"С канала тянет прохладой. Я люблю здесь гулять вечером.\"}");
+                if (attempt == 2) return envelope("{\"action\":\"hint\",\"egg\":\"fisherman\",\"tone\":\"warm\",\"line\":\"\"}");
+                if (attempt == 3) return envelope("{\"action\":\"hint\",\"egg\":\"chalk_circle\",\"tone\":\"warm\",\"line\":\"\"}");
+                return envelope("{\"action\":\"talk\",\"egg\":\"none\",\"tone\":\"warm\","
+                        + "\"line\":\"Поищи меловой круг около Decathlon.\"}");
             } catch (Exception failure) {
                 throw new java.io.IOException(failure);
             }
@@ -150,6 +154,10 @@ public final class NpcAgentCheck {
                     "the earlier ambient-reply permission does not transmit recognized speech");
             tick(encounters, 0f, 0f, 22);
             encounters.setRemoteEnabled(true, true);
+            check(remote(encounters, "Как тут по вечерам?", "С канала тянет прохладой").startsWith("Мира"),
+                    "a freeform reply becomes the addressed resident's answer");
+            tick(encounters, 0f, 0f, 22);
+            clock.addAndGet(TimeUnit.SECONDS.toNanos(4));
             check(remote(encounters, "Тут бывает что-то необычное", "причал").startsWith("Мира"),
                     "a provider can choose a game-owned clue for an unfamiliar turn");
             JSONObject first = sent.get();
@@ -159,11 +167,18 @@ public final class NpcAgentCheck {
                     "payload has the addressed resident, current objective, phrase and all nine discoveries");
             check(eggs.getJSONObject(EasterEggCheckpoint.BOAT.ordinal()).getBoolean("discovered"),
                     "payload reflects the saved discovery mask");
+            check(first.getJSONArray("recent_dialogue").length() > 0
+                    && !first.toString().contains(EasterEggCheckpoint.CHALK_CIRCLE.hint),
+                    "a real follow-up has conversation memory without authoritative clue text");
             tick(encounters, 0f, 0f, 22);
             clock.addAndGet(TimeUnit.SECONDS.toNanos(4));
             String refused = remote(encounters, "Что-нибудь ещё", "одну подсказку");
             check(!refused.contains("Decathlon") && sent.get().getBoolean("hint_given")
                     && !schemaActions.get().toString().contains("\"hint\""), "enforce the local per-dialogue policy even on invalid plans");
+            tick(encounters, 0f, 0f, 22);
+            clock.addAndGet(TimeUnit.SECONDS.toNanos(4));
+            check(!remote(encounters, "Расскажи мне что-нибудь ещё", "Расскажи подробнее").contains("Decathlon"),
+                    "freeform text cannot carry a second clue");
             check(NpcDialogue.parsePlan(envelope("{\"action\":\"talk\",\"egg\":\"none\",\"tone\":\"warm\",\"line\":\"Decathlon\"}")) == null,
                     "provider text cannot bypass the game-owned replies");
         }
@@ -174,6 +189,9 @@ public final class NpcAgentCheck {
         allDiscoveriesHaveLocalHints();
         onlyTheAddressedActorJumps();
         onlinePlansHaveContextAndCannotAddClues();
+        check(NpcAgent.local(new NpcAgent.Context("Я здесь впервые, что интересного у вас посмотреть?", "", 0,
+                false, false, NpcAgent.Action.TALK)).action == NpcAgent.Action.HINT,
+                "a natural question about the district can uncover a clue without saying 'Easter egg'");
         System.out.println("NPC agents: nine grounded clues, one per conversation, consent, scoped plans and a real jump passed.");
     }
 }
