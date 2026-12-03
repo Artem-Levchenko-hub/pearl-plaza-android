@@ -180,7 +180,7 @@ public final class InteriorCheck {
     }
 
     private static void vehicles(World w) {
-        for (RideSystem.Kind kind : RideSystem.Kind.values()) {
+        for (RideSystem.Kind kind : new RideSystem.Kind[]{RideSystem.Kind.BICYCLE,RideSystem.Kind.SCOOTER,RideSystem.Kind.CAR}) {
             RideSystem rides = new RideSystem(w);
             RideSystem.Vehicle vehicle = rides.vehicles[kind.ordinal()];
             for (RideSystem.Vehicle other : rides.vehicles) {

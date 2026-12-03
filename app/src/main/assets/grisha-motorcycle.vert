@@ -4,10 +4,13 @@ attribute vec4 aColor;     // painted shade, material
 attribute vec4 aOrigin;    // x, ground, z, yaw
 attribute vec4 aMovement;  // front wheel, rear wheel, lean, steering
 attribute vec4 aFinish;    // paint RGB, 0 parked or 1 + rider jacket colour
+attribute vec3 aSurface;   // terrain grade, chassis pitch, brake lamp
 uniform mat4 uVP;
 uniform vec4 uDay;
 uniform vec3 uEye;
 uniform float uSport;
+uniform vec3 uBearing;    // bearing Y/Z and fork rake
+uniform vec4 uWheels;     // front radius and axle Z, rear radius and axle Z
 varying mediump vec4 vColor;
 varying mediump vec2 vGround;
 varying lowp float vShadow;
@@ -18,9 +21,9 @@ vec2 turn(vec2 at, float a) {
 }
 
 vec3 steering(vec3 at, float a) {
-    at.yz = turn(at.yz, -.40);
+    at.yz = turn(at.yz, -uBearing.z);
     at.xz = turn(at.xz, a);
-    at.yz = turn(at.yz, .40);
+    at.yz = turn(at.yz, uBearing.z);
     return at;
 }
 
@@ -33,13 +36,13 @@ void main() {
     if (vShadow < .5) {
         if (part == 1. || part == 2.) {
             bool front = part == 1.;
-            vec2 axle = front ? vec2(.340,-.73) : vec2(.328,.71);
+            vec2 axle = front ? uWheels.xy : uWheels.zw;
             float spin = front ? aMovement.x : aMovement.y;
             p.yz = axle + turn(p.yz-axle, spin);
             n.yz = turn(n.yz, spin);
         }
         if (part == 1. || (part >= 3. && part <= 12.)) {
-            vec3 pivot = vec3(0.,.89,-.495);
+            vec3 pivot = vec3(0.,uBearing.xy);
             float weight = part <= 3. ? 1. : (part-4.)/8.;
             p = mix(p, pivot+steering(p-pivot,aMovement.w),weight);
             n = mix(n, steering(n,aMovement.w),weight);
@@ -59,6 +62,10 @@ void main() {
         }
         p.xy = turn(p.xy, aMovement.z);
         n.xy = turn(n.xy, aMovement.z);
+        p.yz = turn(p.yz, aSurface.x + aSurface.y);
+        n.yz = turn(n.yz, aSurface.x + aSurface.y);
+    } else {
+        p.yz = turn(p.yz, aSurface.x);
     }
     p.xz = turn(p.xz, aOrigin.w);
     n.xz = turn(n.xz, aOrigin.w);
@@ -87,7 +94,10 @@ void main() {
         lit += tint * (reflectedSky * gloss*(.13+.51*reflectance*reflectance) + shine*gloss*.36);
     }
     if (material == 3.) lit = mix(lit,surface*1.13,riding*(.58+.40*uDay.x));
-    if (material == 4.) lit = mix(lit,surface*1.12,riding*(.42+.47*uDay.x));
+    if (material == 4.) {
+        float brake = riding*aSurface.z;
+        lit = mix(lit,surface*(1.12+.40*brake),max(brake,riding*(.42+.47*uDay.x)));
+    }
     vec3 haze = mix(vec3(.71,.80,.82),vec3(.11,.15,.21),uDay.x);
     lit = mix(lit,haze,.50*smoothstep(57.,175.,gl_Position.w));
     vColor = vShadow > .5 ? vec4(.050,.057,.063,1.-.42*uDay.x) : vec4(lit,1.);

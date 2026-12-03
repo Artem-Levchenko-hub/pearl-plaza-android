@@ -985,7 +985,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             if(window!=null&&storyAudio)denisVoice.pause();
             else denisVoice.update(spoken,boat,scene.boatSpeechOffset,window);
             if(scene.liveCutscene!=null||pendingCutscene!=null||scene.insideGrishaHall())motorcycleAmbience.pause();
-            else motorcycleAmbience.update(scene.motorVolumeLeft,scene.motorVolumeRight);
+            else motorcycleAmbience.update(scene.motorVolumeLeft,scene.motorVolumeRight,scene.motorPitch);
         }
         birthdayAudio.update(scene.liveCutscene);
         hallMusic.update(scene.insideGrishaHall(),scene.hallFighting);

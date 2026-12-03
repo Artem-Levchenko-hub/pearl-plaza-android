@@ -63,7 +63,7 @@ final class Scene implements GLSurfaceView.Renderer {
     private final GrishaMotorcycleRenderer motorcycleRenderer=new GrishaMotorcycleRenderer();
     private final float[] motorSound=new float[3];
     private float motorElapsed;
-    volatile float motorVolumeLeft,motorVolumeRight;
+    volatile float motorVolumeLeft,motorVolumeRight,motorPitch=1f;
     private final WebSwing web;
     private boolean webHeld,lastWebHeld;
     private float webCameraBlend,webGripBlend,webGripX,webGripY,webGripZ;
@@ -168,7 +168,6 @@ final class Scene implements GLSurfaceView.Renderer {
         roofHay=new RoofHaySite(w);
         web=new WebSwing(c,w);
         motorcycles=new GrishaMotorcycles(w);
-        for(World.Solid bike:motorcycles.parkedSolids())w.registerParkedMotorcycle(bike);
         water=new WaterSystem(w,w.waterData,rides::overlapsVehicles);
         dryBirthdayCheckpoint=water.snapshot();
         climbObstruction=(x,z,radius)->rides.overlapsParked(x,z,radius)||water.blocksFenceClimb(x,z,radius);
@@ -185,7 +184,7 @@ final class Scene implements GLSurfaceView.Renderer {
             @Override public boolean bodyClear(float x,float y,float z,float radius){
                 return World.inside(world.boundary,x,z)&&
                         !world.contactHeight(x,z,radius,y-radius+.026f,y-radius,y+radius,bodyContact)&&
-                        !rides.carSolidAt(x,z,radius,y)&&
+                        !rides.vehicleSolidAt(x,z,radius,y)&&
                         (!water.blocksFenceClimb(x,z,radius)||world.floorBelow(x,z,y+radius,radius)>water.level()+.25f);
             }
             @Override public boolean lineClear(float x,float y,float z,float tx,float ty,float tz){
@@ -223,7 +222,7 @@ final class Scene implements GLSurfaceView.Renderer {
             npcs.spawn(NpcSystem.Kind.HUMAN,-45.2f,466.0f,2.6f,3);
         }
         bladeOcclusion=(x,z,radius,y)->{
-            if(rides.carSolidAt(x,z,radius,y))return true;
+            if(rides.vehicleSolidAt(x,z,radius,y))return true;
             if(!w.solidAt(x,z,radius,y))return false;
             if(!breakFoodCourtPane(w.foodCourtGlass.bladeContact(x,y,z,radius)))return true;
             audio.bladeContact();
@@ -249,7 +248,7 @@ final class Scene implements GLSurfaceView.Renderer {
         for(int i=1;i<=samples;i++){
             float a=(float)i/samples;
             float px=x+(tx-x)*a,pz=z+(tz-z)*a,py=y+(ty-y)*a;
-            if(world.solidAt(px,pz,.08f,py)||rides.carSolidAt(px,pz,.08f,py))return false;
+            if(world.solidAt(px,pz,.08f,py)||rides.vehicleSolidAt(px,pz,.08f,py))return false;
         }
         return true;
     }
@@ -870,6 +869,14 @@ final class Scene implements GLSurfaceView.Renderer {
         turnWeight+=(turn-turnWeight)*response;driveWeight+=(drive-driveWeight)*response;
         if(npcOnFoot)audio.footsteps(runner,map);
         boolean inCar=vehicle!=null&&vehicle.kind==RideSystem.Kind.CAR;
+        boolean onMotorcycle=vehicle!=null&&vehicle.kind==RideSystem.Kind.MOTORCYCLE;
+        float motorcyclePace=onMotorcycle?Math.min(1f,vehicle.groundSpeed()/vehicle.kind.topSpeed):0f;
+        motorPitch=onMotorcycle?.87f+.48f*motorcyclePace:1f;
+        if(onMotorcycle){
+            float engine=.42f+.30f*motorcyclePace;
+            motorVolumeLeft=Math.max(engine,motorVolumeLeft);
+            motorVolumeRight=Math.max(engine,motorVolumeRight);
+        }
         boolean diving=roofHay.active();
         float diveView=roofHay.cameraWeight();
         float hayView=roofHay.landingFraming(runner.y);
@@ -933,6 +940,7 @@ final class Scene implements GLSurfaceView.Renderer {
         if(cameraSolid(pivotX,pivotZ,ChaseCamera.RADIUS,Math.max(originY,cameraFloor(pivotX,pivotZ)+.25f)))
             originY=runner.y+1.10f;
         float requested=vehicle==null?desiredDistance:Math.max(inCar?4.4f:2.5f,desiredDistance+(inCar?2.15f:.65f));
+        if(onMotorcycle)requested=Math.max(3.7f,desiredDistance+.85f)+.65f*motorcyclePace;
         if(mounted)requested=Math.max(4.35f,desiredDistance+.65f)+(birthday.mark.guest()!=null?.35f:0f);
         requested+=(.85f+Math.max(0f,4.45f-requested))*webCameraBlend;
         requested+=(5.12f+.76f*landingSpan-requested)*diveView;
@@ -949,7 +957,7 @@ final class Scene implements GLSurfaceView.Renderer {
         if(shown.distance>.001f)Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,focusX,shown.targetY,focusZ,0,1,0);
         else Matrix.setLookAtM(view,0,eyeX,eyeY,eyeZ,eyeX-backX,eyeY-vertical,eyeZ-backZ,0,1,0);
         float lens=.53171f;
-        float widen=directed?0f:(3.5f+3.5f*hayView)*diveView+6f*webCameraBlend;
+        float widen=directed?0f:(3.5f+3.5f*hayView)*diveView+6f*webCameraBlend+4f*motorcyclePace;
         if(widen>.01f){
             float fov=56f+widen;
             Matrix.perspectiveM(travelProjection,0,fov,aspect,.075f,350);
@@ -1490,7 +1498,7 @@ final class Scene implements GLSurfaceView.Renderer {
 
     private boolean cameraSolid(float x,float z,float radius,float y){
         return water.cameraSolid(x,z,radius,y,rides.droppingIntoWater())||
-                rides.carSolidAt(x,z,radius,y)||HatShop.blocksCamera(x,z,radius,y);
+                rides.vehicleSolidAt(x,z,radius,y)||HatShop.blocksCamera(x,z,radius,y);
     }
 
     private boolean placeDirectedCamera(LiveCutscene live,NpcSystem.Actor subject,float pivotX,float pivotZ,float dt){
@@ -1888,7 +1896,7 @@ final class Scene implements GLSurfaceView.Renderer {
         if(territoryMode&&couriers.canPickUp(runner))return "Взять краску";
         if(territoryMode&&couriers.paintingAt(runner)>=0)return "Красить";
         if(inventory.canPickUp(runner.x,runner.y,runner.z))return "Подобрать";
-        if(nearby!=null)return nearby.kind.label;
+        if(nearby!=null)return nearby.kind==RideSystem.Kind.MOTORCYCLE?"Сесть на мотоцикл":nearby.kind.label;
         if(canMountMark())return MarkEncounter.MOUNT;
         return canAskSeryoga()?ASK_SERYOGA:null;
     }

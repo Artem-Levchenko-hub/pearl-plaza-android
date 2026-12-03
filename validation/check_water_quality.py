@@ -11,12 +11,7 @@ import urllib.request
 
 
 ROOT = Path(__file__).resolve().parents[1]
-JAVA = ROOT / 'app/src/main/java/ru/pearl/walk'
-SOURCES = [
-    'World.java', 'IndoorSupport.java', 'GroundRelief.java', 'Runner.java', 'FenceClimb.java',
-    'StrideDynamics.java', 'FootPlacement.java', 'GaitPose.java', 'RideSystem.java', 'BikeRig.java',
-    'WaterSystem.java', 'SwimPose.java', 'BoatDialogue.java',
-]
+JAVA = ROOT / 'app/src/main/java'
 JSON_URL = 'https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar'
 JSON_SHA256 = '3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed'
 
@@ -301,8 +296,8 @@ def main():
         source = tmp / 'WaterQualityCheck.java'
         source.write_text(TEST, encoding='utf-8')
         stubs = sorted((ROOT / 'validation/android').rglob('*.java'))
-        subprocess.run([jdk('javac'), '-encoding', 'UTF-8', '-cp', str(json_jar), '-d', str(tmp),
-                        *map(str, stubs), *(str(JAVA / path) for path in SOURCES), str(source)],
+        subprocess.run([jdk('javac'), '-encoding', 'UTF-8', '-cp', str(json_jar), '-sourcepath', str(JAVA),
+                        '-d', str(tmp), *map(str, stubs), str(source)],
                        cwd=ROOT, check=True)
         subprocess.run([jdk('java'), '-cp', os.pathsep.join((str(tmp), str(json_jar))),
                         'ru.pearl.walk.WaterQualityCheck'], cwd=ROOT, check=True)

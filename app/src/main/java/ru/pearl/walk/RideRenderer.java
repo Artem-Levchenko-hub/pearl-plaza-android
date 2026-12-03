@@ -9,7 +9,7 @@ import static android.opengl.GLES20.*;
 /** Instances share a VBO for each model. Wheels and steering animate in the vertex shader. */
 final class RideRenderer {
     private static final int STRIDE=20;
-    private static final int MODELS=RideSystem.Model.values().length;
+    private static final int MODELS=7;  // Packed ride.bin table, from BICYCLE through SPORTS_CAR.
     private static final float DRAW_RANGE=120f;
     private final int[] buffers=new int[MODELS], arrays=new int[MODELS], solid=new int[MODELS], blend=new int[MODELS];
     private int program,vp,body,motion,wheel,wheelGround,surface,eye,bikeSteering,cabinHeight,paint;
@@ -72,14 +72,14 @@ final class RideRenderer {
         int lastMesh=-1,count=scene.rides.collect(eyeX,eyeZ,DRAW_RANGE,nearby);
         for(int at=0;at<count;at++){
             RideSystem.Vehicle v=nearby[at];
-            if(!visible(v,scene.planes,eyeX,eyeZ))continue;
+            RideSystem.Model model=v.model;
+            int i=model.ordinal();
+            if(i>=MODELS||!visible(v,scene.planes,eyeX,eyeZ))continue;
             if(!bound){
                 glUseProgram(program);glUniformMatrix4fv(vp,1,false,scene.vp,0);
                 glUniform3f(eye,eyeX,eyeY,eyeZ);
                 bound=true;
             }
-            RideSystem.Model model=v.model;
-            int i=model.ordinal();
             if(i!=lastMesh){
                 if(vao)GLES30.glBindVertexArray(arrays[i]);
                 else {glBindBuffer(GL_ARRAY_BUFFER,buffers[i]);attributes();}

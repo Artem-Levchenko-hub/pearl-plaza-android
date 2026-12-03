@@ -95,7 +95,6 @@ final class World {
         }
     }
 
-    void registerParkedMotorcycle(Solid solid){indexSolid(solid,true);}
     boolean roofHayAvailable(){return roofHayHull!=null;}
 
     private void roofRimContact(float x,float z,float radius,Contact out){
@@ -176,10 +175,15 @@ final class World {
         final float x,z,heading;
 
         VehicleSpawn(JSONArray row)throws Exception{
-            id=row.getInt(0);model=row.getString(1);paint=row.getInt(2);
-            x=(float)row.getDouble(3);z=(float)row.getDouble(4);heading=(float)row.getDouble(5);
+            this(row.getInt(0),row.getString(1),row.getInt(2),
+                    (float)row.getDouble(3),(float)row.getDouble(4),(float)row.getDouble(5));
             if(id<4||id>0xFFFFFF||paint<0||paint>0xFFFFFF||!finite(x)||!finite(z)||!finite(heading))
                 throw new IOException("Invalid parked vehicle "+id);
+        }
+
+        VehicleSpawn(int id,String model,int paint,float x,float z,float heading){
+            this.id=id;this.model=model;this.paint=paint;
+            this.x=x;this.z=z;this.heading=heading;
         }
 
         private static boolean finite(float value){return !Float.isNaN(value)&&!Float.isInfinite(value);}

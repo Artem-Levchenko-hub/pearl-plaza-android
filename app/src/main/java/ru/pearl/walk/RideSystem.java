@@ -9,7 +9,10 @@ final class RideSystem {
     enum Kind {
         BICYCLE("Велосипед",1.82f,.60f,1.10f,.34f,9.5f,2.0f,5.3f,.64f,.85f,1.45f),
         SCOOTER("Электросамокат",1.14f,.51f,.85f,.12f,35f/3.6f,2.65f,5.8f,.56f,.95f,1.60f),
-        CAR("Машина",4.24f,1.76f,2.55f,.32f,22f,4.5f,8.6f,.54f,2.75f,2.45f);
+        CAR("Машина",4.24f,1.76f,2.55f,.32f,22f,4.5f,8.6f,.54f,2.75f,2.45f),
+        MOTORCYCLE("Мотоцикл",2*GrishaMotorcycles.HALF_LENGTH,2*GrishaMotorcycles.HALF_WIDTH,
+                GrishaMotorcycles.REAR_AXLE-GrishaMotorcycles.FRONT_AXLE,GrishaMotorcycles.FRONT_RADIUS,
+                110f/3.6f,9.6f,9.2f,.56f,.95f,1.45f);
         final String label;
         final float length,width,wheelbase,wheelRadius,topSpeed,acceleration,brakes,maxSteer;
         final float reverseSpeed,reverseAcceleration;
@@ -30,7 +33,8 @@ final class RideSystem {
         SEDAN("sedan",4.797f,2.127f,-1.4f,1.35f,.33f,.81f,-.08f,1.465f,.36f,.19f,1450),
         HATCHBACK("hatchback",4.097f,2.084f,-1.25f,1.2f,.32f,.785f,-.07f,1.505f,.35f,.20f,1150),
         SUV("suv",4.947f,2.288f,-1.45f,1.45f,.38f,.885f,.16f,1.89f,.46f,.27f,1900),
-        SPORTS_CAR("sports_car",4.697f,2.231f,-1.4f,1.35f,.33f,.87f,-.31f,1.215f,.27f,.15f,1380);
+        SPORTS_CAR("sports_car",4.697f,2.231f,-1.4f,1.35f,.33f,.87f,-.31f,1.215f,.27f,.15f,1380),
+        MOTORCYCLE("motorcycle",208), SPORT_MOTORCYCLE("sport_motorcycle",185);
 
         final String key;
         final Kind kind;
@@ -49,7 +53,18 @@ final class RideSystem {
 
         Model(String key,float length,float width,float frontAxle,float rearAxle,float radius,float track,
               float seatHeight,float height,float step,float clearance,float mass){
-            this.key=key;kind=Kind.CAR;this.length=length;this.width=width;this.frontAxle=frontAxle;
+            this(key,Kind.CAR,length,width,frontAxle,rearAxle,radius,track,seatHeight,height,step,clearance,mass);
+        }
+
+        Model(String key,float mass){
+            this(key,Kind.MOTORCYCLE,Kind.MOTORCYCLE.length,Kind.MOTORCYCLE.width,
+                    GrishaMotorcycles.FRONT_AXLE,GrishaMotorcycles.REAR_AXLE,GrishaMotorcycles.FRONT_RADIUS,
+                    0f,.84f,1.18f,.16f,0f,mass);
+        }
+
+        Model(String key,Kind kind,float length,float width,float frontAxle,float rearAxle,float radius,float track,
+              float seatHeight,float height,float step,float clearance,float mass){
+            this.key=key;this.kind=kind;this.length=length;this.width=width;this.frontAxle=frontAxle;
             this.rearAxle=rearAxle;this.radius=radius;this.track=track;this.seatHeight=seatHeight;
             this.height=height;this.step=step;this.clearance=clearance;
             this.mass=mass;yawFactor=12/(length*length+width*width);
@@ -102,6 +117,11 @@ final class RideSystem {
             -0.864505f,-2.250000f, -0.819424f,-2.330000f
         })
     };
+    // Encloses the wheels, handlebar and body of both motorcycle variants.
+    private static final float[] MOTORCYCLE_OUTLINE=World.Footprint.planes(new float[]{
+            -.094f,-1.085f,.094f,-1.085f,.43f,-.52f,.43f,-.32f,.16f,1.085f,
+            -.16f,1.085f,-.43f,-.32f,-.43f,-.52f
+    });
 
     static final class Vehicle {
         private final RideSystem fleet;
@@ -110,6 +130,7 @@ final class RideSystem {
         final int id,paint;
         final float homeX,homeZ,homeY,homeHeading;
         float x,z,y,heading,speed,steer,spin,pedal,lean,grade,crossfall,slip,pitch;
+        float rearSpin,brakeLight;
         private float reboundX,reboundZ,reboundYaw;
         private boolean queued;
         final GroundSample ground=new GroundSample();
@@ -150,6 +171,7 @@ final class RideSystem {
 
         void stop(){
             speed=steer=lean=slip=pitch=backPhase=backBlend=kickTravel=kickBlend=0;
+            brakeLight=0;
             reboundX=reboundZ=reboundYaw=0;
             straightAssist=false;
         }
@@ -163,8 +185,14 @@ final class RideSystem {
         }
 
         void placeChassis(World.Footprint footprint,float x,float z,float heading){
-            footprint.place(CAR_OUTLINES[model.ordinal()-Model.CAR.ordinal()],x,z,
+            float[] outline=kind==Kind.MOTORCYCLE?MOTORCYCLE_OUTLINE:CAR_OUTLINES[model.ordinal()-Model.CAR.ordinal()];
+            footprint.place(outline,x,z,
                     (float)Math.cos(heading),(float)Math.sin(heading),.5f*(float)Math.hypot(model.length,model.width));
+        }
+
+        private void rollWheels(float distance){
+            spin=wrap(spin-distance/model.radius);
+            if(kind==Kind.MOTORCYCLE)rearSpin=wrap(rearSpin-distance/GrishaMotorcycles.REAR_RADIUS);
         }
 
         boolean coversHeight(float pointY,float radius){
@@ -183,7 +211,7 @@ final class RideSystem {
         }
     }
     final World world;
-    final Vehicle[] vehicles;
+    final Vehicle[] vehicles,motorcycles;
     private final Vehicle[] cellHeads, neighbors, drifting;
     private int driftingCount;
     private final Map<Integer,Vehicle> byId=new HashMap<>();
@@ -233,6 +261,7 @@ final class RideSystem {
     private static final float RIDER_MASS=75f, MAX_IMPACT_SPIN=3.2f;
     private static final float KICK_STROKE=.40f, MIN_KICK_CYCLE=.78f;
     private static final float SCOOTER_DECK=.1625f;
+    private static final float MOTORCYCLE_CORNER_GRIP=7.4f;
     private static final float[] RESTORE_NUDGE={.025f,.06f,.12f,.24f,.40f};
     private static final float[] RESTORE_SEARCH={.45f,.90f,1.35f,1.80f,2.4f,3.2f,4.4f,6f};
     private static final int RESTORE_DIRECTIONS=8;
@@ -242,7 +271,8 @@ final class RideSystem {
 
     RideSystem(World w){
         world=w;
-        vehicles=new Vehicle[LEGACY_VEHICLES+w.vehicleSpawns.length];
+        World.VehicleSpawn[] parking=GrishaMotorcycles.parking(w);
+        vehicles=new Vehicle[LEGACY_VEHICLES+w.vehicleSpawns.length+parking.length];
         cellHeads=new Vehicle[w.columns*w.rows];neighbors=new Vehicle[vehicles.length];
         drifting=new Vehicle[vehicles.length];
         vehicles[0]=new Vehicle(this,1,Model.BICYCLE,-1,-56.8f,518.6f,.05f);
@@ -250,13 +280,14 @@ final class RideSystem {
         vehicles[2]=new Vehicle(this,3,Model.CAR,-1,-68,506,0);
         Map<String,Model> models=new HashMap<>();
         for(Model model:Model.values())models.put(model.key,model);
-        for(int i=0;i<w.vehicleSpawns.length;i++){
-            World.VehicleSpawn spawn=w.vehicleSpawns[i];
+        for(int i=0;i<w.vehicleSpawns.length+parking.length;i++){
+            World.VehicleSpawn spawn=i<w.vehicleSpawns.length?w.vehicleSpawns[i]:parking[i-w.vehicleSpawns.length];
             Model model=models.get(spawn.model);
             if(model==null)throw new IllegalArgumentException("Unknown ride model "+spawn.model);
             vehicles[i+LEGACY_VEHICLES]=new Vehicle(this,spawn.id,model,spawn.paint,spawn.x,spawn.z,wrap(spawn.heading));
         }
         for(Vehicle v:vehicles)if(byId.put(v.id,v)!=null)throw new IllegalArgumentException("Duplicate vehicle "+v.id);
+        motorcycles=Arrays.stream(vehicles).filter(v->v.kind==Kind.MOTORCYCLE).toArray(Vehicle[]::new);
     }
 
     private static int cell(float value,float origin,int count){
@@ -315,11 +346,11 @@ final class RideSystem {
         return null;
     }
 
-    boolean carSolidAt(float x,float z,float radius,float height){
+    boolean vehicleSolidAt(float x,float z,float radius,float height){
         int count=collect(x,z,3+radius,neighbors);
         for(int i=0;i<count;i++){
             Vehicle v=neighbors[i];
-            if(v==active||v.kind!=Kind.CAR||height<v.y-.04f||height>v.y+v.model.height)continue;
+            if(v==active||v.model.height==0||!v.coversHeight(height,0))continue;
             if(v.gap2(x,z)<radius*radius)return true;
         }
         return false;
@@ -567,14 +598,13 @@ final class RideSystem {
         }
 
         // The discs enclose every section for terrain support and broad-phase.
-        // Confirm ordinary car contacts against the corresponding mesh outline.
+        // Confirm car and motorcycle contacts against their mesh outlines.
         World.Footprint footprint=null;
-        if(car&&shore==null){
-            chassis.place(CAR_OUTLINES[model.ordinal()-Model.CAR.ordinal()],x,z,c,s,
-                    .5f*(float)Math.hypot(model.length,model.width));
+        if((car||v.kind==Kind.MOTORCYCLE)&&shore==null){
+            v.placeChassis(chassis,x,z,heading);
             footprint=chassis;
         }
-        int rows=car?7:4,columns=model.ordinal()>Model.CAR.ordinal()?3:1;
+        int rows=car?7:4,columns=car&&model!=Model.CAR?3:1;
         float width=footprint==null&&model==Model.CAR?v.kind.width:model.width;
         float slice=model.length/rows,strip=width/columns,radius=.5f*(float)Math.hypot(strip,slice);
         for(int i=0;i<rows;i++){
@@ -699,19 +729,26 @@ final class RideSystem {
         if(pedestrianContacts!=null&&v.kind==Kind.CAR)beforePedestrianContact.copyFrom(v.ground);
         float demand=Math.max(-1,Math.min(1,longitudinal));
         if(Math.abs(demand)<=.04f)demand=0;
+        Kind k=v.kind;
+        if(k==Kind.MOTORCYCLE)v.brakeLight=brake||v.speed>0&&demand<0?1f:0f;
         if(v.drifting()){
             double along=v.reboundX*Math.sin(v.heading)-v.reboundZ*Math.cos(v.heading);
             advanceRebound(v,brake||demand*along<0,dt,water);
             finishDryDrive(r,v,fromX,fromY,fromZ,fromHeading,fromSpin,dt);
             return;
         }
-        Kind k=v.kind;
         float old=v.speed,abs=Math.abs(old),ratio=abs/k.topSpeed;
         boolean braking=brake||old*demand<0;
+        float wheelbase=v.model.rearAxle-v.model.frontAxle;
         float steeringLimit=k.maxSteer/(1+2.7f*ratio*ratio);
+        if(k==Kind.MOTORCYCLE){
+            // The lateral load is speed squared times curvature.
+            steeringLimit=Math.min(k.maxSteer,(float)Math.atan2(MOTORCYCLE_CORNER_GRIP*wheelbase,abs*abs));
+        }
         float steerTarget=steering*steeringLimit;
         float manoeuvreSpeed=k==Kind.CAR?4.5f:2.65f;
         v.steer=approach(v.steer,steerTarget,(k==Kind.CAR?1.75f:2.9f)*dt);
+        if(k==Kind.MOTORCYCLE)v.steer=Math.max(-steeringLimit,Math.min(steeringLimit,v.steer));
 
         if(braking){
             // Opposite input slows the vehicle to zero before it can change direction.
@@ -732,7 +769,6 @@ final class RideSystem {
         float distance=(old+v.speed)*.5f*dt;
         // Centering the stick after an assisted move must not swing the body while the wheels recenter.
         boolean straight=v.straightAssist&&steerTarget==0&&v.steer!=0;
-        float wheelbase=v.model.rearAxle-v.model.frontAxle;
         float turn=straight?0:distance*(float)Math.tan(v.steer)/wheelbase;
         if(k==Kind.CAR){
             // Slip develops only above manoeuvring speed.
@@ -770,7 +806,7 @@ final class RideSystem {
                     return;
                 }
                 float bearing=v.heading+turn*.5f+v.slip;
-                if(k==Kind.CAR||touchedRide){
+                if(k==Kind.CAR||k==Kind.MOTORCYCLE||touchedRide){
                     travel(v,distance,turn,true,null,true);
                     float vx=(float)Math.sin(bearing)*distance/dt;
                     float vz=-(float)Math.cos(bearing)*distance/dt;
@@ -779,7 +815,8 @@ final class RideSystem {
                         float axle=k==Kind.CAR?v.model.rearAxle:0;
                         resolveRideImpact(v,vx+axle*(float)Math.cos(v.heading)*yaw,
                                 vz+axle*(float)Math.sin(v.heading)*yaw,yaw);
-                    }else if(k==Kind.CAR&&impactContact)broke=resolveStaticImpact(v,water,vx,vz)==StaticImpact.BROKE;
+                    }else if((k==Kind.CAR||k==Kind.MOTORCYCLE)&&impactContact)
+                        broke=resolveStaticImpact(v,water,vx,vz)==StaticImpact.BROKE;
                 }
                 if(!broke)v.speed=v.slip=turn=0;
             }else if(k!=Kind.CAR&&distance<0){
@@ -806,7 +843,9 @@ final class RideSystem {
         float lateral=v.speed*turn/dt;
         float bank=k==Kind.CAR?.0046f:-.042f;
         float bankLimit=k==Kind.CAR?.075f:.25f;
-        v.lean+=(Math.max(-bankLimit,Math.min(bankLimit,lateral*bank))-v.lean)*Math.min(1,dt*7);
+        float leanTarget=k==Kind.MOTORCYCLE?-(float)Math.atan(lateral/9.81f)
+                :Math.max(-bankLimit,Math.min(bankLimit,lateral*bank));
+        v.lean+=(leanTarget-v.lean)*Math.min(1,dt*7);
         finishDryDrive(r,v,fromX,fromY,fromZ,fromHeading,fromSpin,dt);
     }
 
@@ -888,7 +927,8 @@ final class RideSystem {
         }
         float hitX=impactX,hitZ=impactZ;
         float speed=(float)Math.hypot(vx,vz);
-        if(v.kind==Kind.CAR&&obstacle!=null&&!retest&&speed>0&&chassis.impact(obstacle,vx/speed,vz/speed)){
+        if((v.kind==Kind.CAR||v.kind==Kind.MOTORCYCLE)&&obstacle!=null&&!retest&&speed>0
+                &&chassis.impact(obstacle,vx/speed,vz/speed)){
             nx=chassis.strikeNX;nz=chassis.strikeNZ;
             hitX=chassis.strikeX;hitZ=chassis.strikeZ;
         }
@@ -972,7 +1012,7 @@ final class RideSystem {
             sweepGround.copyFrom(candidateGround);
         }
         v.x+=dx*clear;v.z+=dz*clear;v.heading=wrap(v.heading+turn*clear);v.setGround(sweepGround);
-        v.spin=wrap(v.spin-clear*(dx*(float)Math.sin(v.heading)-dz*(float)Math.cos(v.heading))/v.model.radius);
+        v.rollWheels(clear*(dx*(float)Math.sin(v.heading)-dz*(float)Math.cos(v.heading)));
         return reached;
     }
 
@@ -1035,7 +1075,7 @@ final class RideSystem {
             }
             drop.travelled+=distance;
             v.x=x;v.z=z;v.setGround(sweepGround);
-            v.spin=wrap(v.spin-Math.copySign(distance,v.speed)/v.model.radius);
+            v.rollWheels(Math.copySign(distance,v.speed));
             follow(r);
             notifyMoved(v,fromX,fromY,fromZ,fromHeading,dt);
             return;
@@ -1131,7 +1171,7 @@ final class RideSystem {
         if(commit){
             v.x=x;v.z=z;v.heading=wrap(heading);v.setGround(sweepGround);
             if(climb>.035f)v.speed*=1f-Math.min(.24f,(climb-.035f)*.62f);
-            v.spin=wrap(v.spin-distance*clear/v.model.radius);
+            v.rollWheels(distance*clear);
         }
         return reached;
     }
@@ -1319,6 +1359,10 @@ final class RideSystem {
         }
         if(v.kind==Kind.SCOOTER){
             scooterPose(v);
+            return pose;
+        }
+        if(v.kind==Kind.MOTORCYCLE){
+            MotorcycleRig.pose(v,world,pose);
             return pose;
         }
         pose[8]=-.37f;pose[9]=-.32f+v.model.seatHeight;pose[10]=-.12f;

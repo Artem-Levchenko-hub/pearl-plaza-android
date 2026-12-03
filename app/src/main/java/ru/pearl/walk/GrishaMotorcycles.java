@@ -12,6 +12,8 @@ final class GrishaMotorcycles {
     private static final float HALF_PI = (float) (Math.PI * .5);
     private static final double TAU = Math.PI * 2.0;
     private static final int ROAD_RIDERS = 8, LOT_RIDERS = 4;
+    // Reserved IDs persist each bike's parking position and the occupied seat.
+    private static final int PARKING_FIRST_ID = 0x400000;
     private static final int[] PAINT = {
             0xa42928, 0x244c64, 0x363839, 0xb08e45, 0xc4bbae, 0x364f43, 0x733b30, 0x434a59,
             0xbf5130, 0x555754, 0x274e50, 0x8e2526, 0x626b77, 0xb39c6e, 0x412e2d, 0x4c6973
@@ -31,66 +33,49 @@ final class GrishaMotorcycles {
     });
 
     private final World world;
-    final Bike[] parked, traffic;
+    final Bike[] traffic;
     private double seconds;
 
     GrishaMotorcycles(World world) {
         this.world = world;
-        ArrayList<Bike> rows = new ArrayList<>();
-        // Surface car park 530405537. Gaps in the rows give access on foot,
-        // with the stock cars in the middle bays and the aisles clear.
-        parkRow(rows, -593.65f, 279.85f, 8, -HALF_PI);
-        parkRow(rows, -593.68f, 294.08f, 10, -HALF_PI);
-        parkRow(rows, -593.92f, 312.00f, 12, -HALF_PI);
-        parkRow(rows, -619.40f, 304.50f, 8, HALF_PI);
-        parkRow(rows, -619.48f, 318.25f, 8, HALF_PI);
-        parked = rows.toArray(new Bike[0]);
         traffic = new Bike[ROAD_RIDERS + LOT_RIDERS];
         addTraffic(0, ROAD_RIDERS, BLOCK, .22f);
         addTraffic(ROAD_RIDERS, LOT_RIDERS, LOT, .32f);
         advance(0f);
     }
 
-    private void parkRow(ArrayList<Bike> rows, float x, float firstZ, int count, float heading) {
+    static World.VehicleSpawn[] parking(World world) {
+        ArrayList<World.VehicleSpawn> rows = new ArrayList<>(46);
+        // Surface car park 530405537. Gaps in the rows give access on foot,
+        // with the stock cars in the middle bays and the aisles clear.
+        parkRow(world, rows, -593.65f, 279.85f, 0, 8, -HALF_PI);
+        parkRow(world, rows, -593.68f, 294.08f, 8, 10, -HALF_PI);
+        parkRow(world, rows, -593.92f, 312.00f, 18, 12, -HALF_PI);
+        parkRow(world, rows, -619.40f, 304.50f, 30, 8, HALF_PI);
+        parkRow(world, rows, -619.48f, 318.25f, 38, 8, HALF_PI);
+        return rows.toArray(new World.VehicleSpawn[0]);
+    }
+
+    private static void parkRow(World world, ArrayList<World.VehicleSpawn> rows, float rowX, float firstZ,
+                                int firstSeed, int count, float heading) {
         for (int i = 0; i < count; i++) {
-            int seed = rows.size();
-            Bike bike = new Bike(seed, null, 0);
-            bike.x = x + .041f * ((seed * 13) % 5 - 2);
-            bike.z = firstZ + 1.42f * i + .029f * ((seed * 7) % 5 - 2);
-            bike.y = world.floor(bike.x, bike.z);
-            bike.heading = heading + .19f + .035f * ((seed * 3) % 5 - 2);
-            bike.lean = .105f + .014f * (seed % 4);
-            bike.steer = .11f + .041f * (seed % 5);
-            bike.spin = 1.271f * (seed % 5);
-            bike.rearSpin = .847f * (seed % 7);
-            rows.add(bike);
+            int seed = firstSeed + i;
+            float x = rowX + .041f * ((seed * 13) % 5 - 2);
+            float z = firstZ + 1.42f * i + .029f * ((seed * 7) % 5 - 2);
+            if (!World.inside(world.boundary, x, z)) continue;
+            float yaw = heading + .19f + .035f * ((seed * 3) % 5 - 2);
+            String model = variant(seed) == 0 ? "motorcycle" : "sport_motorcycle";
+            rows.add(new World.VehicleSpawn(PARKING_FIRST_ID + seed, model, paint(seed), x, z, yaw));
         }
     }
+
+    private static int variant(int seed) { return seed % 5 < 3 ? 0 : 1; }
+
+    private static int paint(int seed) { return PAINT[(seed * 11 + seed / 5) % PAINT.length]; }
 
     private void addTraffic(int first, int count, Circuit circuit, float phase) {
         for (int i = 0; i < count; i++)
             traffic[first + i] = new Bike(first + i + 17, circuit, circuit.duration * (i + phase) / count);
-    }
-
-    World.Solid[] parkedSolids() {
-        World.Solid[] solids = new World.Solid[parked.length];
-        for (int i = 0; i < parked.length; i++) {
-            Bike bike = parked[i];
-            float sin = (float) Math.sin(bike.heading), cos = (float) Math.cos(bike.heading);
-            float[] ring = new float[10];
-            for (int corner = 0; corner < 4; corner++) {
-                float x = corner == 0 || corner == 3 ? -HALF_WIDTH : HALF_WIDTH;
-                float z = corner < 2 ? -HALF_LENGTH : HALF_LENGTH;
-                ring[2 * corner] = bike.x + x * cos - z * sin;
-                ring[2 * corner + 1] = bike.z + x * sin + z * cos;
-            }
-            ring[8] = ring[0];
-            ring[9] = ring[1];
-            World.Solid solid = new World.Solid(new float[][] {ring});
-            solid.height = .94f;
-            solids[i] = solid;
-        }
-        return solids;
     }
 
     void advance(float elapsed) {
@@ -152,9 +137,9 @@ final class GrishaMotorcycles {
         private Bike(int seed, Circuit circuit, double phase) {
             this.circuit = circuit;
             this.phase = phase;
-            running = circuit != null;
-            variant = seed % 5 < 3 ? 0 : 1;
-            paint = PAINT[(seed * 11 + seed / 5) % PAINT.length];
+            running = true;
+            variant = variant(seed);
+            paint = paint(seed);
             jacket = ((seed * 7) % 11) / 10f;
         }
     }

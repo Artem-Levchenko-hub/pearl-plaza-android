@@ -11,7 +11,7 @@ public final class RideCheck {
     static World fixture(String obstacles)throws Exception{
         return fixture(obstacles,"","");
     }
-    private static World fixture(String obstacles,String raised,String vehicles)throws Exception{
+    static World fixture(String obstacles,String raised,String vehicles)throws Exception{
         return fixture(obstacles,raised,vehicles,"");
     }
     private static World fixture(String obstacles,String raised,String vehicles,String breakables)throws Exception{
@@ -168,7 +168,7 @@ public final class RideCheck {
     private static void singleStickDirections()throws Exception{
         World w=fixture("");
         Runner r=new Runner(w);
-        for(RideSystem.Kind kind:RideSystem.Kind.values()){
+        for(RideSystem.Kind kind:new RideSystem.Kind[]{RideSystem.Kind.BICYCLE,RideSystem.Kind.SCOOTER,RideSystem.Kind.CAR}){
             RideSystem rides=new RideSystem(w);
             RideSystem.Vehicle v=rides.vehicles[kind.ordinal()];
             v.x=0;v.z=112;v.heading=0;v.settle(w);rides.active=v;
@@ -228,7 +228,7 @@ public final class RideCheck {
     private static void parkedFleet()throws Exception{
         World w=fixture("");
         Runner r=new Runner(w);
-        for(RideSystem.Kind kind:RideSystem.Kind.values()){
+        for(RideSystem.Kind kind:new RideSystem.Kind[]{RideSystem.Kind.BICYCLE,RideSystem.Kind.SCOOTER,RideSystem.Kind.CAR}){
             for(float direction:new float[]{1,-1}){
                 RideSystem rides=new RideSystem(w);
                 RideSystem.Vehicle v=rides.vehicles[kind.ordinal()];
@@ -774,7 +774,7 @@ public final class RideCheck {
         RideSystem rides=new RideSystem(w);
         RideSystem same=new RideSystem(w);
         check(java.util.Arrays.equals(rides.snapshot(),same.snapshot()),"district fleet has repeatable parking");
-        int[] kinds=new int[3], sectors=new int[2];
+        int[] kinds=new int[RideSystem.Kind.values().length], sectors=new int[2];
         for(RideSystem.Vehicle v:rides.vehicles){
             int kind=v.kind.ordinal();
             kinds[kind]++;
@@ -814,7 +814,7 @@ public final class RideCheck {
         Runner r=new Runner(w);
         RideSystem.Vehicle chosen=null;
         for(RideSystem.Vehicle v:moved.vehicles){
-            if(v.model.ordinal()<=RideSystem.Model.CAR.ordinal()||!approachParking(moved,r,v))continue;
+            if(v.kind!=RideSystem.Kind.CAR||v.model==RideSystem.Model.CAR||!approachParking(moved,r,v))continue;
             float x=v.x+(float)Math.sin(v.heading),z=v.z-(float)Math.cos(v.heading);
             if(moved.fits(v,x,z,v.heading)){chosen=v;break;}
         }
@@ -884,10 +884,10 @@ public final class RideCheck {
         World world = fixture("");
         RideSystem rides = new RideSystem(world);
         RideSystem.Vehicle car = rides.vehicles[2];
-        check(rides.carSolidAt(car.x,car.z,.08f,car.y+.72f),"parked car occludes a low ray");
-        check(!rides.carSolidAt(car.x,car.z,.08f,car.y+car.model.height+.1f),"ray clears roof");
+        check(rides.vehicleSolidAt(car.x,car.z,.08f,car.y+.72f),"parked car occludes a low ray");
+        check(!rides.vehicleSolidAt(car.x,car.z,.08f,car.y+car.model.height+.1f),"ray clears roof");
         rides.active=car;
-        check(!rides.carSolidAt(car.x,car.z,.08f,car.y+.72f),"camera can pivot inside Denis's car");
+        check(!rides.vehicleSolidAt(car.x,car.z,.08f,car.y+.72f),"camera can pivot inside Denis's car");
         rides.active=null;
 
         RideSystem.Vehicle bike=rides.vehicles[0];

@@ -135,7 +135,7 @@ public final class NpcPhysicsCheck {
                 }
                 @Override public boolean bodyClear(float x, float y, float z, float radius) {
                     return !world.contactHeight(x, z, radius, y - radius + .026f, y - radius, y + radius, bodyContact)
-                            && !rides.carSolidAt(x, z, radius, y);
+                            && !rides.vehicleSolidAt(x, z, radius, y);
                 }
             }, rides);
             rides.pedestrianContacts = npcs::drivenCarSweep;

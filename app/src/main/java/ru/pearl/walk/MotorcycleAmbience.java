@@ -14,14 +14,14 @@ final class MotorcycleAmbience {
 
     private final Context context;
     private MediaPlayer track;
-    private boolean playing, unavailable, released;
-    private float leftGain, rightGain;
+    private boolean playing, unavailable, released, adjustPitch = true;
+    private float leftGain, rightGain, playbackPitch = 1f;
 
     MotorcycleAmbience(Context context) {
         this.context = context;
     }
 
-    void update(float left, float right) {
+    void update(float left, float right, float pitch) {
         if (released) return;
         left = gain(left);
         right = gain(right);
@@ -48,6 +48,7 @@ final class MotorcycleAmbience {
                     return true;
                 });
                 leftGain = rightGain = -1f;
+                playbackPitch = 1f;
             }
             if (left != leftGain || right != rightGain) {
                 track.setVolume(left, right);
@@ -57,6 +58,14 @@ final class MotorcycleAmbience {
             if (!playing) {
                 track.start();
                 playing = true;
+            }
+            if (adjustPitch && Math.abs(pitch - playbackPitch) >= .045f) {
+                try {
+                    track.setPlaybackParams(track.getPlaybackParams().setPitch(pitch));
+                    playbackPitch = pitch;
+                } catch (IllegalArgumentException unsupported) {
+                    adjustPitch = false;
+                }
             }
         } catch (RuntimeException failure) {
             Log.w("PearlWalk", "Cannot play motorcycle ambience", failure);

@@ -108,7 +108,8 @@ final class GrishaMotorcycleMesh {
                 tube(v(i*.113f,height,z),v(i*.113f,height+.019f,z-.013f),
                         .034f,.034f,7,0x373b41,METAL,BODY);
             }
-            tube(v(i*.135f,.391f,.23f),v(i*.282f,.391f,.23f),.017f,.022f,8,FRAME,MATTE,BODY);
+            tube(v(i*.135f,MotorcycleRig.PEG_AXIS_Y,MotorcycleRig.PEG_Z),
+                    v(i*.282f,MotorcycleRig.PEG_AXIS_Y,MotorcycleRig.PEG_Z),.017f,.022f,8,FRAME,MATTE,BODY);
 
             float fork = i * .109f;
             V hub = v(fork,axleHeight,FRONT_Z), slider = v(fork,.635f,-.599f), clamp = v(fork,.907f,-.491f);
@@ -203,8 +204,8 @@ final class GrishaMotorcycleMesh {
         box(v(-.093f,.644f,.810f),v(.093f,.709f,.827f),0xaca99d,MATTE,BODY);
         box(v(-.062f,.667f,.827f),v(.041f,.686f,.830f),0x403f3d,MATTE,BODY);
         for (int side : new int[] {-1, 1}) {
-            ellipsoid(v(side*.142f,.735f,.802f),.033f,.021f,.022f,0f,8,4,0xc47722,TAILLAMP,BODY);
-            ellipsoid(v(side*.199f,.801f,-.590f),.031f,.017f,.022f,0f,8,4,0xbc7729,TAILLAMP,STEERING);
+            ellipsoid(v(side*.142f,.735f,.802f),.033f,.021f,.022f,0f,8,4,0xc47722,MATTE,BODY);
+            ellipsoid(v(side*.199f,.801f,-.590f),.031f,.017f,.022f,0f,8,4,0xbc7729,MATTE,STEERING);
         }
     }
 
@@ -223,7 +224,7 @@ final class GrishaMotorcycleMesh {
     }
 
     private static V grip(boolean sport, int side) {
-        return sport ? v(side*.302f,.925f,-.525f) : v(side*.328f,1.010f,-.402f);
+        return v(side*MotorcycleRig.gripX(sport),MotorcycleRig.gripY(sport),MotorcycleRig.gripZ(sport));
     }
 
     private void rider(boolean sport) {
