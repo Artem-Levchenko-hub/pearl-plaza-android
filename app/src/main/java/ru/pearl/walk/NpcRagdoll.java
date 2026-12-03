@@ -18,6 +18,15 @@ final class NpcRagdoll {
             {.196f, 1.395f, 0}, {.196f, 1.112f, 0}, {.196f, .849f, -.006f},
             {-.089f, .066f, -.124f}, {.089f, .066f, -.124f}
     };
+    // Bent knees, peg-level feet and hands at the bar at the moment of ejection.
+    private static final float[][] MOTORCYCLE_SEAT = {
+            {0, .926f, .28f}, {0, 1.36f, .035f}, {0, 1.57f, -.09f},
+            {-.124f, .926f, .28f}, {.124f, .926f, .28f}, {-.215f, .65f, -.12f}, {-.230f, .46f, .23f},
+            {.215f, .65f, -.12f}, {.230f, .46f, .23f},
+            {-.187f, 1.36f, .035f}, {-.281f, 1.12f, -.12f}, {-.325f, 1.01f, -.40f},
+            {.187f, 1.36f, .035f}, {.281f, 1.12f, -.12f}, {.325f, 1.01f, -.40f},
+            {-.230f, .42f, .11f}, {.230f, .42f, .11f}
+    };
     private static final float[] RADIUS = {.155f,.151f,.126f,.087f,.087f,.064f,.099f,.064f,.099f,
             .071f,.052f,.052f,.071f,.052f,.052f,.060f,.060f};
     private static final float[] INVERSE_MASS = {.24f,.21f,.65f,.48f,.48f,.72f,1.08f,.72f,1.08f,
@@ -52,12 +61,14 @@ final class NpcRagdoll {
     private final World.Contact carContact = new World.Contact();
     private float age, duration, remainder, rightX, rightZ;
     private float minimumFloor;
+    private RideSystem.Vehicle releasedBike;
 
     NpcRagdoll() {
         for (int i = 0; i < points.length; i++) points[i] = new Point();
     }
 
     boolean active() { return age < duration; }
+    boolean fromMotorcycle() { return releasedBike != null; }
     void stop() { duration = 0f; }
     float x() { return points[PELVIS].x; }
     float y() { return points[PELVIS].y; }
@@ -96,7 +107,8 @@ final class NpcRagdoll {
 
     float weight() {
         if (!active()) return 0f;
-        return smooth(age / .085f) * (1f - smooth((age - duration + .68f) / .68f));
+        float start = releasedBike == null ? smooth(age / .085f) : 1f;
+        return start * (1f - smooth((age - duration + .68f) / .68f));
     }
 
     float tilt() {
@@ -105,7 +117,18 @@ final class NpcRagdoll {
 
     void launch(float x, float y, float z, float heading, float phase, float stride,
                 float vx, float vy, float vz, float nx, float nz, float strength, float turn, boolean keepLevel) {
+        launch(x,y,z,heading,phase,stride,vx,vy,vz,nx,nz,strength,turn,keepLevel,null);
+    }
+
+    void launchRider(RideSystem.Vehicle bike, float vx, float vy, float vz, float nx, float nz, float strength, float turn) {
+        launch(bike.x,bike.y,bike.z,bike.heading,0f,0f,vx,vy,vz,nx,nz,strength,turn,true,bike);
+    }
+
+    private void launch(float x, float y, float z, float heading, float phase, float stride,
+                        float vx, float vy, float vz, float nx, float nz, float strength, float turn, boolean keepLevel,
+                        RideSystem.Vehicle bike) {
         age = remainder = 0f;
+        releasedBike = bike;
         duration = 1.93f + .26f * strength;
         float c = (float) Math.cos(heading), s = (float) Math.sin(heading);
         rightX = c;
@@ -118,13 +141,20 @@ final class NpcRagdoll {
         }
         float gait = .105f * stride * (float) Math.cos(phase * 2 * Math.PI);
         float pitch = 2.05f + 2.9f * strength;
+        float bank = bike == null ? 0f : MotorcycleRig.roll(bike);
+        float grade = bike == null ? 0f : bike.grade + bike.pitch;
+        float rollCos = (float)Math.cos(bank), rollSin = (float)Math.sin(bank);
+        float gradeCos = (float)Math.cos(grade), gradeSin = (float)Math.sin(grade);
+        float[][] pose = bike == null ? REST : MOTORCYCLE_SEAT;
         for (int i = 0; i < points.length; i++) {
-            float[] rest = REST[i];
+            float[] rest = pose[i];
             Point p = points[i];
-            float offset = strideOffset(i, gait);
-            float rx = c * rest[0] - s * (rest[2] + offset);
-            float rz = s * rest[0] + c * (rest[2] + offset);
-            float relativeY = rest[1] - REST[PELVIS][1];
+            float localX = rest[0] * rollCos - rest[1] * rollSin;
+            float up = rest[0] * rollSin + rest[1] * rollCos;
+            float localY = up * gradeCos - rest[2] * gradeSin;
+            float localZ = up * gradeSin + rest[2] * gradeCos + strideOffset(i, gait);
+            float rx = c * localX - s * localZ, rz = s * localX + c * localZ;
+            float relativeY = rest[1] - pose[PELVIS][1];
             boolean leftHand = i == LEFT_ELBOW || i == LEFT_HAND;
             boolean rightHand = i == RIGHT_ELBOW || i == RIGHT_HAND;
             // Apply angular velocity about the pelvis and different inertia to the arms.
@@ -132,7 +162,7 @@ final class NpcRagdoll {
             float angular = pitch * relativeY;
             float vertical = vy - pitch * (rx * nx + rz * nz) + (leftHand ? .40f : rightHand ? 1.20f : 0f) * strength;
             p.x = x + rx;
-            p.y = y + rest[1];
+            p.y = y + localY;
             p.z = z + rz;
             p.previousX = p.x - STEP * (vx + nx * angular - rz * turn + c * sweep);
             p.previousY = p.y - STEP * vertical;
@@ -212,7 +242,7 @@ final class NpcRagdoll {
                 p.x = p.previousX;
                 p.z = p.previousZ;
                 if (!clear(environment, car, p.x, p.y, p.z, radius)) p.y = p.previousY;
-                covered = !environment.bodyClear(p.x, p.y, p.z, radius);
+            covered = !environment.bodyClear(p.x, p.y, p.z, radius, bikeToClear());
             }
         }
         if (!finish) return;
@@ -235,8 +265,12 @@ final class NpcRagdoll {
     private boolean clear(NpcSystem.Environment env, RideSystem.Vehicle car, float x, float y, float z, float radius) {
         return (minimumFloor == Float.NEGATIVE_INFINITY ||
                 env.bodyFloor(x, z, minimumFloor + .38f, 0f) >= minimumFloor)
-                && env.bodyClear(x, y, z, radius)
+                && env.bodyClear(x, y, z, radius, bikeToClear())
                 && (car == null || !car.coversHeight(y, radius) || !carFootprint.circleContact(x, z, radius, carContact));
+    }
+
+    private RideSystem.Vehicle bikeToClear() {
+        return age < .25f ? releasedBike : null;
     }
 
     void writeTransforms(float[] out) {

@@ -197,8 +197,8 @@ android {
         applicationId 'ru.pearl.walk'
         minSdk 23
         targetSdk 35
-        versionCode 72
-        versionName '0.7.52-npc-travel'
+        versionCode 73
+        versionName '0.7.53-live-npc'
         ndk {
             abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
         }

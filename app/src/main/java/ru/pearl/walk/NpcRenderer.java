@@ -49,6 +49,10 @@ final class NpcRenderer {
     private static final Style NIKA_RUN = new Style(0x227f77, 0x1d343a, 0xc69e80, 0x362725, 1f, 1f);
     private static final Style PASHA_RUN = new Style(0xb34d36, 0x2f383f, 0xb9856f, 0x322c27, 1f, 1f);
     private static final Style TIKHON_RUN = new Style(0x496db0, 0x243247, 0xc69d81, 0x322b27, 1f, 1f);
+    private static final Style[] TRAFFIC_RIDERS = {
+            new Style(0x3b4b58, 0x3c4654, 0x49515a, 0x343941, 1f, 1f),
+            new Style(0x744f3d, 0x3c4654, 0x49515a, 0x343941, 1f, 1f)
+    };
 
     private enum Model { HUMAN, RIVAL, GRISHA }
 
@@ -374,7 +378,7 @@ final class NpcRenderer {
         for (int slot = 0; slot < NpcSystem.CAPACITY; slot++) {
             NpcSystem.Actor a = npcs.actorAt(slot);
             if (swims[slot] != null && (a == null || a.residentWater == null)) swims[slot] = null;
-            if (a == null || a.storyAsleep && sleepingArtem == null) continue;
+            if (a == null || a.storyAsleep && sleepingArtem == null || a.kind == NpcSystem.Kind.TRAFFIC && a.onBicycle) continue;
             boolean dogSkin = a.kind == NpcSystem.Kind.STORY
                     && a.storyDog && markDog.available();
             if (!visible(a, scene.planes, eyeX, eyeZ, dogSkin)) continue;
@@ -411,6 +415,7 @@ final class NpcRenderer {
             Style style = grisha ? GRISHA : artem ? ARTEM : nurse ? CLINIC_NURSE : detailedPedestrian
                     ? (spectator ? SPECTATORS[a.storySpectator] : PEDESTRIAN_STYLE)
                     : styles[index < 0 ? index + styles.length : index];
+            if (a.kind == NpcSystem.Kind.TRAFFIC) style = TRAFFIC_RIDERS[a.appearance];
             if (jogger) style = tracksuit(a.dialoguePersona);
             float seat = scene.birthday.mark.guestSeat(a);
             if (a.storyAsleep) {

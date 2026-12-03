@@ -2,6 +2,9 @@ package ru.pearl.walk;
 
 import android.content.Context;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 
 /** Drives the ordinary mobility coordinator on the packaged district, with an actual passenger seat. */
@@ -19,7 +22,7 @@ public final class NpcMobilityCheck {
 
         District() throws Exception {
             world = new World(context);
-            rides = new RideSystem(world);
+            rides = new RideSystem(world, CourierTerritories.parking(world));
             water = new WaterSystem(world, world.waterData, rides::overlapsVehicles);
             rides.setResidentWater(water);
             NpcSystem.Environment ground = new NpcSystem.Environment() {
@@ -117,6 +120,51 @@ public final class NpcMobilityCheck {
                 "Legal curbside exit and released fleet reservation");
     }
 
+    private static void passengerPickupOnThePlazaFrontage() throws Exception {
+        District d = new District();
+        NpcSystem.Actor resident = d.resident(-54f, 452.6f);
+        d.placeHero(-55.3f, 452.6f, 0f);
+        NpcPlaces places = NpcPlaces.read(World.text(d.context, "npc-places.json"));
+        String request = NpcAgent.driveTarget("подвезти меня до хлебников");
+        NpcPlaces.Place shop = places.find(request, resident.x, resident.y, resident.z).candidates.get(0);
+        require("Хлебник".equals(shop.name) && "улица Адмирала Черокова, 18 к3".equals(shop.address),
+                "The recognized wording resolves to the current map's bakery on Cherokova");
+        List<NpcNavigation.Destination> entrances = new ArrayList<>(shop.approaches);
+        entrances.sort(Comparator.comparingDouble(p -> Math.hypot(p.x - resident.x, p.z - resident.z)));
+        NpcNavigation.Destination bakery = null;
+        for (NpcNavigation.Destination entrance : entrances) {
+            if (!d.npcs.canDriveTo(resident, entrance, d.hero.x, d.hero.y, d.hero.z)) continue;
+            bakery = entrance;
+            break;
+        }
+        require(bakery != null && d.npcs.startDriveTo(resident, bakery, d.hero.x, d.hero.y, d.hero.z),
+                "A resident near the Plaza front must look for an accessible car beyond the ambient activity radius");
+        NpcMobility.Trip trip = resident.mobilityTrip;
+        require(Math.hypot(trip.vehicle.x - trip.startX, trip.vehicle.z - trip.startZ) > 25f,
+                "The frontage fixture must exercise finding a car farther than 25 metres");
+        for (int i = 0; i < 60 * 120 && trip.phase == NpcMobility.Phase.WALK && resident.mobilityTrip == trip; i++) {
+            d.placeHero(resident.x - 2f * (float) Math.sin(resident.heading),
+                    resident.z + 2f * (float) Math.cos(resident.heading), resident.y);
+            d.advance();
+        }
+        require(resident.mobilityTrip == trip && trip.phase == NpcMobility.Phase.WAIT_PASSENGER,
+                "The resident must reach the parked car and wait at its door. Position " + resident.x + "," + resident.z
+                        + ", waypoint " + trip.next / 2 + " of " + trip.approach.length / 2 + ", age " + trip.age);
+        RideSystem.Vehicle car = trip.vehicle;
+        d.placeHero(RideSystem.residentDoorX(car, true), RideSystem.residentDoorZ(car, true), car.y);
+        require(d.mobility.interact(d.hero) && d.rides.residentPassenger(), "Denis can board the pickup car");
+        for (int i = 0; i < 60 * 600 && resident.mobilityTrip != null; i++) {
+            d.rides.step(d.hero, 0f, 0f, false, DT, d.water);
+            d.advance();
+        }
+        double gap = Math.hypot(d.hero.x - bakery.x, d.hero.z - bakery.z);
+        require(trip.arrival && resident.mobilityTrip == null && !d.rides.residentPassenger() && gap < 18,
+                "The Plaza pickup reaches the real bakery entrance, gap " + gap + " m after " + trip.age
+                        + " s, waypoint " + trip.roadPoint / 2 + "/" + trip.road.length / 2);
+        System.out.printf(Locale.ROOT, "Plaza pickup car %.2f m away, drop-off %.2f m from bakery entrance.%n",
+                Math.hypot(trip.parkingX - trip.startX, trip.parkingZ - trip.startZ), gap);
+    }
+
     private static void residentWaterTrip(boolean paddle) throws Exception {
         District d = new District();
         NpcSystem.Actor resident = d.resident(-49.08f, 348.95f);
@@ -165,6 +213,7 @@ public final class NpcMobilityCheck {
     }
 
     public static void main(String[] args) throws Exception {
+        passengerPickupOnThePlazaFrontage();
         passengerTrip();
         residentWaterTrip(false);
         residentWaterTrip(true);

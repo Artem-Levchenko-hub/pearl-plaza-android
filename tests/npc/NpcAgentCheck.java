@@ -831,6 +831,61 @@ public final class NpcAgentCheck {
                 "a reachable passenger trip offers only the actual drive action");
     }
 
+    private static void voiceRecognitionVariantsStayOnTopic() throws Exception {
+        NpcPlaces places = NpcPlaces.read(Files.readString(Path.of("app/src/main/assets/npc-places.json")));
+        for (String actual : new String[]{"подвезти меня до хлебников", "отвези меня нахлебников"}) {
+            NpcPlaces.Lookup result = places.find(NpcAgent.driveTarget(actual), -54f, 0f, 452.6f);
+            check(NpcAgent.asksForDrive(actual) && result.candidates.size() == 1
+                    && result.candidates.get(0).address.equals("улица Адмирала Черокова, 18 к3"),
+                    "the offline recognizer's variant must identify an actual ride to the bakery: " + actual);
+        }
+        check(NpcAgent.permitsJump("мира по прыгай", NpcAgent.Action.TALK)
+                && !NpcAgent.permitsJump("мира не по прыгай", NpcAgent.Action.TALK)
+                && !NpcAgent.permitsJump("мира по пройтись", NpcAgent.Action.TALK), "a split jump word preserves consent");
+        check(NpcVoiceEcho.playerWords("пойдем к машине", "Денис Максимыч, пойдём к машине.").isEmpty()
+                && NpcVoiceEcho.playerWords("пойдем к машине стоп", "Пойдём к машине.").equals("стоп")
+                && NpcVoiceEcho.playerWords("докуда ехать", "Пойдём к машине.").equals("докуда ехать"),
+                "the microphone suppresses the NPC's own line while retaining the player's interruption");
+
+        Floor map = new Floor();
+        NpcSystem npcs = new NpcSystem(map);
+        npcs.spawn(NpcSystem.Kind.HUMAN, -2f, 0f, 0f, 0);
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<JSONObject> sent = new AtomicReference<>();
+        NpcDialogue dialogue = scripted(calls, request -> {
+            sent.set(turn(request));
+            if (sent.get().optString("drive_request").equals("место не определено"))
+                return plan("clarify", "none", "Куда тебя подвезти?");
+            if (sent.get().optString("drive_request").isEmpty())
+                return plan("talk", "none", "На Черокова, восемнадцать, корпус три.");
+            return plan("talk", "none", "До Хлебника сейчас не подвезу.");
+        });
+        try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear, new EasterEggProgress(),
+                new NpcMemory(), () -> new NpcAgent.Story(""), () -> null, places)) {
+            encounters.setRemoteEnabled(true, true);
+            check(encounters.hearPlayer(0f, 0f, 0f, "это отвези меня пожалуйста"), "recognize the first segment");
+            settle(encounters, 0f, 0f);
+            NpcEncounters.Speech clarification = encounters.pollSpokenReply();
+            check(clarification != null && clarification.line.endsWith("подвезти?"), "ask for the missing destination");
+            clarification.reportPlayback(.2f);
+            encounters.playerStartedSpeaking();
+            check(clarification.cancelled && !encounters.hasSpokenReply(), "the player can interrupt current audio and queued asides");
+            check(ask(encounters, 0f, 0f, "да хлебников").endsWith("До Хлебника сейчас не подвезу."),
+                    "the continuation addresses the same person about the same ride");
+            JSONObject resolved = sent.get();
+            check(resolved.getString("drive_request").equals("Хлебник")
+                    && resolved.getString("player_name").equals("Денис Максимыч")
+                    && resolved.getJSONObject("district_place").getBoolean("found"),
+                    "the voice fragment supplies the car destination without inventing a vehicle");
+            check(ask(encounters, 0f, 0f, "Подвези меня").endsWith("Куда тебя подвезти?"),
+                    "a second incomplete ride request must still ask for a destination");
+            askWithoutPlayback(encounters, 0f, 0f, "мира где хлебник");
+            check(sent.get().optString("drive_request").isEmpty()
+                    && sent.get().getJSONObject("district_place").getString("name").equals("Хлебник"),
+                    "a new question about a shop must not confirm a pending ride");
+        }
+    }
+
     private static void malformedAnswerIsRewrittenOnce() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         AtomicReference<JSONObject> sent = new AtomicReference<>();
@@ -850,6 +905,62 @@ public final class NpcAgentCheck {
             check(calls.get() == 2 && reply.get() != null && reply.get().line.equals("На улице свежо.")
                     && ticket.failure == null && sent.get().getString("denis_said").equals("Как на улице?"),
                     "play the corrected model response to the original question");
+        }
+    }
+
+    private static void namedResidentsCanTakeOverTheConversation() throws Exception {
+        Floor map = new Floor();
+        NpcSystem npcs = new NpcSystem(map);
+        npcs.spawn(NpcSystem.Kind.HUMAN, -3f, 0f, 0f, 0); // Mira
+        npcs.spawn(NpcSystem.Kind.HUMAN, -1f, 0f, 0f, 0); // Lev
+        AtomicReference<JSONObject> lastTurn = new AtomicReference<>();
+        NpcDialogue dialogue = scripted(new AtomicInteger(), payload -> {
+            lastTurn.set(turn(payload));
+            return plan("talk", "none", "Сегодня на улице прохладно.");
+        });
+        try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear, new EasterEggProgress(),
+                new NpcMemory(), () -> new NpcAgent.Story(""), () -> null)) {
+            encounters.setRemoteEnabled(true, true);
+            ask(encounters, 0f, 0f, "Как погода?");
+            check(lastTurn.get().getString("resident").equals("Лев"), "the closest resident answers an open question");
+            encounters.playerStartedSpeaking();
+            ask(encounters, 0f, 0f, "мира как погода");
+            check(lastTurn.get().getString("resident").equals("Мира"), "an audible named resident should receive a direct address");
+        }
+    }
+
+    private static void cancelledTurnsDoNotFillTheQueue() throws Exception {
+        CountDownLatch running = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch answered = new CountDownLatch(1);
+        AtomicInteger requests = new AtomicInteger();
+        NpcAgent.Context question = context("Как погода?", NpcAgent.Mood.CALM, false, false, null);
+        try (NpcDialogue dialogue = scripted(requests, payload -> {
+            if (requests.get() == 1) {
+                running.countDown();
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return plan("talk", "none", "Сегодня на улице прохладно.");
+        })) {
+            dialogue.setEnabled(true);
+            NpcDialogue.Actor actor = NpcDialogue.Actor.MIRA;
+            check(dialogue.requestPlan(question, actor, new NpcDialogue.Ticket(), reply -> {}), "the first exchange enters the worker");
+            check(running.await(2, TimeUnit.SECONDS), "the first exchange occupies the worker");
+            for (int i = 0; i < 2; i++) {
+                NpcDialogue.Ticket old = new NpcDialogue.Ticket();
+                check(dialogue.requestPlan(question, actor, old, reply -> {}), "a voice turn can queue behind the active exchange");
+                old.cancel();
+            }
+            check(dialogue.requestPlan(question, actor, new NpcDialogue.Ticket(), reply -> {
+                if (reply != null) answered.countDown();
+            }), "abandoned turns leave room for the latest request");
+            release.countDown();
+            check(answered.await(2, TimeUnit.SECONDS) && requests.get() == 2,
+                    "only the active exchange and the latest question reach the service");
         }
     }
 
@@ -901,6 +1012,9 @@ public final class NpcAgentCheck {
 
     public static void main(String[] args) throws Exception {
         bakeryRideStaysOnTopic();
+        voiceRecognitionVariantsStayOnTopic();
+        namedResidentsCanTakeOverTheConversation();
+        cancelledTurnsDoNotFillTheQueue();
         malformedAnswerIsRewrittenOnce();
         publicMapNamesAreSpoken();
         aRuleRejectionIsNotAFormatError();

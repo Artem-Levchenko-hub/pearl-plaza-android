@@ -329,19 +329,23 @@ final class NpcNavigation {
 
     /** Returns x,z pairs after the origin, or null when the destination cannot be walked to. */
     float[] route(float startX, float startY, float startZ, Destination target) {
+        return route(startX, startY, startZ, target, null);
+    }
+
+    float[] route(float startX, float startY, float startZ, Destination target, Clearance clearance) {
         if (target == null) return null;
         float sourceY = support(startX, startZ, startY);
         float targetY = support(target.x, target.z, target.y);
         if (!Float.isFinite(sourceY) || !Float.isFinite(targetY)
                 || !standingClear(startX, sourceY, startZ) || !standingClear(target.x, targetY, target.z)) return null;
         if (Math.hypot(target.x - startX, target.z - startZ) <= APPROACH_RANGE
-                && walkableLink(startX, sourceY, startZ, target.x, targetY, target.z)) {
+                && walkableLink(startX, sourceY, startZ, target.x, targetY, target.z, clearance)) {
             return new float[]{target.x, target.z};
         }
         if (vertices.isEmpty()) indexRoutes();
         Vertex source = new Vertex(vertices.size(), startX, startZ);
         Vertex goal = new Vertex(vertices.size() + 1, target.x, target.z);
-        return new Search(source, sourceY, goal, targetY).run();
+        return new Search(source, sourceY, goal, targetY, clearance).run();
     }
 
     private static long pair(int x, int z) {
@@ -419,9 +423,9 @@ final class NpcNavigation {
         return environment.canOccupy(x, z, NpcSystem.RADIUS, y) && bodyClear(x, y, z);
     }
 
-    private boolean walkableLink(float x, float y, float z, float tx, float ty, float tz) {
+    private boolean walkableLink(float x, float y, float z, float tx, float ty, float tz, Clearance clearance) {
         return environment.lineClear(x, y + 1f, z, tx, ty + 1f, tz)
-                && Math.abs(traceFloor(x, y, z, tx, tz, null) - ty) <= .025f;
+                && Math.abs(traceFloor(x, y, z, tx, tz, clearance) - ty) <= .025f;
     }
 
     /** Returns the landing floor of a checked walk, or NaN if the passage is blocked. */
@@ -446,13 +450,15 @@ final class NpcNavigation {
 
     private final class Search {
         private final Vertex source, goal;
+        private final Clearance clearance;
         private final float[] heights;
         private final boolean[] settled;
         private final PriorityQueue<Visit> open = new PriorityQueue<>();
 
-        Search(Vertex source, float sourceY, Vertex goal, float goalY) {
+        Search(Vertex source, float sourceY, Vertex goal, float goalY, Clearance clearance) {
             this.source = source;
             this.goal = goal;
+            this.clearance = clearance;
             heights = new float[vertices.size() + 2];
             Arrays.fill(heights, Float.POSITIVE_INFINITY);
             heights[source.index] = sourceY;
@@ -514,7 +520,7 @@ final class NpcNavigation {
         }
 
         private boolean walkable(Vertex from, Vertex to) {
-            return walkableLink(from.x, height(from), from.z, to.x, height(to), to.z);
+            return walkableLink(from.x, height(from), from.z, to.x, height(to), to.z, clearance);
         }
 
         private float[] waypoints(Visit end) {

@@ -94,7 +94,7 @@ final class NpcInteractionCheck {
             settle(encounters, playerX, playerZ);
             require(sent.get().getBoolean("escort_ready") && sent.get().isNull("available_hint"), "only the route-checked request offers guide");
             NpcEncounters.Speech agreement = encounters.pollSpokenReply();
-            require(agreement != null && npcs.guidance() == null, "the resident waits for the agreement to play");
+            require(agreement != null && npcs.guidance() != null, "the checked guide route starts while the agreement is prepared");
             agreement.reportPlayback(1f);
             encounters.update(.05f, playerX, 0f, playerZ, 0f, true, false);
             require(npcs.guidance() != null && npcs.guidance().destination.z == 12f,
@@ -185,11 +185,11 @@ final class NpcInteractionCheck {
             settle(encounters, playerX, playerZ);
             require(sent.get().getBoolean("escort_ready"), "a walkable route is offered to the provider");
             NpcEncounters.Speech speech = encounters.pollSpokenReply();
-            require(speech != null && npcs.guidance() == null, "ready guide waits for the spoken agreement");
+            require(speech != null && npcs.guidance() != null, "a ready guide can start before hearing the acknowledgement");
             speech.reportPlayback(1f);
             encounters.update(.05f, playerX, 0f, playerZ, 0f, true, false);
             require(npcs.guidance() != null && npcs.guidance().destination.label.equals(goal.label),
-                    "the completed line starts the same named route");
+                    "the acknowledgement and movement use the same checked destination");
             for (int i = 0; i < 120; i++) npcs.step(.05f, playerX, 0f, playerZ, true);
             require(npcs.guidance() != null && npcs.guidance().caption.contains("ждёт")
                             && guide.z > startZ + 1f && guide.z < startZ + 3.4f,

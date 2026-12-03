@@ -49,6 +49,7 @@ final class CourierCyclist {
     private void beginRide(NpcSystem.Actor actor) {
         riderId = actor.id;
         actor.onBicycle = true;
+        npcs.attachMotorcycleRider(actor, bicycle);
         originX = bicycle.x;
         originZ = bicycle.z;
         patrolAngle = bicycle.heading;
@@ -63,7 +64,10 @@ final class CourierCyclist {
     void release() {
         if (bicycle == null) return;
         NpcSystem.Actor actor = npcs.find(riderId);
-        if (actor != null) actor.onBicycle = false;
+        if (actor != null) {
+            actor.onBicycle = false;
+            if (actor.mountedMotorcycle == bicycle) NpcSystem.detachMotorcycleRider(actor);
+        }
         rides.releaseCourierBike(bicycle);
         bicycle = null;
         patrol = null;

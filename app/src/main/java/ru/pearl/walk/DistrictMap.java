@@ -104,12 +104,13 @@ final class DistrictMap {
         if(guide==null)return;
         NpcNavigation.Destination target=guide.destination;
         paint.setStyle(Paint.Style.FILL);paint.setColor(0xff123e46);
-        canvas.drawCircle(target.x,target.z,size,paint);
+        canvas.drawCircle(guide.markerX,guide.markerZ,size,paint);
         paint.setColor(0xff9cf3ff);
-        canvas.drawCircle(target.x,target.z,size*.69f,paint);
+        canvas.drawCircle(guide.markerX,guide.markerZ,size*.69f,paint);
         if(names){
             paint.setTypeface(Typeface.DEFAULT_BOLD);paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(size*1.8f);
-            canvas.drawText(target.label,target.x,target.z-size*1.6f,paint);
+            String label=guide.markerX!=target.x||guide.markerZ!=target.z?"Посадка":target.label;
+            canvas.drawText(label,guide.markerX,guide.markerZ-size*1.6f,paint);
         }
     }
 

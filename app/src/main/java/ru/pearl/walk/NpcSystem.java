@@ -8,7 +8,7 @@ import java.util.EnumSet;
 
 /** Local pedestrian simulation. Positions and distances use the world's metre coordinates. */
 final class NpcSystem {
-    enum Kind { HUMAN, RIVAL, STORY }
+    enum Kind { HUMAN, RIVAL, STORY, TRAFFIC }
     enum State { PAUSE, TURN, WALK, STARTLED, RETREAT, HOLD, LURK, ALERT, CHASE, SEARCH, RETURN, WINDUP, RECOVERY, STAGGER, FALL, DOWN }
     enum Cue { NONE, BUMP, STARTLE, RETREAT, FLEE, WARN, SHELTER, RECOVER }
     private enum ConversationJump { NONE, PREPARE, FLIGHT, LANDING }
@@ -22,6 +22,9 @@ final class NpcSystem {
         default float bodyFloor(float x, float z, float maxY, float radius) { return floor(x, z); }
         default boolean bodyClear(float x, float y, float z, float radius) {
             return canOccupy(x, z, radius, floor(x, z));
+        }
+        default boolean bodyClear(float x, float y, float z, float radius, RideSystem.Vehicle exempt) {
+            return bodyClear(x, y, z, radius);
         }
     }
 
@@ -49,7 +52,8 @@ final class NpcSystem {
     // World anchors for the first and last frames of Artem's wake scene.
     static final float ARTEM_SLEEP_X = -91.344f, ARTEM_SLEEP_Z = -248.07f;
     static final float ARTEM_STAND_X = -90.66f, ARTEM_STAND_Z = -247.21f, ARTEM_STAND_HEADING = 1.08f;
-    static final int CAPACITY = MAX_HUMANS + MAX_COURIERS + MAX_STORY;
+    private static final int TRAFFIC_FIRST = MAX_HUMANS + MAX_COURIERS + MAX_STORY;
+    static final int CAPACITY = TRAFFIC_FIRST + GrishaMotorcycles.TRAFFIC_COUNT;
     static final float RADIUS = .30f;
     static final float FALL_ANGLE = 1.53f;
     private static final float PI = (float) Math.PI;
@@ -130,6 +134,7 @@ final class NpcSystem {
         float dailyClipTime;
         NpcMobility.Trip mobilityTrip;
         RideSystem.Vehicle residentRide;
+        RideSystem.Vehicle mountedMotorcycle;
         WaterSystem residentWater;
         Runner residentWaterRunner;
         float mobilityCooldown;
@@ -346,6 +351,7 @@ final class NpcSystem {
     static final class GuideView {
         final NpcNavigation.Destination destination;
         final String caption;
+        final float markerX, markerZ;
 
         GuideView(NpcNavigation.Destination destination, int resident, boolean waiting, boolean arrived, boolean blocked) {
             this(destination, NpcDialogue.Actor.forIndex(resident).displayName()
@@ -354,8 +360,14 @@ final class NpcSystem {
         }
 
         GuideView(NpcNavigation.Destination destination, String caption) {
+            this(destination, caption, destination.x, destination.z);
+        }
+
+        GuideView(NpcNavigation.Destination destination, String caption, float markerX, float markerZ) {
             this.destination = destination;
             this.caption = caption;
+            this.markerX = markerX;
+            this.markerZ = markerZ;
         }
     }
 
@@ -560,10 +572,11 @@ final class NpcSystem {
     }
 
     private int spawn(Kind kind, float x, float z, float heading, int appearance, int resident) {
-        if (kind == null || !finite(x) || !finite(z) || !finite(heading) || nextId < 0) return -1;
+        if (kind == null || kind == Kind.TRAFFIC || !finite(x) || !finite(z) || !finite(heading) || nextId < 0) return -1;
         int count = 0, occupiedPersonas = 0;
         Actor slot = null;
-        for (Actor actor : actors) {
+        for (int i = 0; i < TRAFFIC_FIRST; i++) {
+            Actor actor = actors[i];
             if (actor.id < 0) {
                 if (slot == null) slot = actor;
             } else if (actor.kind == kind) {
@@ -578,6 +591,7 @@ final class NpcSystem {
         if (!finite(y) || !canOccupy(x, z, RADIUS, y) || occupied(null, x, y, z, RADIUS)) return -1;
 
         if (mobility != null) mobility.remove(slot);
+        detachMotorcycleRider(slot);
         interruptDailyWork(slot, false);
         slot.id = nextId++;
         slot.kind = kind;
@@ -734,6 +748,38 @@ final class NpcSystem {
         return true;
     }
 
+    void attachMotorcycleRider(Actor actor, RideSystem.Vehicle bike) {
+        if (bike.kind != RideSystem.Kind.MOTORCYCLE || actor.mountedMotorcycle == bike) return;
+        detachMotorcycleRider(actor);
+        actor.mountedMotorcycle = bike;
+        bike.motorcycleRider = (nx, nz, vx, vz, strength) -> ejectMotorcycleRider(actor, bike, nx, nz, vx, vz, strength);
+    }
+
+    Actor createTrafficRider(int index, int appearance) {
+        Actor actor = actors[TRAFFIC_FIRST + index];
+        actor.id = nextId++;
+        actor.kind = Kind.TRAFFIC;
+        actor.state = State.PAUSE;
+        actor.appearance = appearance;
+        actor.onBicycle = true;
+        return actor;
+    }
+
+    void mountTrafficRider(Actor actor, RideSystem.Vehicle bike) {
+        actor.onBicycle = true;
+        actor.x = bike.x;
+        actor.y = bike.y;
+        actor.z = bike.z;
+        actor.heading = bike.heading;
+        attachMotorcycleRider(actor, bike);
+    }
+
+    static void detachMotorcycleRider(Actor actor) {
+        if (actor.mountedMotorcycle == null) return;
+        actor.mountedMotorcycle.motorcycleRider = null;
+        actor.mountedMotorcycle = null;
+    }
+
     void leaveBicycle(Actor a, float x, float y, float z, float heading, boolean pursue, float heroX, float heroZ) {
         a.onBicycle = false;
         if (a.ragdoll != null && a.ragdoll.active()) {
@@ -866,9 +912,12 @@ final class NpcSystem {
     }
 
     boolean readyForMobility(Actor actor) {
-        return actor != null && find(actor.id) == actor && canConverseMotion(actor)
-                && actor.dailyWork == null && actor.returnFromGuide == null && !isGuiding(actor)
-                && actor.mobilityCooldown <= 0f && actor.mood == NpcAgent.Mood.CALM
+        return readyForPassengerPickup(actor) && actor.dailyWork == null && actor.returnFromGuide == null
+                && !isGuiding(actor) && actor.mobilityCooldown <= 0f;
+    }
+
+    boolean readyForPassengerPickup(Actor actor) {
+        return actor != null && find(actor.id) == actor && canConverseMotion(actor) && actor.mood == NpcAgent.Mood.CALM
                 && actor.conversationJump == ConversationJump.NONE && actor.socialMotion == SocialMotion.NONE;
     }
 
@@ -880,10 +929,16 @@ final class NpcSystem {
     float[] mobilityPath(Actor actor, float x, float y, float z) {
         if (dailyLinkClear(actor, actor.x, actor.y, actor.z, x, y, z)) return new float[]{x, z};
         if (navigation == null) return null;
-        return navigation.route(actor.x, actor.y, actor.z, new NpcNavigation.Destination("", x, y, z));
+        return navigation.route(actor.x, actor.y, actor.z, new NpcNavigation.Destination("", x, y, z),
+                (px, py, pz) -> dailyWalkVolumeClear(px, py, pz) && !occupied(actor, px, py, pz, RADIUS));
     }
 
     void beginMobility(Actor actor, NpcMobility.Trip trip) {
+        if (trip.withPlayer()) {
+            interruptDailyWork(actor, true);
+            stopGuideFor(actor);
+            actor.returnFromGuide = null;
+        }
         stopConversationMotion(actor);
         actor.chosenActivity = NpcAgency.Action.ROUTE;
         actor.activityLeft = actor.speed = 0f;
@@ -907,6 +962,7 @@ final class NpcSystem {
     }
 
     void endMobility(Actor actor, boolean resume, boolean newPatrol) {
+        if (actor.residentRide == actor.mountedMotorcycle) detachMotorcycleRider(actor);
         actor.mobilityTrip = null;
         actor.residentRide = null;
         actor.residentWater = null;
@@ -1849,7 +1905,7 @@ final class NpcSystem {
 
     private static boolean nearDrivenCar(Actor a, RideSystem.Vehicle car, float margin) {
         return a.id >= 0 && !a.replacedByImpact && !a.storyDogMounted && !a.storyOnMark && !a.storyAsleep
-                && !a.inResidentTransport()
+                && !a.inResidentTransport() && a.mountedMotorcycle == null
                 && Math.abs(a.x - car.x) < margin && Math.abs(a.z - car.z) < margin;
     }
 
@@ -1938,8 +1994,11 @@ final class NpcSystem {
         float minZ = Math.min(fromZ, toZ) - margin, maxZ = Math.max(fromZ, toZ) + margin;
         float minY = Math.min(fromY, toY) - level, maxY = Math.max(fromY, toY) + level;
         for (Actor a : actors) {
-            if (a.id < 0 || a.inResidentTransport() || a.storyDogMounted || a.storyOnMark || a.storyAsleep || a.reactingToImpact() || a.state == State.STAGGER
+            if (a.id < 0 || a.inResidentTransport() && (markEffects == null || a.mountedMotorcycle == null)
+                    || a.storyDogMounted || a.storyOnMark || a.storyAsleep || a.reactingToImpact() || a.state == State.STAGGER
                     || a.state == State.FALL || a.state == State.DOWN
+                    || markEffects == null && a.mountedMotorcycle != null
+                    || a.kind == Kind.TRAFFIC && a.mountedMotorcycle == null
                     || markEffects != null && a.kind == Kind.STORY
                     || a.x < minX || a.x > maxX || a.z < minZ || a.z > maxZ
                     || a.y < minY || a.y > maxY) continue;
@@ -1982,7 +2041,8 @@ final class NpcSystem {
         float vx = dx / dt, vz = dz / dt;
         float radius = Runner.RADIUS + RADIUS, response = 0f;
         for (Actor actor : actors) {
-            if (actor.id < 0 || actor.inResidentTransport() || actor.storyDog || actor.storyOnMark || actor.storyAsleep || actor.reactingToImpact() || actor.state == State.FALL
+            if (actor.id < 0 || actor.inResidentTransport() || actor.mountedMotorcycle != null || actor.kind == Kind.TRAFFIC
+                    || actor.storyDog || actor.storyOnMark || actor.storyAsleep || actor.reactingToImpact() || actor.state == State.FALL
                     || actor.state == State.DOWN || actor.state == State.STAGGER
                     || Math.abs(actor.y - toY) > .44f) continue;
             float ax = fromX - actor.x, az = fromZ - actor.z;
@@ -2072,6 +2132,11 @@ final class NpcSystem {
         if (closing < .75f || !finite(closing)) return;
         float sightX = mounted ? x : x + edgeX + .085f * nx;
         float sightZ = mounted ? z : z + edgeZ + .085f * nz;
+        if (a.mountedMotorcycle != null) {
+            if (closing >= MARK_HARD_CLOSING && environment.lineClear(sightX, y + 1.34f, sightZ, a.x, a.y + 1.34f, a.z))
+                a.mountedMotorcycle.strikeMotorcycleRider(sightX, sightZ, clampUnit(.68f + (closing - MARK_HARD_CLOSING) * .11f));
+            return;
+        }
         if (!environment.lineClear(sightX, y + .58f, sightZ, a.x, a.y + .58f, a.z)) return;
         float gallopTravel = MARK_GALLOP_SPEED * dt;
         if (mounted && closing >= MARK_HARD_CLOSING && dx * dx + dz * dz >= gallopTravel * gallopTravel) {
@@ -2148,6 +2213,42 @@ final class NpcSystem {
         }
     }
 
+    private boolean ejectMotorcycleRider(Actor a, RideSystem.Vehicle bike, float nx, float nz,
+                                         float vx, float vz, float strength) {
+        if (a.id < 0 || a.mountedMotorcycle != bike || a.reactingToImpact()) return false;
+        float rightX = cosine(bike.heading), rightZ = sine(bike.heading);
+        float across = nx * rightX + nz * rightZ;
+        float side = Math.copySign(1f, Math.abs(across) > .15f ? across : bike.lean);
+        float dx = nx * .62f + rightX * side * .77f;
+        float dz = nz * .62f + rightZ * side * .77f;
+        float direction = (float)Math.hypot(dx, dz);
+        dx /= direction;
+        dz /= direction;
+        float push = 2.1f + 2.6f * strength;
+        float carry = Math.min(.58f, 5f / (float)Math.hypot(vx, vz));
+        float bodyVX = carry * vx + dx * push, bodyVZ = carry * vz + dz * push;
+        if (a.ragdoll == null) a.ragdoll = new NpcRagdoll();
+        a.ragdoll.launchRider(bike, bodyVX, 1.35f + 1.7f * strength, bodyVZ, dx, dz, strength, side * 2.1f);
+        // Keep the collision pose when the trip/courier later releases its controls.
+        a.x = a.recoveryX = bike.x;
+        a.z = a.recoveryZ = bike.z;
+        a.y = a.vehicleFloor = bike.y;
+        a.heading = a.vehicleHeading = bike.heading;
+        a.vehicleAnchorX = a.homeX;
+        a.vehicleAnchorZ = a.homeZ;
+        a.impactX = dx;
+        a.impactZ = dz;
+        a.vehicleDuration = 1f;
+        a.vehicleReturning = false;
+        a.onBicycle = false;
+        detachMotorcycleRider(a);
+        if (mobility != null) mobility.remove(a);
+        interruptDailyWork(a, true);
+        stopConversationMotion(a);
+        a.speed = a.swing = a.running = a.attackPose = 0f;
+        return true;
+    }
+
     private boolean ragdollBudgetAvailable() {
         int used = 0;
         for (Actor actor : actors) {
@@ -2211,6 +2312,8 @@ final class NpcSystem {
             a.recoveryX = body.x();
             a.recoveryZ = body.z();
             a.vehicleFloor = floor;
+        } else if (body.fromMotorcycle() && !canOccupy(a.recoveryX, a.recoveryZ, RADIUS, a.vehicleFloor)) {
+            findRiderFooting(a, body.x(), body.z());
         }
         a.x = a.recoveryX;
         a.z = a.recoveryZ;
@@ -2222,12 +2325,36 @@ final class NpcSystem {
         if (!body.active()) finishImpact(a);
     }
 
+    private void findRiderFooting(Actor actor, float fromX, float fromZ) {
+        float fromY = actor.vehicleFloor;
+        float direction = bearing(actor.impactX, actor.impactZ);
+        for (int ring = 1; ring <= 5; ring++) {
+            float distance = .38f * ring;
+            for (int step = 0; step < 8; step++) {
+                float angle = direction + step * PI / 4f;
+                float x = fromX + distance * sine(angle), z = fromZ - distance * cosine(angle);
+                float floor = environment.bodyFloor(x, z, fromY + .18f, RADIUS);
+                if (!(Math.abs(floor - fromY) <= .18f) || !canOccupy(x, z, RADIUS, floor)
+                        || occupied(actor, x, floor, z, RADIUS)
+                        || !environment.lineClear(fromX, fromY + 1.36f, fromZ, x, floor + 1.36f, z)) continue;
+                actor.recoveryX = x;
+                actor.recoveryZ = z;
+                actor.vehicleFloor = floor;
+                return;
+            }
+        }
+    }
+
     private static void finishImpact(Actor actor) {
         actor.vehicleDuration = actor.fall = actor.kneel = actor.recoil = 0f;
         actor.y = actor.vehicleFloor;
         actor.heading = actor.vehicleHeading;
         actor.vehicleReturning = actor.street != null ? !actor.street.contains(actor.x, actor.z)
                 : actor.kind == Kind.STORY && distance2(actor.x, actor.z, actor.vehicleAnchorX, actor.vehicleAnchorZ) > .16f * .16f;
+        if (actor.kind == Kind.RIVAL && actor.contactsLeft == 0 && actor.state != State.DOWN) {
+            actor.state = State.FALL;
+            actor.timer = FALL_SECONDS;
+        }
     }
 
     private boolean moveDuringVehicleContact(Actor a, float dx, float dz) {
@@ -3516,6 +3643,7 @@ final class NpcSystem {
         float gap = radius + RADIUS;
         for (Actor other : actors) {
             if (other == ignored || other.id < 0 || other.replacedByImpact || other.storyOnMark || other.inResidentTransport()
+                    || other.kind == Kind.TRAFFIC && other.onBicycle
                     || (other.kind != Kind.RIVAL && other.state == State.DOWN)
                     || Math.abs(other.y - y) >= 1.45f) continue;
             if (distance2(x, z, other.x, other.z) < gap * gap) return true;
@@ -3534,7 +3662,8 @@ final class NpcSystem {
             double dx = (double) a.x - ringX, dz = (double) a.z - ringZ;
             double distance = dx * dx + dz * dz;
             if (distance >= best || !bladeOverlaps(a, distance, ringY, ringRadius)) continue;
-            if (!environment.lineClear(heroX, heroY + .98f, heroZ, a.x, a.y + .98f, a.z)) continue;
+            float torso = a.mountedMotorcycle == null ? .98f : 1.36f;
+            if (!environment.lineClear(heroX, heroY + torso, heroZ, a.x, a.y + torso, a.z)) continue;
             best = distance;
             target = a.id;
         }
@@ -3544,7 +3673,8 @@ final class NpcSystem {
     /** Distance from the weapon sample to the nearest point on an upright actor. */
     static boolean bladeOverlaps(Actor actor, double horizontalSquared, float bladeY, float radius) {
         double horizontal = Math.max(0d, Math.sqrt(horizontalSquared) - RADIUS);
-        double vertical = Math.max(0d, Math.max(actor.y + .25f - bladeY, bladeY - (actor.y + 1.65f)));
+        float bottom = actor.mountedMotorcycle == null ? .25f : .58f;
+        double vertical = Math.max(0d, Math.max(actor.y + bottom - bladeY, bladeY - (actor.y + 1.65f)));
         return horizontal * horizontal + vertical * vertical <= (double) radius * radius;
     }
 
@@ -3561,28 +3691,33 @@ final class NpcSystem {
         for (Actor actor : actors) {
             if (!canReact(actor) || !inMeleeReach(hero, actor, reach)) continue;
             float distance = distance2(hero.x, hero.z, actor.x, actor.z);
-            if (distance >= best || !environment.lineClear(hero.x, hero.y + 1f, hero.z, actor.x, actor.y + 1f, actor.z)) continue;
+            float torso = actor.mountedMotorcycle == null ? 1f : 1.36f;
+            if (distance >= best || !environment.lineClear(hero.x, hero.y + torso, hero.z, actor.x, actor.y + torso, actor.z)) continue;
             best = distance;
             target = actor;
         }
         if (target == null) return false;
         boolean heavy = damage >= 15;
-        applyContact(target, hero.x, hero.z, heavy ? 2 : 1, heavy ? .35f : .21f);
-        return true;
+        return applyContact(target, hero.x, hero.z, heavy ? 2 : 1, heavy ? .35f : .21f);
     }
 
-    /** Applies the contact just selected by findRingContact. Civilian, stale and recovering IDs always fail. */
+    /** Applies the contact just selected by findRingContact. */
     boolean applyContact(int id, float sourceX, float sourceZ) {
         if (id < 0 || !finite(sourceX) || !finite(sourceZ)) return false;
         for (Actor a : actors) {
             if (a.id != id || !canReact(a)) continue;
-            applyContact(a, sourceX, sourceZ, 1, STAGGER_SECONDS);
-            return true;
+            return applyContact(a, sourceX, sourceZ, 1, STAGGER_SECONDS);
         }
         return false;
     }
 
-    private void applyContact(Actor actor, float sourceX, float sourceZ, int force, float stagger) {
+    private boolean applyContact(Actor actor, float sourceX, float sourceZ, int force, float stagger) {
+        RideSystem.Vehicle bike = actor.mountedMotorcycle;
+        if (bike != null) {
+            if (!bike.strikeMotorcycleRider(sourceX, sourceZ, force > 1 ? .87f : .70f)) return false;
+            actor.contactsLeft = Math.max(0, actor.contactsLeft - force);
+            return true;
+        }
         setImpact(actor, sourceX, sourceZ);
         actor.contactsLeft = Math.max(0, actor.contactsLeft - force);
         if (actor.contactsLeft == 0) {
@@ -3591,6 +3726,7 @@ final class NpcSystem {
             actor.state = State.STAGGER;
             actor.timer = stagger;
         }
+        return true;
     }
 
     private static void setImpact(Actor a, float sourceX, float sourceZ) {
@@ -3610,7 +3746,7 @@ final class NpcSystem {
     }
 
     private static boolean canReact(Actor a) {
-        return a.id >= 0 && a.kind == Kind.RIVAL && a.contactsLeft > 0
+        return a.id >= 0 && (a.mountedMotorcycle != null || a.kind == Kind.RIVAL && a.contactsLeft > 0)
                 && a.state != State.STAGGER && !a.reactingToImpact();
     }
 

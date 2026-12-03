@@ -125,6 +125,8 @@ final class Scene implements GLSurfaceView.Renderer {
     volatile int rideInputGeneration;
     private boolean respawnRequested,paintAction;
     private String voicePhrase;
+    private boolean playerSpeaking;
+    private long voiceFloorRequested,voiceFloorApplied;
     volatile boolean voiceDetectionEnabled,voiceNearby;
     volatile String voiceListener;
     private volatile boolean territoryMode=true;
@@ -187,9 +189,12 @@ final class Scene implements GLSurfaceView.Renderer {
                 return world.floorBelow(x,z,maxY,radius);
             }
             @Override public boolean bodyClear(float x,float y,float z,float radius){
+                return bodyClear(x,y,z,radius,null);
+            }
+            @Override public boolean bodyClear(float x,float y,float z,float radius,RideSystem.Vehicle exempt){
                 return World.inside(world.boundary,x,z)&&
                         !world.contactHeight(x,z,radius,y-radius+.026f,y-radius,y+radius,bodyContact)&&
-                        !rides.vehicleSolidAt(x,z,radius,y)&&
+                        !rides.vehicleSolidAt(x,z,radius,y,exempt)&&
                         (!water.blocksFenceClimb(x,z,radius)||world.floorBelow(x,z,y+radius,radius)>water.level()+.25f);
             }
             @Override public boolean lineClear(float x,float y,float z,float tx,float ty,float tz){
@@ -197,6 +202,7 @@ final class Scene implements GLSurfaceView.Renderer {
             }
         };
         npcs=new NpcSystem(npcGround,rides);
+        motorcycles.connectTraffic(rides,npcs);
         mobility=new NpcMobility(w,rides,water,npcs,new NpcDriveNavigation(w,water,c));
         npcs.setMobility(mobility);
         rides.pedestrianContacts=npcs::drivenCarSweep;
@@ -331,8 +337,16 @@ final class Scene implements GLSurfaceView.Renderer {
     }
     synchronized void guard(boolean held){guardHeld=held;}
     synchronized void requestRespawn(){respawnRequested=true;}
+    synchronized void playerVoiceSpeaking(boolean speaking){
+        if(speaking&&!playerSpeaking)voiceFloorRequested++;
+        playerSpeaking=speaking;
+    }
+    synchronized boolean voiceFloorPending(){return voiceFloorRequested!=voiceFloorApplied;}
     synchronized void queueVoicePhrase(String phrase){
-        if(voiceNearby)voicePhrase=phrase;
+        if(voiceNearby){
+            voiceFloorRequested++;
+            voicePhrase=phrase;
+        }
     }
     synchronized void clearVoicePhrase(){voicePhrase=null;}
     private synchronized void changeRide(RideSystem.Vehicle vehicle){
@@ -350,6 +364,7 @@ final class Scene implements GLSurfaceView.Renderer {
         guardedAttackQueued=false;
         combatCancelRequested=true;
         voicePhrase=null;
+        playerSpeaking=false;
         previous=requestedFrame=0;
     }
     int shader(int kind,String source){
@@ -557,7 +572,8 @@ final class Scene implements GLSurfaceView.Renderer {
         int attacks,interactions;
         float sx,sy;boolean pressedJump,climbOnly,interact,holdAction,guard,guardedAttack,cancelCombat,brake,respawn;
         String utterance;
-        boolean holdWeb;
+        boolean holdWeb,voiceBegan,voiceInProgress;
+        long floorRequest;
         synchronized(this){
             // Coalesced GL draws consume the latest display timestamp once.
             // A late driver wakeup should not change the length of a stride.
@@ -585,6 +601,12 @@ final class Scene implements GLSurfaceView.Renderer {
             cancelCombat=combatCancelRequested;combatCancelRequested=false;
             respawn=respawnRequested;respawnRequested=false;
             utterance=voicePhrase;voicePhrase=null;
+            floorRequest=voiceFloorRequested;voiceBegan=floorRequest!=voiceFloorApplied;
+            voiceInProgress=playerSpeaking;
+        }
+        if(voiceBegan){
+            encounters.playerStartedSpeaking();
+            synchronized(this){voiceFloorApplied=floorRequest;}
         }
         LiveCutscene timed=liveCutscene;
         if(timed!=null||insideGrishaHall()){
@@ -637,7 +659,7 @@ final class Scene implements GLSurfaceView.Renderer {
         day.advance(elapsed);day.sampleLighting(lighting);
         motorElapsed+=elapsed;
         if(Math.abs(runner.x+551f)<145f&&Math.abs(runner.z-290f)<155f){
-            motorcycles.advance(motorElapsed);
+            motorcycles.advance(motorElapsed,dt,live==null&&vitals.alive()?runner:null);
             motorElapsed=0f;
             motorcycles.sampleAudio(runner.x,runner.z,yaw,motorSound);
             float gain=motorSound[0]*(.72f+.22f*motorSound[2]);
@@ -870,18 +892,16 @@ final class Scene implements GLSurfaceView.Renderer {
             fencePose.update(climb.progress(),skeleton.uniforms,runner.x,runner.y,runner.z,runner.heading,
                     climb.railX(),climb.railY(),climb.railZ(),climb.landingY());
         }else fencePose.clearHands();
-        encounters.update(dt,runner,live==null&&npcOnFoot&&vitals.alive(),scenario);
         npcPassenger=rides.residentPassenger();
-        NpcSystem.Actor driver=npcPassenger?npcs.driveListener():null;
+        NpcSystem.Actor driver=npcPassenger&&timed==null&&vitals.alive()?npcs.driveListener():null;
+        encounters.setPassengerDriver(driver);
+        encounters.update(dt,runner,live==null&&npcOnFoot&&vitals.alive(),scenario);
         voiceListener=timed!=null||!voiceDetectionEnabled||!vitals.alive()?null:
                 driver!=null?NpcDialogue.Actor.forIndex(driver.dialoguePersona).displayName():
                 npcOnFoot?encounters.listenerName(runner):null;
         voiceNearby=voiceListener!=null;
-        if(voiceNearby&&utterance!=null){
-            if(npcPassenger)encounters.hearDriveCancellation(runner,utterance);
-            else encounters.hearPlayer(runner,utterance);
-        }
-        encounters.updateAutonomy(dt,runner,timed==null&&live==null&&npcOnFoot&&vitals.alive(),day.minuteOfDay());
+        if(voiceNearby&&utterance!=null)encounters.hearPlayer(runner,utterance);
+        encounters.updateAutonomy(dt,runner,!voiceInProgress&&timed==null&&live==null&&npcOnFoot&&vitals.alive(),day.minuteOfDay());
         lookHold=Math.max(0,lookHold-dt);noticeTime=Math.max(0,noticeTime-dt);
         if(noticeTime==0)rideNotice=null;
         if(vehicle!=null&&lookHold==0&&Math.abs(vehicle.speed)>.35f){

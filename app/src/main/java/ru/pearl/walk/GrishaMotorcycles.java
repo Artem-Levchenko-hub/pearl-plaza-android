@@ -12,6 +12,7 @@ final class GrishaMotorcycles {
     private static final float HALF_PI = (float) (Math.PI * .5);
     private static final double TAU = Math.PI * 2.0;
     private static final int ROAD_RIDERS = 8, LOT_RIDERS = 4;
+    static final int TRAFFIC_COUNT = ROAD_RIDERS + LOT_RIDERS;
     // Reserved IDs persist each bike's parking position and the occupied seat.
     private static final int PARKING_FIRST_ID = 0x400000;
     private static final int[] PAINT = {
@@ -34,11 +35,14 @@ final class GrishaMotorcycles {
 
     private final World world;
     final Bike[] traffic;
+    private final RoadPose nextPose = new RoadPose();
+    private RideSystem rides;
+    private NpcSystem npcs;
     private double seconds;
 
     GrishaMotorcycles(World world) {
         this.world = world;
-        traffic = new Bike[ROAD_RIDERS + LOT_RIDERS];
+        traffic = new Bike[TRAFFIC_COUNT];
         addTraffic(0, ROAD_RIDERS, BLOCK, .22f);
         addTraffic(ROAD_RIDERS, LOT_RIDERS, LOT, .32f);
         advance(0f);
@@ -86,6 +90,63 @@ final class GrishaMotorcycles {
         }
     }
 
+    void connectTraffic(RideSystem rides, NpcSystem npcs) {
+        this.rides = rides;
+        this.npcs = npcs;
+        for (int i = 0; i < traffic.length; i++) {
+            Bike bike = traffic[i];
+            bike.vehicle = rides.createTrafficMotorcycle(i, bike);
+            bike.rider = npcs.createTrafficRider(i, bike.jacket >= .5f ? 1 : 0);
+        }
+    }
+
+    void advance(float elapsed, float dt, Runner denis) {
+        if (rides == null) {
+            advance(elapsed);
+            return;
+        }
+        if (elapsed > 0f && Float.isFinite(elapsed)) seconds += elapsed;
+        for (Bike bike : traffic) {
+            RideSystem.Vehicle vehicle = bike.vehicle;
+            boolean recovering = vehicle.placed && !bike.mounted();
+            if (recovering && (bike.rider.reactingToImpact() || vehicle.drifting()
+                    || !distant(denis, vehicle.x, vehicle.z) || !distant(denis, bike.rider.x, bike.rider.z))) continue;
+            double phase = seconds + bike.phase;
+            if (!vehicle.placed || recovering || elapsed > .25f && distant(denis, vehicle.x, vehicle.z)) {
+                bike.circuit.place(phase, nextPose);
+                if ((!recovering || distant(denis, nextPose.x, nextPose.z))
+                        && rides.placeTrafficMotorcycle(vehicle, nextPose, denis)) {
+                    bike.routeTime = phase;
+                    npcs.mountTrafficRider(bike.rider, vehicle);
+                    bike.rev = nextPose.rev;
+                    bike.sync();
+                    continue;
+                }
+                if (!vehicle.placed || recovering) continue;
+            }
+            if (!(dt > 0f) || !(elapsed > 0f)) continue;
+            // Following physical substeps allows a slow bike to wait for traffic at a blocked pose.
+            int steps = Math.max(1, (int)Math.ceil(dt * 60f));
+            float routeStep = Math.min(dt, elapsed) / steps;
+            for (int step = 0; step < steps; step++) {
+                bike.circuit.place(bike.routeTime + routeStep, nextPose);
+                if (!rides.moveTrafficMotorcycle(vehicle, nextPose, routeStep, denis)) break;
+                bike.routeTime += routeStep;
+                bike.rev = nextPose.rev;
+            }
+            if (bike.mounted()) {
+                npcs.mountTrafficRider(bike.rider, vehicle);
+                bike.sync();
+            }
+        }
+    }
+
+    private static boolean distant(Runner denis, float x, float z) {
+        if (denis == null) return false;
+        float dx = denis.x - x, dz = denis.z - z;
+        return dx * dx + dz * dz > 30f * 30f;
+    }
+
     /** Gain, left/right pan, and engine effort, independent of camera culling. */
     void sampleAudio(float x, float z, float heading, float[] out) {
         float offsetX = LOT_ENGINE_X - x, offsetZ = LOT_ENGINE_Z - z;
@@ -99,6 +160,7 @@ final class GrishaMotorcycles {
         float pan = bed * (offsetX * rightX + offsetZ * rightZ) / Math.max(12f, lotDistance);
         float rev = bed * .28f;
         for (Bike bike : traffic) {
+            if (!bike.mounted()) continue;
             float dx = bike.x - x, dz = bike.z - z;
             if (Math.abs(dx) >= 40f || Math.abs(dz) >= 40f) continue;
             float distance = length(dx, dz);
@@ -127,24 +189,38 @@ final class GrishaMotorcycles {
     }
 
     static class RoadPose {
-        float x, z, heading, spin, rearSpin, lean, steer, rev;
+        float x, z, heading, spin, rearSpin, lean, steer, rev, speed;
     }
 
     static final class Bike extends RoadPose {
         final int variant, paint;
-        final boolean running;
         final float jacket;
         private final Circuit circuit;
         private final double phase;
+        private double routeTime;
+        RideSystem.Vehicle vehicle;
+        NpcSystem.Actor rider;
         float y;
 
         private Bike(int seed, Circuit circuit, double phase) {
             this.circuit = circuit;
             this.phase = phase;
-            running = true;
             variant = variant(seed);
             paint = paint(seed);
             jacket = ((seed * 7) % 11) / 10f;
+        }
+
+        boolean mounted() { return vehicle == null || vehicle.placed && rider.onBicycle; }
+
+        private void sync() {
+            x = vehicle.x;
+            y = vehicle.y;
+            z = vehicle.z;
+            heading = vehicle.heading;
+            spin = vehicle.spin;
+            rearSpin = vehicle.rearSpin;
+            lean = vehicle.lean;
+            steer = vehicle.steer;
         }
     }
 
@@ -254,6 +330,7 @@ final class GrishaMotorcycles {
             float dt = (float) (time - a.time);
             float acceleration = (b.speed - a.speed) / a.secondsToNext;
             float speed = a.speed + acceleration * dt;
+            bike.speed = speed;
             float metres = dt * (a.speed + speed) * .5f;
             float fraction = metres / a.distanceTo(b);
             bike.x = mix(a.x, b.x, fraction);

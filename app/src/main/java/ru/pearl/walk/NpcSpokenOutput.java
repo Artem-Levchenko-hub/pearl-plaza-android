@@ -29,7 +29,7 @@ final class NpcSpokenOutput implements AutoCloseable {
     private static final float[] RATE = {.97f, .96f, 1f, 1.02f, .99f, .94f, 1.04f, .98f, .95f, 1.10f, 1.03f, .90f, .98f};
     private static final float[] PITCH = {1.03f, .96f, 1f, .98f, 1.05f, .92f, 1.02f, 1.01f, .97f, 1.04f, .99f, .91f, 1.03f};
     private static final Pattern SPEAKER_PREFIX = Pattern.compile(
-            "^(?:[^·\\r\\n]{1,40}  ·  |(?:Денис|Игрок)\\s*:\\s*)",
+            "^(?:[^·\\r\\n]{1,40}  ·  |(?:Денис(?: Максимыч)?|Игрок)\\s*:\\s*)",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     private static final Pattern NAME_WORDS = Pattern.compile("[^\\p{L}]+");
 

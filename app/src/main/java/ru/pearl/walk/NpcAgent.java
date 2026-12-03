@@ -21,10 +21,10 @@ final class NpcAgent {
     private static final int MAX_PHRASE = 240;
     private static final EasterEggCheckpoint[] EGGS = EasterEggCheckpoint.values();
     // These patterns run on normalized words separated by a single space on both Android and the JVM.
-    private static final Pattern JUMP = Pattern.compile("(?:^| )(?:прыгни|прыгните|(?:по)?прыгай(?:те)?|подпрыгни|подпрыгните|"
+    private static final Pattern JUMP = Pattern.compile("(?:^| )(?:прыгни|прыгните|(?:по ?)?прыгай(?:те)?|подпрыгни|подпрыгните|"
             + "подскочи|прыгнешь|подпрыгнешь|попрыгаешь|сделай прыжок|"
             + "(?:можешь|можете|сможешь|давай|мог бы|могла бы) (?:(?:под)?прыгнуть|попрыгать))(?: |$)");
-    private static final Pattern NO_JUMP = Pattern.compile("(?:^| )(?:не (?:надо |нужно )?(?:под|по)?прыг(?:ай(?:те)?|аешь|ать|ни(?:те)?|нешь|нуть)|"
+    private static final Pattern NO_JUMP = Pattern.compile("(?:^| )(?:не (?:надо |нужно )?(?:(?:под|по) ?)?прыг(?:ай(?:те)?|аешь|ать|ни(?:те)?|нешь|нуть)|"
             + "без прыжков|как (?:мне|нам) (?:под)?прыгнуть)(?: |$)");
     private static final Pattern JUMP_PARAPHRASE = Pattern.compile("(?:^| )(?:оторвись от земли|покажи (?:свой )?прыжок|"
             + "(?:попробуй|сумеешь|сможешь|можешь) (?:оторваться от земли|подскочить))(?: |$)");
@@ -36,6 +36,8 @@ final class NpcAgent {
             + "\"[^\"]*(?:\"|$)|‘[^’]*(?:’|$)|'[^']*(?:'|$)|`[^`]*(?:`|$)");
     private static final Pattern SENTENCE = Pattern.compile("([^.!?;…]+)([.!?;…]+|$)");
     private static final Pattern ADDRESS = playerAddress();
+    private static final Pattern ADDRESSED_QUESTION = Pattern.compile("^(?:как|где|куда|что|когда|почему|зачем|сколько|"
+            + "какой|какая|какое|какие|ты|вы|привет|здравствуй)(?: |$)");
     private static final Pattern REPORTED_OR_PLAYFUL = Pattern.compile("(?:^| )(?:цитат\\p{L}*|"
             + "понарошку|виртуально|якобы|шучу|скажи|повтори|произнеси|переведи|напиши|прочитай|"
             + "в (?:этой )?(?:компьютерной |настольной )?(?:игре|игру|кино|фильме|книге|сценарии|"
@@ -73,6 +75,7 @@ final class NpcAgent {
     private static final String DRIVE_VERB = "(?:(?:до|от|под|за|по)вез(?:и(?:те)?|ешь|ете)|вези(?:те)?)";
     private static final String DRIVE_INFINITIVE = "(?:до|от|под|за|по)?везти";
     private static final Pattern DRIVE_REQUEST = Pattern.compile("^(?:а )?(?:(?:ты|вы) )?(?:" + DRIVE_VERB + "|"
+            + DRIVE_INFINITIVE + "(?= (?:меня|нас)(?: |$))|"
             + "(?:можешь|сможешь|можете|сможете|можно|давай|давайте|не мог бы|не могла бы|не могли бы)"
             + "(?: (?:ты|вы|меня|нас|пожалуйста)){0,4} " + DRIVE_INFINITIVE + ")"
             + "(?=$| (?:меня|нас|пожалуйста|к|ко|до|в|во|на|от|из)(?: |$))");
@@ -89,6 +92,8 @@ final class NpcAgent {
             + "мотоцикл\\p{L}*|велосипед\\p{L}*|самокат\\p{L}*|скутер\\p{L}*|сап(?:а|е|у|ом)?|sup|"
             + "автобус\\p{L}*|трамва\\p{L}*|метро|такси|вплавь)(?: |$)");
     private static final Pattern DRIVE_DIRECTIONS = Pattern.compile(" (?:через|мимо|по пути|в обход|а потом)(?: |$)");
+    private static final Pattern DESTINATION_FILLER = Pattern.compile("^(?:(?:да|ну|меня|нас|пожалуйста|я имею в виду)(?: |$))+");
+    private static final Pattern BAKERY_RECOGNITION = Pattern.compile("(?:^| )(?:(на)хлебник(?:а|ов)?|хлебников)(?= |$)");
     private static final Pattern COMPLETED_DRIVE = Pattern.compile("(?:^| )(?:мы (?:уже )?(?:доехали|приехали|едем|в машине)|"
             + "вот и приехали|ты (?:уже )?(?:в машине|сел в машину|сел пассажиром)|"
             + "я (?:уже )?(?:за рулем|довез[ла]*|отвез[ла]*|подвез[ла]*))(?: |$)");
@@ -369,7 +374,16 @@ final class NpcAgent {
         String request = driveWords(phrase);
         if (request == null || OTHER_TRANSPORT.matcher(request).find()) return null;
         Matcher qualifier = DRIVE_DIRECTIONS.matcher(request);
-        return qualifier.find() ? request.substring(0, qualifier.start()) : request;
+        return spokenDestination(qualifier.find() ? request.substring(0, qualifier.start()) : request);
+    }
+
+    static String spokenDestination(String phrase) {
+        String named = DESTINATION_FILLER.matcher(words(phrase)).replaceFirst("").replaceFirst("(?:^| )пожалуйста$", "");
+        Matcher bakery = BAKERY_RECOGNITION.matcher(named);
+        if (!bakery.find()) return named;
+        String replacement = bakery.group(1) == null ? "хлебник" : "на хлебник";
+        return named.substring(0, bakery.start()).concat(bakery.start() == 0 ? "" : " ")
+                .concat(replacement).concat(named.substring(bakery.end()));
     }
 
     private static String driveWords(String phrase) {
@@ -397,14 +411,41 @@ final class NpcAgent {
         return PUNCTUATION.matcher(input.toLowerCase(Locale.ROOT).replace('ё', 'е')).replaceAll(" ").trim();
     }
 
+    static final class NamedAddress {
+        final NpcDialogue.Actor resident;
+        final String message;
+
+        NamedAddress(NpcDialogue.Actor resident, String message) {
+            this.resident = resident;
+            this.message = message;
+        }
+    }
+
+    static NamedAddress namedListener(String phrase) {
+        Matcher address = ADDRESS.matcher(words(phrase));
+        if (!address.find() || address.group(1) == null) return null;
+        String name = address.group(1);
+        int start = phrase.toLowerCase(Locale.ROOT).indexOf(name);
+        if (start < 0) return null;
+        String tail = phrase.substring(start + name.length()).trim();
+        boolean comma = tail.startsWith(",");
+        String message = comma ? tail.substring(1).trim() : tail;
+        if (!comma && !ADDRESSED_QUESTION.matcher(words(message)).find() && !asksForDrive(message)
+                && !NpcNavigation.asksForGuide(message) && !permitsJump(message, Action.TALK)) return null;
+        for (NpcDialogue.Actor actor : NpcDialogue.Actor.values()) {
+            if (words(actor.displayName()).equals(name)) return new NamedAddress(actor, message);
+        }
+        return null;
+    }
+
     private static Pattern playerAddress() {
-        String aside = "(?:(?:эй|слушай|послушай|ну|пожалуйста|ладно|хорошо) )*";
+        String aside = "(?:(?:эй|слушай|послушай|ну|это|пожалуйста|ладно|хорошо) )*";
         StringBuilder names = new StringBuilder();
         for (NpcDialogue.Actor actor : NpcDialogue.Actor.values()) {
             if (names.length() > 0) names.append('|');
             names.append(words(actor.displayName()));
         }
-        return Pattern.compile("^" + aside + "(?:(?:" + names + ") )?" + aside);
+        return Pattern.compile("^" + aside + "(?:(" + names + ") )?" + aside);
     }
 
     static PlayerTone playerTone(String phrase) {

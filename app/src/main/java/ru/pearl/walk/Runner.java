@@ -9,6 +9,7 @@ package ru.pearl.walk;
  * The contact-driven gait, stair snap, input buffer and stumble model are local work.
  */
 final class Runner {
+    static final String PLAYER_NAME="Денис Максимыч";
     static final float RADIUS=.28f;
     static final float MOUNT_RADIUS=.51f,MOUNT_HEIGHT=2.37f;
     static final float MOUNT_VAULT_HEIGHT=1.79f;

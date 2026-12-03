@@ -206,6 +206,20 @@ final class NpcDialogue implements AutoCloseable {
         void run(int generation, long queuedAt);
     }
 
+    private static final class QueuedTurn implements Runnable {
+        final Ticket ticket;
+        final Runnable work;
+
+        QueuedTurn(Ticket ticket, Runnable work) {
+            this.ticket = ticket;
+            this.work = work;
+        }
+
+        @Override public void run() {
+            if (!cancelled(ticket)) work.run();
+        }
+    }
+
     private interface Payload {
         byte[] get() throws JSONException;
     }
@@ -324,8 +338,14 @@ final class NpcDialogue implements AutoCloseable {
 
         ThreadPoolExecutor executor = kind == RequestKind.ACTIVITY ? activityWorker : worker;
         int requestGeneration = generation;
+        if (kind == RequestKind.PLAYER) {
+            for (Runnable waiting : executor.getQueue()) {
+                QueuedTurn old = (QueuedTurn) waiting;
+                if (cancelled(old.ticket)) executor.remove(old);
+            }
+        }
         try {
-            executor.execute(() -> job.run(requestGeneration, now));
+            executor.execute(new QueuedTurn(ticket, () -> job.run(requestGeneration, now)));
             if (executor == worker) lastQueued = now;
             return true;
         } catch (RejectedExecutionException ignored) {
@@ -456,7 +476,7 @@ final class NpcDialogue implements AutoCloseable {
                 new JSONArray().put("id").put("action").put("line"));
         JSONObject properties = new JSONObject().put("decisions", new JSONObject().put("type", "array")
                 .put("items", items).put("minItems", 1).put("maxItems", residents.size()));
-        JSONObject turn = new JSONObject().put("minute", minute).put("residents", offered);
+        JSONObject turn = new JSONObject().put("minute", minute).put("player_name", Runner.PLAYER_NAME).put("residents", offered);
         JSONArray messages = new JSONArray()
                 .put(new JSONObject().put("role", "system").put("content",
                         "Ты выбираешь ближайшее действие для каждого жителя Балтийской Жемчужины. "
@@ -538,7 +558,7 @@ final class NpcDialogue implements AutoCloseable {
                 .put("hint", enumProperty(hintText))
                 .put("remember", new JSONObject().put("type", "string"))
                 .put("gesture", enumProperty(gestures));
-        JSONObject turn = new JSONObject().put("resident", actor.displayName())
+        JSONObject turn = new JSONObject().put("resident", actor.displayName()).put("player_name", Runner.PLAYER_NAME)
                 .put("remembered_from_denis", context.directRequest() ? new JSONArray() : new JSONArray(context.memory.notes))
                 .put("routine", actor.routine).put("manner", actor.manner).put("recent_dialogue", recent)
                 .put("mood", context.mood.name().toLowerCase(Locale.ROOT)).put("activity", context.activity)
@@ -569,6 +589,7 @@ final class NpcDialogue implements AutoCloseable {
 
     private static String conversationInstructions() {
         return "Ты прохожий Балтийской Жемчужины. Плаза стоит у Матисова канала. Отвечай Денису голосом этого жителя. "
+                + "Денис Максимыч — полное обращение к герою из player_name. Называй его по имени, когда это звучит естественно. "
                 + "Ответь на последнюю реплику denis_said в line. Пиши по-русски, до 240 знаков, учитывай характер и предыдущие реплики. "
                 + "Если неясно, что Денис сказал или о чём спросил, выбери clarify и задай один короткий уточняющий вопрос. "
                 + "При clarify оставь hint и remember пустыми, egg none и gesture none. Не пересказывай сюжет и не угадывай, кого он имел в виду. "
@@ -607,13 +628,13 @@ final class NpcDialogue implements AutoCloseable {
         String speech = "Ты местный житель. Ответь Денису по-русски только на текущую просьбу denis_said. "
                 + "Пиши от своего лица в line одной короткой фразой без ремарок. Выбери действие из схемы. "
                 + "Оставь egg и gesture со значением none, hint и remember пустыми. "
-                + "Учитывай настроение. Движок выполняет действие после твоей реплики. "
+                + "Учитывай настроение. Обращайся к герою по имени из player_name, когда это уместно. "
                 + "Не меняй тему, не предлагай задания или наводки. ";
         boolean unknownPlace = context.mapPlace != null && context.mapPlace.place == null
                 && context.mapPlace.destination == null;
         if (!context.driveRequest.isEmpty()) {
             if (context.driveReady) {
-                return speech + "Выбери drive_to. Подтверди поездку до drive_request и позови к машине. "
+                return speech + "Выбери drive_to. Машина уже выбрана, ты ведёшь к ней. Коротко подтверди поездку до drive_request. "
                         + "Ты будешь водителем, Денис пассажиром. Посадка и прибытие ещё впереди.";
             }
             return speech + (unknownPlace

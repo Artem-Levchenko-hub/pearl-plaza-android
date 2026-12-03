@@ -89,9 +89,16 @@ final class GrishaMotorcycleRenderer {
                     put(bike.x, bike.y, bike.z, bike.heading, bike.spin, bike.rearSpin, lean, steer,
                             bike.paint, onStand ? 0f : 1f, bike.grade, bike.pitch, bike.brakeLight);
                 }
+                for (GrishaMotorcycles.Bike traffic : motorcycles.traffic) {
+                    RideSystem.Vehicle bike = traffic.vehicle;
+                    if (bike == null || !bike.placed || traffic.mounted() || traffic.variant != model ||
+                            !visible(bike.x, bike.y, bike.z, 1.43f, scene.planes, eyeX, eyeZ)) continue;
+                    put(bike.x, bike.y, bike.z, bike.heading, bike.spin, bike.rearSpin, bike.lean, bike.steer,
+                            bike.paint, bike.drifting() ? 1f : 0f, bike.grade, bike.pitch, bike.brakeLight);
+                }
             } else {
                 for (GrishaMotorcycles.Bike bike : motorcycles.traffic) {
-                    if (bike.variant != model ||
+                    if (!bike.mounted() || bike.variant != model ||
                             !visible(bike.x, bike.y, bike.z, 1.84f, scene.planes, eyeX, eyeZ)) continue;
                     put(bike.x, bike.y, bike.z, bike.heading, bike.spin, bike.rearSpin, bike.lean, bike.steer,
                             bike.paint, 1f + bike.jacket, 0f, 0f, 0f);

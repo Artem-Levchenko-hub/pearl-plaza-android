@@ -6,8 +6,9 @@ import java.util.EnumSet;
 /** Coordinates a resident's walk to a shared vehicle or shore, its use and a safe exit. */
 final class NpcMobility {
     private static final float VEHICLE_SEARCH = 25f, SHORE_SEARCH = 26f, BOARD_SEARCH = 38f;
+    private static final float PASSENGER_PICKUP_SEARCH = 85f;
     private static final float BOARD_DISTANCE = 1.22f, FOOT_ARRIVAL = .14f;
-    private static final float MAX_BOARD_WAIT = 32f, MAX_TRIP_SECONDS = 420f;
+    private static final float MAX_BOARD_WAIT = 32f, MIN_DRIVE_BUDGET = 420f;
     private static final float MOVEMENT_STEP = 1f / 60f;
 
     enum Phase {
@@ -20,16 +21,19 @@ final class NpcMobility {
         final int resident;
         final RideSystem.Vehicle vehicle;
         final NpcNavigation.Destination destination;
-        final float[] approach;
+        float[] approach;
         final float startX, startZ, parkingX, parkingZ, parkingHeading;
         final WaterSystem.ShoreTransition entry, exit;
         final int board;
+        final float walkBudget, driveBudget;
         float[] road;
         WaterSystem water;
         Runner swimmer;
         Phase phase = Phase.WALK;
         int next, roadPoint, driveSign, replans, parkingChanges;
+        int pickupReplans;
         float age, phaseAge, stopped, lastPointDistance = Float.POSITIVE_INFINITY;
+        float driveStartedAt;
         float walkWait, swimGoalX, swimGoalZ;
         boolean stoppedByPlayer, seekingExit, arrival, tripFailed;
 
@@ -50,6 +54,10 @@ final class NpcMobility {
             this.entry = entry;
             this.exit = exit;
             this.board = board;
+            walkBudget = destination == null ? 75f
+                    : Math.max(75f, 25f + pathLength(approach, 0, 0f, Float.POSITIVE_INFINITY) / .82f);
+            driveBudget = destination == null ? MIN_DRIVE_BUDGET
+                    : Math.max(MIN_DRIVE_BUDGET, 30f + pathLength(road, 0, 0f, Float.POSITIVE_INFINITY) / 3.4f);
         }
 
         boolean withPlayer() { return destination != null; }
@@ -151,7 +159,7 @@ final class NpcMobility {
     }
 
     private boolean passengerRequestAllowed(NpcSystem.Actor actor, float x, float y, float z) {
-        return passengerTrip == null && rides.active == null && !water.ownsRunner() && npcs.readyForMobility(actor)
+        return passengerTrip == null && rides.active == null && !water.ownsRunner() && npcs.readyForPassengerPickup(actor)
                 && Float.isFinite(x) && Float.isFinite(y) && Float.isFinite(z)
                 && Math.abs(actor.y - y) < .55f && distance(actor.x, actor.z, x, z) < 6.1f;
     }
@@ -244,7 +252,8 @@ final class NpcMobility {
             trip.age += dt;
             trip.phaseAge += dt;
             if (trip.phase == Phase.WALK || trip.phase == Phase.WAIT_PASSENGER || trip.phase == Phase.GET_IN) {
-                if (!npcs.canContinueMobileWalk(trip.actor) || trip.age > 75f) finish(trip, false, false);
+                if (!npcs.canContinueMobileWalk(trip.actor) || trip.phase == Phase.WALK && trip.phaseAge > trip.walkBudget)
+                    finish(trip, false, false);
                 else stepPreparation(trip, hero, dt);
             } else if (trip.vehicle != null) {
                 int substeps = Math.max(1, (int)Math.ceil(dt / MOVEMENT_STEP));
@@ -259,11 +268,14 @@ final class NpcMobility {
     }
 
     private Trip planRoad(NpcSystem.Actor actor, RideSystem.Kind kind, NpcNavigation.Destination destination) {
-        if (roads == null || kind != RideSystem.Kind.BICYCLE && world.interiorAt(actor.x, actor.z)) return null;
-        int count = rides.collect(actor.x, actor.z, VEHICLE_SEARCH, nearby);
-        for (int attempt = 0; attempt < 7 && count > 0; attempt++) {
+        boolean pickup = destination != null;
+        if (roads == null || !pickup && kind != RideSystem.Kind.BICYCLE && world.interiorAt(actor.x, actor.z)) return null;
+        float radius = pickup ? PASSENGER_PICKUP_SEARCH : VEHICLE_SEARCH;
+        int limit = pickup ? 12 : 7;
+        int count = rides.collect(actor.x, actor.z, radius, nearby);
+        for (int attempt = 0; attempt < limit && count > 0; attempt++) {
             int nearest = -1;
-            float best = VEHICLE_SEARCH;
+            float best = radius;
             for (int i = 0; i < count; i++) {
                 RideSystem.Vehicle v = nearby[i];
                 if (v == null || v.kind != kind || !availableDoor(actor, v, destination != null)) continue;
@@ -359,6 +371,7 @@ final class NpcMobility {
 
     private void stepPreparation(Trip trip, Runner hero, float dt) {
         if (trip.phase == Phase.WAIT_PASSENGER) {
+            if (distance(trip.vehicle.x, trip.vehicle.z, hero.x, hero.z) < 8f) trip.phaseAge = 0f;
             if (trip.phaseAge > MAX_BOARD_WAIT || rides.active != null) finish(trip, true, false);
             return;
         }
@@ -366,6 +379,7 @@ final class NpcMobility {
             if (trip.phaseAge >= .43f) {
                 trip.actor.residentRide = trip.vehicle;
                 syncDriver(trip);
+                trip.driveStartedAt = trip.age;
                 changePhase(trip, Phase.DRIVE);
                 if (trip.withPlayer()) describe(trip, "везёт тебя");
             }
@@ -383,10 +397,26 @@ final class NpcMobility {
         }
         if (trip.next < trip.approach.length) {
             float x = trip.approach[trip.next], z = trip.approach[trip.next + 1];
-            float tolerance = trip.entry != null && trip.next == trip.approach.length - 2 ? .045f : FOOT_ARRIVAL;
+            boolean last = trip.next == trip.approach.length - 2;
+            float tolerance = (trip.entry != null && last) || (trip.withPlayer() && !last) ? .045f : FOOT_ARRIVAL;
             if (distance(trip.actor.x, trip.actor.z, x, z) > tolerance) {
                 if (npcs.mobilityWalkStep(trip.actor, x, z, dt, hero)) trip.stopped = 0f;
-                else if ((trip.stopped += dt) > 4f) finish(trip, true, false);
+                else {
+                    trip.stopped += dt;
+                    if (trip.withPlayer() && trip.stopped > .85f && trip.pickupReplans < 2) {
+                        trip.pickupReplans++;
+                        float[] route = walkToDoor(trip.actor, trip.vehicle);
+                        if (route != null) {
+                            trip.approach = route;
+                            trip.next = 0;
+                            trip.stopped = 0f;
+                        }
+                    }
+                    if (trip.stopped > 4f) {
+                        trip.tripFailed = trip.withPlayer();
+                        finish(trip, true, false);
+                    }
+                }
                 return;
             }
             trip.next += 2;
@@ -417,7 +447,7 @@ final class NpcMobility {
             if (v.groundSpeed() <= .33f) disembark(trip, hero);
             return;
         }
-        if (trip.age > MAX_TRIP_SECONDS) { park(trip, false); return; }
+        if (!trip.seekingExit && trip.age - trip.driveStartedAt > trip.driveBudget) { park(trip, false); return; }
         float distance = pointDistance(trip, v);
         boolean last = trip.roadPoint + 2 >= trip.road.length;
         if (!last && distance < .74f) {
@@ -442,7 +472,7 @@ final class NpcMobility {
         float steer = clamp(sign * target / v.kind.maxSteer, -1f, 1f);
         float cruise = v.kind == RideSystem.Kind.MOTORCYCLE ? 7.8f : v.kind == RideSystem.Kind.CAR ? 6.8f : 4.8f;
         float limit = sign < 0 ? 1.65f : Math.min(cruise, 2.1f + 5f * Math.max(0f, 1f - 1.8f * Math.abs(turn)));
-        float remaining = remainingRoad(trip, distance);
+        float remaining = pathLength(trip.road, trip.roadPoint, distance, 12f);
         limit = Math.min(limit, (float)Math.sqrt(5.6f * Math.max(.10f, remaining - .24f)));
         if (!last && distance < 4f) limit = Math.min(limit, cornerSpeed(trip, v, turn, distance));
         float oldX = v.x, oldZ = v.z;
@@ -468,11 +498,10 @@ final class NpcMobility {
         return distance(v.x, v.z, trip.road[trip.roadPoint], trip.road[trip.roadPoint + 1]);
     }
 
-    private static float remainingRoad(Trip trip, float distance) {
-        float[] path = trip.road;
-        for (int i = trip.roadPoint; i + 3 < path.length && distance < 12f; i += 2)
-            distance += distance(path[i], path[i + 1], path[i + 2], path[i + 3]);
-        return distance;
+    private static float pathLength(float[] path, int start, float length, float lookAhead) {
+        for (int i = start; i + 3 < path.length && length < lookAhead; i += 2)
+            length += distance(path[i], path[i + 1], path[i + 2], path[i + 3]);
+        return length;
     }
 
     private float cornerSpeed(Trip trip, RideSystem.Vehicle v, float turn, float distance) {
@@ -492,6 +521,7 @@ final class NpcMobility {
     }
 
     private void replan(Trip trip) {
+        if (trip.seekingExit) { park(trip, trip.arrival); return; }
         float[] path = null;
         if (++trip.replans <= 2 && !trip.stoppedByPlayer) {
             if (trip.destination == null) {
@@ -560,6 +590,8 @@ final class NpcMobility {
     private void syncDriver(Trip trip) {
         NpcSystem.Actor a = trip.actor;
         RideSystem.Vehicle v = trip.vehicle;
+        if (a.residentRide != v) return;
+        npcs.attachMotorcycleRider(a, v);
         a.x = v.x; a.y = v.y; a.z = v.z;
         a.heading = v.heading;
         a.speed = 0f;
@@ -655,9 +687,12 @@ final class NpcMobility {
     }
 
     private void describe(Trip trip, String caption) {
+        boolean pickup = trip.actor.mobilityTrip == trip && (trip.phase == Phase.WALK || trip.phase == Phase.WAIT_PASSENGER);
+        float markerX = pickup ? RideSystem.residentDoorX(trip.vehicle, true) : trip.destination.x;
+        float markerZ = pickup ? RideSystem.residentDoorZ(trip.vehicle, true) : trip.destination.z;
         guidance = new NpcSystem.GuideView(trip.destination,
                 NpcDialogue.Actor.forIndex(trip.actor.dialoguePersona).displayName()
-                        + " · " + caption + " · " + trip.destination.label);
+                        + " · " + caption + " · " + trip.destination.label, markerX, markerZ);
     }
 
     private static void changePhase(Trip trip, Phase phase) {

@@ -50,7 +50,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private NpcVoiceInput voiceInput;
     private NpcSpokenOutput npcOutput;
     private NpcEncounters.Speech playingNpcSpeech;
-    private boolean restartNpcSpeech;
+    private boolean restartNpcSpeech,playerSpeaking;
     private boolean voiceEnabled,voicePermissionPrompted,lastVoiceNearby;
     private long nextVoiceCheck;
     private Scene scene;
@@ -152,11 +152,16 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         voiceInput=new NpcVoiceInput(this,new NpcVoiceInput.Listener(){
             @Override public void onStatus(NpcVoiceInput.Status status){
                 controls.voiceStatus=status;
+                if(status!=NpcVoiceInput.Status.LISTENING)finishPlayerSpeech();
                 controls.invalidate();
+            }
+            @Override public void onSpeechStarted(){
+                if(canOpenVoice()&&hasVoicePermission())takeVoiceFloor();
             }
             @Override public void onPhrase(String text){
                 if(canOpenVoice()&&hasVoicePermission())scene.queueVoicePhrase(text);
             }
+            @Override public void onSpeechEnded(){finishPlayerSpeech();}
         });
         root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(profile.resize(r-l,b-t)){
@@ -461,7 +466,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             options=Arrays.copyOf(options,options.length+1);
             options[options.length-1]=SERYOGA_NOTE_TITLE;
         }
-        openPanel(new AlertDialog.Builder(this).setTitle("Денис · инвентарь")
+        openPanel(new AlertDialog.Builder(this).setTitle(Runner.PLAYER_NAME+" · инвентарь")
             .setItems(options,(dialog,index)->{
                 if(index==0)toggleBlades();
                 else if(index==1){
@@ -519,14 +524,14 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private boolean canTalkToNpc(){return canPlayNpcSpeech()&&scene.voiceNearby;}
 
     private boolean canOpenVoice(){
-        return voiceEnabled&&canTalkToNpc()&&!npcOutput.isSpeaking()
-                &&!restartNpcSpeech&&!scene.encounters.hasSpokenReply()&&!scene.encounters.awaitingReply();
+        return voiceEnabled&&canTalkToNpc();
     }
 
     private void showNpcMessage(){
-        if(!canTalkToNpc()||scene.encounters.awaitingReply())return;
+        if(!canTalkToNpc())return;
+        takeVoiceFloor();
         EditText input=new EditText(this);
-        input.setHint("Реплика Дениса");
+        input.setHint(Runner.PLAYER_NAME);
         input.setSingleLine(true);
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(240)});
         input.setSaveEnabled(false);
@@ -544,7 +549,25 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
     }
 
+    private void takeVoiceFloor(){
+        playerSpeaking=true;
+        scene.playerVoiceSpeaking(true);
+        if(playingNpcSpeech!=null)playingNpcSpeech.cancelled=true;
+        npcOutput.stop();
+        playingNpcSpeech=null;
+        restartNpcSpeech=false;
+        voiceInput.setNpcPlayback(null);
+        controls.invalidate();
+    }
+
+    private void finishPlayerSpeech(){
+        if(!playerSpeaking)return;
+        playerSpeaking=false;
+        scene.playerVoiceSpeaking(false);
+    }
+
     private void updateNpcSpeech(boolean available){
+        if(playerSpeaking||scene.voiceFloorPending())return;
         if(!available||!canPlayNpcSpeech()){
             stopNpcSpeech();
             return;
@@ -566,7 +589,6 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         restartNpcSpeech=false;
         playingNpcSpeech=next;
         if(next==null)return;
-        voiceInput.setListening(false);
         next.reportPlayback(-1f);
         npcOutput.play(next.line,next.actor.ordinal(),next.mood);
     }
@@ -580,6 +602,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     private NpcEncounters.Speech npcCaption(){
+        if(playerSpeaking||scene.voiceFloorPending())return null;
         if(npcOutput.isSpeaking()&&playingNpcSpeech!=null&&!playingNpcSpeech.cancelled)
             return npcOutput.playbackStarted()?playingNpcSpeech:null;
         if(scene.encounters.hasSpokenReply())return null;
@@ -594,6 +617,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private void stopVoice(){
         if(voiceInput==null)return;
         voiceInput.setListening(false);
+        voiceInput.setNpcPlayback(null);
+        finishPlayerSpeech();
         scene.clearVoicePhrase();
     }
 
@@ -1110,6 +1135,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 }
             }
             updateNpcSpeech(window==null&&!storyAudio&&scene.hallDoorCaption==null&&spoken==null);
+            voiceInput.setNpcPlayback(npcOutput.playbackStarted()&&playingNpcSpeech!=null?playingNpcSpeech.line:null);
             if(window!=null&&storyAudio)denisVoice.pause();
             else denisVoice.update(spoken,boat,scene.boatSpeechOffset,window);
             if(scene.liveCutscene!=null||pendingCutscene!=null||scene.insideGrishaHall())motorcycleAmbience.pause();
@@ -1418,13 +1444,14 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         }
         private void drawDown(Canvas c,float w,float h,float d){
             c.drawColor(0x88262c2b);
-            label(c,"Денис потерял сознание",w/2,h/2-12*d,19*d,0xfff9f5e8,true,true);
+            label(c,Runner.PLAYER_NAME+" потерял сознание",w/2,h/2-12*d,19*d,0xfff9f5e8,true,true);
             float x=w/2,y=h/2+30*d;
             fill(0xef36504a);
             c.drawRoundRect(x-91*d,y-20*d,x+91*d,y+20*d,8*d,8*d,paint);
             label(c,"Вернуться на старт",x,y+5*d,14*d,0xfff9f5e8,true,true);
         }
         private void drawSpeech(Canvas c,String caption,float w,float h,float d){
+            if(caption.startsWith("Денис:"))caption=Runner.PLAYER_NAME+caption.substring("Денис".length());
             int limit=Math.max(1,Math.round(Math.min(420*d,w*.62f)));
             if(!caption.equals(lastSpeech)||speechWidth!=limit){
                 speechPaint.setTypeface(plain);
