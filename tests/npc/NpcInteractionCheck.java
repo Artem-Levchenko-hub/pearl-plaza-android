@@ -41,6 +41,7 @@ final class NpcInteractionCheck {
         verifyEscort();
         verifyFleeingResidentCanReply();
         verifyGuideCanPassDenis();
+        verifyGuideStopsBesideAnOccupiedMarker();
         verifyAutonomousApproach();
         System.out.println("NPC interaction: audio timing, wall cancellation, escort waits and arrival, and online activity motion passed.");
     }
@@ -180,6 +181,26 @@ final class NpcInteractionCheck {
             if (npcs.guidance() != null && npcs.guidance().caption.contains("у цели")) reached = true;
         }
         require(reached, "the guide can finish beside Denis when he reaches the same point first");
+    }
+
+    private static void verifyGuideStopsBesideAnOccupiedMarker() {
+        Floor floor = new Floor();
+        NpcSystem npcs = new NpcSystem(floor);
+        NpcSystem.Actor escort = npcs.find(npcs.spawn(NpcSystem.Kind.HUMAN, 0f, 0f, 0f, 0));
+        NpcSystem.Actor vlad = npcs.find(npcs.spawn(NpcSystem.Kind.STORY, 4f, 0f, 0f, 0));
+        require(escort != null && vlad != null, "place both characters on the same walkable path");
+        NpcNavigation.Destination marker = new NpcNavigation.Destination("Влад", vlad.x, vlad.y, vlad.z);
+        float[] route = npcs.routeForGuide(escort, marker);
+        require(npcs.startGuide(escort, marker, route, -1.15f, 0f),
+                "a guide can start even when the destination marker is occupied by the story actor");
+        for (int i = 0; i < 200 && (npcs.guidance() == null || !npcs.guidance().caption.contains("у цели")); i++) {
+            npcs.step(.05f, escort.x - 1.15f, 0f, escort.z, true);
+        }
+        float separation = (float)Math.hypot(vlad.x - escort.x, vlad.z - escort.z);
+        require(npcs.guidance() != null && npcs.guidance().caption.contains("у цели")
+                        && separation >= .60f && separation <= 1.35f,
+                "the guide stops within talking distance of Vlad");
+        require(npcs.guidance().destination.x == vlad.x, "the map keeps Vlad's actual location");
     }
 
     private static void verifyFleeingResidentCanReply() throws Exception {

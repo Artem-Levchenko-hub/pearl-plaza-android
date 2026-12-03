@@ -237,8 +237,9 @@ final class NpcAgent {
         }
 
         boolean allows(Action action) {
-            if (action == Action.JUMP) return jumpPossible;
             if (action == Action.GUIDE) return escortReady;
+            if (escortReady) return false;
+            if (action == Action.JUMP) return jumpPossible;
             if (action == Action.DRIVE_TO) return driveReady;
             return action == Action.TALK || action == Action.GOODBYE;
         }
@@ -284,7 +285,7 @@ final class NpcAgent {
 
         String clueFor(Plan plan, int discoveredNow) {
             return plan.action == Action.TALK && hint != null && plan.egg == hint
-                    && (discoveredNow & hint.egg.bit) == 0 ? plan.hint : "";
+                    && (discoveredNow & hint.egg.bit) == 0 && hint.hint.equals(plan.hint) ? plan.hint : "";
         }
     }
 
@@ -387,6 +388,9 @@ final class NpcAgent {
     }
 
     private static boolean spoilsClue(String normalized) {
+        for (EasterEggCheckpoint egg : EGGS) {
+            if (normalized.contains(words(egg.hint))) return true;
+        }
         return CLUE_ACTION.matcher(normalized).find()
                 || (CLUE_LOCATION.matcher(normalized).find() && mentionsKnownClue(normalized));
     }

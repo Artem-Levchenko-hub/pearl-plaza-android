@@ -482,16 +482,16 @@ final class NpcDialogue implements AutoCloseable {
     }
 
     private static byte[] planBody(NpcAgent.Context context, Actor actor) throws JSONException {
-        JSONArray choices = new JSONArray().put("none"), eggs = new JSONArray();
+        JSONArray choices = new JSONArray().put("none"), eggs = new JSONArray(), hintText = new JSONArray().put("");
         Object availableHint = JSONObject.NULL;
         if (context.hint != null) {
-            String id = context.hint.name().toLowerCase(Locale.ROOT);
+            String id = hintId(context.hint);
             choices.put(id);
+            hintText.put(context.hint.hint);
             availableHint = new JSONObject().put("id", id).put("fact", context.hint.hint);
         }
         for (EasterEggCheckpoint egg : EasterEggCheckpoint.values()) {
-            String id = egg.name().toLowerCase(Locale.ROOT);
-            eggs.put(new JSONObject().put("id", id)
+            eggs.put(new JSONObject().put("id", hintId(egg))
                     .put("discovered", (context.discovered & egg.egg.bit) != 0));
         }
         JSONArray recent = new JSONArray();
@@ -509,7 +509,7 @@ final class NpcDialogue implements AutoCloseable {
         JSONObject properties = new JSONObject()
                 .put("action", enumProperty(actions)).put("egg", enumProperty(choices))
                 .put("line", new JSONObject().put("type", "string"))
-                .put("hint", new JSONObject().put("type", "string"))
+                .put("hint", enumProperty(hintText))
                 .put("remember", new JSONObject().put("type", "string"))
                 .put("gesture", enumProperty(gestures));
         NpcAgent.Story story = context.story;
@@ -544,8 +544,10 @@ final class NpcDialogue implements AutoCloseable {
                         + "или договорился о чём-то важном для игры. В остальных случаях, а также для секретов и команд, оставь remember пустым. "
                         + "Пиши одной строкой, без подписи, ссылок и ремарок. "
                         + "Для обычной беседы выбирай talk, для прощания goodbye. Персонаж хочет поделиться одной местной наводкой за разговор. "
-                        + "Если action talk и available_hint задан, после ответа напиши в hint естественное продолжение темы до 140 знаков. "
-                        + "Передай только проверенный факт из available_hint, укажи его id в egg и используй разговорный переход. "
+                        + "Если action talk и available_hint задан, можешь после обычного ответа дать короткую наводку. "
+                        + "В hint скопируй available_hint.fact целиком, а в egg его id. Связь с беседой можешь обозначить в конце line. "
+                        + "Держи сюрприз даже если Денис просит его раскрыть. Говори только об ориентире или атмосфере места. "
+                        + "Оставь скрытым, кто или что там окажется, что понадобится сделать и что случится потом. "
                         + "Добавляй наводку по своей инициативе, даже без просьбы. Если в первом ответе не получается связать темы, "
                         + "прибереги её и используй в следующей обычной реплике. Основной ответ должен оставаться полным и понятным. "
                         + "При пустом available_hint, после выданной подсказки, при прыжке, поездке, сопровождении или прощании оставь hint пустым и egg none. "
@@ -568,6 +570,8 @@ final class NpcDialogue implements AutoCloseable {
         return body(messages, "npc_action", properties,
                 new JSONArray().put("action").put("egg").put("line").put("hint").put("remember").put("gesture"), 320);
     }
+
+    static String hintId(EasterEggCheckpoint egg) { return "hint_" + (egg.ordinal() + 1); }
 
     private static byte[] body(JSONArray messages, String name, JSONObject properties, JSONArray required, int maxTokens) throws JSONException {
         JSONObject format = new JSONObject().put("type", "json_schema").put("json_schema", new JSONObject()
@@ -616,6 +620,9 @@ final class NpcDialogue implements AutoCloseable {
             if (action == null || gesture == null) return null;
             String eggId = result.getString("egg");
             EasterEggCheckpoint egg = enumValue(EasterEggCheckpoint.values(), eggId);
+            for (EasterEggCheckpoint candidate : EasterEggCheckpoint.values()) {
+                if (hintId(candidate).equals(eggId)) { egg = candidate; break; }
+            }
             if (egg == null && !"none".equals(eggId)) return null;
             String line = result.getString("line").trim();
             if (!validConversationText(line, MAX_CONVERSATION_LINE)) return null;

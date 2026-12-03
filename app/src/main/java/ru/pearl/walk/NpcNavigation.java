@@ -56,13 +56,18 @@ final class NpcNavigation {
 
     static final class Destination {
         final String label;
-        final float x, y, z;
+        final float x, y, z, approachRadius;
 
         Destination(String label, float x, float y, float z) {
+            this(label, x, y, z, 0f);
+        }
+
+        Destination(String label, float x, float y, float z, float approachRadius) {
             this.label = label;
             this.x = x;
             this.y = y;
             this.z = z;
+            this.approachRadius = approachRadius;
         }
     }
 
@@ -72,6 +77,7 @@ final class NpcNavigation {
                 "(?:жемчужн(?:ая|ой|ую|ою) )?плаз(?:[аыуе]|ой|ою)|pearl plaza|трц|торгов\\p{L}* центр\\p{L}*"),
         CANAL(new Destination("Матисов канал", -47.9933f, 0f, 367.6419f),
                 "матисов\\p{L}*(?: канал\\p{L}*)?|канал\\p{L}*|набережн\\p{L}*"),
+        VLAD(stagePlace("Влад", BirthdayScenario.Stage.VLAD), "влад(?:ос)?(?:а|у|ом|е)?"),
         KB(new Destination("КБ", 5.4259f, 0f, 199.0005f),
                 "кб|к б|красн\\p{L}* (?:и )?бел\\p{L}*|(?:адмирала )?трибуца 7"),
         BAKERY(stagePlace("Хлебник", BirthdayScenario.Stage.BAKERY_LIZA), "хлебник\\p{L}*|пекарн\\p{L}*"),
@@ -160,7 +166,8 @@ final class NpcNavigation {
     }
 
     private static Destination stagePlace(String label, BirthdayScenario.Stage stage) {
-        return new Destination(label, stage.x, stage.y, stage.z);
+        float approachRadius = stage == BirthdayScenario.Stage.VLAD || stage == BirthdayScenario.Stage.VLAD_AGAIN ? 1.05f : 0f;
+        return new Destination(label, stage.x, stage.y, stage.z, approachRadius);
     }
 
     private static Destination eggPlace(String label, EasterEggCheckpoint checkpoint) {

@@ -29,9 +29,23 @@ public final class NpcNavigationCheck {
             require(target != null && target.label.equals(example[1]), "Wrong destination: " + example[0]);
         }
         NpcNavigation.Destination marker = NpcNavigation.destination("Доведи меня до маркера задания", stage);
-        require(marker != null && marker.x == stage.x && marker.y == stage.y && marker.z == stage.z,
+        require(marker != null && marker.x == stage.x && marker.y == stage.y && marker.z == stage.z && marker.approachRadius == 0f,
                 "The current story marker supplies the destination");
-        for (String phrase : new String[]{null, "Где Плаза?", "Подскажи, как мне дойти до КБ",
+        for (BirthdayScenario.Stage meeting : new BirthdayScenario.Stage[]{
+                BirthdayScenario.Stage.VLAD, BirthdayScenario.Stage.VLAD_AGAIN}) {
+            for (String phrase : new String[]{"проводи до Влада", "Проведи меня к Владу", "Проводи до Владоса", "К Владосу проводишь меня?"}) {
+                require(NpcNavigation.asksForGuide(phrase), "Missed Vlad escort request: " + phrase);
+                NpcNavigation.Destination vlad = NpcNavigation.destination(phrase, meeting);
+                require(vlad != null && vlad.label.equals("Влад") && vlad.x == meeting.x && vlad.y == meeting.y
+                                && vlad.z == meeting.z && vlad.approachRadius >= .9f && vlad.approachRadius <= 1.25f,
+                        "Vlad's name must resolve to the rear entrance: " + phrase);
+            }
+            NpcNavigation.Destination current = NpcNavigation.destination("Проводи меня к метке задания", meeting);
+            require(current != null && current.x == meeting.x && current.y == meeting.y && current.z == meeting.z
+                            && current.approachRadius >= .9f && current.approachRadius <= 1.25f,
+                    "Vlad's story marker must also leave room for an approach");
+        }
+        for (String phrase : new String[]{null, "Где Плаза?", "Где Влад?", "Подскажи, как мне дойти до КБ",
                 "Покажи на карте, как пройти к каналу", "Я часто провожаю друзей в школу",
                 "Не провожай меня к Плазе", "Не надо меня вести к Хлебнику", "Проведи урок в школе",
                 "Он сказал: «проводи меня к каналу»", "Что значит «отведи меня к Плазе»?"}) {
@@ -184,6 +198,10 @@ public final class NpcNavigationCheck {
                 "Доведи до Хлебника", "Пойдем к поликлинике вместе", "Отведи к школе №547", "Проводи в парк"}) {
             checkMapRoute(nav, env, -69.80f, 465.925f, NpcNavigation.destination(phrase, null));
         }
+        NpcNavigation.Destination vlad = NpcNavigation.destination("проводи до Влада", null);
+        checkMapRoute(nav, env, -69.80f, 465.925f, vlad); // South forecourt.
+        checkMapRoute(nav, env, -47.5f, 438.2f, vlad);    // Ground-floor central gallery.
+        checkMapRoute(nav, env, -47.9933f, 367.6419f, vlad); // Canal promenade.
         checkMapRoute(nav, env, -54f, 452.6f, NpcNavigation.destination("Доведи до КБ", null));
         float x = -54f, z = 452.6f;
         float[] entrance = checkMapRoute(nav, env, x, z, NpcNavigation.destination("Проводи в Плазу", null));

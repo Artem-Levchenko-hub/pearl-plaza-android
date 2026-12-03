@@ -3,6 +3,7 @@ package ru.pearl.walk;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
 import java.util.EnumSet;
 
 /** Local pedestrian simulation. Positions and distances use the world's metre coordinates. */
@@ -774,7 +775,47 @@ final class NpcSystem {
     float[] routeForGuide(Actor actor, NpcNavigation.Destination destination) {
         if (actor == null || destination == null || !canConverseMotion(actor)) return null;
         if (navigation == null) navigation = new NpcNavigation(environment, new float[0][]);
-        return navigation.route(actor.x, actor.y, actor.z, destination);
+        float[] route = navigation.route(actor.x, actor.y, actor.z, destination);
+        if (route == null) return null;
+        float radius = destination.approachRadius;
+        if (occupied(actor, destination.x, destination.y, destination.z, RADIUS)) radius = Math.max(radius, .98f);
+        if (radius <= 0f) return route;
+        float[] approach = stopShortOfMarker(actor, route, destination, radius);
+        return approach == null ? stopShortOfMarker(actor, route, destination, radius + .25f) : approach;
+    }
+
+    /** Shorten the verified walk to the edge of the marker's approach area. */
+    private float[] stopShortOfMarker(Actor actor, float[] route, NpcNavigation.Destination marker, float radius) {
+        float reach = radius * radius;
+        float fromX = actor.x, fromZ = actor.z;
+        if (Math.abs(actor.y - marker.y) <= .30f && distance2(fromX, fromZ, marker.x, marker.z) <= reach
+                && environment.lineClear(fromX, actor.y + 1.20f, fromZ, marker.x, marker.y + 1.20f, marker.z))
+            return new float[]{fromX, fromZ};
+        for (int at = 0; at + 1 < route.length; at += 2) {
+            float toX = route[at], toZ = route[at + 1];
+            if (distance2(toX, toZ, marker.x, marker.z) <= reach) {
+                if (distance2(fromX, fromZ, marker.x, marker.z) < reach) return null;
+                float low = 0f, high = 1f;
+                for (int i = 0; i < 11; i++) {
+                    float t = (low + high) * .5f;
+                    if (distance2(fromX + (toX - fromX) * t, fromZ + (toZ - fromZ) * t, marker.x, marker.z) > reach)
+                        low = t;
+                    else high = t;
+                }
+                float x = fromX + (toX - fromX) * low, z = fromZ + (toZ - fromZ) * low;
+                float y = environment.bodyFloor(x, z, marker.y + .26f, RADIUS);
+                if (!finite(y) || Math.abs(y - marker.y) > .32f || !canOccupy(x, z, RADIUS, y)
+                        || occupied(actor, x, y, z, RADIUS)
+                        || !environment.lineClear(x, y + 1.20f, z, marker.x, marker.y + 1.20f, marker.z)) return null;
+                float[] shortRoute = Arrays.copyOf(route, at + 2);
+                shortRoute[at] = x;
+                shortRoute[at + 1] = z;
+                return shortRoute;
+            }
+            fromX = toX;
+            fromZ = toZ;
+        }
+        return null;
     }
 
     boolean startGuide(Actor actor, NpcNavigation.Destination destination, float[] route, float heroX, float heroZ) {
@@ -1406,6 +1447,11 @@ final class NpcSystem {
         boolean destinationOccupied = !guide.bypass && last && level < 1.25f
                 && distance2(x, z, heroX, heroZ) <= .45f * .45f;
         if (destinationOccupied && (distance <= .80f || distance <= 1.15f && gap <= .69f * .69f)) {
+            arrive(guide);
+            return true;
+        }
+        if (!guide.bypass && last && distance <= .80f && occupied(a, x, a.y, z, RADIUS)
+                && environment.lineClear(a.x, a.y + 1.20f, a.z, x, a.y + 1.20f, z)) {
             arrive(guide);
             return true;
         }
