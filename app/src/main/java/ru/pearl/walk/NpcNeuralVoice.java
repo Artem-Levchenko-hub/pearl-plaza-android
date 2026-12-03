@@ -1,6 +1,5 @@
 package ru.pearl.walk;
 
-import android.content.res.AssetFileDescriptor;
 import android.content.res.AssetManager;
 import android.util.Log;
 
@@ -9,12 +8,13 @@ import ai.onnxruntime.OrtEnvironment;
 import ai.onnxruntime.OrtException;
 import ai.onnxruntime.OrtSession;
 
-import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.LongBuffer;
-import java.nio.channels.FileChannel;
+import java.nio.channels.Channels;
+import java.nio.channels.ReadableByteChannel;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -24,6 +24,7 @@ final class NpcNeuralVoice implements AutoCloseable {
     private static final String TAG = "NpcNeuralVoice";
     private static final int SAMPLE_RATE = 24_000;
     private static final int MAX_AUDIO_SAMPLES = SAMPLE_RATE * 40;
+    private static final int MODEL_BYTES = 21_398_935;
     private static final long[] SCALAR = {1};
     private final AssetManager assets;
     private NpcNeuralText frontend;
@@ -70,10 +71,15 @@ final class NpcNeuralVoice implements AutoCloseable {
         if (session != null) return;
         frontend = new NpcNeuralText(assets);
         environment = OrtEnvironment.getEnvironment();
-        try (AssetFileDescriptor asset = assets.openFd("npc_neural/model.onnx");
-             FileInputStream file = asset.createInputStream();
+        try (InputStream file = assets.open("npc_neural/model.onnx", AssetManager.ACCESS_STREAMING);
+             ReadableByteChannel input = Channels.newChannel(file);
              OrtSession.SessionOptions options = new OrtSession.SessionOptions()) {
-            ByteBuffer model = file.getChannel().map(FileChannel.MapMode.READ_ONLY, asset.getStartOffset(), asset.getLength());
+            ByteBuffer model = ByteBuffer.allocateDirect(MODEL_BYTES);
+            while (model.hasRemaining()) {
+                if (input.read(model) < 0) throw new IOException("Incomplete NPC voice model");
+            }
+            if (file.read() != -1) throw new IOException("Unexpected NPC voice model size");
+            model.flip();
             options.setIntraOpNumThreads(Math.min(2, Runtime.getRuntime().availableProcessors()));
             options.setInterOpNumThreads(1);
             session = environment.createSession(model, options);

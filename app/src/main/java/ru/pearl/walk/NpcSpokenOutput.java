@@ -1,7 +1,6 @@
 package ru.pearl.walk;
 
 import android.content.Context;
-import android.content.res.AssetFileDescriptor;
 import android.media.AudioAttributes;
 import android.media.MediaDataSource;
 import android.media.MediaPlayer;
@@ -13,10 +12,6 @@ import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -40,7 +35,7 @@ final class NpcSpokenOutput implements AutoCloseable {
 
     private enum EngineState { NEW, INITIALIZING, READY, UNAVAILABLE }
     private enum Gender { FEMININE, MASCULINE, UNKNOWN }
-    private enum Backend { NEURAL, CLIP, SYSTEM, BUNDLED }
+    private enum Backend { NEURAL, SYSTEM, BUNDLED }
 
     private static final class Line {
         final String text, id;
@@ -50,7 +45,7 @@ final class NpcSpokenOutput implements AutoCloseable {
         long startedAt = -1, lastPositionRead;
         int spokenOffset;
         float progress = -1f;
-        Backend backend = Backend.CLIP;
+        Backend backend = Backend.NEURAL;
 
         Line(String text, long number, int index, NpcAgent.Mood mood) {
             this.text = text;
@@ -147,16 +142,10 @@ final class NpcSpokenOutput implements AutoCloseable {
                     RATE[request.voiceIndex] * request.moodRate(), request.modelPitchShift(), request.modelPitchRange());
             main.post(() -> {
                 if (current != request || request.backend != Backend.NEURAL) return;
-                if (wave == null) playFallback(request);
+                if (wave == null) synthesize(request);
                 else playGenerated(request, wave);
             });
         });
-    }
-
-    private void playFallback(Line request) {
-        request.backend = Backend.CLIP;
-        startupDeadline();
-        if (!playClip(request)) synthesize(request);
     }
 
     boolean isSpeaking() { return current != null; }
@@ -214,19 +203,6 @@ final class NpcSpokenOutput implements AutoCloseable {
         shutdownEngine();
     }
 
-    private boolean playClip(Line request) {
-        try (AssetFileDescriptor asset = context.getAssets().openFd(clipPath(request))) {
-            clip = new MediaPlayer();
-            clip.setAudioAttributes(SPEECH);
-            clip.setDataSource(asset.getFileDescriptor(), asset.getStartOffset(), asset.getLength());
-            prepareClip(request);
-            return true;
-        } catch (IOException | RuntimeException unavailable) {
-            releaseClip();
-            return false;
-        }
-    }
-
     private void prepareClip(Line request) {
         clip.setOnPreparedListener(player -> {
             if (clip != player || current != request) return;
@@ -260,8 +236,7 @@ final class NpcSpokenOutput implements AutoCloseable {
         request.startedAt = -1;
         request.progress = -1f;
         releaseClip();
-        if (request.backend == Backend.NEURAL) playFallback(request);
-        else if (request.backend == Backend.CLIP) synthesize(request);
+        if (request.backend == Backend.NEURAL) synthesize(request);
         else if (request.backend == Backend.SYSTEM) bundled(request);
         else clearLine();
     }
@@ -419,21 +394,6 @@ final class NpcSpokenOutput implements AutoCloseable {
                 // There is no engine left to release after a service disconnect.
             }
         }
-    }
-
-    private static String clipPath(Line request) {
-        byte[] digest;
-        try {
-            digest = MessageDigest.getInstance("SHA-256").digest(request.text.getBytes(StandardCharsets.UTF_8));
-        } catch (NoSuchAlgorithmException unavailable) {
-            throw new AssertionError(unavailable);
-        }
-        char[] hash = new char[digest.length * 2];
-        for (int i = 0; i < digest.length; i++) {
-            hash[i * 2] = Character.forDigit((digest[i] & 0xff) >>> 4, 16);
-            hash[i * 2 + 1] = Character.forDigit(digest[i] & 0xf, 16);
-        }
-        return "npc_voice/" + (request.feminine() ? "f/" : "m/") + new String(hash) + ".ogg";
     }
 
     private static List<Voice> voiceOptions(Set<Voice> available, Gender preferred) {

@@ -18,6 +18,7 @@ def speechModelUrls = [
     "https://github.com/BartekReterski/VoskModels/releases/download/v1/${speechModel}.zip"
 ]
 def speechOffline = gradle.startParameter.offline
+def bundleMicModel = providers.gradleProperty('plazaBundleMicModel').map { it.toBoolean() }.getOrElse(false)
 def speechArchive = new File(gradle.gradleUserHomeDir, "caches/pearl-speech/${speechModelSha256}.zip")
 def speechAssets = layout.buildDirectory.dir('generated/speechAssets')
 def archiveSha256 = { File archive ->
@@ -183,12 +184,12 @@ android {
     namespace 'ru.pearl.walk'
     compileSdk 36
     sourceSets.main.assets.srcDir(packedDir)
-    sourceSets.main.assets.srcDir(speechAssets)
+    if (bundleMicModel) sourceSets.main.assets.srcDir(speechAssets)
     sourceSets.main.assets.srcDir(npcSpeechAssets)
     sourceSets.main.assets.srcDir(plazaPublicTestAssets)
     androidResources.ignoreAssetsPatterns.addAll(meshNames)
     androidResources.noCompress.add('m4a')
-    androidResources.noCompress.add('onnx')
+    androidResources.ignoreAssetsPatterns.add('<dir>npc_voice')
     packaging {
         jniLibs { useLegacyPackaging = true }
     }
@@ -208,4 +209,7 @@ dependencies {
     implementation 'net.java.dev.jna:jna:5.18.1@aar'
     implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.20.0@aar'
 }
-tasks.named('preBuild').configure { dependsOn(packGameMeshes, packSpeechModel, packNpcSpeechModel, packPlazaPublicTestKey) }
+tasks.named('preBuild').configure {
+    dependsOn(packGameMeshes, packNpcSpeechModel, packPlazaPublicTestKey)
+    if (bundleMicModel) dependsOn(packSpeechModel)
+}
