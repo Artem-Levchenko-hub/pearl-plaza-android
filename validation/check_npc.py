@@ -21,6 +21,13 @@ def jdk(tool):
     return shutil.which(tool) or tool
 
 
+def keystore_stub(work):
+    source = work / "NpcKeyStore.java"
+    source.write_text("package ru.pearl.walk; final class NpcKeyStore { String load() { return null; } }",
+                      encoding="utf-8")
+    return source
+
+
 def run(json_jar=None):
     with tempfile.TemporaryDirectory(prefix="plaza-npc-") as work:
         work = Path(work)
@@ -31,13 +38,11 @@ def run(json_jar=None):
             raise ValueError("Expected org.json:json:20240303")
 
         # Tests exercise the real game classes with Android asset and credential stubs.
-        keystore = work / "NpcKeyStore.java"
-        keystore.write_text("package ru.pearl.walk; final class NpcKeyStore { String load() { return null; } }",
-                            encoding="utf-8")
         sources = [NPC / name for name in ("NpcSystem.java", "NpcRagdoll.java", "NpcEncounters.java", "NpcDialogue.java")]
-        suites = ("NpcAgentCheck", "NpcConversationMotionCheck", "NpcQualityCheck", "NpcSurvivalCheck", "NpcTraversalCheck", "NpcVehicleCheck")
+        suites = ("NpcAgentCheck", "NpcAgencyCheck", "NpcConversationMotionCheck", "NpcInteractionCheck", "NpcNavigationCheck",
+                  "NpcQualityCheck", "NpcSurvivalCheck", "NpcTraversalCheck", "NpcVehicleCheck")
         sources.extend((ROOT / "validation/android").rglob("*.java"))
-        sources.append(keystore)
+        sources.append(keystore_stub(work))
         sources.extend(ROOT / "tests" / "npc" / (suite + ".java") for suite in suites)
         subprocess.run([jdk("javac"), "--release", "17", "-encoding", "UTF-8", "-cp", str(jar),
                         "-sourcepath", str(JAVA), "-d", str(work), *map(str, sources)], cwd=ROOT, check=True)

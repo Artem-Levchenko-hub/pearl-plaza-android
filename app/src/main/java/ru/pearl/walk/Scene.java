@@ -104,6 +104,7 @@ final class Scene implements GLSurfaceView.Renderer {
     private final HeroCombat combat=new HeroCombat();
     private final HeroMelee melee=new HeroMelee();
     private final NpcSystem npcs;
+    NpcSystem.GuideView npcGuidance(){return npcs.guidance();}
     private final HeroCombat.FantasyContact fantasyContact;
     private final HeroCombat.BladeOcclusion bladeOcclusion;
     private final HeroMelee.Contact streetMelee;
@@ -124,6 +125,7 @@ final class Scene implements GLSurfaceView.Renderer {
     private boolean respawnRequested,paintAction;
     private String voicePhrase;
     volatile boolean voiceDetectionEnabled,voiceNearby;
+    volatile String voiceListener;
     private volatile boolean territoryMode=true;
     private float lookHold,noticeTime;
     final DistrictMap map;
@@ -236,7 +238,7 @@ final class Scene implements GLSurfaceView.Renderer {
         NpcMemory memory=new NpcMemory(name->npcNotes.getString(name,""),
                 (name,value)->npcNotes.edit().putString(name,value).apply());
         encounters=new NpcEncounters(npcs,new NpcDialogue(npcKeys),this::npcLineClear,
-                easterEggs,memory,()->NpcAgent.Story.fromBirthday(birthday.stage(),territoryMode));
+                easterEggs,memory,()->NpcAgent.Story.fromBirthday(birthday.stage(),territoryMode),birthday::stage);
         clinic=new ClinicConversation(npcs);
         elephant=new SchoolElephant(world);
         chalkCircle=new ChalkCircle(world);
@@ -833,6 +835,7 @@ final class Scene implements GLSurfaceView.Renderer {
             vlad.lookYaw+=(glance-vlad.lookYaw)*Math.min(1f,dt*7f);
         }
         if(speakingGirl!=null&&speaker==LiveCutscene.Speaker.GIRL)speakingGirl.storyCheer=.67f;
+        npcs.updateResidentClock(day.minuteOfDay());
         npcs.step(dt,runner.x,runner.y,runner.z,npcOnFoot&&live==null,runner.fallen?0f:runner.speed,runner.phase,runner.grounded,rivalDamage);
         int painting=scenario&&npcOnFoot&&!runner.climb.active()&&runner.speed<.22f&&Math.hypot(sx,sy)<.09f
                 ?couriers.paintingAt(runner):-1;
@@ -854,8 +857,10 @@ final class Scene implements GLSurfaceView.Renderer {
                     climb.railX(),climb.railY(),climb.railZ(),climb.landingY());
         }else fencePose.clearHands();
         encounters.update(dt,runner,live==null&&npcOnFoot&&vitals.alive(),scenario);
-        voiceNearby=timed==null&&voiceDetectionEnabled&&npcOnFoot&&vitals.alive()&&encounters.hasVoiceListener(runner);
+        voiceListener=timed==null&&voiceDetectionEnabled&&npcOnFoot&&vitals.alive()?encounters.listenerName(runner):null;
+        voiceNearby=voiceListener!=null;
         if(voiceNearby&&utterance!=null)encounters.hearPlayer(runner,utterance);
+        encounters.updateAutonomy(dt,runner,timed==null&&live==null&&npcOnFoot&&vitals.alive(),day.minuteOfDay());
         lookHold=Math.max(0,lookHold-dt);noticeTime=Math.max(0,noticeTime-dt);
         if(noticeTime==0)rideNotice=null;
         if(vehicle!=null&&lookHold==0&&Math.abs(vehicle.speed)>.35f){
@@ -1155,6 +1160,7 @@ final class Scene implements GLSurfaceView.Renderer {
         actionLabel=null;
         atEdge=false;
         territoryStatus=null;
+        voiceListener=null;
         voiceNearby=false;
         attackAvailable=true;
         hudX=runner.x;hudZ=runner.z;hudHeading=hudYaw=runner.heading;

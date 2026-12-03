@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+from check_npc import keystore_stub
 
 root=Path(__file__).resolve().parents[1]
 sources=sorted((root/'validation').rglob('*.java'))
@@ -16,7 +17,8 @@ sources.extend(root/'app/src/main/java/ru/pearl/walk'/name for name in (
     'FrameClock.java','RenderProfile.java','RideSystem.java','BikeRig.java','MotorcycleRig.java','GrishaMotorcycles.java',
     'WaterSystem.java','SwimPose.java','BoatDialogue.java',
     'ChaseCamera.java','HeroVitals.java','ImpactEffects.java','ImpactAudio.java',
-    'NpcSystem.java','NpcRagdoll.java','TerritorySystem.java','CourierCyclist.java','CourierTerritories.java','BirthdayScenario.java',
+    'NpcSystem.java','NpcRagdoll.java','NpcAgent.java','NpcAgency.java','NpcDialogue.java','NpcMemory.java','NpcResidents.java','NpcNavigation.java',
+    'TerritorySystem.java','CourierCyclist.java','CourierTerritories.java','BirthdayScenario.java',
     'LiveCutscene.java','BirthdayStageData.java','BirthdayCheckpoint.java','MarkEncounter.java','VladCrowd.java','GrishaHall.java',
     'EasterEggProgress.java','EasterEggCheckpoint.java','TraversalCheckpoint.java','ClinicConversation.java','HatShop.java','SchoolElephant.java','PoliceWindow.java',
     'ChalkCircle.java','ChalkCircleFigure.java','CanalFisherman.java',
@@ -34,6 +36,7 @@ with tempfile.TemporaryDirectory() as tmp:
         urllib.request.urlretrieve('https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar',jar)
     if hashlib.sha256(jar.read_bytes()).hexdigest()!='3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed':
         raise ValueError('Expected org.json:json:20240303')
+    sources.append(keystore_stub(tmp))
     subprocess.run([jdk('javac'),'-encoding','UTF-8','-cp',str(jar),'-d',str(tmp),*map(str,sources)],cwd=root,check=True)
     for test in ('Check','MotionCheck','StrideCheck','MotionMetrics','FootCheck','GaitCheck','FrameClockCheck','RenderProfileCheck',
                  'RunReleaseCheck','RideCheck','MotorcycleCheck','RideWaterCheck','ImpactEffectsCheck','ImpactAudioCheck',

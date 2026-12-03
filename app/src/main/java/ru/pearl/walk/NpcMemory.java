@@ -17,20 +17,24 @@ final class NpcMemory {
     private static final int MAX_NOTES = 6;
     private static final int MAX_NOTE_LENGTH = 96;
     private static final int MAX_RECORD_LENGTH = 32_768;
+    private static final int MAX_FAMILIARITY = 5;
 
     static final class Snapshot {
         final List<NpcAgent.Exchange> turns;
         final List<String> notes;
+        final int familiarity;
 
         Snapshot(Record record) {
             turns = new ArrayList<>(record.turns);
             notes = new ArrayList<>(record.notes);
+            familiarity = record.familiarity;
         }
     }
 
     private static final class Record {
         final ArrayDeque<NpcAgent.Exchange> turns = new ArrayDeque<>(MAX_TURNS);
         final ArrayDeque<String> notes = new ArrayDeque<>(MAX_NOTES);
+        int familiarity;
     }
 
     private final Function<String, String> read;
@@ -51,6 +55,10 @@ final class NpcMemory {
     }
 
     synchronized void remember(NpcDialogue.Actor actor, String phrase, NpcAgent.Plan reply) {
+        remember(actor, phrase, reply, 0);
+    }
+
+    synchronized void remember(NpcDialogue.Actor actor, String phrase, NpcAgent.Plan reply, int familiarityChange) {
         Record record = record(actor);
         String player = NpcAgent.clean(phrase);
         String line = NpcAgent.clean(reply.line);
@@ -62,7 +70,20 @@ final class NpcMemory {
             record.notes.remove(note);
             append(record.notes, note, MAX_NOTES);
         }
+        record.familiarity = clampFamiliarity(record.familiarity + familiarityChange);
         write.accept(actor.name(), encode(record));
+    }
+
+    synchronized void adjustFamiliarity(NpcDialogue.Actor actor, int change) {
+        Record record = record(actor);
+        int adjusted = clampFamiliarity(record.familiarity + change);
+        if (adjusted == record.familiarity) return;
+        record.familiarity = adjusted;
+        write.accept(actor.name(), encode(record));
+    }
+
+    private static int clampFamiliarity(int value) {
+        return Math.max(0, Math.min(MAX_FAMILIARITY, value));
     }
 
     private Record record(NpcDialogue.Actor actor) {
@@ -89,6 +110,7 @@ final class NpcMemory {
         if (text == null || text.isEmpty() || text.length() > MAX_RECORD_LENGTH) return record;
         try {
             JSONObject object = new JSONObject(text);
+            record.familiarity = clampFamiliarity(object.optInt("familiarity", 0));
             JSONArray turns = object.optJSONArray("turns");
             if (turns != null) {
                 for (int i = Math.max(0, turns.length() - MAX_TURNS); i < turns.length(); i++) {
@@ -118,7 +140,8 @@ final class NpcMemory {
             for (NpcAgent.Exchange turn : record.turns) {
                 turns.put(new JSONObject().put("denis", turn.player).put("resident", turn.resident));
             }
-            return new JSONObject().put("turns", turns).put("notes", new JSONArray(record.notes)).toString();
+            return new JSONObject().put("turns", turns).put("notes", new JSONArray(record.notes))
+                    .put("familiarity", record.familiarity).toString();
         } catch (JSONException invalid) {
             throw new IllegalStateException(invalid);
         }

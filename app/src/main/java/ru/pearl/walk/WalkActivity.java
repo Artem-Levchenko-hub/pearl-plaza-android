@@ -404,7 +404,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
     private void showMap(){
         View mapView=scene.map.overview(this,scene.world.boundary,scene.hudX,scene.hudZ,scene.hudHeading,
-                scene.territoryMode()?scene.couriers.progress:null,scene.birthday.stage(),scene.markGoalX,scene.markGoalZ);
+                scene.territoryMode()?scene.couriers.progress:null,scene.birthday.stage(),scene.markGoalX,scene.markGoalZ,scene.npcGuidance());
         openPanel(new AlertDialog.Builder(this).setTitle("Балтийская жемчужина · "+scene.day.clockText()).setView(mapView)
                 .setNeutralButton("Источники",(dlg,id)->sources())
                 .setNegativeButton("День",(dlg,id)->{
@@ -512,10 +512,11 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         if(!enabled)stopVoice();
     }
 
-    private boolean canTalkToNpc(){
-        return active&&hasSurface&&panel==null&&!inCutscene()&&hasWindowFocus()
-                &&scene.ready&&scene.voiceNearby&&scene.vitals.alive();
+    private boolean canPlayNpcSpeech(){
+        return active&&hasSurface&&panel==null&&!inCutscene()&&hasWindowFocus()&&scene.ready&&scene.vitals.alive();
     }
+
+    private boolean canTalkToNpc(){return canPlayNpcSpeech()&&scene.voiceNearby;}
 
     private boolean canOpenVoice(){
         return voiceEnabled&&canTalkToNpc()&&!npcOutput.isSpeaking()
@@ -530,7 +531,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(240)});
         input.setSaveEnabled(false);
         String[] message={null};
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Поговорить с прохожим")
+        String listener=scene.voiceListener;
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(listener==null?"Поговорить с прохожим":"Разговор · "+listener)
                 .setView(input)
                 .setPositiveButton("Сказать",(d,id)->message[0]=input.getText().toString().trim())
                 .setNegativeButton("К игре",null).create();
@@ -543,7 +545,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     private void updateNpcSpeech(boolean available){
-        if(!available||!canTalkToNpc()){
+        if(!available||!canPlayNpcSpeech()){
             stopNpcSpeech();
             return;
         }
@@ -552,19 +554,28 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             playingNpcSpeech=null;
             restartNpcSpeech=false;
         }
-        if(npcOutput.isSpeaking())return;
+        if(npcOutput.isSpeaking()){
+            playingNpcSpeech.reportPlayback(npcOutput.playbackProgress());
+            return;
+        }
+        if(playingNpcSpeech!=null&&!restartNpcSpeech&&!playingNpcSpeech.playbackHandled){
+            playingNpcSpeech.reportPlayback(1f);
+            return;
+        }
         NpcEncounters.Speech next=restartNpcSpeech?playingNpcSpeech:scene.encounters.pollSpokenReply();
         restartNpcSpeech=false;
         playingNpcSpeech=next;
         if(next==null)return;
         voiceInput.setListening(false);
-        npcOutput.play(next.line,next.actor.ordinal());
+        next.reportPlayback(-1f);
+        npcOutput.play(next.line,next.actor.ordinal(),next.mood);
     }
 
     private void stopNpcSpeech(){
         if(npcOutput!=null&&npcOutput.isSpeaking()){
             npcOutput.stop();
             restartNpcSpeech=playingNpcSpeech!=null&&!playingNpcSpeech.cancelled;
+            if(restartNpcSpeech)playingNpcSpeech.reportPlayback(-1f);
         }
     }
 
@@ -639,7 +650,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                     String status=connected?"Подключён общий доступ через AITunnel."
                             :"Общий доступ выключен.";
                     if(repair)status+=" Сохранённый личный ключ недоступен.";
-                    settings.setMessage(status+"\n\nDeepSeek получает этап сюжета, вымышленное имя, последние реплики и запомнённые слова Дениса. Микрофон распознаёт речь на устройстве.")
+                    settings.setMessage(status+"\n\nDeepSeek выбирает занятия ближайшим жителям и отвечает на реплики Дениса. Получает этап сюжета, вымышленное имя, занятия и историю разговора. Микрофон распознаёт речь на устройстве.")
                         .setNeutralButton(repair?"Заменить свой ключ":"Ввести свой ключ",(d,id)->showNpcKeyEntry())
                         .setNegativeButton(connected?"Отключить":"К игре",(d,id)->{if(connected)setNpcRemote(false);});
                 }
@@ -663,7 +674,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         input.setSaveEnabled(false);
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("DeepSeek V4 Flash через AITunnel")
-            .setMessage("Введите ключ один раз. При подключении DeepSeek получает этап сюжета, вымышленное имя, последние реплики и запомнённые слова Дениса. Микрофон распознаёт речь на устройстве.")
+            .setMessage("Введите ключ один раз. При подключении DeepSeek выбирает занятия ближайшим жителям и отвечает на реплики Дениса. Получает этап сюжета, вымышленное имя, занятия и историю разговора. Микрофон распознаёт речь на устройстве.")
             .setView(input)
             .setPositiveButton("Подключить",null)
             .setNegativeButton("Закрыть",null).create();
@@ -1213,8 +1224,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             if(firstReady<0)firstReady=SystemClock.uptimeMillis();
             float radarR=Math.min(40*d,h*.095f);
             BirthdayScenario.Stage birthday=scene.birthday.stage();
+            NpcSystem.GuideView guide=scene.npcGuidance();
             scene.map.drawRadar(c,radarR+13*d,radarR+12*d,radarR,scene.hudX,scene.hudZ,scene.hudYaw,scene.hudHeading,scene.world.boundary,
-                    scene.territoryMode()?scene.couriers.progress:null,birthday,scene.markGoalX,scene.markGoalZ);
+                    scene.territoryMode()?scene.couriers.progress:null,birthday,scene.markGoalX,scene.markGoalZ,guide);
             drawHealth(c,health,radarR*2+22*d,d);
             if(scene.voiceNearby)drawVoiceStatus(c,radarR*2+50*d,d);
             String territory=scene.territoryStatus;
@@ -1263,6 +1275,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             if(voiceStatus!=null&&(speech==null||!speech.spoken&&speech.emotion==NpcDialogue.Emotion.CALM))
                 drawSpeech(c,voiceStatus,w,h,d);
             else if(speech!=null)drawSpeech(c,speech.caption,w,h,d);
+            else if(guide!=null)drawSpeech(c,guide.caption,w,h,d);
             if(scene.mountedPocketHintAvailable())drawActionButton(c,Scene.ASK_SERYOGA,pocketHintY(),pocketHintId>=0);
             if(scene.webAvailable)drawActionButton(c,"Паутина",webY(),webId>=0);
             if(actionLabel!=null){
@@ -1394,7 +1407,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             boolean listening=voiceStatus==NpcVoiceInput.Status.LISTENING;
             fill(0xd72f4540);
             c.drawRoundRect(13*d,y,109*d,y+25*d,6*d,6*d,paint);
-            label(c,"Поговорить",23*d,y+17*d,11*d,0xfff9f5e8,true,false);
+            String name=scene.voiceListener;
+            label(c,name==null?"Поговорить":name,23*d,y+17*d,11*d,0xfff9f5e8,true,false);
             if(listening){
                 fill(0xff89dca2);
                 c.drawCircle(99*d,y+12*d,2.5f*d,paint);

@@ -17,9 +17,14 @@ final class NpcEncounters implements AutoCloseable {
         final NpcDialogue.Actor actor;
         final NpcDialogue.Emotion emotion;
         final boolean spoken;
+        final NpcAgent.Mood mood;
         private final NpcSystem.Actor speaker;
         private final int speakerId;
+        private final Acting acting;
+        private volatile float playback = -1f;
+        private boolean gestured, acted;
         volatile boolean cancelled;
+        volatile boolean playbackHandled;
 
         Speech(NpcDialogue.Actor actor, NpcDialogue.Reply reply) {
             this(actor, reply.line, reply.emotion);
@@ -30,6 +35,11 @@ final class NpcEncounters implements AutoCloseable {
         }
 
         Speech(NpcDialogue.Actor actor, String line, NpcDialogue.Emotion emotion, NpcSystem.Actor speaker) {
+            this(actor, line, emotion, speaker, NpcAgent.Mood.CALM, null);
+        }
+
+        Speech(NpcDialogue.Actor actor, String line, NpcDialogue.Emotion emotion, NpcSystem.Actor speaker,
+               NpcAgent.Mood mood, Acting acting) {
             caption = actor.displayName() + "  ·  " + line;
             this.line = line;
             this.actor = actor;
@@ -37,6 +47,35 @@ final class NpcEncounters implements AutoCloseable {
             this.speaker = speaker;
             speakerId = speaker == null ? -1 : speaker.id;
             spoken = speaker != null;
+            this.mood = mood;
+            this.acting = acting;
+        }
+
+        /** Called on the UI thread with real media position or a TTS progress estimate. */
+        void reportPlayback(float fraction) {
+            playback = Float.isFinite(fraction) ? Math.max(-1f, Math.min(1f, fraction)) : -1f;
+        }
+    }
+
+    private static final class Acting {
+        final String chapter;
+        final BirthdayScenario.Stage stage;
+        final NpcAgent.Gesture gesture;
+        final float pointX, pointZ;
+        final boolean jump;
+        final NpcNavigation.Destination destination;
+        final float[] route;
+
+        Acting(String chapter, BirthdayScenario.Stage stage, NpcAgent.Gesture gesture, float pointX, float pointZ, boolean jump,
+               NpcNavigation.Destination destination, float[] route) {
+            this.chapter = chapter;
+            this.stage = stage;
+            this.gesture = gesture;
+            this.pointX = pointX;
+            this.pointZ = pointZ;
+            this.jump = jump;
+            this.destination = destination;
+            this.route = route;
         }
     }
 
@@ -52,6 +91,7 @@ final class NpcEncounters implements AutoCloseable {
     }
 
     private static final float VOICE_RANGE = 5f;
+    private static final float SHOUT_RANGE = 8.7f;
     private static final float VOICE_LEVEL = .65f;
     private static final float DIALOGUE_IDLE_SECONDS = 25f;
     private static final String WAITING_FOR_REPLY = "Ожидаем ответ DeepSeek…";
@@ -61,7 +101,7 @@ final class NpcEncounters implements AutoCloseable {
         final NpcDialogue.Actor resident;
         final int id;
         EasterEggCheckpoint hint;
-        boolean hinted, hesitated;
+        boolean hinted, hesitated, bonded;
         float idle = DIALOGUE_IDLE_SECONDS;
         NpcAgent.Action last = NpcAgent.Action.TALK;
         Conversation(NpcSystem.Actor actor) {
@@ -73,15 +113,19 @@ final class NpcEncounters implements AutoCloseable {
 
     private static final class VoiceTurn {
         final NpcAgent.Context context;
+        final NpcNavigation.Destination destination;
+        final float[] route;
         final NpcDialogue.Ticket ticket = new NpcDialogue.Ticket();
         final int epoch;
         NpcAgent.Plan result;
         volatile boolean completed;
         float wait = NpcDialogue.REPLY_TIMEOUT_SECONDS;
 
-        VoiceTurn(NpcAgent.Context context, int epoch) {
+        VoiceTurn(NpcAgent.Context context, int epoch, NpcNavigation.Destination destination, float[] route) {
             this.context = context;
             this.epoch = epoch;
+            this.destination = destination;
+            this.route = route;
         }
 
         void complete(NpcAgent.Plan reply) {
@@ -96,6 +140,8 @@ final class NpcEncounters implements AutoCloseable {
     private final EasterEggProgress discoveries;
     private final NpcMemory memory;
     private final Supplier<NpcAgent.Story> story;
+    private final Supplier<BirthdayScenario.Stage> birthdayStage;
+    private final NpcAutonomy autonomy;
     private final AtomicReference<Remote> pending = new AtomicReference<>();
     private final ArrayBlockingQueue<Speech> spokenReplies = new ArrayBlockingQueue<>(4);
     private final int[] actorIds = new int[NpcSystem.CAPACITY];
@@ -109,6 +155,7 @@ final class NpcEncounters implements AutoCloseable {
     private volatile int epoch;
     private volatile Speech speech;
     private volatile Speech playingReply;
+    private Speech animatedReply;
     private volatile boolean closed, onlineConversation;
     private int serial, currentActorId = -1, currentCue;
     private boolean territoryMode;
@@ -127,12 +174,19 @@ final class NpcEncounters implements AutoCloseable {
 
     NpcEncounters(NpcSystem npcs, NpcDialogue dialogue, Sight sight, EasterEggProgress discoveries,
                   NpcMemory memory, Supplier<NpcAgent.Story> story) {
+        this(npcs, dialogue, sight, discoveries, memory, story, () -> null);
+    }
+
+    NpcEncounters(NpcSystem npcs, NpcDialogue dialogue, Sight sight, EasterEggProgress discoveries,
+                  NpcMemory memory, Supplier<NpcAgent.Story> story, Supplier<BirthdayScenario.Stage> birthdayStage) {
         this.npcs = npcs;
         this.dialogue = dialogue;
         this.sight = sight;
         this.discoveries = discoveries;
         this.memory = memory;
         this.story = story;
+        this.birthdayStage = birthdayStage;
+        autonomy = new NpcAutonomy(npcs, dialogue);
         for (int i = 0; i < actorIds.length; i++) actorIds[i] = -1;
     }
 
@@ -159,6 +213,13 @@ final class NpcEncounters implements AutoCloseable {
         return hero != null && hasVoiceListener(hero.x, hero.y, hero.z);
     }
 
+    String listenerName(Runner hero) {
+        if (closed || hero == null) return null;
+        NpcSystem.Actor listener = conversation != null && sameConversation(hero.x, hero.y, hero.z)
+                && conversation.actor.readyToTalk() ? conversation.actor : nearestListener(hero.x, hero.y, hero.z);
+        return listener == null ? null : NpcDialogue.Actor.forIndex(listener.dialoguePersona).displayName();
+    }
+
     boolean hasVoiceListener(float x, float y, float z) {
         if (closed) return false;
         for (int slot = 0; slot < NpcSystem.CAPACITY; slot++) {
@@ -173,13 +234,13 @@ final class NpcEncounters implements AutoCloseable {
     }
 
     boolean hearPlayer(float x, float y, float z, String finalPhrase) {
-        if (closed || voiceTurn != null || spokenReplies.remainingCapacity() < 2) return false;
+        if (closed) return false;
         String phrase = NpcAgent.clean(finalPhrase);
         if (phrase.isEmpty()) return false;
-        if (!onlineConversation) {
-            showVoiceStatus("Подключите DeepSeek в настройках.");
-            return false;
-        }
+        NpcAgent.PlayerTone tone = NpcAgent.playerTone(phrase);
+        boolean stopEscort = NpcNavigation.asksToEndGuide(phrase);
+        boolean interruption = tone == NpcAgent.PlayerTone.THREAT || tone == NpcAgent.PlayerTone.SPACE || stopEscort;
+        if (!interruption && (voiceTurn != null || spokenReplies.remainingCapacity() < 2)) return false;
         if (conversation != null && !sameConversation(x, y, z)) endConversation();
         if (conversation == null) {
             NpcSystem.Actor actor = nearestListener(x, y, z);
@@ -188,20 +249,43 @@ final class NpcEncounters implements AutoCloseable {
         }
         NpcSystem.Actor actor = conversation.actor;
         if (!actor.readyToTalk()) return false;
+        autonomy.cancelPending();
+        if (interruption) {
+            cancelTurn();
+            cancelRepliesFrom(actor);
+        }
+        String activity = npcs.currentActivity(actor);
+        NpcAgent.Mood mood = npcs.respondToPlayerTone(actor, x, y, z, tone);
+        if ((stopEscort || interruption && mood != NpcAgent.Mood.CALM) && npcs.stopGuideFor(actor))
+            activity = "перестал сопровождать Дениса и остановился";
+        if (tone == NpcAgent.PlayerTone.THREAT) memory.adjustFamiliarity(conversation.resident, -1);
+        npcs.focusConversation(actor, x, z);
+        if (!onlineConversation) {
+            showVoiceStatus("Подключите DeepSeek в настройках.");
+            return false;
+        }
+        if (!actor.readyToTalk()) return false;
         int discovered = discoveries.mask();
         if (!conversation.hinted) {
-            conversation.hint = NpcAgent.pickHint(conversation.hint, discovered, ThreadLocalRandom.current());
+            conversation.hint = NpcResidents.pickHint(conversation.resident.ordinal(), conversation.hint, discovered,
+                    ThreadLocalRandom.current());
         }
-        NpcAgent.Context context = new NpcAgent.Context(phrase, story.get(), discovered,
-                conversation.hinted, conversation.hesitated, conversation.last, memory.recall(conversation.resident),
-                conversation.hint);
-        VoiceTurn turn = new VoiceTurn(context, epoch);
+        boolean escort = NpcNavigation.asksForGuide(phrase);
+        NpcNavigation.Destination destination = escort ? NpcNavigation.destination(phrase, birthdayStage.get()) : null;
+        float[] route = destination != null && mood == NpcAgent.Mood.CALM ? npcs.routeForGuide(actor, destination) : null;
+        String escortRequest = destination != null ? destination.label : escort ? "место не определено" : "";
+        boolean jumpPossible = NpcAgent.permitsJump(phrase, conversation.last) && npcs.canJumpForConversation(actor);
+        if (!actor.readyToTalk()) return false;
+        NpcMemory.Snapshot remembered = memory.recall(conversation.resident);
+        NpcAgent.Context context = new NpcAgent.Context(phrase, story.get(), discovered, conversation.hinted,
+                conversation.hesitated, conversation.last, remembered, conversation.hint, mood,
+                activity, remembered.familiarity, jumpPossible, escortRequest, route != null);
+        VoiceTurn turn = new VoiceTurn(context, epoch, destination, route);
         if (!dialogue.requestPlan(context, conversation.resident, turn.ticket, turn::complete)) {
             showVoiceStatus("DeepSeek занят. Попробуйте чуть позже.");
             return false;
         }
         conversation.idle = DIALOGUE_IDLE_SECONDS;
-        npcs.focusConversation(actor, x, z);
         voiceTurn = turn;
         if (currentEvent == null || currentEvent == NpcDialogue.Event.APPROACH) dismiss();
         voiceStatus = WAITING_FOR_REPLY;
@@ -209,6 +293,8 @@ final class NpcEncounters implements AutoCloseable {
     }
 
     private NpcSystem.Actor nearestListener(float x, float y, float z) {
+        NpcSystem.Actor guide = npcs.guideListener();
+        if (guide != null && guide.readyToTalk() && canHear(guide, x, y, z)) return guide;
         NpcSystem.Actor nearest = null;
         float distance = Float.POSITIVE_INFINITY;
         for (int slot = 0; slot < NpcSystem.CAPACITY; slot++) {
@@ -224,16 +310,29 @@ final class NpcEncounters implements AutoCloseable {
     }
 
     private boolean sameConversation(float x, float y, float z) {
-        return conversation.actor.id == conversation.id && canHear(conversation.actor, x, y, z);
+        return sameConversation(x, y, z, VOICE_RANGE);
+    }
+
+    private boolean sameConversation(float x, float y, float z, float range) {
+        return conversation != null && conversation.actor.id == conversation.id
+                && canHear(conversation.actor, x, y, z, range);
     }
 
     private boolean canHear(NpcSystem.Actor a, float x, float y, float z) {
-        return a != null && a.livingHuman() && inVoiceRange(a, x, y, z)
+        return canHear(a, x, y, z, VOICE_RANGE);
+    }
+
+    private boolean canHear(NpcSystem.Actor a, float x, float y, float z, float range) {
+        return a != null && a.livingHuman() && inVoiceRange(a, x, y, z, range)
                 && sight.clear(x, y + 1.25f, z, a.x, a.y + 1.25f, a.z);
     }
 
-    private static boolean inVoiceRange(NpcSystem.Actor a, float x, float y, float z) {
-        return Math.abs(a.y - y) <= VOICE_LEVEL && distance2(a.x, a.z, x, z) <= VOICE_RANGE * VOICE_RANGE;
+    private static boolean inVoiceRange(NpcSystem.Actor a, float x, float y, float z, float range) {
+        return Math.abs(a.y - y) <= VOICE_LEVEL && distance2(a.x, a.z, x, z) <= range * range;
+    }
+
+    private static float replyRange(NpcAgent.Mood mood) {
+        return mood == NpcAgent.Mood.SCARED ? SHOUT_RANGE : VOICE_RANGE;
     }
 
     void setRemoteEnabled(boolean enabled) {
@@ -262,8 +361,21 @@ final class NpcEncounters implements AutoCloseable {
         update(dt, hero.x, hero.y, hero.z, hero.speed, onFoot, territoryMode);
     }
 
+    void updateAutonomy(float dt, Runner hero, boolean inPlay, int minute) {
+        Speech playing = playingReply;
+        boolean available = inPlay && !closed && onlineConversation && conversation == null && voiceTurn == null
+                && (playing == null || playing.cancelled || playing.playbackHandled) && spokenReplies.isEmpty();
+        autonomy.update(dt, hero.x, hero.y, hero.z, available, minute, birthdayStage.get(), story, (actor, line) -> {
+            BirthdayScenario.Stage stage = birthdayStage.get();
+            Acting acting = new Acting(stage == null ? story.get().chapter : "", stage,
+                    NpcAgent.Gesture.WAVE, Float.NaN, Float.NaN, false, null, null);
+            beginVoice(actor, NpcDialogue.Actor.forIndex(actor.dialoguePersona), line, "", actor.mood, acting, null);
+        });
+    }
+
     void update(float dt, float heroX, float heroY, float heroZ, float heroSpeed, boolean onFoot, boolean territoryMode) {
         if (closed || !(dt > 0f) || Float.isInfinite(dt)) return;
+        if (!onFoot) npcs.stopGuide();
         updateSpokenReplies(heroX, heroY, heroZ, onFoot);
         if (voiceTurn != null) {
             if (voiceTurn.epoch != epoch) cancelTurn();
@@ -276,9 +388,11 @@ final class NpcEncounters implements AutoCloseable {
             Speech playing = playingReply;
             boolean speaking = playing != null && playing.speaker == conversation.actor && !playing.cancelled;
             if (voiceTurn == null && !speaking && spokenReplies.isEmpty()) conversation.idle -= dt;
-            if (!onFoot || conversation.idle <= 0f || !sameConversation(heroX, heroY, heroZ)) endConversation();
+            float range = voiceTurn == null ? VOICE_RANGE : replyRange(voiceTurn.context.mood);
+            if (!onFoot || conversation.idle <= 0f || !sameConversation(heroX, heroY, heroZ, range)) endConversation();
             else npcs.focusConversation(conversation.actor, heroX, heroZ);
         }
+        performSpeechMotion(dt, heroX, heroZ);
         if (territoryMode != this.territoryMode) {
             this.territoryMode = territoryMode;
             dismiss();
@@ -290,7 +404,7 @@ final class NpcEncounters implements AutoCloseable {
                 || Math.abs(currentActor.y - heroY) > 1.5f
                 || distance2(currentActor.x, currentActor.z, heroX, heroZ) > 9f * 9f
                 || (currentEvent == null && (!currentActor.readyToTalk() ||
-                    !inVoiceRange(currentActor, heroX, heroY, heroZ))))) {
+                    !inVoiceRange(currentActor, heroX, heroY, heroZ, captionRange()))))) {
             dismiss();
         }
         Remote remote = pending.getAndSet(null);
@@ -303,7 +417,7 @@ final class NpcEncounters implements AutoCloseable {
         if (thinkIn > 0f) return;
         thinkIn = .18f;
         if (currentActor != null) {
-            boolean reachable = currentEvent == null ? canHear(currentActor, heroX, heroY, heroZ)
+            boolean reachable = currentEvent == null ? canHear(currentActor, heroX, heroY, heroZ, captionRange())
                     : inSight(currentActor, heroX, heroY, heroZ);
             if (!reachable) dismiss();
         }
@@ -372,15 +486,80 @@ final class NpcEncounters implements AutoCloseable {
         }
     }
 
+    private void cancelRepliesFrom(NpcSystem.Actor actor) {
+        Speech playing = playingReply;
+        if (playing != null && playing.speaker == actor) playing.cancelled = true;
+        for (Speech reply : spokenReplies) {
+            if (reply.speaker != actor) continue;
+            reply.cancelled = true;
+            spokenReplies.remove(reply);
+        }
+    }
+
     private boolean canListenTo(Speech reply, float x, float y, float z, boolean onFoot) {
-        return onFoot && reply.speaker.id == reply.speakerId && reply.speaker.readyToTalk()
-                && canHear(reply.speaker, x, y, z);
+        if (!onFoot || !onlineConversation || reply.speaker.id != reply.speakerId || !reply.speaker.readyToTalk()
+                || !canHear(reply.speaker, x, y, z, replyRange(reply.mood))) return false;
+        Acting acting = reply.acting;
+        return acting == null || (acting.stage != null ? acting.stage == birthdayStage.get()
+                : acting.chapter.equals(story.get().chapter));
+    }
+
+    private float captionRange() {
+        Speech visible = speech;
+        return visible == null ? VOICE_RANGE : replyRange(visible.mood);
+    }
+
+    private void performSpeechMotion(float dt, float heroX, float heroZ) {
+        Speech playing = playingReply;
+        if (playing != null && playing.cancelled) playing = null;
+        if (animatedReply != playing && animatedReply != null && animatedReply.speaker.id == animatedReply.speakerId) {
+            animatedReply.speaker.speechEnergy = 0f;
+            if (animatedReply.cancelled) npcs.stopSpeechGesture(animatedReply.speaker);
+        }
+        animatedReply = playing;
+        if (playing == null) return;
+
+        NpcSystem.Actor actor = playing.speaker;
+        float position = playing.playback;
+        float energy = speechEnergy(playing.line, position);
+        actor.speechEnergy += (energy - actor.speechEnergy) * Math.min(1f, dt * 24f);
+        if (playing.mood == NpcAgent.Mood.DEFENSIVE && position >= 0f && position < 1f
+                && distance2(actor.x, actor.z, heroX, heroZ) < 3.8f * 3.8f)
+            actor.socialBrace = Math.max(actor.socialBrace, .64f);
+        Acting acting = playing.acting;
+        if (acting != null) {
+            if (!playing.gestured && position >= .24f) {
+                playing.gestured = true;
+                npcs.focusConversation(actor, heroX, heroZ);
+                npcs.startConversationGesture(actor, acting.gesture, acting.pointX, acting.pointZ);
+            }
+            if (!playing.acted && position >= (acting.jump ? .63f : .94f)) {
+                playing.acted = true;
+                if (acting.jump && !npcs.jumpForConversation(actor))
+                    showVoiceStatus("Прыжок прерван.");
+                if (acting.route != null && !npcs.startGuide(actor, acting.destination, acting.route, heroX, heroZ))
+                    showVoiceStatus("Проход сейчас закрыт.");
+            }
+        }
+        if (position >= 1f) {
+            actor.speechEnergy = 0f;
+            playing.playbackHandled = true;
+        }
+    }
+
+    private static float speechEnergy(String line, float position) {
+        if (position < 0f || position >= 1f || line.isEmpty()) return 0f;
+        float offset = position * line.length();
+        char sound = line.charAt(Math.min(line.length() - 1, (int) offset));
+        if (!Character.isLetterOrDigit(sound)) return 0f;
+        float beat = (float) Math.sin(offset * 1.91f);
+        return .22f + .59f * beat * beat;
     }
 
     private boolean showVoice(float x, float y, float z) {
         VoiceTurn turn = voiceTurn;
         if (turn == null) return false;
-        if (!sameConversation(x, y, z)) {
+        if (!sameConversation(x, y, z, replyRange(turn.context.mood))) {
             endConversation();
             return false;
         }
@@ -400,21 +579,30 @@ final class NpcEncounters implements AutoCloseable {
             showVoiceStatus("Задание изменилось. Спросите ещё раз.");
             return true;
         }
-        if (plan.action == NpcAgent.Action.JUMP) {
-            if (!conversation.hesitated) {
-                conversation.hesitated = true;
-            } else if (!npcs.jumpForConversation(actor)) {
-                showVoiceStatus("Здесь прохожий не может прыгнуть.");
-            }
-        }
-        String hint = turn.context.clueFor(plan, discoveries.mask());
+        boolean jump = plan.action == NpcAgent.Action.JUMP && conversation.hesitated;
+        boolean hesitate = plan.action == NpcAgent.Action.JUMP && !conversation.hesitated;
+        if (hesitate) conversation.hesitated = true;
+        int discovered = discoveries.mask();
+        String hint = turn.context.clueFor(plan, discovered);
         if (!hint.isEmpty()) conversation.hinted = true;
+        NpcAgent.Gesture gesture = hesitate ? NpcAgent.Gesture.SHAKE_HEAD : turn.context.gestureFor(plan, discovered);
         conversation.idle = DIALOGUE_IDLE_SECONDS;
         NpcDialogue.Actor resident = conversation.resident;
-        memory.remember(resident, turn.context.phrase, plan);
+        boolean goodMeeting = !conversation.bonded && turn.context.mood == NpcAgent.Mood.CALM;
+        memory.remember(resident, turn.context.phrase, plan, goodMeeting ? 1 : 0);
+        conversation.bonded |= goodMeeting;
         conversation.last = plan.action;
         if (plan.action == NpcAgent.Action.GOODBYE) endConversation();
-        beginVoice(actor, resident, plan.line, hint);
+        float pointX = turn.context.story.targetX, pointZ = turn.context.story.targetZ;
+        float[] route = plan.action == NpcAgent.Action.GUIDE ? turn.route : null;
+        BirthdayScenario.Stage stage = birthdayStage.get();
+        Acting acting = new Acting(turn.context.story.chapter, stage,
+                gesture == NpcAgent.Gesture.POINT && !hint.isEmpty() ? NpcAgent.Gesture.NONE : gesture,
+                pointX, pointZ, jump, turn.destination, route);
+        Acting aside = gesture == NpcAgent.Gesture.POINT && !hint.isEmpty()
+                ? new Acting(turn.context.story.chapter, stage, gesture, plan.egg.x, plan.egg.z, false, null, null)
+                : new Acting(turn.context.story.chapter, stage, NpcAgent.Gesture.NONE, Float.NaN, Float.NaN, false, null, null);
+        beginVoice(actor, resident, plan.line, hint, turn.context.mood, acting, aside);
         return true;
     }
 
@@ -423,17 +611,19 @@ final class NpcEncounters implements AutoCloseable {
         voiceStatusRemaining = 4f;
     }
 
-    private synchronized void beginVoice(NpcSystem.Actor actor, NpcDialogue.Actor resident, String line, String hint) {
+    private synchronized void beginVoice(NpcSystem.Actor actor, NpcDialogue.Actor resident, String line, String hint,
+                                         NpcAgent.Mood mood, Acting acting, Acting aside) {
         if (closed) return;
         dismiss();
         currentActor = actor;
         currentActorId = actor.id;
         currentCue = actor.cueRevision;
         remaining = Math.min(12f, 1.7f + line.length() * .064f);
-        Speech next = new Speech(resident, line, NpcDialogue.Emotion.CALM, actor);
+        NpcDialogue.Emotion emotion = mood == NpcAgent.Mood.SCARED ? NpcDialogue.Emotion.FEAR : NpcDialogue.Emotion.CALM;
+        Speech next = new Speech(resident, line, emotion, actor, mood, acting);
         speech = next;
         spokenReplies.add(next);
-        if (!hint.isEmpty()) spokenReplies.add(new Speech(resident, hint, NpcDialogue.Emotion.CALM, actor));
+        if (!hint.isEmpty()) spokenReplies.add(new Speech(resident, hint, emotion, actor, mood, aside));
     }
 
     private void cancelTurn() {

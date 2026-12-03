@@ -5,8 +5,10 @@ import android.content.res.AssetFileDescriptor;
 import android.media.AudioAttributes;
 import android.media.MediaDataSource;
 import android.media.MediaPlayer;
+import android.media.PlaybackParams;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
@@ -43,17 +45,40 @@ final class NpcSpokenOutput implements AutoCloseable {
     private static final class Line {
         final String text, id;
         final int voiceIndex;
+        final NpcAgent.Mood mood;
         boolean synthesizing;
+        long startedAt = -1, lastPositionRead;
+        int spokenOffset;
+        float progress = -1f;
         Backend backend = Backend.CLIP;
 
-        Line(String text, long number, int index) {
+        Line(String text, long number, int index, NpcAgent.Mood mood) {
             this.text = text;
             id = "npc-" + number;
             int slot = index % RATE.length;
             voiceIndex = slot < 0 ? slot + RATE.length : slot;
+            this.mood = mood;
         }
 
         boolean feminine() { return voiceIndex % 2 == 0; }
+
+        float moodRate() {
+            switch (mood) {
+                case WARY: return .95f;
+                case DEFENSIVE: return .91f;
+                case SCARED: return 1.13f;
+                default: return 1f;
+            }
+        }
+
+        float moodPitch() {
+            switch (mood) {
+                case WARY: return 1.02f;
+                case DEFENSIVE: return .95f;
+                case SCARED: return 1.11f;
+                default: return 1f;
+            }
+        }
     }
 
     private final Context context;
@@ -64,6 +89,12 @@ final class NpcSpokenOutput implements AutoCloseable {
         @Override public void onStart(String id) {
             main.post(() -> {
                 if (currentSynthesis(id)) playbackStarted(current);
+            });
+        }
+
+        @Override public void onRangeStart(String id, int start, int end, int frame) {
+            main.post(() -> {
+                if (currentSynthesis(id)) current.spokenOffset = start;
             });
         }
 
@@ -85,20 +116,45 @@ final class NpcSpokenOutput implements AutoCloseable {
         this.context = context.getApplicationContext();
     }
 
-    void play(String line, int voiceIndex) {
+    void play(String line, int voiceIndex, NpcAgent.Mood mood) {
         if (closed) return;
         stop();
         if (line == null) return;
         String text = SPEAKER_PREFIX.matcher(line.trim()).replaceFirst("").trim();
         if (text.isEmpty()) return;
 
-        Line request = new Line(text, ++nextLine, voiceIndex);
+        Line request = new Line(text, ++nextLine, voiceIndex, mood);
         current = request;
         main.postDelayed(timeout, START_TIMEOUT_MS);
         if (!playClip(request)) synthesize(request);
     }
 
     boolean isSpeaking() { return current != null; }
+
+    /** Caption timing follows media playback. System voices may only supply a sentence clock. */
+    float playbackProgress() {
+        Line playing = current;
+        if (playing == null || playing.startedAt < 0) return -1f;
+        long now = SystemClock.uptimeMillis();
+        if (now - playing.lastPositionRead < 38) return playing.progress;
+        playing.lastPositionRead = now;
+        float position;
+        if (clip != null) {
+            try {
+                position = clip.getCurrentPosition() / (float) Math.max(1, clip.getDuration());
+            } catch (IllegalStateException released) {
+                return playing.progress;
+            }
+        } else if (playing.spokenOffset > 0) {
+            position = playing.spokenOffset / (float) playing.text.length();
+        } else {
+            float expected = Math.max(420f, 78f * playing.text.length()) / playing.moodRate();
+            position = (now - playing.startedAt) / expected;
+        }
+        // The completion callbacks report the end. Voice engines can estimate imprecisely.
+        playing.progress = Math.max(playing.progress, Math.min(.98f, position));
+        return playing.progress;
+    }
 
     void stop() {
         boolean stopEngine = current != null && current.synthesizing;
@@ -144,6 +200,13 @@ final class NpcSpokenOutput implements AutoCloseable {
             if (clip != player || current != request) return;
             try {
                 player.start();
+                if (request.mood != NpcAgent.Mood.CALM) {
+                    try {
+                        player.setPlaybackParams(new PlaybackParams().setSpeed(request.moodRate()).setPitch(request.moodPitch()));
+                    } catch (IllegalArgumentException | IllegalStateException unavailable) {
+                        // The decoded line remains playable with the backend's settings.
+                    }
+                }
                 playbackStarted(request);
             } catch (RuntimeException unavailable) {
                 tryNextBackend();
@@ -162,6 +225,8 @@ final class NpcSpokenOutput implements AutoCloseable {
     private void tryNextBackend() {
         Line request = current;
         if (request == null) return;
+        request.startedAt = -1;
+        request.progress = -1f;
         releaseClip();
         if (request.backend == Backend.CLIP) synthesize(request);
         else if (request.backend == Backend.SYSTEM) bundled(request);
@@ -192,8 +257,8 @@ final class NpcSpokenOutput implements AutoCloseable {
             try {
                 for (Voice voice : request.feminine() ? feminineVoices : masculineVoices) {
                     if (engine.setVoice(voice) != TextToSpeech.SUCCESS) continue;
-                    engine.setSpeechRate(RATE[request.voiceIndex]);
-                    engine.setPitch(PITCH[request.voiceIndex]);
+                    engine.setSpeechRate(RATE[request.voiceIndex] * request.moodRate());
+                    engine.setPitch(PITCH[request.voiceIndex] * request.moodPitch());
                     request.synthesizing = true;
                     if (engine.speak(request.text, TextToSpeech.QUEUE_FLUSH, null, request.id)
                             == TextToSpeech.SUCCESS) return;
@@ -209,6 +274,8 @@ final class NpcSpokenOutput implements AutoCloseable {
     private void bundled(Line request) {
         boolean stopEngine = request.synthesizing;
         request.synthesizing = false;
+        request.startedAt = -1;
+        request.progress = -1f;
         request.backend = Backend.BUNDLED;
         if (stopEngine) stopEngineUtterance();
         // The bounded native render runs off-thread. Time the media startup once the WAV is ready.
@@ -296,6 +363,8 @@ final class NpcSpokenOutput implements AutoCloseable {
 
     private void playbackStarted(Line request) {
         main.removeCallbacks(timeout);
+        request.startedAt = SystemClock.uptimeMillis();
+        request.progress = 0f;
         long budget = clip == null ? 12_000L + request.text.length() * 420L : 4_000L + clip.getDuration();
         main.postDelayed(timeout, budget);
     }

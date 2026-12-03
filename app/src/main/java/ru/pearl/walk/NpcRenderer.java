@@ -30,6 +30,9 @@ final class NpcRenderer {
     private static final float SERYOGA_SCALE = .159f, SERYOGA_SOLE = .009f;
     private static final String PEDESTRIANS = "pedestrians.bin";
     private static final float PEDESTRIAN_DETAIL_DISTANCE_SQUARED = 30f * 30f;
+    private static final float STOCK_MOUTH_HEIGHT = 1.543f;
+    // Lip seams in the same order as the baked pedestrian mesh bank.
+    private static final float[] PEDESTRIAN_MOUTH_HEIGHTS = {1.580f, 1.547f, 1.592f, 1.559f, 1.575f, 1.548f};
     private static final float GLASS_DISTANCE_SQUARED = 100f;
     private static final int WHITE = 0xffffff;
     private static final Style PEDESTRIAN_STYLE = new Style(WHITE, WHITE, WHITE, WHITE, 1f, 1f);
@@ -86,12 +89,13 @@ final class NpcRenderer {
     private final int[] clinicBuffers = new int[2], clinicVao = new int[1];
     private final int[] seryogaBuffers = new int[2], seryogaVao = new int[1];
     private final float[] pose = new float[32];
+    private final float[] socialPose = new float[4]; // head pitch, active arm yaw, jaw opening, lip height
     private final float[] grips = new float[32];
     private final float[] hallExtra = new float[5];
     private final float[] ragdollPose = new float[NpcRagdoll.TRANSFORM_FLOATS];
     private final int[] glassSlots = new int[NpcSystem.CAPACITY];
     private int program, matrix, poseUniform, paletteUniform, lightingUniform, sunUniform, eyeUniform;
-    private int ragdollUniform, ragdollWeightUniform, markSeatUniform;
+    private int socialPoseUniform, ragdollUniform, ragdollWeightUniform, markSeatUniform;
     private int seryogaIndices, thimbleIndices, seryogaFaceUniform, seryogaGripUniform;
     private int storyPoseUniform, storyHeadLiftUniform, grishaEarUniform;
     private int artemClothUniform, artemWorldId = -1;
@@ -126,6 +130,7 @@ final class NpcRenderer {
             program = scene.link(VERTEX, FRAGMENT);
             matrix = glGetUniformLocation(program, "uVP");
             poseUniform = glGetUniformLocation(program, "uPose[0]");
+            socialPoseUniform = glGetUniformLocation(program, "uSocialPose");
             ragdollUniform = glGetUniformLocation(program, "uFallParts[0]");
             ragdollWeightUniform = glGetUniformLocation(program, "uFallWeight");
             markSeatUniform = glGetUniformLocation(program, "uMarkSeat");
@@ -379,8 +384,14 @@ final class NpcRenderer {
             SeryogaStaging staging = scene.seryogaStaging;
             boolean isPasser = a.id == staging.passerId;
             boolean clinicSpeaker = scene.clinic.speaking(a.id);
+            boolean social = !a.storyAsleep && (socialPose[0] != 0f || socialPose[1] != 0f || socialPose[2] > 0f);
             boolean artemCloth = artem && artemIndices > 0 && worldArtemMotion != null && !a.storyAsleep;
             try {
+                if (social) {
+                    if (socialPose[2] > 0f)
+                        socialPose[3] = detailedPedestrian ? PEDESTRIAN_MOUTH_HEIGHTS[pedestrian] : STOCK_MOUTH_HEIGHT;
+                    glUniform4fv(socialPoseUniform, 1, socialPose, 0);
+                }
                 if (artemCloth) {
                     if (artemWorldId != a.id) {
                         worldArtemMotion.reset();
@@ -399,6 +410,7 @@ final class NpcRenderer {
                     bindMesh(vao[0], buffers);
                 }
             } finally {
+                if (social) glUniform4f(socialPoseUniform, 0f, 0f, 0f, 0f);
                 if (artemCloth) glUniform2f(artemClothUniform, 0f, 0f);
                 if (isPasser || clinicSpeaker) glUniform2f(seryogaFaceUniform, 0f, 0f);
                 if (seat > 0f) glUniform1f(markSeatUniform, 0f);
@@ -671,7 +683,9 @@ final class NpcRenderer {
         float dx = a.x - eyeX, dz = a.z - eyeZ;
         if (dx * dx + dz * dz > 64f * 64f) return false;
         boolean falling = a.fall > 0f || a.ragdoll != null && a.ragdoll.active();
-        float radius = dog ? 1.14f : falling || a.storyAsleep ? 2.1f : a.attackPose == 0f ? .79f : 1.08f;
+        boolean reaching = a.gesture == NpcAgent.Gesture.POINT || a.gesture == NpcAgent.Gesture.WAVE
+                || a.attackPose != 0f;
+        float radius = dog ? 1.14f : falling || a.storyAsleep ? 2.1f : reaching ? 1.08f : .79f;
         for (int i = 0; i < 24; i += 4) {
             float x = planes[i], y = planes[i + 1], z = planes[i + 2];
             float center = x * a.x + y * (a.y + .90f) + z * a.z + planes[i + 3];
@@ -681,6 +695,7 @@ final class NpcRenderer {
     }
 
     private void setPose(NpcSystem.Actor a, boolean rival, float height, float width) {
+        socialPose[0] = socialPose[1] = socialPose[2] = socialPose[3] = 0f;
         float swing = a.swing * (1f - a.fall);
         float wave = (float) Math.cos(a.phase * 2f * PI);
         float bob = (float) Math.cos(a.phase * 4f * PI);
@@ -765,12 +780,96 @@ final class NpcRenderer {
         if (Float.isFinite(mantleTime)) mantlePose(mantleTime);
         float descentTime = a.descentPoseTime();
         if (Float.isFinite(descentTime)) descentPose(descentTime);
+        if ((a.gesture != NpcAgent.Gesture.NONE || a.socialListen > 0f || a.socialBrace > 0f || a.speechEnergy > 0f)
+                && a.livingHuman() && !a.onBicycle && !a.storyOnMark && !a.reactingToImpact()
+                && a.fall == 0f && a.kneel == 0f && (a.ragdoll == null || !a.ragdoll.active())
+                && !Float.isFinite(jumpTime) && !Float.isFinite(mantleTime) && !Float.isFinite(descentTime))
+            applySocialPose(a);
+    }
+
+    private void applySocialPose(NpcSystem.Actor actor) {
+        socialPose[2] = unit(actor.speechEnergy);
+        // Legs take over as soon as the resident begins to leave or retreat.
+        float planted = 1f - easePose((actor.speed - .12f) / .52f);
+        if (planted == 0f) return;
+        float brace = unit(actor.socialBrace) * planted;
+        float calm = 1f - brace;
+        float attention = unit(actor.socialListen) * planted * calm;
+        float speech = socialPose[2] * planted * calm;
+        if (attention + speech > 0f) {
+            float emphasis = speech * (float) Math.sin(.4f + actor.elapsed * 7.2f);
+            offsetRotation(6, -.068f * attention - .041f * speech + .023f * emphasis);
+            if (attention > 0f && actor.lookYaw != 0f) offsetRotation(30, -.72f * attention * actor.lookYaw);
+            socialPose[0] = -.055f * attention - .026f * speech + .028f * emphasis;
+        }
+        if (brace > 0f) {
+            float drop = .128f * brace;
+            float standing = HIP - ANKLE - pose[5];
+            pose[5] += drop;
+            braceLeg(8, -.205f, standing, drop, brace);
+            braceLeg(12, .175f, standing, drop, brace);
+            offsetRotation(6, .16f * brace);
+            blendRotation(16, .64f, brace);
+            blendRotation(18, 2.54f, brace);
+            blendRotation(20, .78f, brace);
+            blendRotation(22, 2.45f, brace);
+            socialPose[0] -= .13f * brace;
+        }
+
+        float phase = unit(actor.gesturePhase);
+        float hold = easePose(phase / .23f) * (1f - easePose((phase - .70f) / .30f));
+        float gesture = hold * planted * calm * calm;
+        if (gesture == 0f) return;
+        switch (actor.gesture) {
+            case NOD:
+                float dip = easePose((phase - .12f) / .22f) * (1f - easePose((phase - .44f) / .34f));
+                socialPose[0] += (.11f - .45f * dip) * gesture;
+                offsetRotation(6, -.038f * dip * gesture);
+                break;
+            case SHAKE_HEAD:
+                offsetRotation(30, .45f * (float) Math.sin((phase - .10f) * 4f * PI) * gesture);
+                socialPose[0] += .034f * gesture;
+                break;
+            case WAVE:
+                float sway = (float) Math.sin(phase * 4f * PI);
+                blendRotation(20, 1.20f + .075f * sway, gesture);
+                blendRotation(22, 2.76f + .35f * sway, gesture);
+                socialPose[1] = (.80f + .14f * sway) * gesture;
+                break;
+            case POINT:
+                pointPose(actor, phase, gesture);
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void braceLeg(int at, float target, float standing, float drop, float blend) {
+        float thigh = HIP - KNEE, shin = KNEE - ANKLE;
+        float forward = thigh * pose[at + 1] + shin * pose[at + 3];
+        float down = thigh * pose[at] + shin * pose[at + 2];
+        solveLimb(at, forward + (target - forward) * blend, down + (standing - down) * blend - drop,
+                thigh, shin, 1f);
+    }
+
+    private void pointPose(NpcSystem.Actor actor, float phase, float blend) {
+        float difference = actor.gestureYaw - actor.heading;
+        float bearing = (float) Math.atan2(Math.sin(difference), Math.cos(difference));
+        float shoulderTurn = Math.max(-1.13f, Math.min(1.13f, bearing));
+        int arm = bearing < 0f ? 16 : 20;
+        float raise = 1f - easePose((phase - .13f) / .23f);
+        // Lead with a bent elbow, then hold the arm on the verified bearing.
+        blendRotation(arm, 1.52f - .75f * raise, blend);
+        blendRotation(arm + 2, 1.47f + .55f * raise, blend);
+        offsetRotation(3, (bearing - shoulderTurn) * blend);
+        offsetRotation(30, .36f * shoulderTurn * blend);
+        socialPose[1] = shoulderTurn * blend;
     }
 
     private void mantlePose(float time) {
-        float brace = easeJump(time / .16f) * (1f - easeJump((time - .34f) / .31f));
-        float transfer = easeJump((time - .20f) / .27f) * (1f - easeJump((time - .65f) / .30f));
-        float settle = easeJump((time - .68f) / .16f) * (1f - easeJump((time - .84f) / .16f));
+        float brace = easePose(time / .16f) * (1f - easePose((time - .34f) / .31f));
+        float transfer = easePose((time - .20f) / .27f) * (1f - easePose((time - .65f) / .30f));
+        float settle = easePose((time - .68f) / .16f) * (1f - easePose((time - .84f) / .16f));
         pose[5] += .20f * brace + .15f * transfer + .08f * settle;
         offsetRotation(6, -.68f * brace - .36f * transfer - .15f * settle);
         float vertical = HIP - ANKLE - pose[5];
@@ -791,7 +890,7 @@ final class NpcRenderer {
     }
 
     private void conversationJumpPose(float time) {
-        float load = time < 0f ? easeJump(1f + time) : 1f - easeJump(time / .22f);
+        float load = time < 0f ? easePose(1f + time) : 1f - easePose(time / .22f);
         float air = time > 0f && time < 1f ? (float) Math.sin(PI * time) : 0f;
         float catchFloor = time > 1f ? (float) Math.sin(PI * (time - 1f)) : 0f;
         float flex = load + .56f * catchFloor;
@@ -812,7 +911,7 @@ final class NpcRenderer {
         rotation(at, (float) Math.atan2(pose[at + 1], pose[at]) + angle);
     }
 
-    private static float easeJump(float t) {
+    private static float easePose(float t) {
         t = unit(t);
         return t * t * (3f - 2f * t);
     }
@@ -1493,6 +1592,7 @@ final class NpcRenderer {
     private static final String VERTEX =
             "attribute vec3 aPos;attribute vec4 aUv,aColor;\n" +
             "uniform mat4 uVP;uniform vec4 uPose[8];uniform vec3 uPalette[4],uLighting,uSun,uEye;\n" +
+            "uniform vec4 uSocialPose;\n" +
             "uniform vec2 uSeryogaFace;uniform float uSeryogaGrip;\n" +
             "uniform vec2 uArtemCloth;\n" +
             "uniform vec4 uStoryPose;uniform float uStoryHeadLift;\n" +
@@ -1523,6 +1623,7 @@ final class NpcRenderer {
             "}\n" +
             "void main(){\n" +
             "  vec3 p=aPos,n=aUv.xyz;float part=floor(aUv.w*127.+.5);\n" +
+            "  vPortraitUvKind=vec3(0.);\n" +
             "  if(part==0.&&(uArtemCloth.x!=0.||uArtemCloth.y!=0.))moveJacket(p,n);\n" +
             "  vec2 loweredHip=vec2(hip-uPose[1].y,0.);\n" +
             "  if(part>=1.&&part<=6.){\n" +
@@ -1551,7 +1652,17 @@ final class NpcRenderer {
             "        float lip=(1.-smoothstep(.015,.041,abs(p.x)))*smoothstep(.059,.088,-p.z);\n" +
             "        p.y-=.014*jaw*lip*abs(uSeryogaFace.y);\n" +
             "      }\n" +
-            "      float headPitch=uSeryogaFace.x+uStoryPose.y;\n" +
+            // Reuse the untextured face's free UV coordinates to shade between its modeled lips.
+            "      if(uSocialPose.z>0.){\n" +
+            "        float y=p.y-uSocialPose.w;\n" +
+            "        float front=smoothstep(.059,.095,-p.z);\n" +
+            "        float lip=(1.-smoothstep(.014,.042,abs(p.x)))*front;\n" +
+            "        float lower=smoothstep(-.046,-.025,y)*(1.-smoothstep(-.012,.006,y));\n" +
+            "        p.y-=.015*uSocialPose.z*lower*lip;\n" +
+            "        p.z+=.004*uSocialPose.z*lower*lip;\n" +
+            "        vPortraitUvKind=vec3(p.x,p.y-uSocialPose.w,-front*uSocialPose.z);\n" +
+            "      }\n" +
+            "      float headPitch=uSeryogaFace.x+uStoryPose.y+uSocialPose.x;\n" +
             "      if(headPitch!=0.){\n" +
             "        vec2 pivot=vec2(1.52,-.014),tilt=vec2(cos(headPitch),sin(headPitch));\n" +
             "        p.yz=pivot+rot(p.yz-pivot,tilt);n.yz=rot(n.yz,tilt);\n" +
@@ -1562,6 +1673,11 @@ final class NpcRenderer {
             "      vec4 arms=part<=8.?uPose[4]:uPose[5];\n" +
             "      if(part==7.||part==9.){p.yz=vec2(shoulder,0.)+rot(p.yz-vec2(shoulder,0.),arms.xy);n.yz=rot(n.yz,arms.xy);}\n" +
             "      else{p.yz=vec2(shoulder,0.)+rot(vec2(elbow-shoulder,0.),arms.xy)+rot(p.yz-vec2(elbow,0.),arms.zw);n.yz=rot(n.yz,arms.zw);}\n" +
+            "      float turn=uSocialPose.y;\n" +
+            "      if((part<=8.&&turn<0.)||(part>=9.&&turn>0.)){\n" +
+            "        vec2 joint=vec2(sign(turn)*.196,0.),sweep=vec2(cos(turn),sin(turn));\n" +
+            "        p.xz=joint+rot(p.xz-joint,sweep);n.xz=rot(n.xz,sweep);\n" +
+            "      }\n" +
             "      if((part==9.||part==10.)&&uSeryogaGrip!=0.){\n" +
             "        vec2 pivot=vec2(.194,0.),turn=vec2(cos(uSeryogaGrip),sin(uSeryogaGrip));\n" +
             "        p.xz=pivot+rot(p.xz-pivot,turn);n.xz=rot(n.xz,turn);\n" +
@@ -1600,7 +1716,7 @@ final class NpcRenderer {
             "  vec3 h=normalize(sun+normalize(uEye-world));\n" +
             "  float sheen=.052*pow(max(dot(n,h),0.),14.);\n" +
             "  vPaint=clamp((color*light+sheen)*uLighting,0.,1.);\n" +
-            "  vPortraitUvKind=vec3(0.);vPortraitNormal=vec3(0.);vPortraitView=vec3(0.);\n" +
+            "  vPortraitNormal=vec3(0.);vPortraitView=vec3(0.);\n" +
             "  vPortraitSun=vec3(0.);vPortraitLighting=vec3(0.);\n" +
             "  if(material>=5.){\n" +
             "    vPortraitUvKind.z=material-4.;\n" +
@@ -1647,7 +1763,15 @@ final class NpcRenderer {
             "}\n" +
             "void main(){\n" +
             "  float kind=vPortraitUvKind.z;\n" +
-            "  if(kind<.5){gl_FragColor=vec4(vPaint,1.);return;}\n" +
+            "  if(kind<.5){\n" +
+            "    vec3 paint=vPaint;\n" +
+            "    if(kind<0.&&abs(vPortraitUvKind.y)<.024){\n" +
+            "      float open=-kind;\n" +
+            "      vec2 seam=vec2(vPortraitUvKind.x/.033,(vPortraitUvKind.y+.006*open)/(.002+.010*open));\n" +
+            "      paint*=1.-.58*open*(1.-smoothstep(.40,1.,dot(seam,seam)));\n" +
+            "    }\n" +
+            "    gl_FragColor=vec4(paint,1.);return;\n" +
+            "  }\n" +
             "  vec3 n=normalize(vPortraitNormal),view=normalize(vPortraitView);\n" +
             "  vec3 sun=normalize(vPortraitSun),sum=sun+view;\n" +
             "  vec3 halfway=sum*inversesqrt(max(dot(sum,sum),.0001));\n" +

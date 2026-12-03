@@ -10,6 +10,7 @@ final class NpcSystem {
     enum State { PAUSE, TURN, WALK, STARTLED, RETREAT, HOLD, LURK, ALERT, CHASE, SEARCH, RETURN, WINDUP, RECOVERY, STAGGER, FALL, DOWN }
     enum Cue { NONE, BUMP, STARTLE, RETREAT, FLEE, WARN, SHELTER, RECOVER }
     private enum ConversationJump { NONE, PREPARE, FLIGHT, LANDING }
+    private enum SocialMotion { NONE, GIVE_SPACE, BRACE, FLEE }
 
     interface Environment {
         float floor(float x, float z);
@@ -32,8 +33,11 @@ final class NpcSystem {
     private static final float STREET_NEAR = 12f, STREET_FAR = 60f, STREET_REMOVE = 80f;
     private static final float STREET_DRIFT = .44f;
     private static final float[][] PLAZA_PEDESTRIANS = {
-            {-54.0f, 452.6f, .3f}, {-45.5f, 438.2f, 2.2f},
+            {-54.0f, 452.6f, .3f}, {-47.5f, 438.2f, 2.2f},
             {-64.4f, 420.5f, -1.4f}, {-45.2f, 466.0f, 2.6f}
+    };
+    private static final NpcDialogue.Actor[] PLAZA_CAST = {
+            NpcDialogue.Actor.LADA, NpcDialogue.Actor.SEVA, NpcDialogue.Actor.NIKA, NpcDialogue.Actor.RINAT
     };
     static final int MAX_COURIERS = TerritorySystem.GUARDS + CourierTerritories.PATROLLERS;
     static final int MAX_STORY = 8;
@@ -82,7 +86,9 @@ final class NpcSystem {
     private static final float SURVIVOR_SIGHT = 7.5f;
     private static final float CLEAR_DELAY = 2.6f;
     private static final float STARTLE_SECONDS = .24f;
-    private static final float CONVERSATION_RANGE = 5f, CONVERSATION_LINGER = .24f;
+    private static final float CONVERSATION_RANGE = 5f, CONVERSATION_LEVEL = .65f, CONVERSATION_LINGER = .24f;
+    private static final float SPACE_DISTANCE = 2.55f, THREAT_CLOSE = 1.15f, PURSUIT_DISTANCE = 2.70f;
+    private static final float GESTURE_COOLDOWN = .75f;
     private static final float JUMP_PREPARATION = .16f, JUMP_RECOVERY = .22f;
     private static final float JUMP_SPEED = 3.15f, JUMP_GRAVITY = 10f;
     private static final float JUMP_HEIGHT = .5f * JUMP_SPEED * JUMP_SPEED / JUMP_GRAVITY;
@@ -109,6 +115,9 @@ final class NpcSystem {
         float phase, swing, aggression, elapsed, recoil, fall, kneel;
         float impactX, impactZ;
         float startle, guard, running, lookYaw, stepClearance, attackPose;
+        NpcAgent.Mood mood = NpcAgent.Mood.CALM;
+        NpcAgent.Gesture gesture = NpcAgent.Gesture.NONE;
+        float gesturePhase, gestureYaw, socialBrace, socialListen, speechEnergy;
         float storyDance, storyCrouch, storyCheer, storyGrapple;
         int storySpectator = -1;
         boolean onBicycle, storyDog, storyDogMounted, storyOnMark, storyAsleep;
@@ -134,9 +143,16 @@ final class NpcSystem {
         private float blockedX, blockedZ;
         private StreetRoute street;
         private int streetTarget, streetDirection;
+        private NpcResidents.Profile resident;
+        private boolean streamedResident;
+        private Guide returnFromGuide;
+        private NpcAgency.Action chosenActivity = NpcAgency.Action.ROUTE;
+        private float activityLeft, activityX, activityZ;
         private float conversationTime, conversationX, conversationZ;
         private ConversationJump conversationJump = ConversationJump.NONE;
         private float jumpAge, jumpFloor, jumpVelocity;
+        private SocialMotion socialMotion = SocialMotion.NONE;
+        private float socialTime, socialDelay, socialGoalX, socialGoalZ, gestureCooldown;
         private HeightMove heightMove;
         private float descentRecovery;
         private TerritorySystem.Site courierTerritory;
@@ -199,9 +215,9 @@ final class NpcSystem {
     /** A dry footway clipped to the space between buildings, roads and water. */
     private static final class StreetRoute {
         final float[] points;
-        final int appearance, seed, heightLinks;
+        final int seed, heightLinks;
         final float x, z;
-        int actor = -1;
+        int actor = -1, resident;
 
         StreetRoute(float[] points, int index) {
             this(points, index, 0);
@@ -210,7 +226,7 @@ final class NpcSystem {
         StreetRoute(float[] points, int index, int heightLinks) {
             this.points = points;
             this.heightLinks = heightLinks;
-            appearance = STREET_APPEARANCE + index % STREET_MODELS;
+            resident = index % MAX_HUMANS;
             if (heightLinks != 0) {
                 seed = 0;
                 x = points[0];
@@ -301,6 +317,38 @@ final class NpcSystem {
         float verticalSpeed() { return launchSpeed - JUMP_GRAVITY * (time - load); }
     }
 
+    static final class GuideView {
+        final NpcNavigation.Destination destination;
+        final String caption;
+
+        GuideView(NpcNavigation.Destination destination, int resident, boolean waiting, boolean arrived, boolean blocked) {
+            this.destination = destination;
+            caption = NpcDialogue.Actor.forIndex(resident).displayName()
+                    + (arrived ? " у цели" : blocked ? " ждёт свободного прохода" : waiting ? " ждёт тебя" : " ведёт тебя")
+                    + " · " + destination.label;
+        }
+    }
+
+    private static final class Guide {
+        final Actor actor;
+        final int id;
+        final NpcNavigation.Destination destination;
+        final float[] points;
+        final float startX, startZ;
+        int next;
+        float lost, blocked, arrivalTime, bypassX, bypassZ;
+        boolean waiting, arrived, bypass, playerInWay;
+
+        Guide(Actor actor, NpcNavigation.Destination destination, float[] points) {
+            this.actor = actor;
+            this.id = actor.id;
+            this.destination = destination;
+            this.points = points;
+            startX = actor.x;
+            startZ = actor.z;
+        }
+    }
+
     private final Environment environment;
     private final RideSystem rides;
     private final Actor[] actors = new Actor[CAPACITY];
@@ -313,8 +361,12 @@ final class NpcSystem {
     private boolean previousHero, previousGrounded;
     private StreetRoute[] streets = new StreetRoute[0];
     private StreetRoute benchRoute;
+    private NpcNavigation navigation;
+    private Guide activeGuide;
+    private volatile GuideView guideView;
     private float streetRefresh;
     private int[] plazaResidents;
+    private int residentMinute = 12 * 60;
 
     NpcSystem(Environment environment) {
         this(environment, null);
@@ -361,12 +413,56 @@ final class NpcSystem {
         }
         if (in.read() != -1) throw new IOException("Trailing pedestrian route data");
         for (Actor a : actors) if (a.street != null) {
+            stopConversationMotion(a);
             a.id = -1;
             a.street = null;
         }
         streets = routes;
         benchRoute = new StreetRoute(BENCH_WALK, 2, (1 << 2) | (1 << 4));
+        benchRoute.resident = NpcDialogue.Actor.LEV.ordinal();
+        bindResidentRoutes(routes);
+        float[][] paths = new float[routes.length][];
+        for (int i = 0; i < routes.length; i++) paths[i] = routes[i].points;
+        navigation = new NpcNavigation(environment, paths);
         streetRefresh = 0f;
+    }
+
+    private static void bindResidentRoutes(StreetRoute[] routes) {
+        boolean[] assigned = new boolean[routes.length];
+        for (int resident = 0; resident < MAX_HUMANS; resident++) {
+            NpcResidents.Profile profile = NpcResidents.profile(resident);
+            float best = 70f * 70f;
+            int closest = -1;
+            for (int i = 0; i < routes.length; i++) {
+                StreetRoute route = routes[i];
+                float gap = distance2(route.x, route.z, profile.homeX, profile.homeZ);
+                if (!assigned[i] && gap < best) {
+                    best = gap;
+                    closest = i;
+                }
+            }
+            if (closest >= 0) {
+                assigned[closest] = true;
+                routes[closest].resident = resident;
+            }
+        }
+    }
+
+    void updateResidentClock(int minute) { residentMinute = minute; }
+
+    String currentActivity(Actor actor) {
+        if (isGuiding(actor)) return "показывает Денису дорогу";
+        if (actor.activityLeft > 0f) {
+            switch (actor.chosenActivity) {
+                case APPROACH: return "подходит ближе к Денису";
+                case HURRY: return "идёт быстрее по своим делам";
+                case WAIT: return "решил остановиться и передохнуть";
+                case LOOK_AROUND: return "остановился осмотреться";
+                default: break;
+            }
+        }
+        NpcResidents.Activity activity = actor.resident.at(residentMinute);
+        return actor.speed > .25f ? activity.walking : activity.resting;
     }
 
     void enablePlazaCrowd() {
@@ -377,6 +473,10 @@ final class NpcSystem {
 
     /** Returns a stable ID, or -1 if the location or kind cannot be spawned. Heading zero faces -Z. */
     int spawn(Kind kind, float x, float z, float heading, int appearance) {
+        return spawn(kind, x, z, heading, appearance, -1);
+    }
+
+    private int spawn(Kind kind, float x, float z, float heading, int appearance, int resident) {
         if (kind == null || !finite(x) || !finite(z) || !finite(heading) || nextId < 0) return -1;
         int count = 0, occupiedPersonas = 0;
         Actor slot = null;
@@ -390,18 +490,26 @@ final class NpcSystem {
         }
         int limit = kind == Kind.STORY ? MAX_STORY : kind == Kind.HUMAN ? MAX_HUMANS : MAX_COURIERS;
         if (slot == null || count >= limit) return -1;
+        if (resident >= 0 && (occupiedPersonas & (1 << resident)) != 0) return -1;
         float y = environment.floor(x, z);
         if (!finite(y) || !canOccupy(x, z, RADIUS, y) || occupied(null, x, y, z, RADIUS)) return -1;
 
         slot.id = nextId++;
         slot.kind = kind;
         if (kind == Kind.HUMAN) {
-            int persona = nextResident;
-            while ((occupiedPersonas & (1 << persona)) != 0) persona = (persona + 1) % MAX_HUMANS;
-            slot.dialoguePersona = persona;
-            nextResident = (persona + 1) % MAX_HUMANS;
+            if (resident < 0) {
+                resident = nextResident;
+                while ((occupiedPersonas & (1 << resident)) != 0) resident = (resident + 1) % MAX_HUMANS;
+                nextResident = (resident + 1) % MAX_HUMANS;
+            }
+            slot.dialoguePersona = resident;
+            slot.resident = NpcResidents.profile(resident);
         }
         slot.street = null;
+        slot.streamedResident = false;
+        slot.returnFromGuide = null;
+        slot.chosenActivity = NpcAgency.Action.ROUTE;
+        slot.activityLeft = 0f;
         slot.courierTerritory = null;
         slot.courierPath = null;
         slot.appearance = appearance;
@@ -572,20 +680,390 @@ final class NpcSystem {
         actor.conversationX = heroX;
         actor.conversationZ = heroZ;
         actor.conversationTime = CONVERSATION_LINGER;
+        if (!isGuiding(actor) && actor.socialMotion != SocialMotion.GIVE_SPACE && actor.socialMotion != SocialMotion.FLEE)
+            actor.speed = 0f;
+    }
+
+    float[] routeForGuide(Actor actor, NpcNavigation.Destination destination) {
+        if (actor == null || destination == null || !canConverseMotion(actor)) return null;
+        if (navigation == null) navigation = new NpcNavigation(environment, new float[0][]);
+        return navigation.route(actor.x, actor.y, actor.z, destination);
+    }
+
+    boolean startGuide(Actor actor, NpcNavigation.Destination destination, float[] route, float heroX, float heroZ) {
+        if (actor == null || destination == null || route == null || route.length < 2 || (route.length & 1) != 0
+                || find(actor.id) != actor || actor.mood != NpcAgent.Mood.CALM || !canConverseMotion(actor)
+                || distance2(actor.x, actor.z, heroX, heroZ) > CONVERSATION_RANGE * CONVERSATION_RANGE) return false;
+        checkNearbyDanger(actor);
+        if (!canConverseMotion(actor) || actor.conversationJump != ConversationJump.NONE
+                || !walkablePath(actor, route[0], route[1], true)) return false;
+        stopGuide();
+        cancelGesture(actor);
+        activeGuide = new Guide(actor, destination, route);
+        actor.returnFromGuide = null;
+        guideView = new GuideView(destination, actor.dialoguePersona, false, false, false);
+        return true;
+    }
+
+    GuideView guidance() { return guideView; }
+
+    Actor guideListener() { return activeGuide == null ? null : activeGuide.actor; }
+
+    boolean canActAroundPlayer(Actor actor, float x, float y, float z) {
+        return canConverseMotion(actor) && actor.mood == NpcAgent.Mood.CALM && !isGuiding(actor)
+                && actor.returnFromGuide == null && actor.conversationJump == ConversationJump.NONE
+                && Math.abs(y - actor.y) <= CONVERSATION_LEVEL
+                && environment.lineClear(actor.x, actor.y + 1.24f, actor.z, x, y + 1.24f, z);
+    }
+
+    boolean canApproachForAgency(Actor actor, float heroX, float heroZ) {
+        float dx = heroX - actor.x, dz = heroZ - actor.z;
+        float distance = (float) Math.hypot(dx, dz);
+        if (distance < 2.1f || distance > 6f) return false;
+        float move = 1f - 1.72f / distance;
+        return walkablePath(actor, actor.x + dx * move, actor.z + dz * move);
+    }
+
+    void applyAgencyDecision(Actor actor, NpcAgency.Action action, float heroX, float heroZ) {
+        if (action == NpcAgency.Action.APPROACH) {
+            if (!canApproachForAgency(actor, heroX, heroZ)) return;
+            float dx = heroX - actor.x, dz = heroZ - actor.z;
+            float move = 1f - 1.72f / (float) Math.hypot(dx, dz);
+            actor.activityX = actor.x + dx * move;
+            actor.activityZ = actor.z + dz * move;
+        }
+        actor.chosenActivity = action;
+        switch (action) {
+            case HURRY: actor.activityLeft = 28f; break;
+            case WAIT: actor.activityLeft = 6.5f; break;
+            case LOOK_AROUND: actor.activityLeft = 4.6f; break;
+            case APPROACH: actor.activityLeft = 5f; break;
+            default: actor.activityLeft = 0f;
+        }
+    }
+
+    private boolean tickAgencyActivity(Actor actor, float dt, float heroX, float heroY, float heroZ) {
+        if (actor.activityLeft <= 0f) return false;
+        actor.activityLeft = Math.max(0f, actor.activityLeft - dt);
+        if (!canConverseMotion(actor) || actor.mood != NpcAgent.Mood.CALM) {
+            actor.activityLeft = 0f;
+            return false;
+        }
+        switch (actor.chosenActivity) {
+            case WAIT:
+                actor.speed = 0f;
+                return true;
+            case LOOK_AROUND:
+                actor.speed = 0f;
+                actor.lookYaw = approach(actor.lookYaw, .64f * sine(actor.activityLeft * 2.45f), dt * 3.7f);
+                return true;
+            case APPROACH:
+                float dx = actor.activityX - actor.x, dz = actor.activityZ - actor.z;
+                float distance = (float) Math.hypot(dx, dz);
+                if (distance < .14f || distance2(actor.x, actor.z, heroX, heroZ) > 7.2f * 7.2f) {
+                    actor.activityLeft = 0f;
+                    pause(actor, .8f);
+                    return true;
+                }
+                float angle = bearing(dx, dz);
+                if (turn(actor, angle, dt * 4.5f) < .25f
+                        && !advance(actor, dt, .98f, distance, angle, heroX, heroY, heroZ)) actor.activityLeft = 0f;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    boolean stopGuideFor(Actor actor) {
+        if (!isGuiding(actor)) return false;
+        stopGuide();
+        return true;
+    }
+
+    void stopSpeechGesture(Actor actor) { cancelGesture(actor); }
+
+    void stopGuide() {
+        Guide old = activeGuide;
+        if (old == null) return;
+        activeGuide = null;
+        guideView = null;
+        Actor actor = old.actor;
+        if (actor.id != old.id || !actor.livingHuman()) return;
         actor.speed = 0f;
+        if (distance2(actor.x, actor.z, old.startX, old.startZ) > .22f * .22f) {
+            old.next -= 2;
+            old.blocked = 0f;
+            actor.returnFromGuide = old;
+        }
+        if (actor.readyToTalk()) pause(actor, .30f);
+    }
+
+    private boolean isGuiding(Actor actor) {
+        return activeGuide != null && activeGuide.actor == actor && activeGuide.id == actor.id;
+    }
+
+    private boolean tickGuide(Actor a, float dt, float heroX, float heroY, float heroZ) {
+        Guide guide = activeGuide;
+        if (!canConverseMotion(a) || a.mood != NpcAgent.Mood.CALM) {
+            stopGuide();
+            return false;
+        }
+        float gap = distance2(a.x, a.z, heroX, heroZ);
+        float level = Math.abs(a.y - heroY);
+        boolean far = gap > 14f * 14f || level > 1.25f;
+        guide.lost = far ? guide.lost + dt : 0f;
+        if (guide.lost > 5.5f) {
+            stopGuide();
+            return true;
+        }
+        boolean closeToEnd = level < .80f && gap <= 2.20f * 2.20f;
+        if (guide.arrived) {
+            a.speed = 0f;
+            turn(a, bearing(heroX - a.x, heroZ - a.z), dt * 2.7f);
+            guide.arrivalTime += dt;
+            if (guide.arrivalTime > 8f || closeToEnd && guide.arrivalTime > 1.2f) stopGuide();
+            return true;
+        }
+        boolean wait = far || gap > (guide.waiting ? 3.05f * 3.05f : 4.25f * 4.25f);
+        if (wait != guide.waiting) {
+            guide.waiting = wait;
+            guideView = new GuideView(guide.destination, a.dialoguePersona, wait, false, false);
+        }
+        if (wait) {
+            a.speed = 0f;
+            turn(a, bearing(heroX - a.x, heroZ - a.z), dt * 2.7f);
+            a.socialListen = approach(a.socialListen, .65f, dt * 4f);
+            return true;
+        }
+        a.socialListen = approach(a.socialListen, 0f, dt * 3f);
+        float x = guide.bypass ? guide.bypassX : guide.points[guide.next];
+        float z = guide.bypass ? guide.bypassZ : guide.points[guide.next + 1];
+        float distance = (float) Math.hypot(x - a.x, z - a.z);
+        boolean last = guide.next + 2 == guide.points.length;
+        boolean destinationOccupied = !guide.bypass && last && level < 1.25f
+                && distance2(x, z, heroX, heroZ) <= .45f * .45f;
+        if (destinationOccupied && (distance <= .80f || distance <= 1.15f && gap <= .69f * .69f)) {
+            arrive(guide);
+            return true;
+        }
+        boolean rayBlocked = !destinationOccupied && level < 1.25f && playerBlocksGuide(a, x, z, heroX, heroZ);
+        if (rayBlocked && !guide.bypass && beginGuideBypass(guide, x, z, heroX, heroZ)) {
+            x = guide.bypassX;
+            z = guide.bypassZ;
+            distance = (float) Math.hypot(x - a.x, z - a.z);
+            rayBlocked = false;
+        }
+        if (rayBlocked != guide.playerInWay) {
+            guide.playerInWay = rayBlocked;
+            guideView = new GuideView(guide.destination, a.dialoguePersona, false, false, rayBlocked);
+        }
+        if (rayBlocked) {
+            a.speed = 0f;
+            return true;
+        }
+        if (distance <= .17f) {
+            if (guide.bypass) guide.bypass = false;
+            else if (last) arrive(guide);
+            else guide.next += 2;
+            guide.blocked = 0f;
+            return true;
+        }
+        float direction = bearing(x - a.x, z - a.z);
+        if (turn(a, direction, dt * 5f) > .30f) {
+            a.speed = 0f;
+            return true;
+        }
+        if (advance(a, dt, 1.32f, distance, direction, heroX, heroY, heroZ)) guide.blocked = 0f;
+        else if ((guide.blocked += dt) > 2.5f) stopGuide();
+        return true;
+    }
+
+    private void arrive(Guide guide) {
+        guide.arrived = true;
+        guide.actor.speed = 0f;
+        guideView = new GuideView(guide.destination, guide.actor.dialoguePersona, false, true, false);
+    }
+
+    private static boolean playerBlocksGuide(Actor actor, float x, float z, float heroX, float heroZ) {
+        float dx = x - actor.x, dz = z - actor.z;
+        float length2 = dx * dx + dz * dz;
+        if (length2 <= .0001f) return false;
+        float projection = ((heroX - actor.x) * dx + (heroZ - actor.z) * dz) / length2;
+        if (projection <= 0f) return false;
+        float lookAhead = Math.min(1f, 1.3f / (float) Math.sqrt(length2));
+        float nearest = Math.min(lookAhead, projection);
+        return distance2(actor.x + dx * nearest, actor.z + dz * nearest, heroX, heroZ) < .71f * .71f;
+    }
+
+    private boolean beginGuideBypass(Guide guide, float x, float z, float heroX, float heroZ) {
+        Actor actor = guide.actor;
+        float dx = x - actor.x, dz = z - actor.z;
+        float length = (float) Math.hypot(dx, dz);
+        if (length <= .18f) return false;
+        dx /= length;
+        dz /= length;
+        for (int side = 1; side >= -1; side -= 2) {
+            float candidateX = actor.x + dx * .15f - dz * side * 1.20f;
+            float candidateZ = actor.z + dz * .15f + dx * side * 1.20f;
+            if (playerBlocksGuide(actor, candidateX, candidateZ, heroX, heroZ)
+                    || !walkablePath(actor, candidateX, candidateZ, true)) continue;
+            guide.bypassX = candidateX;
+            guide.bypassZ = candidateZ;
+            guide.bypass = true;
+            return true;
+        }
+        return false;
+    }
+
+    private boolean returnFromGuide(Actor a, float dt, float heroX, float heroY, float heroZ) {
+        Guide guide = a.returnFromGuide;
+        if (guide == null || !canConverseMotion(a) || a.mood != NpcAgent.Mood.CALM) return false;
+        float x = guide.next < 0 ? guide.startX : guide.points[guide.next];
+        float z = guide.next < 0 ? guide.startZ : guide.points[guide.next + 1];
+        float distance = (float) Math.hypot(x - a.x, z - a.z);
+        if (distance <= .15f) {
+            if (guide.next < 0) {
+                a.returnFromGuide = null;
+                pause(a, .34f);
+            } else guide.next -= 2;
+            return true;
+        }
+        float direction = bearing(x - a.x, z - a.z);
+        if (turn(a, direction, dt * 4f) > .25f) {
+            a.speed = 0f;
+            return true;
+        }
+        if (advance(a, dt, 1.12f, distance, direction, heroX, heroY, heroZ)) guide.blocked = 0f;
+        else if ((guide.blocked += dt) > 3f) {
+            if (a.street != null && !a.street.contains(a.x, a.z)) {
+                a.street.actor = -1;
+                a.street = null;
+                a.homeX = a.x;
+                a.homeZ = a.z;
+            }
+            a.returnFromGuide = null;
+            pause(a, .70f);
+        }
+        return true;
+    }
+
+    NpcAgent.Mood respondToPlayerTone(Actor actor, float heroX, float heroY, float heroZ, NpcAgent.PlayerTone tone) {
+        if (actor == null) return NpcAgent.Mood.CALM;
+        if (tone == null || find(actor.id) != actor || !canConverseMotion(actor)
+                || !canHearPlayer(actor, heroX, heroY, heroZ)) return actor.mood;
+        checkNearbyDanger(actor);
+        if (!canConverseMotion(actor) || actor.conversationJump == ConversationJump.FLIGHT
+                || actor.conversationJump == ConversationJump.LANDING) return actor.mood;
+
+        focusConversation(actor, heroX, heroZ);
+        float distance = (float) Math.hypot(heroX - actor.x, heroZ - actor.z);
+        switch (tone) {
+            case SPACE:
+                if (actor.mood == NpcAgent.Mood.DEFENSIVE || actor.mood == NpcAgent.Mood.SCARED) break;
+                settleSocialMotion(actor, 1.2f);
+                if (distance < SPACE_DISTANCE && chooseEscape(actor, .94f, heroX, heroZ, true)) {
+                    startSocialMotion(actor, SocialMotion.GIVE_SPACE, .14f, 2.1f);
+                }
+                break;
+            case THREAT:
+                float alarm = 1.16f - .075f * distance;
+                if (actor.mood == NpcAgent.Mood.DEFENSIVE || actor.mood == NpcAgent.Mood.SCARED) alarm += .21f;
+                if (distance >= THREAT_CLOSE && alarm >= flightThreshold(actor)
+                        && chooseEscape(actor, 4.2f, heroX, heroZ, true)) {
+                    actor.mood = NpcAgent.Mood.SCARED;
+                    startSocialMotion(actor, SocialMotion.FLEE, .24f, 4.6f);
+                } else {
+                    actor.mood = NpcAgent.Mood.DEFENSIVE;
+                    startSocialMotion(actor, SocialMotion.BRACE, 0f, 2.25f);
+                }
+                actor.startle = .57f;
+                actor.socialBrace = Math.max(actor.socialBrace, .40f);
+                break;
+            case APOLOGY:
+                if (actor.mood != NpcAgent.Mood.CALM) settleSocialMotion(actor, .72f);
+                break;
+            case NORMAL:
+                break;
+        }
+        return actor.mood;
+    }
+
+    private static float flightThreshold(Actor actor) {
+        switch (NpcDialogue.Actor.forIndex(actor.dialoguePersona)) {
+            case MIRA: case NIKA: case PASHA: case ZOYA: return .86f;
+            case LADA: case TAMARA: case RINAT: case TIKHON: return 1.08f;
+            default: return 1.35f;
+        }
+    }
+
+    private static void startSocialMotion(Actor actor, SocialMotion motion, float delay, float duration) {
+        actor.socialMotion = motion;
+        actor.socialDelay = delay;
+        actor.socialTime = duration;
+        actor.speed = 0f;
+        actor.conversationJump = ConversationJump.NONE;
+        actor.jumpAge = actor.jumpVelocity = 0f;
+        cancelGesture(actor);
+    }
+
+    private static void settleSocialMotion(Actor actor, float duration) {
+        if (actor.socialMotion != SocialMotion.NONE) actor.speed = 0f;
+        actor.socialMotion = SocialMotion.NONE;
+        actor.socialDelay = 0f;
+        actor.socialTime = duration;
+        actor.mood = NpcAgent.Mood.WARY;
+    }
+
+    private boolean canHearPlayer(Actor a, float x, float y, float z) {
+        return Math.abs(a.y - y) <= CONVERSATION_LEVEL && distance2(a.x, a.z, x, z) <= CONVERSATION_RANGE * CONVERSATION_RANGE
+                && environment.lineClear(x, y + 1.25f, z, a.x, a.y + 1.25f, a.z);
+    }
+
+    boolean startConversationGesture(Actor actor, NpcAgent.Gesture gesture, float targetX, float targetZ) {
+        if (gesture == null || gesture == NpcAgent.Gesture.NONE || !canStartConversationAction(actor)
+                || actor.gestureCooldown > 0f) return false;
+        checkNearbyDanger(actor);
+        if (!canConverseMotion(actor) || !finite(standingFloor(actor))) return false;
+        if ((gesture == NpcAgent.Gesture.POINT || gesture == NpcAgent.Gesture.WAVE)
+                && !environment.bodyClear(actor.x, actor.y + 1.28f, actor.z, .57f)) return false;
+        if (gesture == NpcAgent.Gesture.POINT) {
+            if (!finite(targetX) || !finite(targetZ) || distance2(actor.x, actor.z, targetX, targetZ) < .45f * .45f) return false;
+            float targetY = environment.floor(targetX, targetZ);
+            if (Math.abs(targetY - actor.y) > CONVERSATION_LEVEL || !finite(targetY)
+                    || !environment.lineClear(actor.x, actor.y + 1.25f, actor.z, targetX, targetY + 1.25f, targetZ)) return false;
+            float direction = bearing(targetX - actor.x, targetZ - actor.z);
+            if (Math.abs(wrapAngle(direction - actor.heading)) > 2.2f
+                    || !environment.bodyClear(actor.x + .50f * sine(direction), actor.y + 1.38f,
+                            actor.z - .50f * cosine(direction), .34f)) return false;
+            actor.gestureYaw = direction;
+        }
+        actor.gesture = gesture;
+        actor.gesturePhase = 0f;
+        return true;
+    }
+
+    boolean canJumpForConversation(Actor actor) {
+        return finite(conversationJumpFloor(actor));
     }
 
     /** Start one stationary jump after the dialogue accepts the request on the simulation thread. */
     boolean jumpForConversation(Actor actor) {
-        if (actor == null || !canConverseMotion(actor) || actor.conversationTime <= 0f ||
-                actor.conversationJump != ConversationJump.NONE || find(actor.id) != actor || actor.speed > .22f)
-            return false;
-        float floor = openJumpFloor(actor);
+        float floor = conversationJumpFloor(actor);
         if (!finite(floor)) return false;
         actor.jumpFloor = floor;
         actor.jumpAge = 0f;
         actor.conversationJump = ConversationJump.PREPARE;
         return true;
+    }
+
+    private boolean canStartConversationAction(Actor actor) {
+        return actor != null && find(actor.id) == actor && canConverseMotion(actor) && actor.conversationTime > 0f
+                && !isGuiding(actor) && actor.socialMotion == SocialMotion.NONE && actor.gesture == NpcAgent.Gesture.NONE
+                && actor.conversationJump == ConversationJump.NONE && actor.speed <= .22f;
+    }
+
+    private float conversationJumpFloor(Actor actor) {
+        return canStartConversationAction(actor) ? openJumpFloor(actor) : Float.NaN;
     }
 
     private static boolean canConverseMotion(Actor actor) {
@@ -596,17 +1074,26 @@ final class NpcSystem {
 
     private float openJumpFloor(Actor actor) {
         // The usual periodic scan would otherwise leave a short window for a newly arrived threat.
-        actor.senseIn = 0f;
-        senseDanger(actor, 0f);
+        checkNearbyDanger(actor);
         if (!canConverseMotion(actor)) return Float.NaN;
-        float x = actor.x, z = actor.z;
-        float floor = environment.bodyFloor(x, z, actor.y + .04f, RADIUS);
-        if (!finite(floor) || Math.abs(actor.y - floor) > .025f || !canOccupy(x, z, RADIUS, floor) ||
-                occupied(actor, x, floor, z, RADIUS)) return Float.NaN;
+        float floor = standingFloor(actor);
+        if (!finite(floor)) return Float.NaN;
         for (int sample = 0; sample <= 4; sample++) {
             if (!jumpVolumeClear(actor, floor + JUMP_HEIGHT * sample / 4f)) return Float.NaN;
         }
         return floor;
+    }
+
+    private void checkNearbyDanger(Actor actor) {
+        actor.senseIn = 0f;
+        senseDanger(actor, 0f);
+    }
+
+    private float standingFloor(Actor actor) {
+        float x = actor.x, z = actor.z;
+        float floor = environment.bodyFloor(x, z, actor.y + .04f, RADIUS);
+        return finite(floor) && Math.abs(actor.y - floor) <= .025f && canOccupy(x, z, RADIUS, floor)
+                && !occupied(actor, x, floor, z, RADIUS) ? floor : Float.NaN;
     }
 
     private boolean jumpVolumeClear(Actor actor, float sole) {
@@ -623,6 +1110,21 @@ final class NpcSystem {
         actor.conversationTime = 0f;
         actor.conversationJump = ConversationJump.NONE;
         actor.jumpAge = actor.jumpVelocity = 0f;
+        clearSocialState(actor);
+    }
+
+    private static void cancelGesture(Actor actor) {
+        if (actor.gesture != NpcAgent.Gesture.NONE) actor.gestureCooldown = GESTURE_COOLDOWN;
+        actor.gesture = NpcAgent.Gesture.NONE;
+        actor.gesturePhase = actor.gestureYaw = 0f;
+    }
+
+    private static void clearSocialState(Actor actor) {
+        actor.mood = NpcAgent.Mood.CALM;
+        actor.socialMotion = SocialMotion.NONE;
+        actor.socialTime = actor.socialDelay = 0f;
+        cancelGesture(actor);
+        actor.gestureCooldown = actor.socialBrace = actor.socialListen = actor.speechEnergy = 0f;
     }
 
     /** A close encounter with the player is secondary to a survivor's own danger response. */
@@ -919,6 +1421,7 @@ final class NpcSystem {
     }
 
     private static void replaceAfterMarkImpact(Actor a) {
+        stopConversationMotion(a);
         if (a.kind == Kind.RIVAL) {
             // Territory progress still needs this ID. A cyclist observes defeat and releases its bike.
             a.contactsLeft = 0;
@@ -1111,6 +1614,7 @@ final class NpcSystem {
         if (!(dt > 0f) || !finite(dt)) return;
         dt = Math.min(dt, .10f);
         heroTargetable &= finite(heroX) && finite(heroY) && finite(heroZ);
+        if (activeGuide != null && (!isGuiding(activeGuide.actor) || !canConverseMotion(activeGuide.actor))) stopGuide();
         recordFootfall(dt, heroX, heroY, heroZ, heroTargetable, heroSpeed, heroPhase, heroGrounded);
         if (streets.length != 0 && finite(heroX) && finite(heroZ)) refreshStreets(dt, heroX, heroZ);
         for (Actor a : actors) {
@@ -1142,9 +1646,11 @@ final class NpcSystem {
         if (streetRefresh > 0f) return;
         int count = 0;
         for (Actor a : actors) {
-            if (a.id < 0 || a.street == null) continue;
+            if (a.id < 0 || !a.streamedResident) continue;
             if (!a.reactingToImpact() && distance2(heroX, heroZ, a.x, a.z) > STREET_REMOVE * STREET_REMOVE) {
-                a.street.actor = a.id = -1;
+                stopConversationMotion(a);
+                if (a.street != null) a.street.actor = -1;
+                a.id = -1;
                 a.street = null;
             } else if (a.street != benchRoute) count++;
         }
@@ -1155,10 +1661,14 @@ final class NpcSystem {
             if (distance >= 8f * 8f && distance <= 42f * 42f) spawnStreet(benchRoute, 2, 1);
         }
         if (count >= MAX_STREET) return;
+        int occupiedResidents = 0;
+        for (Actor actor : actors) {
+            if (actor.livingHuman()) occupiedResidents |= 1 << actor.dialoguePersona;
+        }
         StreetRoute choice = null;
         float best = Float.POSITIVE_INFINITY;
         for (StreetRoute route : streets) {
-            if (route.actor >= 0) continue;
+            if (route.actor >= 0 || (occupiedResidents & (1 << route.resident)) != 0) continue;
             float distance = distance2(heroX,heroZ,route.x,route.z);
             if (distance < STREET_NEAR * STREET_NEAR || distance > STREET_FAR * STREET_FAR) continue;
             float score = Math.abs(distance - 22f * 22f);
@@ -1180,26 +1690,33 @@ final class NpcSystem {
         for (int i = 0; i < plazaResidents.length; i++) {
             Actor resident = find(plazaResidents[i]);
             if (resident != null) {
-                if (!resident.reactingToImpact() && distance2(heroX, heroZ, resident.x, resident.z) > STREET_REMOVE * STREET_REMOVE)
+                if (!resident.reactingToImpact() && distance2(heroX, heroZ, resident.x, resident.z) > STREET_REMOVE * STREET_REMOVE) {
+                    stopConversationMotion(resident);
                     resident.id = plazaResidents[i] = -1;
+                }
                 continue;
             }
             float[] point = PLAZA_PEDESTRIANS[i];
-            if (distance2(heroX, heroZ, point[0], point[1]) <= STREET_FAR * STREET_FAR)
-                plazaResidents[i] = spawn(Kind.HUMAN, point[0], point[1], point[2], i);
+            if (distance2(heroX, heroZ, point[0], point[1]) <= STREET_FAR * STREET_FAR) {
+                int residentId = PLAZA_CAST[i].ordinal();
+                plazaResidents[i] = spawn(Kind.HUMAN, point[0], point[1], point[2], residentAppearance(residentId), residentId);
+            }
         }
     }
 
     private void spawnStreet(StreetRoute choice, int target, int direction) {
         float heading = bearing(choice.points[target] - choice.x, choice.points[target+1] - choice.z);
-        int actorId = spawn(Kind.HUMAN, choice.x, choice.z, heading, choice.appearance);
+        int actorId = spawn(Kind.HUMAN, choice.x, choice.z, heading, residentAppearance(choice.resident), choice.resident);
         if (actorId < 0) return;
         Actor a = find(actorId);
         choice.actor = actorId;
         a.street = choice;
+        a.streamedResident = true;
         a.streetTarget = target;
         a.streetDirection = direction;
     }
+
+    private static int residentAppearance(int resident) { return STREET_APPEARANCE + resident % STREET_MODELS; }
 
     private void recordFootfall(float dt, float x, float y, float z, boolean targetable,
                                 float speed, float phase, boolean grounded) {
@@ -1230,7 +1747,9 @@ final class NpcSystem {
         float alert = a.state == State.STARTLED || a.state == State.RETREAT || a.state == State.HOLD ? a.alarm : 0f;
         a.guard = approach(a.guard, a.sheltered ? alert * .56f : alert, (alert > a.guard ? 6f : 1.8f) * dt);
         a.startle = approach(a.startle, 0f, 4.9f * dt);
-        float glance = 0f;
+        NpcResidents.Activity activity = a.resident.at(residentMinute);
+        float glance = a.state == State.PAUSE && a.readyToTalk()
+                ? activity.glance * sine(a.elapsed * 1.05f) : 0f;
         if ((a.state == State.RETREAT || a.state == State.HOLD) && a.dangerId >= 0) {
             float offset = wrapAngle(bearing(a.dangerX - a.x, a.dangerZ - a.z) - a.heading);
             float scan = .25f + .75f * (.5f + .5f * sine(a.elapsed * 4.7f));
@@ -1238,10 +1757,14 @@ final class NpcSystem {
         }
         a.lookYaw = approach(a.lookYaw, glance, 3.8f * dt);
         if (a.heightMove != null) {
+            clearSocialState(a);
             tickHeightMove(a, dt, heroX, heroY, heroZ);
             return;
         }
-        if (tickConversationMotion(a, dt)) return;
+        if (isGuiding(a) && tickGuide(a, dt, heroX, heroY, heroZ)) return;
+        if (tickConversationMotion(a, dt, heroX, heroY, heroZ)) return;
+        if (returnFromGuide(a, dt, heroX, heroY, heroZ)) return;
+        if (tickAgencyActivity(a, dt, heroX, heroY, heroZ)) return;
         if (a.street != null && a.street.heightLinks != 0 && a.readyToTalk() && a.state != State.RETURN) {
             followHeightRoute(a, dt, heroX, heroY, heroZ);
             return;
@@ -1281,12 +1804,13 @@ final class NpcSystem {
                 float dx = a.goalX - a.x, dz = a.goalZ - a.z;
                 float distance = (float) Math.sqrt(dx * dx + dz * dz);
                 if (distance <= .14f) {
-                    pause(a, .75f + a.nextFloat() * 1.25f);
+                    pause(a, (.75f + a.nextFloat() * 1.25f) * activity.pause);
                     break;
                 }
                 float heading = bearing(dx, dz);
                 turn(a, heading, 1.95f * dt);
-                float cruise = .98f + (a.appearance & 3) * .065f;
+                float cruise = (.98f + (a.appearance & 3) * .065f) * activity.pace;
+                if (a.activityLeft > 0f && a.chosenActivity == NpcAgency.Action.HURRY) cruise += .28f;
                 float speed = Math.min(cruise, .23f + distance * 1.55f);
                 if (!advance(a, dt, speed, distance, a.street == null ? a.heading : heading, heroX, heroY, heroZ)) {
                     if (a.street != null) reverseStreet(a);
@@ -1417,18 +1941,32 @@ final class NpcSystem {
         }
     }
 
-    private boolean tickConversationMotion(Actor a, float dt) {
-        if (a.conversationJump == ConversationJump.NONE && a.conversationTime <= 0f) return false;
-        boolean calm = canConverseMotion(a);
-        a.conversationTime = calm ? Math.max(0f, a.conversationTime - dt) : 0f;
+    private boolean tickConversationMotion(Actor a, float dt, float heroX, float heroY, float heroZ) {
+        boolean available = canConverseMotion(a);
+        a.conversationTime = available ? Math.max(0f, a.conversationTime - dt) : 0f;
         boolean listening = a.conversationTime > 0f;
-        if (listening && distance2(a.x, a.z, a.conversationX, a.conversationZ) > .035f * .035f)
-            turn(a, bearing(a.conversationX - a.x, a.conversationZ - a.z), 5.1f * dt);
-
         // Once in the air, preserve momentum even when a threat takes over the dialogue.
-        if (!calm && a.conversationJump != ConversationJump.FLIGHT) {
+        if (!available && a.conversationJump != ConversationJump.FLIGHT) {
             stopConversationMotion(a);
             return false;
+        }
+        ageSocialState(a, dt);
+        a.gestureCooldown = Math.max(0f, a.gestureCooldown - dt);
+        float attention = 0f;
+        if (listening && a.conversationJump == ConversationJump.NONE) {
+            if (a.socialMotion == SocialMotion.NONE) attention = 1f;
+            if (a.socialMotion == SocialMotion.BRACE) attention = .45f;
+        }
+        a.socialListen = approach(a.socialListen, attention, dt * 5.2f);
+        if (tickSocialMotion(a, dt, heroX, heroY, heroZ)) return true;
+        if (listening && a.gesture != NpcAgent.Gesture.POINT) faceConversation(a, dt, 5.1f);
+        if (a.gesture != NpcAgent.Gesture.NONE) {
+            float duration = a.gesture == NpcAgent.Gesture.WAVE ? .98f
+                    : a.gesture == NpcAgent.Gesture.POINT ? .92f : .66f;
+            a.gesturePhase = clampUnit(a.gesturePhase + dt / duration);
+            if (a.gesturePhase == 1f) cancelGesture(a);
+            a.speed = 0f;
+            return true;
         }
         if (a.conversationJump == ConversationJump.PREPARE) {
             a.jumpAge += dt;
@@ -1459,6 +1997,67 @@ final class NpcSystem {
         }
         if (listening) a.speed = 0f;
         return listening;
+    }
+
+    private static void ageSocialState(Actor a, float dt) {
+        a.socialTime = Math.max(0f, a.socialTime - dt);
+        if (a.socialTime == 0f) {
+            if (a.socialMotion == SocialMotion.NONE) a.mood = NpcAgent.Mood.CALM;
+            else settleSocialMotion(a, 1.4f);
+        }
+        float brace;
+        switch (a.mood) {
+            case DEFENSIVE: brace = .90f; break;
+            case SCARED: brace = a.socialDelay > 0f ? .78f : .33f; break;
+            case WARY: brace = .12f; break;
+            default: brace = 0f; break;
+        }
+        a.socialBrace = approach(a.socialBrace, brace, dt * (brace > a.socialBrace ? 5.7f : 2.3f));
+    }
+
+    private boolean tickSocialMotion(Actor a, float dt, float heroX, float heroY, float heroZ) {
+        if (a.socialMotion == SocialMotion.NONE) return false;
+        if (a.socialDelay > 0f || a.socialMotion == SocialMotion.BRACE) {
+            a.socialDelay = Math.max(0f, a.socialDelay - dt);
+            faceConversation(a, dt, 7.2f);
+            a.speed = 0f;
+            return true;
+        }
+        float dx = a.socialGoalX - a.x, dz = a.socialGoalZ - a.z;
+        float distance = (float) Math.hypot(dx, dz);
+        boolean running = a.socialMotion == SocialMotion.FLEE;
+        boolean cutOff = running && Math.abs(a.y - heroY) <= CONVERSATION_LEVEL
+                && distance2(a.x, a.z, heroX, heroZ) < PURSUIT_DISTANCE * PURSUIT_DISTANCE
+                && dx * (heroX - a.x) + dz * (heroZ - a.z) > .30f;
+        if (distance <= .13f || cutOff) {
+            finishEscapeStep(a, running, heroX, heroY, heroZ);
+            return true;
+        }
+        float direction = bearing(dx, dz);
+        if (turn(a, direction, 8.2f * dt) >= .24f) {
+            a.speed = 0f;
+            return true;
+        }
+        float pace = Math.min(running ? 2.64f : .90f, .28f + distance * 3f);
+        if (!advance(a, dt, pace, distance, direction, heroX, heroY, heroZ)) {
+            finishEscapeStep(a, running, heroX, heroY, heroZ);
+        }
+        return true;
+    }
+
+    private void finishEscapeStep(Actor a, boolean running, float heroX, float heroY, float heroZ) {
+        if (running && distance2(a.x, a.z, heroX, heroZ) < PURSUIT_DISTANCE * PURSUIT_DISTANCE
+                && canHearPlayer(a, heroX, heroY, heroZ)) {
+            if (chooseEscape(a, 4.2f, heroX, heroZ, true)) return;
+            a.mood = NpcAgent.Mood.DEFENSIVE;
+            startSocialMotion(a, SocialMotion.BRACE, 0f, Math.min(2.25f, a.socialTime));
+        } else settleSocialMotion(a, 1.4f);
+    }
+
+    private static void faceConversation(Actor a, float dt, float turnSpeed) {
+        if (distance2(a.x, a.z, a.conversationX, a.conversationZ) > .035f * .035f) {
+            turn(a, bearing(a.conversationX - a.x, a.conversationZ - a.z), turnSpeed * dt);
+        }
     }
 
     private void advanceConversationFlight(Actor a, float dt) {
@@ -1522,6 +2121,7 @@ final class NpcSystem {
     }
 
     private void startle(Actor a, float alarm) {
+        clearSocialState(a);
         a.faceHeading = bearing(a.dangerX - a.x, a.dangerZ - a.z);
         a.alarm = alarm;
         a.state = State.STARTLED;
@@ -1613,11 +2213,15 @@ final class NpcSystem {
     }
 
     private boolean chooseEscape(Actor a, float range) {
-        float dx = a.x - a.dangerX, dz = a.z - a.dangerZ;
-        float away = distance2(a.x, a.z, a.dangerX, a.dangerZ) < .001f ? a.heading + PI : bearing(dx, dz);
+        return chooseEscape(a, range, a.dangerX, a.dangerZ, false);
+    }
+
+    private boolean chooseEscape(Actor a, float range, float sourceX, float sourceZ, boolean social) {
+        float dx = a.x - sourceX, dz = a.z - sourceZ;
         float initial = (float) Math.hypot(dx, dz);
+        float away = dx * dx + dz * dz < .001f ? a.heading + PI : bearing(dx, dz);
         float best = Float.NEGATIVE_INFINITY;
-        a.protectedGoal = false;
+        if (!social) a.protectedGoal = false;
         float[] ranges = range <= 1.15f ? BACKSTEP_RANGES : ESCAPE_RANGES;
         for (float reach : ranges) {
             float length = Math.min(reach, range);
@@ -1626,15 +2230,20 @@ final class NpcSystem {
                 float x = a.x + sine(direction) * length, z = a.z - cosine(direction) * length;
                 float y = environment.floor(x, z);
                 if (!finite(y) || !canOccupy(x, z, RADIUS, a.y) || occupied(a, x, y, z, RADIUS)) continue;
-                float gain = (float) Math.sqrt(distance2(x, z, a.dangerX, a.dangerZ)) - initial;
+                float gain = (float) Math.sqrt(distance2(x, z, sourceX, sourceZ)) - initial;
                 if (gain < .08f || !keepsDistance(a, x, z)) continue;
-                boolean protectedSpot = a.dangerId >= 0 && occluded(a, x, y, z);
+                boolean protectedSpot = !social && a.dangerId >= 0 && occluded(a, x, y, z);
                 float score = (protectedSpot ? 5f : 0f) + gain - .16f * length;
                 if (score <= best || !walkablePath(a, x, z)) continue;
                 best = score;
-                a.goalX = x;
-                a.goalZ = z;
-                a.protectedGoal = protectedSpot;
+                if (social) {
+                    a.socialGoalX = x;
+                    a.socialGoalZ = z;
+                } else {
+                    a.goalX = x;
+                    a.goalZ = z;
+                    a.protectedGoal = protectedSpot;
+                }
             }
         }
         return best > Float.NEGATIVE_INFINITY;
@@ -1685,6 +2294,10 @@ final class NpcSystem {
     }
 
     private boolean walkablePath(Actor a, float x, float z) {
+        return walkablePath(a, x, z, isGuiding(a) || a.returnFromGuide != null);
+    }
+
+    private boolean walkablePath(Actor a, float x, float z, boolean outsideStreet) {
         float dx = x - a.x, dz = z - a.z;
         float length = (float) Math.hypot(dx, dz);
         if (length <= .004f) return true;
@@ -1694,8 +2307,8 @@ final class NpcSystem {
         for (int i = 0; i <= count; i++) {
             float fraction = i == 0 ? .004f / length : (float) i / count;
             float px = a.x + dx * fraction, pz = a.z + dz * fraction;
-            if (a.street != null && !a.street.contains(px, pz)) return false;
-            float nextY = environment.floor(px, pz);
+            if (a.street != null && !outsideStreet && !a.street.contains(px, pz)) return false;
+            float nextY = outsideStreet ? environment.bodyFloor(px, pz, y + .18f, RADIUS) : environment.floor(px, pz);
             if (!validStep(px, pz, y, nextY) || occupied(a, px, nextY, pz, RADIUS)) return false;
             y = nextY;
         }
@@ -2195,8 +2808,9 @@ final class NpcSystem {
                 && distance2(x, z, heroX, heroZ) <= distance2(a.x, a.z, heroX, heroZ)) return false;
         if (a.kind == Kind.RIVAL && !withinLeash(a, x, z) &&
                 distance2(x, z, a.homeX, a.homeZ) >= distance2(a.x, a.z, a.homeX, a.homeZ)) return false;
-        if (a.street != null && !a.vehicleReturning && !a.street.contains(x, z)) return false;
-        float y = environment.floor(x, z);
+        boolean offStreet = isGuiding(a) || a.returnFromGuide != null;
+        if (a.street != null && !a.vehicleReturning && !offStreet && !a.street.contains(x, z)) return false;
+        float y = offStreet ? environment.bodyFloor(x, z, a.y + .18f, RADIUS) : environment.floor(x, z);
         if (!validStep(x, z, a.y, y) || occupied(a, x, y, z, RADIUS)) return false;
         a.x = x;
         a.y = y;

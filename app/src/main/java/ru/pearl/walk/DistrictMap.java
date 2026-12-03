@@ -78,7 +78,8 @@ final class DistrictMap {
     }
 
     void drawRadar(Canvas canvas,float cx,float cy,float radius,float x,float z,float yaw,float heading,float[] boundary,
-                   TerritorySystem territories,BirthdayScenario.Stage objective,float markX,float markZ){
+                   TerritorySystem territories,BirthdayScenario.Stage objective,float markX,float markZ,
+                   NpcSystem.GuideView guide){
         paint.setStyle(Paint.Style.FILL);paint.setColor(0xd91c2628);canvas.drawCircle(cx,cy,radius+2.5f,paint);
         canvas.save();clip.rewind();clip.addCircle(cx,cy,radius,Path.Direction.CW);canvas.clipPath(clip);
         canvas.translate(cx,cy);float scale=radius/52;canvas.scale(scale,scale);
@@ -89,13 +90,27 @@ final class DistrictMap {
         drawGround(canvas,boundary,1.2f/scale,border);
         drawTerritories(canvas,territories,3.7f,false);
         drawBirthdayGoal(canvas,objective,3.8f,false,markX,markZ);
+        drawGuide(canvas,guide,4.3f,false);
         drawPlayer(canvas,x,z,heading,5.1f,0xfffff5cc);
         canvas.restore();
     }
 
     View overview(Context context,float[] boundary,float x,float z,float heading,TerritorySystem territories,
-                  BirthdayScenario.Stage objective,float markX,float markZ){
-        return new Overview(context,boundary,x,z,heading,territories,objective,markX,markZ);
+                  BirthdayScenario.Stage objective,float markX,float markZ,NpcSystem.GuideView guide){
+        return new Overview(context,boundary,x,z,heading,territories,objective,markX,markZ,guide);
+    }
+
+    private void drawGuide(Canvas canvas,NpcSystem.GuideView guide,float size,boolean names){
+        if(guide==null)return;
+        NpcNavigation.Destination target=guide.destination;
+        paint.setStyle(Paint.Style.FILL);paint.setColor(0xff123e46);
+        canvas.drawCircle(target.x,target.z,size,paint);
+        paint.setColor(0xff9cf3ff);
+        canvas.drawCircle(target.x,target.z,size*.69f,paint);
+        if(names){
+            paint.setTypeface(Typeface.DEFAULT_BOLD);paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(size*1.8f);
+            canvas.drawText(target.label,target.x,target.z-size*1.6f,paint);
+        }
     }
 
     private void drawBirthdayGoal(Canvas canvas,BirthdayScenario.Stage objective,float size,boolean label,float markX,float markZ){
@@ -136,17 +151,19 @@ final class DistrictMap {
         private final float[] boundary;
         private final TerritorySystem territories;
         private final BirthdayScenario.Stage objective;
+        private final NpcSystem.GuideView guide;
         private final float x,z,heading,density,markX,markZ;
         private final ScaleGestureDetector detector;
         private float centreX=originX+bitmap.getWidth()/2f,centreZ=originZ+bitmap.getHeight()/2f;
         private float zoom=1,fit,lastX,lastY;
 
         Overview(Context context,float[] boundary,float x,float z,float heading,TerritorySystem territories,
-                 BirthdayScenario.Stage objective,float markX,float markZ){
+                 BirthdayScenario.Stage objective,float markX,float markZ,NpcSystem.GuideView guide){
             super(context);
             this.boundary=boundary;this.x=x;this.z=z;this.heading=heading;
             this.territories=territories;this.objective=objective;
             this.markX=markX;this.markZ=markZ;
+            this.guide=guide;
             density=getResources().getDisplayMetrics().density;
             setContentDescription("Карта района, текущее положение и направление обозначены стрелкой. Два пальца изменяют масштаб.");
             detector=new ScaleGestureDetector(context,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
@@ -196,6 +213,7 @@ final class DistrictMap {
             paint.setStyle(Paint.Style.FILL);paint.setColor(0xfffff2ca);canvas.drawText("Плаза",-48,419,paint);
             drawTerritories(canvas,territories,5.4f*unit,true);
             drawBirthdayGoal(canvas,objective,5.4f*unit,true,markX,markZ);
+            drawGuide(canvas,guide,5.4f*unit,true);
             drawPlayer(canvas,x,z,heading,6.1f*unit,0xffa6edff);
             canvas.restore();
         }

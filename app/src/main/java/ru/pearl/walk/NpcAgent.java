@@ -5,11 +5,18 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Game facts and the permitted effects of a DeepSeek conversation turn. */
 final class NpcAgent {
-    enum Action { TALK, JUMP, GOODBYE }
+    enum Action { TALK, JUMP, GOODBYE, GUIDE }
+
+    enum Gesture { NONE, NOD, SHAKE_HEAD, WAVE, POINT }
+
+    enum Mood { CALM, WARY, DEFENSIVE, SCARED }
+
+    enum PlayerTone { NORMAL, SPACE, THREAT, APOLOGY }
 
     private static final int MAX_PHRASE = 240;
     private static final EasterEggCheckpoint[] EGGS = EasterEggCheckpoint.values();
@@ -22,6 +29,50 @@ final class NpcAgent {
             + "(?:попробуй|сумеешь|сможешь|можешь) (?:оторваться от земли|подскочить))(?: |$)");
     private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Cf}]");
     private static final Pattern PUNCTUATION = Pattern.compile("[^\\p{L}\\p{N}]+");
+
+    // Tone matches start at direct speech or an explicit consequence, outside quotes and reported speech.
+    private static final Pattern QUOTED_WORDS = Pattern.compile("«[^»]*(?:»|$)|“[^”]*(?:”|$)|„[^“]*(?:“|$)|"
+            + "\"[^\"]*(?:\"|$)|‘[^’]*(?:’|$)|'[^']*(?:'|$)|`[^`]*(?:`|$)");
+    private static final Pattern SENTENCE = Pattern.compile("([^.!?;…]+)([.!?;…]+|$)");
+    private static final Pattern ADDRESS = playerAddress();
+    private static final Pattern REPORTED_OR_PLAYFUL = Pattern.compile("(?:^| )(?:цитат\\p{L}*|"
+            + "понарошку|виртуально|якобы|шучу|скажи|повтори|произнеси|переведи|напиши|прочитай|"
+            + "в (?:этой )?(?:компьютерной |настольной )?(?:игре|игру|кино|фильме|книге|сценарии|"
+            + "шутку|шахматах|шахматы|майнкрафт\\p{L}*|minecraft)|от смеха|"
+            + "на (?:тренировке|ринге|спарринге|съемках|репетиции)|"
+            + "сказал[аи]?|говорил[аи]?|говорит|говорят|крикнул[аи]?|добавил[аи]?|написал[аи]?|пригрозил[аи]?)(?: |$)");
+    private static final String THREAT_EMPHASIS = "(?:(?:я|сейчас|щас|теперь|тогда|скоро|прямо|за это) )*";
+    private static final String HARM_FUTURE = "(?:ударю|побью|изобью|убью|прибью|зарежу|застрелю|пристрелю|"
+            + "покалечу|задушу|пырну|грохну|прикончу)";
+    private static final String HIT_LOCATION = "(?:по лицу|по морде|в морду|по голове|в глаз)";
+    private static final Pattern DIRECT_THREAT = Pattern.compile("(?:^|(?:^| )(?:а то|иначе|или) )"
+            + "(?:еще шаг и |если (?:ты )?(?:подойдешь|не отойдешь|тронешь меня) )?" + THREAT_EMPHASIS + "(?:"
+            + "(?:тебя|вас) " + THREAT_EMPHASIS + HARM_FUTURE + "|"
+            + HARM_FUTURE + " " + THREAT_EMPHASIS + "(?:тебя|вас)|"
+            + "(?:тебе|вам) " + THREAT_EMPHASIS + "(?:врежу|вдарю|наваляю)|(?:врежу|вдарю|наваляю) (?:тебе|вам)|"
+            + "(?:ты )?(?:сейчас|щас) получишь$|(?:ты )?(?:сейчас )?получишь " + HIT_LOCATION + "|"
+            + "дам (?:(?:тебе|вам) )?" + HIT_LOCATION + "|"
+            + "(?:буду|собираюсь|хочу) (?:тебя|вас) (?:бить|ударить|побить|убить|зарезать|застрелить)|"
+            + "сломаю (?:тебе|вам) (?:руку|ногу|нос|челюсть|пальцы))(?: |$)");
+    private static final Pattern SPACE_REQUEST = Pattern.compile("^(?:стой(?:те)? )?(?:"
+            + "(?:отойди(?:те)?|не подходи(?:те)?|не приближайся|не приближайтесь|держись подальше|держитесь подальше)"
+            + "(?:$| (?:от меня|ко мне|чуть|на шаг|пожалуйста|назад|подальше|я)(?: |$))|"
+            + "(?:можешь|можете|не мог бы|не могла бы|не могли бы) (?:отойти|отодвинуться)(?:$| (?:от меня|чуть|на шаг|пожалуйста|назад|подальше)(?: |$))|"
+            + "не (?:надо|нужно) (?:ко мне подходить|подходить ко мне)(?: |$)|"
+            + "(?:отстань(?:те)?|оставь(?:те)? меня в покое|не трогай(?:те)? меня|не лезь ко мне|"
+            + "дай(?:те)? мне (?:чуть |немного |больше |побольше )?(?:места|пространства))(?: |$))");
+    private static final Pattern APOLOGY_OR_WITHDRAWAL = Pattern.compile("^(?:(?:я )?(?:извиняюсь|прошу прощения|виноват[а]?|"
+            + "отхожу|отойду|ухожу|уйду)|извини(?:те)?|прости(?:те)?|моя вина|мне жаль|"
+            + "(?:я )?(?:больше )?не буду (?:(?:к тебе|к вам) )?"
+            + "(?:мешать|подходить|приближаться|(?:тебя|вас) трогать|(?:тебе|вам) угрожать))(?: |$)");
+    private static final Pattern COMPLETED_JUMP = Pattern.compile("(?:^| )(?:я (?:уже |только что )?|вот |уже |только что )"
+            + "(?:под)?прыгнул[аи]?(?: |$)|^(?:под)?прыгнул[аи]?(?: |$)");
+    private static final Pattern COMPLETED_ESCORT = Pattern.compile("(?:^| )(?:мы (?:уже )?(?:пришли|дошли|на месте)|вот и дошли|"
+            + "я (?:уже )?(?:проводил[аи]?|довел[аи]?) (?:тебя|вас)|я (?:уже )?(?:тебя|вас) (?:проводил[аи]?|довел[аи]?))(?: |$)");
+    private static final Pattern ESCORT_DIRECTIONS = Pattern.compile("(?:^| )(?:направо|налево|напрямик|"
+            + "сверн(?:ем|и|ешь|ете)|через (?:двор\\p{L}*|мост\\p{L}*|арк\\p{L}*|плазу|переход\\p{L}*|парк\\p{L}*)|"
+            + "(?:идем|пойдем) (?:прямо(?! сейчас)|вдоль))(?: |$)");
+    private static final Pattern SENTENCE_END = Pattern.compile("[.!?…](?=\\s|$)");
     private static final Pattern CLUE_LOCATION = Pattern.compile("плаз|матисов|коновалов|школ\\p{L}* 547|decathlon|декатлон|фудкорт|"
             + "трет(?:ий|ьем) этаж|задн\\p{L}* вход|окно отдела полиции");
     private static final Pattern CLUE_ACTION = Pattern.compile("встань в круг|войти в круг|выбей стекло|"
@@ -31,13 +82,19 @@ final class NpcAgent {
         final Action action;
         final EasterEggCheckpoint egg;
         final String line, hint, remember;
+        final Gesture gesture;
 
         Plan(Action action, EasterEggCheckpoint egg, String line, String hint, String remember) {
+            this(action, egg, line, hint, remember, Gesture.NONE);
+        }
+
+        Plan(Action action, EasterEggCheckpoint egg, String line, String hint, String remember, Gesture gesture) {
             this.action = action;
             this.egg = egg;
             this.line = line;
             this.hint = hint;
             this.remember = remember;
+            this.gesture = gesture;
         }
     }
 
@@ -55,13 +112,14 @@ final class NpcAgent {
         final int friends;
         final boolean territories;
         final List<String> facts;
+        final float targetX, targetY, targetZ;
 
         Story(String objective) {
-            this("", clean(objective), "", "", 0, false, Collections.emptyList());
+            this("", clean(objective), "", "", 0, false, Collections.emptyList(), Float.NaN, Float.NaN, Float.NaN);
         }
 
         private Story(String chapter, String objective, String destination, String interaction,
-                      int friends, boolean territories, List<String> facts) {
+                      int friends, boolean territories, List<String> facts, float targetX, float targetY, float targetZ) {
             this.chapter = chapter;
             this.objective = objective;
             this.destination = destination;
@@ -69,6 +127,9 @@ final class NpcAgent {
             this.friends = friends;
             this.territories = territories;
             this.facts = facts;
+            this.targetX = targetX;
+            this.targetY = targetY;
+            this.targetZ = targetZ;
         }
 
         static Story fromBirthday(BirthdayScenario.Stage stage, boolean territories) {
@@ -85,8 +146,10 @@ final class NpcAgent {
                     || stage == BirthdayScenario.Stage.CANAL_POUR) {
                 facts.add("У канала Денис попытался поднять Ёрмунганда. Серёга сказал, что змей весит 35 тонн.");
             }
+            boolean marked = stage.hasMarker();
             return new Story(stage.name().toLowerCase(Locale.ROOT), stage.objective, stage.marker,
-                    stage.action == null ? "" : stage.action, stage.collected, territories, facts);
+                    stage.action == null ? "" : stage.action, stage.collected, territories, facts,
+                    marked ? stage.x : Float.NaN, marked ? stage.y : Float.NaN, marked ? stage.z : Float.NaN);
         }
     }
 
@@ -98,26 +161,82 @@ final class NpcAgent {
         final Action previous;
         final NpcMemory.Snapshot memory;
         final EasterEggCheckpoint hint;
+        final Mood mood;
+        final String activity, escortRequest;
+        final int familiarity;
+        final boolean jumpPossible, escortReady;
 
         Context(String phrase, Story story, int discovered, boolean hintGiven, boolean hesitated, Action previous,
                 NpcMemory.Snapshot memory, EasterEggCheckpoint assignedHint) {
-            this.phrase = phrase;
+            this(phrase, story, discovered, hintGiven, hesitated, previous, memory, assignedHint, Mood.CALM, "", 0, true);
+        }
+
+        Context(String phrase, Story story, int discovered, boolean hintGiven, boolean hesitated, Action previous,
+                NpcMemory.Snapshot memory, EasterEggCheckpoint assignedHint,
+                Mood mood, String activity, int familiarity, boolean jumpPossible) {
+            this(phrase, story, discovered, hintGiven, hesitated, previous, memory, assignedHint,
+                    mood, activity, familiarity, jumpPossible, "", false);
+        }
+
+        Context(String phrase, Story story, int discovered, boolean hintGiven, boolean hesitated, Action previous,
+                NpcMemory.Snapshot memory, EasterEggCheckpoint assignedHint,
+                Mood mood, String activity, int familiarity, boolean jumpPossible, String escortRequest, boolean escortReady) {
+            this.phrase = clean(phrase);
             this.story = story;
             this.discovered = discovered;
             this.hintGiven = hintGiven;
             this.hesitated = hesitated;
             this.previous = previous;
             this.memory = memory;
-            jumpRequested = permitsJump(phrase, previous);
-            hint = hintGiven ? null : assignedHint;
+            this.mood = mood;
+            this.activity = clean(activity);
+            this.familiarity = Math.max(0, familiarity);
+            this.escortRequest = clean(escortRequest);
+            this.escortReady = mood == Mood.CALM && !this.escortRequest.isEmpty() && escortReady;
+            jumpRequested = permitsJump(this.phrase, previous);
+            this.jumpPossible = mood == Mood.CALM && this.escortRequest.isEmpty() && jumpRequested && jumpPossible;
+            hint = mood == Mood.CALM && this.escortRequest.isEmpty() && !hintGiven && assignedHint != null
+                    && (discovered & assignedHint.egg.bit) == 0 ? assignedHint : null;
         }
 
         boolean allows(Action action) {
-            return action != Action.JUMP || jumpRequested;
+            if (action == Action.JUMP) return jumpPossible;
+            if (action == Action.GUIDE) return escortReady;
+            return action == Action.TALK || action == Action.GOODBYE;
         }
 
-        boolean accepts(Plan plan) {
-            return plan != null && allows(plan.action) && !spoilsClue(words(plan.line));
+        boolean allows(Gesture gesture) {
+            if (gesture == Gesture.NONE || gesture == Gesture.SHAKE_HEAD) return true;
+            if (mood != Mood.CALM) return false;
+            if (gesture == Gesture.POINT) return escortRequest.isEmpty() && (hint != null || Float.isFinite(story.targetX));
+            return gesture == Gesture.NOD || gesture == Gesture.WAVE;
+        }
+
+        Plan authorize(Plan plan) {
+            if (plan == null || !allows(plan.action)) return null;
+            String line = plan.action == Action.GUIDE ? guideConfirmation(plan.line) : plan.line;
+            if (line.isEmpty()) return null;
+            String spoken = words(line);
+            if (spoilsClue(spoken) || jumpRequested && COMPLETED_JUMP.matcher(spoken).find()
+                    || !escortRequest.isEmpty() && COMPLETED_ESCORT.matcher(spoken).find()) return null;
+            String verifiedHint = clueFor(plan, discovered);
+            return new Plan(plan.action, verifiedHint.isEmpty() ? null : plan.egg, line, verifiedHint,
+                    mood == Mood.CALM ? plan.remember : "", gestureFor(plan, discovered));
+        }
+
+        Gesture gestureFor(Plan plan, int discoveredNow) {
+            Gesture gesture = plan.gesture;
+            if (!allows(gesture)) return Gesture.NONE;
+            if (plan.action == Action.JUMP) {
+                return !hesitated && gesture == Gesture.SHAKE_HEAD ? gesture : Gesture.NONE;
+            }
+            if (plan.action == Action.GUIDE) return Gesture.NONE;
+            if (gesture == Gesture.POINT) {
+                boolean pointsAtClue = plan.egg != null || !plan.hint.isEmpty();
+                boolean hasTarget = pointsAtClue ? !clueFor(plan, discoveredNow).isEmpty() : Float.isFinite(story.targetX);
+                if (plan.action != Action.TALK || !hasTarget) return Gesture.NONE;
+            }
+            return gesture;
         }
 
         String clueFor(Plan plan, int discoveredNow) {
@@ -131,8 +250,42 @@ final class NpcAgent {
         return CONTROL.matcher(line.substring(0, Math.min(line.length(), MAX_PHRASE))).replaceAll(" ").trim();
     }
 
+    /** The lead-in comes from DeepSeek. The controller supplies the actual turns. */
+    static String guideConfirmation(String line) {
+        Matcher end = SENTENCE_END.matcher(line);
+        String confirmation = end.find() ? line.substring(0, end.end()) : line;
+        return ESCORT_DIRECTIONS.matcher(words(confirmation)).find() ? "" : confirmation;
+    }
+
     private static String words(String input) {
         return PUNCTUATION.matcher(input.toLowerCase(Locale.ROOT).replace('ё', 'е')).replaceAll(" ").trim();
+    }
+
+    private static Pattern playerAddress() {
+        String aside = "(?:(?:эй|слушай|послушай|ну|пожалуйста|ладно|хорошо) )*";
+        StringBuilder names = new StringBuilder();
+        for (NpcDialogue.Actor actor : NpcDialogue.Actor.values()) {
+            if (names.length() > 0) names.append('|');
+            names.append(words(actor.displayName()));
+        }
+        return Pattern.compile("^" + aside + "(?:(?:" + names + ") )?" + aside);
+    }
+
+    static PlayerTone playerTone(String phrase) {
+        String unquoted = QUOTED_WORDS.matcher(clean(phrase)).replaceAll(" ");
+        Matcher sentences = SENTENCE.matcher(unquoted);
+        PlayerTone tone = PlayerTone.NORMAL;
+        while (sentences.find()) {
+            String spoken = ADDRESS.matcher(words(sentences.group(1))).replaceFirst("");
+            if (REPORTED_OR_PLAYFUL.matcher(spoken).find()) continue;
+            boolean question = sentences.group(2).contains("?");
+            if (!question && DIRECT_THREAT.matcher(spoken).find()) return PlayerTone.THREAT;
+            if (SPACE_REQUEST.matcher(spoken).find()) tone = PlayerTone.SPACE;
+            if (tone == PlayerTone.NORMAL && !question && APOLOGY_OR_WITHDRAWAL.matcher(spoken).find()) {
+                tone = PlayerTone.APOLOGY;
+            }
+        }
+        return tone;
     }
 
     private static boolean acceptsJump(String words, Action previous) {
@@ -142,8 +295,8 @@ final class NpcAgent {
     }
 
     static boolean permitsJump(String input, Action previous) {
-        String words = words(input);
-        return !NO_JUMP.matcher(words).find()
+        String words = words(QUOTED_WORDS.matcher(clean(input)).replaceAll(" "));
+        return !REPORTED_OR_PLAYFUL.matcher(words).find() && !NO_JUMP.matcher(words).find()
                 && (JUMP.matcher(words).find() || JUMP_PARAPHRASE.matcher(words).find() || acceptsJump(words, previous));
     }
 
