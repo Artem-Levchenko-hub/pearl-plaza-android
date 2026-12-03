@@ -242,7 +242,8 @@ final class Scene implements GLSurfaceView.Renderer {
         NpcMemory memory=new NpcMemory(name->npcNotes.getString(name,""),
                 (name,value)->npcNotes.edit().putString(name,value).apply());
         encounters=new NpcEncounters(npcs,new NpcDialogue(npcKeys),this::npcLineClear,
-                easterEggs,memory,()->NpcAgent.Story.fromBirthday(birthday.stage(),territoryMode),birthday::stage);
+                easterEggs,memory,()->NpcAgent.Story.fromBirthday(birthday.stage(),territoryMode),birthday::stage,
+                NpcPlaces.read(World.text(c,"npc-places.json")));
         clinic=new ClinicConversation(npcs);
         elephant=new SchoolElephant(world);
         chalkCircle=new ChalkCircle(world);

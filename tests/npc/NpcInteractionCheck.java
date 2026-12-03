@@ -39,6 +39,7 @@ final class NpcInteractionCheck {
     public static void main(String[] args) throws Exception {
         verifyActualPlayback();
         verifyEscort();
+        verifyDistrictEscort();
         verifyFleeingResidentCanReply();
         verifyGuideCanPassDenis();
         verifyGuideWaitsForAPath();
@@ -51,6 +52,69 @@ final class NpcInteractionCheck {
     private static String envelope(JSONObject content) {
         return new JSONObject().put("choices", new JSONArray().put(new JSONObject()
                 .put("finish_reason", "stop").put("message", new JSONObject().put("content", content.toString())))).toString();
+    }
+
+    private static void verifyDistrictEscort() throws Exception {
+        NpcPlaces places = NpcPlaces.read("""
+                [{"id":"apteka-one","name":"Добрая аптека","category":"pharmacy",
+                  "address":"улица Катерников, 18 к1","approaches":[[0,0,12,0]]},
+                 {"id":"apteka-two","name":"Добрая аптека","category":"pharmacy",
+                  "address":"улица Катерников, 18 к2","approaches":[[0,0,25,0]]}]
+                """);
+        Floor floor = new Floor();
+        NpcSystem npcs = new NpcSystem(floor);
+        NpcSystem.Actor guide = npcs.find(npcs.spawn(NpcSystem.Kind.HUMAN, 0f, 0f, 0f, 0));
+        float playerX = 1f, playerZ = -1f;
+        AtomicReference<JSONObject> sent = new AtomicReference<>();
+        NpcDialogue dialogue = new NpcDialogue(() -> "test-transport", (ignored, bytes) -> {
+            JSONObject request = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+            JSONObject turn = new JSONObject(request.getJSONArray("messages").getJSONObject(1).getString("content"));
+            sent.set(turn);
+            boolean walk = turn.getBoolean("escort_ready");
+            return envelope(new JSONObject().put("action", walk ? "guide" : "talk")
+                    .put("line", walk ? "Провожу, идём." : "Посмотрю, что есть на карте.")
+                    .put("egg", "none").put("hint", "").put("remember", "").put("gesture", "none"));
+        });
+        try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, floor::lineClear,
+                new EasterEggProgress(), new NpcMemory(), () -> new NpcAgent.Story(""), () -> null, places)) {
+            encounters.setRemoteEnabled(true, true);
+            require(encounters.hearPlayer(playerX, 0f, playerZ, "Где находится Добрая аптека?"), "district question accepted");
+            settle(encounters, playerX, playerZ);
+            JSONObject nearest = sent.get();
+            require(nearest.getJSONObject("district_place").getString("address").endsWith("18 к1")
+                    && nearest.getBoolean("point_available") && !nearest.getBoolean("escort_ready"),
+                    "a question supplies the nearest verified address without starting an escort");
+            NpcEncounters.Speech answer = encounters.pollSpokenReply();
+            require(answer != null, "the model's location reply is spoken");
+            answer.reportPlayback(1f);
+            encounters.update(.05f, playerX, 0f, playerZ, 0f, true, false);
+            require(npcs.guidance() == null, "a location answer alone cannot make the resident walk off");
+
+            require(encounters.hearPlayer(playerX, 0f, playerZ, "Проводи меня туда"), "a follow-up may refer to the resolved place");
+            settle(encounters, playerX, playerZ);
+            require(sent.get().getBoolean("escort_ready") && sent.get().isNull("available_hint"), "only the route-checked request offers guide");
+            NpcEncounters.Speech agreement = encounters.pollSpokenReply();
+            require(agreement != null && npcs.guidance() == null, "the resident waits for the agreement to play");
+            agreement.reportPlayback(1f);
+            encounters.update(.05f, playerX, 0f, playerZ, 0f, true, false);
+            require(npcs.guidance() != null && npcs.guidance().destination.z == 12f,
+                    "the real guide starts toward the same branch discussed with this resident");
+            boolean arrived = false;
+            for (int i = 0; i < 260; i++) {
+                npcs.step(.05f, playerX, 0f, guide.z - 1.3f, true);
+                NpcSystem.GuideView view = npcs.guidance();
+                if (view != null && view.caption.contains("у цели")) {
+                    arrived = true;
+                    break;
+                }
+            }
+            require(arrived && Math.abs(guide.z - 12f) < .7f, "the resident reaches the directory approach on foot");
+            require(encounters.hearPlayer(playerX, 0f, guide.z - 1.3f,
+                    "Проводи в Добрую аптеку на Катерников, 18 корпус 2"), "a different branch can be requested by address");
+            settle(encounters, playerX, guide.z - 1.3f);
+            require(sent.get().getJSONObject("district_place").getString("address").endsWith("18 к2")
+                    && sent.get().getBoolean("escort_ready"), "the exact house and corpus override the nearer branch");
+        }
     }
 
     private static void verifyActualPlayback() throws Exception {

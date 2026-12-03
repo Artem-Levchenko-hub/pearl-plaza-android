@@ -189,6 +189,7 @@ final class NpcAgent {
         final EasterEggCheckpoint hint;
         final Mood mood;
         final String activity, escortRequest, driveRequest;
+        final NpcPlaceTopic mapPlace;
         final int familiarity;
         final boolean jumpPossible, escortReady, driveReady;
 
@@ -215,8 +216,17 @@ final class NpcAgent {
                 NpcMemory.Snapshot memory, EasterEggCheckpoint assignedHint,
                 Mood mood, String activity, int familiarity, boolean jumpPossible, String escortRequest, boolean escortReady,
                 String driveRequest, boolean driveReady) {
+            this(phrase, story, discovered, hintGiven, hesitated, previous, memory, assignedHint,
+                    mood, activity, familiarity, jumpPossible, escortRequest, escortReady, driveRequest, driveReady, null);
+        }
+
+        Context(String phrase, Story story, int discovered, boolean hintGiven, boolean hesitated, Action previous,
+                NpcMemory.Snapshot memory, EasterEggCheckpoint assignedHint,
+                Mood mood, String activity, int familiarity, boolean jumpPossible, String escortRequest, boolean escortReady,
+                String driveRequest, boolean driveReady, NpcPlaceTopic mapPlace) {
             this.phrase = clean(phrase);
             this.story = story;
+            this.mapPlace = mapPlace;
             this.discovered = discovered;
             this.hintGiven = hintGiven;
             this.hesitated = hesitated;
@@ -232,7 +242,7 @@ final class NpcAgent {
             jumpRequested = permitsJump(this.phrase, previous);
             boolean travelRequested = !this.driveRequest.isEmpty() || !this.escortRequest.isEmpty();
             this.jumpPossible = mood == Mood.CALM && !travelRequested && jumpRequested && jumpPossible;
-            hint = mood == Mood.CALM && !travelRequested && !hintGiven && assignedHint != null
+            hint = mood == Mood.CALM && !travelRequested && mapPlace == null && !hintGiven && assignedHint != null
                     && (discovered & assignedHint.egg.bit) == 0 ? assignedHint : null;
         }
 
@@ -248,7 +258,7 @@ final class NpcAgent {
             if (gesture == Gesture.NONE || gesture == Gesture.SHAKE_HEAD) return true;
             if (mood != Mood.CALM) return false;
             if (gesture == Gesture.POINT) return escortRequest.isEmpty() && driveRequest.isEmpty()
-                    && (hint != null || Float.isFinite(story.targetX));
+                    && (hint != null || hasPointTarget());
             return gesture == Gesture.NOD || gesture == Gesture.WAVE;
         }
 
@@ -277,10 +287,14 @@ final class NpcAgent {
             if (plan.action == Action.GUIDE || plan.action == Action.DRIVE_TO) return Gesture.NONE;
             if (gesture == Gesture.POINT) {
                 boolean pointsAtClue = plan.egg != null || !plan.hint.isEmpty();
-                boolean hasTarget = pointsAtClue ? !clueFor(plan, discoveredNow).isEmpty() : Float.isFinite(story.targetX);
+                boolean hasTarget = pointsAtClue ? !clueFor(plan, discoveredNow).isEmpty() : hasPointTarget();
                 if (plan.action != Action.TALK || !hasTarget) return Gesture.NONE;
             }
             return gesture;
+        }
+
+        private boolean hasPointTarget() {
+            return mapPlace != null ? mapPlace.destination != null : Float.isFinite(story.targetX);
         }
 
         String clueFor(Plan plan, int discoveredNow) {
@@ -315,12 +329,15 @@ final class NpcAgent {
     }
 
     static NpcNavigation.Destination driveDestination(String phrase, BirthdayScenario.Stage stage) {
+        String request = driveTarget(phrase);
+        return request == null ? null : NpcNavigation.destination("проводи " + request, stage);
+    }
+
+    static String driveTarget(String phrase) {
         String request = driveWords(phrase);
         if (request == null || OTHER_TRANSPORT.matcher(request).find()) return null;
         Matcher qualifier = DRIVE_DIRECTIONS.matcher(request);
-        if (qualifier.find()) request = request.substring(0, qualifier.start());
-        // The district resolves named destinations and story markers through one dictionary.
-        return NpcNavigation.destination("проводи " + request, stage);
+        return qualifier.find() ? request.substring(0, qualifier.start()) : request;
     }
 
     private static String driveWords(String phrase) {

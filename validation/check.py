@@ -18,6 +18,7 @@ sources.extend(root/'app/src/main/java/ru/pearl/walk'/name for name in (
     'WaterSystem.java','SwimPose.java','BoatDialogue.java',
     'ChaseCamera.java','HeroVitals.java','ImpactEffects.java','ImpactAudio.java',
     'NpcSystem.java','NpcRagdoll.java','NpcAgent.java','NpcAgency.java','NpcDialogue.java','NpcMemory.java','NpcResidents.java','NpcNavigation.java',
+    'NpcPlaces.java','NpcPlaceTopic.java',
     'NpcDailyClip.java','NpcDailySite.java',
     'NpcMobility.java','NpcDriveNavigation.java',
     'TerritorySystem.java','CourierCyclist.java','CourierTerritories.java','BirthdayScenario.java',
@@ -42,7 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([jdk('javac'),'-encoding','UTF-8','-cp',str(jar),'-d',str(tmp),*map(str,sources)],cwd=root,check=True)
     for test in ('Check','MotionCheck','StrideCheck','MotionMetrics','FootCheck','GaitCheck','FrameClockCheck','RenderProfileCheck',
                  'RunReleaseCheck','RideCheck','RideNpcCheck','MotorcycleCheck','RideWaterCheck','NpcWaterMobilityCheck',
-                 'NpcMobilityCheck','ImpactEffectsCheck','ImpactAudioCheck',
+                 'NpcMobilityCheck','NpcPlazaGuideCheck','ImpactEffectsCheck','ImpactAudioCheck',
                  'CameraCheck','HeroVitalsCheck','InteriorCheck','RailContract','FenceClimbCheck',
                  'TerritoryCheck','BirthdayScenarioCheck','LiveCutsceneCheck','GrishaHallCheck','HallMovesCheck','HeroCombatSmoke',
                  'EasterEggProgressCheck','EasterEggCheckpointCheck','ClinicConversationCheck','HatShopCheck',
