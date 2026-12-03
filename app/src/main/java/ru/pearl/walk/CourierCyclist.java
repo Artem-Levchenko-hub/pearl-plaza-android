@@ -1,6 +1,6 @@
 package ru.pearl.walk;
 
-/** A courier temporarily rides a regular bicycle from the district fleet. */
+/** A mounted courier follows a circuit or uses a nearby district bicycle. */
 final class CourierCyclist {
     private static final float DETECT_RANGE = 8.5f;
     private static final float LUNGE_SECONDS = .38f;
@@ -10,7 +10,10 @@ final class CourierCyclist {
     private final RideSystem rides;
     private final NpcSystem npcs;
     private final NpcSystem.Environment ground;
+    private final GrishaMotorcycles.RoadPose patrolPose = new GrishaMotorcycles.RoadPose();
     private RideSystem.Vehicle bicycle;
+    private GrishaMotorcycles.Circuit patrol;
+    private double patrolTime;
     private int riderId = -1;
     private float originX, originZ, patrolAngle, warning, blockedFor, impactCooldown;
 
@@ -25,6 +28,23 @@ final class CourierCyclist {
         if (bicycle != null || !actor.canRide()) return false;
         bicycle = rides.reserveCourierBike(x, z, 9f);
         if (bicycle == null) return false;
+        beginRide(actor);
+        return true;
+    }
+
+    boolean mountPatrol(NpcSystem.Actor actor, RideSystem.Vehicle vehicle, GrishaMotorcycles.Circuit route) {
+        if (bicycle != null || !actor.canRide() || vehicle.courier) return false;
+        double phase = route.phaseAt(vehicle.x, vehicle.z, vehicle.heading);
+        if (!Double.isFinite(phase)) return false;
+        bicycle = vehicle;
+        bicycle.courier = true;
+        patrol = route;
+        patrolTime = phase;
+        beginRide(actor);
+        return true;
+    }
+
+    private void beginRide(NpcSystem.Actor actor) {
         riderId = actor.id;
         actor.onBicycle = true;
         originX = bicycle.x;
@@ -32,7 +52,6 @@ final class CourierCyclist {
         patrolAngle = bicycle.heading;
         warning = blockedFor = impactCooldown = 0f;
         follow(actor);
-        return true;
     }
 
     RideSystem.Vehicle bicycleFor(NpcSystem.Actor actor) {
@@ -45,13 +64,14 @@ final class CourierCyclist {
         if (actor != null) actor.onBicycle = false;
         rides.releaseCourierBike(bicycle);
         bicycle = null;
+        patrol = null;
         riderId = -1;
     }
 
     void step(float dt, Runner hero, boolean targetable, NpcSystem.HeroDamage damage) {
         if (bicycle == null) return;
         NpcSystem.Actor actor = npcs.find(riderId);
-        if (actor == null) {
+        if (actor == null || !bicycle.courier) {
             release();
             return;
         }
@@ -67,6 +87,10 @@ final class CourierCyclist {
         warning = seesHero ? Math.min(LUNGE_SECONDS, warning + dt) : 0f;
         boolean charging = seesHero && warning >= LUNGE_SECONDS;
         actor.aggression = seesHero ? Math.min(1f, warning / LUNGE_SECONDS) : 0f;
+        if (patrol != null) {
+            stepPatrol(dt, hero, actor, charging, damage);
+            return;
+        }
 
         float targetX = hero.x, targetZ = hero.z;
         if (!seesHero) {
@@ -100,9 +124,24 @@ final class CourierCyclist {
         }
     }
 
+    private void stepPatrol(float dt, Runner hero, NpcSystem.Actor actor, boolean charging, NpcSystem.HeroDamage damage) {
+        double next = patrolTime + dt;
+        patrol.place(next, patrolPose);
+        float previousSpeed = bicycle.speed;
+        boolean moved = rides.moveCourierBike(bicycle, patrolPose.x, patrolPose.z, patrolPose.heading, dt, hero);
+        if (moved) patrolTime = next >= patrol.duration ? next - patrol.duration : next;
+        bicycle.lean = moved ? patrolPose.lean : bicycle.lean * Math.max(0f, 1f - dt * 5f);
+        follow(actor);
+        if (charging && Math.max(previousSpeed, bicycle.speed) > .45f && reachesHero(hero)) {
+            damage.hit(14, bicycle.x, bicycle.z);
+            dismount(actor, hero, true, true);
+        }
+    }
+
     private boolean reachesHero(Runner hero) {
-        float x = bicycle.x + (float) Math.sin(bicycle.heading) * FRONT_REACH;
-        float z = bicycle.z - (float) Math.cos(bicycle.heading) * FRONT_REACH;
+        float reach = patrol == null ? FRONT_REACH : bicycle.model.length * .5f;
+        float x = bicycle.x + (float) Math.sin(bicycle.heading) * reach;
+        float z = bicycle.z - (float) Math.cos(bicycle.heading) * reach;
         return Math.hypot(hero.x - x, hero.z - z) < .62f &&
                 ground.lineClear(x, bicycle.y + .55f, z, hero.x, hero.y + .63f, hero.z);
     }
@@ -119,7 +158,8 @@ final class CourierCyclist {
         float side = (hero.x - bicycle.x) * cos + (hero.z - bicycle.z) * sin < 0f ? 1f : -1f;
         float alongHero = (hero.x - bicycle.x) * -sin + (hero.z - bicycle.z) * cos < 0f ? -.72f : .72f;
         for (int i = 0; i < 6; i++) {
-            float offset = side * (i % 2 == 0 ? .75f : -.75f);
+            float clearance = bicycle.model.width * .5f + .46f;
+            float offset = side * (i % 2 == 0 ? clearance : -clearance);
             float along = i < 2 ? (pursue ? alongHero : 0f) : i < 4 ? (pursue ? 0f : alongHero) : -alongHero;
             float x = bicycle.x + cos * offset - sin * along;
             float z = bicycle.z + sin * offset + cos * along;

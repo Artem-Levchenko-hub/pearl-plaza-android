@@ -1,5 +1,7 @@
 package ru.pearl.walk;
 
+import java.util.EnumSet;
+
 public final class TerritoryCheck {
     private static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
@@ -8,6 +10,8 @@ public final class TerritoryCheck {
     public static void main(String[] args) throws Exception {
         captureStages();
         bakedSites();
+        legacyTerritoriesKeepTheirProgress();
+        travellingCourierCanBlockAndDismount();
         bicycleThenFoot();
         warnWithoutTrapping();
     }
@@ -20,12 +24,13 @@ public final class TerritoryCheck {
         territories.defeat(site, 0);
         territories.defeat(site, 0);
         territories.defeat(site, 2);
-        check(territories.remaining(site) == 1, "one guard cannot count twice");
+        check(territories.remaining(site) == TerritorySystem.GUARDS - 2, "one guard cannot count twice");
 
         TerritorySystem restored = new TerritorySystem();
         restored.restore(territories.snapshot());
-        check(restored.remaining(site) == 1 && restored.remaining(1) == 3, "defeats restore by site and guard");
-        restored.defeat(site, 1);
+        check(restored.remaining(site) == TerritorySystem.GUARDS - 2 && restored.remaining(1) == TerritorySystem.GUARDS,
+                "defeats restore by site and guard");
+        for (int guard = 0; guard < TerritorySystem.GUARDS; guard++) restored.defeat(site, guard);
         check(restored.stage(site) == TerritorySystem.Stage.PAINT_HIDDEN, "last defeat unlocks the hidden paint");
         check(!restored.paint(site, true, 1f), "a sign needs collected paint");
         check(restored.pickUpPaint(site) && !restored.pickUpPaint(site), "paint is picked up once");
@@ -46,7 +51,16 @@ public final class TerritoryCheck {
         check(territories.pickUpPaint(ozon) && territories.paint(ozon, true, 2.4f), "Ozon is captured");
         check(territories.hasBirthdayTerritories() && territories.stage(1) == TerritorySystem.Stage.GUARDED,
                 "the birthday ending requires VkusVill and Ozon but is independent of Samokat");
-        System.out.println("Three-guard territory, isolated paint, hold cancellation and save/restore OK");
+        System.out.println("Territory capture, isolated paint, hold cancellation and save/restore OK");
+    }
+
+    private static void legacyTerritoriesKeepTheirProgress() {
+        TerritorySystem territories = new TerritorySystem();
+        // Old five-bit slots: VkusVill claimed, two Samokat guards down, Ozon paint in hand.
+        territories.restore(31 | (5 << 5) | (15 << 10));
+        check(territories.stage(0) == TerritorySystem.Stage.CAPTURED, "old claimed zones stay claimed");
+        check(territories.remaining(1) == 4, "old partial defeats carry over to the larger group");
+        check(territories.stage(2) == TerritorySystem.Stage.PAINT_READY, "old collected paint stays usable");
     }
 
     private static NpcSystem.Environment ground(World world, RideSystem rides) {
@@ -71,7 +85,7 @@ public final class TerritoryCheck {
 
     private static void bakedSites() throws Exception {
         World world = new World(new android.content.Context());
-        RideSystem rides = new RideSystem(world);
+        RideSystem rides = new RideSystem(world, CourierTerritories.parking(world));
         NpcSystem.Environment ground = ground(world, rides);
         NpcSystem npcs = new NpcSystem(ground);
         CourierTerritories couriers = new CourierTerritories(world, npcs, rides, ground);
@@ -82,21 +96,80 @@ public final class TerritoryCheck {
             check(ground.canOccupy(site.paintX, site.paintZ, .25f, ground.floor(site.paintX, site.paintZ)),
                     "clear paint pickup at " + site.name);
             hero.x = site.x;
-            hero.z = site.z + 20f;
+            hero.z = site.z + 14f;
             hero.y = ground.floor(hero.x, hero.z);
             couriers.update(.02f, hero, true, false, (damage, x, z) -> { });
-            int onFoot = 0, onBike = 0;
+            int onFoot = 0, mounted = 0;
+            EnumSet<RideSystem.Kind> kinds = EnumSet.noneOf(RideSystem.Kind.class);
+            RideSystem.Vehicle[] group = new RideSystem.Vehicle[4];
             for (int slot = 0; slot < NpcSystem.CAPACITY; slot++) {
                 NpcSystem.Actor rival = npcs.actorAt(slot);
                 if (rival == null) continue;
-                if (rival.onBicycle) onBike++;
-                else onFoot++;
+                RideSystem.Vehicle ride = couriers.bicycleFor(rival);
+                if (ride == null) onFoot++;
+                else {
+                    check(mounted < group.length, "courier budget exhausted");
+                    group[mounted++] = ride;
+                    kinds.add(ride.kind);
+                }
             }
-            check(onFoot == 2 && onBike == 1, "three active guards and one rider at " + site.name);
+            check(onFoot == 2 && mounted == 4 && kinds.equals(EnumSet.of(RideSystem.Kind.BICYCLE,
+                    RideSystem.Kind.SCOOTER, RideSystem.Kind.MOTORCYCLE)), "six guards on foot and in mixed traffic at " + site.name);
+            float[] travelled = new float[group.length], x = new float[group.length], z = new float[group.length];
+            for (int frame = 0; frame < 1200; frame++) {
+                for (int rider = 0; rider < group.length; rider++) {
+                    x[rider] = group[rider].x;
+                    z[rider] = group[rider].z;
+                }
+                couriers.update(.05f, hero, true, false, (damage, hitX, hitZ) -> { });
+                for (int rider = 0; rider < group.length; rider++) {
+                    RideSystem.Vehicle ride = group[rider];
+                    check(ride.courier && TerritorySystem.nearest(ride.x, ride.z, TerritorySystem.ACTIVE_RANGE) == i,
+                            "a rider crossed the zone border at " + site.name);
+                    float step = (float) Math.hypot(ride.x - x[rider], ride.z - z[rider]);
+                    check(step <= ride.kind.topSpeed * .05f + .035f, "no rider teleports along a route");
+                    travelled[rider] += step;
+                }
+            }
+            for (float metres : travelled) check(metres > 100f, "a courier stalled on the route at " + site.name + " at " + metres + " m");
         }
         couriers.update(.02f, hero, false, false, (damage, x, z) -> { });
         for (int i = 0; i < NpcSystem.CAPACITY; i++) check(npcs.actorAt(i) == null, "disabling the mode releases guards");
-        System.out.println("All three baked sites have accessible paint, a sign, two foot guards and one cyclist");
+        System.out.println("All three sites have two foot guards and four working patrol riders confined to their own zones");
+    }
+
+    private static void travellingCourierCanBlockAndDismount() throws Exception {
+        World world = new World(new android.content.Context());
+        RideSystem rides = new RideSystem(world, CourierTerritories.parking(world));
+        NpcSystem.Environment ground = ground(world, rides);
+        NpcSystem npcs = new NpcSystem(ground);
+        CourierTerritories couriers = new CourierTerritories(world, npcs, rides, ground);
+        Runner denis = new Runner(world);
+        TerritorySystem.Site site = TerritorySystem.site(1);
+        denis.x = site.x;
+        denis.z = site.z + 14f;
+        denis.y = ground.floor(denis.x, denis.z);
+        couriers.update(.02f, denis, true, true, (damage, x, z) -> { });
+        RideSystem.Vehicle roadBike = null;
+        for (int slot = 0; slot < NpcSystem.CAPACITY; slot++) {
+            NpcSystem.Actor actor = npcs.actorAt(slot);
+            if (actor == null) continue;
+            RideSystem.Vehicle ride = couriers.bicycleFor(actor);
+            if (ride != null && ride.model == RideSystem.Model.SPORT_MOTORCYCLE) roadBike = ride;
+        }
+        check(roadBike != null, "Samokat's road motorcycle starts with a rider");
+        denis.x = roadBike.x + 5.1f * (float) Math.sin(roadBike.heading);
+        denis.z = roadBike.z - 5.1f * (float) Math.cos(roadBike.heading);
+        denis.y = ground.floor(denis.x, denis.z);
+        int[] hits = {0};
+        for (int frame = 0; frame < 70 && roadBike.courier; frame++) {
+            couriers.update(.04f, denis, true, true, (damage, x, z) -> hits[0]++);
+            check(roadBike.gap2(denis.x, denis.z) >= .28f * .28f,
+                    "a patrol yields to the runner's collision shape instead of driving through it");
+        }
+        check(!roadBike.courier && hits[0] == 1, "the road motorcycle can hit once and its courier dismounts");
+        RideCheck.atDoor(world, denis, roadBike);
+        check(rides.interact(denis) && rides.active == roadBike, "the unoccupied patrol vehicle is rideable");
     }
 
     private static void bicycleThenFoot() throws Exception {

@@ -612,43 +612,63 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     private void showNpcSettings(){
+        AlertDialog from=panel;
+        keyWork.execute(()->{
+            boolean saved=scene.npcKeys.hasKey();
+            runOnUiThread(()->{
+                if(!active||isFinishing()||isDestroyed()||panel!=null&&panel!=from)return;
+                if(!saved){showNpcKeyEntry();return;}
+                boolean connected=getPreferences(MODE_PRIVATE).getBoolean("npcAgentSpeech",false);
+                openPanel(new AlertDialog.Builder(this).setTitle("DeepSeek V4 Flash")
+                    .setMessage(connected?"Подключён через AITunnel. Игра использует сохранённый ключ."
+                            :"Ключ сохранён. Можно подключить DeepSeek одним нажатием.")
+                    .setPositiveButton(connected?"К игре":"Подключить",(d,id)->{if(!connected)setNpcRemote(true);})
+                    .setNeutralButton("Заменить ключ",(d,id)->showNpcKeyEntry())
+                    .setNegativeButton("Удалить ключ",(d,id)->deleteNpcKey()).create());
+            });
+        });
+    }
+
+    private void deleteNpcKey(){
+        setNpcRemote(false);
+        keyWork.execute(()->{
+            boolean removed=scene.npcKeys.clear();
+            runOnUiThread(()->{if(!isDestroyed())Toast.makeText(this,removed?"Ключ удалён":"Не удалось удалить ключ",Toast.LENGTH_SHORT).show();});
+        });
+    }
+
+    private void showNpcKeyEntry(){
         EditText input=new EditText(this);
-        input.setHint("Новый ключ AITunnel");
+        input.setHint("Ключ AITunnel");
         input.setSingleLine(true);
         input.setSaveEnabled(false);
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("DeepSeek V4 Flash через AITunnel")
-            .setMessage("Прохожие разговаривают и без ключа. После настройки DeepSeek получает вымышленное имя, игровые сведения и текст нескольких реплик для свободного разговора. Микрофон распознаёт речь на устройстве.\n\n"
-                    + "Ключ сохраняется в Android Keystore. Оставь поле пустым, чтобы использовать уже сохранённый ключ.")
+            .setMessage("Введите ключ один раз. При подключении DeepSeek получает вымышленное имя, игровые сведения и текст нескольких реплик. Микрофон распознаёт речь на устройстве.")
             .setView(input)
             .setPositiveButton("Подключить",null)
-            .setNeutralButton("Удалить ключ",(d,id)->{
-                setNpcRemote(false);
-                keyWork.execute(()->{
-                    boolean removed=scene.npcKeys.clear();
-                    runOnUiThread(()->{if(!isDestroyed())Toast.makeText(this,removed?"Ключ удалён":"Не удалось удалить ключ",Toast.LENGTH_SHORT).show();});
-                });
-            })
             .setNegativeButton("Закрыть",null).create();
         openPanel(dialog);
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            String key=input.getText().toString();
-            boolean useSaved=key.trim().isEmpty();
+            String key=input.getText().toString().trim();
+            if(key.isEmpty()){input.setError("Введите ключ AITunnel");return;}
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(false);
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
             dialog.setCancelable(false);
             keyWork.execute(()->{
-                boolean usable=useSaved?scene.npcKeys.load()!=null:scene.npcKeys.save(key);
+                boolean usable=scene.npcKeys.save(key);
                 runOnUiThread(()->{
+                    if(usable){
+                        if(isDestroyed())getPreferences(MODE_PRIVATE).edit().putBoolean("npcAgentSpeech",true).apply();
+                        else setNpcRemote(true);
+                    }
                     if(isDestroyed()||!dialog.isShowing())return;
-                    if(usable){input.getText().clear();setNpcRemote(true);dialog.dismiss();return;}
+                    if(usable){input.getText().clear();dialog.dismiss();return;}
                     dialog.setCancelable(true);
                     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
-                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setEnabled(true);
                     dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
-                    input.setError(useSaved?"Сохранённого ключа нет. Введите ключ.":"Ключ не сохранён. Проверьте формат.");
+                    input.setError("Ключ не сохранён. Проверьте формат.");
                 });
             });
         });
@@ -910,6 +930,11 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         SharedPreferences prefs=getPreferences(MODE_PRIVATE);
         boolean online=prefs.getBoolean("npcAgentSpeech",false);
         scene.encounters.setRemoteEnabled(online,online);
+        if(!prefs.contains("npcAgentSpeech"))keyWork.execute(()->{
+            if(scene.npcKeys.hasKey())runOnUiThread(()->{
+                if(active&&!isFinishing()&&!isDestroyed()&&!prefs.contains("npcAgentSpeech"))setNpcRemote(true);
+            });
+        });
         if(Build.VERSION.SDK_INT>=29)stopThermal=ThermalApi29.start(this);
         refreshDisplay();applyProfile();nextFrame();
     }

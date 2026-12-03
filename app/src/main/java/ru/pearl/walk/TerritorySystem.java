@@ -4,8 +4,8 @@ package ru.pearl.walk;
 final class TerritorySystem {
     enum Stage { GUARDED, PAINT_HIDDEN, PAINT_READY, CAPTURED }
 
-    static final int GUARDS = 3;
-    static final float ACTIVE_RANGE = 34f;
+    static final int GUARDS = 6;
+    static final float ACTIVE_RANGE = 86f;
     static final float INTERACT_RANGE = 1.7f;
     static final String CAPTURED_NAME = "Яндекс Лавка";
     static final int CAPTURED_COLOR = 0xff237fef;
@@ -41,6 +41,7 @@ final class TerritorySystem {
     private static final int CLAIMED = HAS_PAINT << 1;
     private static final int SITE_MASK = DEFEATED | HAS_PAINT | CLAIMED;
     private static final int SITE_BITS = GUARDS + 2;
+    private static final int SAVE_MARK = 1 << 30;
     private static final float PAINT_SECONDS = 2.4f;
 
     private volatile int progress;
@@ -72,18 +73,26 @@ final class TerritorySystem {
         return true;
     }
 
-    int snapshot() { return progress; }
+    int snapshot() { return SAVE_MARK | progress; }
 
     void restore(int saved) {
         int clean = 0;
         for (int i = 0; i < count(); i++) {
-            int bits = (saved >>> (i * SITE_BITS)) & SITE_MASK;
+            int bits = (saved & SAVE_MARK) != 0 ? (saved >>> (i * SITE_BITS)) & SITE_MASK : legacySite(saved, i);
             if ((bits & DEFEATED) != DEFEATED) bits &= DEFEATED;
             if ((bits & HAS_PAINT) == 0) bits &= ~CLAIMED;
             clean |= bits << (i * SITE_BITS);
         }
         progress = clean;
         cancelPaint();
+    }
+
+    private static int legacySite(int saved, int site) {
+        int previous = (saved >>> (site * 5)) & 31;
+        int defeated = previous & 7;
+        if (defeated < 7) return defeated;
+        // Territories already cleared in older saves stay cleared.
+        return DEFEATED | ((previous & 24) << (GUARDS - 3));
     }
 
     private int state(int site) { return (progress >>> (site * SITE_BITS)) & SITE_MASK; }

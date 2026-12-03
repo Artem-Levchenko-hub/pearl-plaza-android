@@ -115,8 +115,8 @@ android {
         applicationId 'ru.pearl.walk'
         minSdk 23
         targetSdk 35
-        versionCode 59
-        versionName '0.7.39-voices-and-residents'
+        versionCode 60
+        versionName '0.7.40-courier-patrols'
         ndk {
             abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
         }

@@ -269,9 +269,13 @@ final class RideSystem {
     private static final float[] EXIT_ACROSS={-1,1,-1,1,0,0};
     private static final float[] EXIT_ALONG={0,0,.32f,.32f,1,-1};
 
-    RideSystem(World w){
+    RideSystem(World w){this(w,new World.VehicleSpawn[0]);}
+
+    RideSystem(World w,World.VehicleSpawn[] courierParking){
         world=w;
-        World.VehicleSpawn[] parking=GrishaMotorcycles.parking(w);
+        World.VehicleSpawn[] grishaParking=GrishaMotorcycles.parking(w);
+        World.VehicleSpawn[] parking=Arrays.copyOf(grishaParking,grishaParking.length+courierParking.length);
+        System.arraycopy(courierParking,0,parking,grishaParking.length,courierParking.length);
         vehicles=new Vehicle[LEGACY_VEHICLES+w.vehicleSpawns.length+parking.length];
         cellHeads=new Vehicle[w.columns*w.rows];neighbors=new Vehicle[vehicles.length];
         drifting=new Vehicle[vehicles.length];
@@ -450,6 +454,11 @@ final class RideSystem {
         return closest;
     }
 
+    Vehicle availableCourierRide(int id){
+        Vehicle v=byId.get(id);
+        return v!=null&&v!=active&&v.placed&&!v.courier&&!v.drifting()?v:null;
+    }
+
     boolean moveCourierBike(Vehicle bike,float x,float z,float heading,float dt){
         return moveCourierBike(bike,x,z,heading,dt,null);
     }
@@ -469,16 +478,19 @@ final class RideSystem {
                     bike.gap2(pedestrian.x,pedestrian.z,px,pz,angle)<.28f*.28f;
             if(overlaps||!fitsAt(bike,px,pz,angle,sweepGround)){
                 bike.speed=bike.steer=0;
+                if(bike.kind==Kind.MOTORCYCLE)bike.brakeLight=1f;
                 return false;
             }
             sweepGround.copyFrom(candidateGround);
         }
         bike.x=x;bike.z=z;bike.heading=wrap(heading);bike.setGround(sweepGround);
-        bike.speed=distance/dt;
+        float nextSpeed=distance/dt;
+        if(bike.kind==Kind.MOTORCYCLE)bike.brakeLight=nextSpeed<bike.speed-1.5f*dt?1f:0f;
+        bike.speed=nextSpeed;
         float steer=distance<.002f?0:(float)Math.atan(turn*bike.kind.wheelbase/distance);
         bike.steer=approach(bike.steer,Math.max(-bike.kind.maxSteer,Math.min(bike.kind.maxSteer,steer)),2.9f*dt);
-        bike.spin=wrap(bike.spin-distance/bike.model.radius);
-        bike.pedal=wrap(bike.pedal+distance*1.58f);
+        bike.rollWheels(distance);
+        if(bike.kind==Kind.BICYCLE)bike.pedal=wrap(bike.pedal+distance*1.58f);
         return true;
     }
 
@@ -1358,7 +1370,7 @@ final class RideSystem {
             return pose;
         }
         if(v.kind==Kind.SCOOTER){
-            scooterPose(v);
+            scooterPose(v,world,pose);
             return pose;
         }
         if(v.kind==Kind.MOTORCYCLE){
@@ -1382,7 +1394,7 @@ final class RideSystem {
         return pose;
     }
 
-    private void scooterPose(Vehicle v){
+    static void scooterPose(Vehicle v,World world,float[] pose){
         float stopped=Math.max(0,1-Math.abs(v.speed)/1.1f);
         float groundBlend=Math.max(stopped,Math.max(v.kickBlend,v.backBlend));
         float roll=v.lean,grade=v.grade,sole=FootPlacement.sole(0);

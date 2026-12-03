@@ -1,5 +1,8 @@
 package ru.pearl.walk;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.Set;
@@ -226,6 +229,34 @@ public final class NpcAgentCheck {
         }
     }
 
+    private static void streetRepopulationCyclesThroughEveryResident() throws Exception {
+        NpcSystem npcs = new NpcSystem(new Floor());
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        try (DataOutputStream route = new DataOutputStream(data)) {
+            route.writeInt(0x4e505231);
+            route.writeShort(1);
+            route.writeByte(2);
+            route.writeFloat(-10f);
+            route.writeFloat(0f);
+            route.writeFloat(10f);
+            route.writeFloat(0f);
+        }
+        npcs.loadStreetRoutes(new ByteArrayInputStream(data.toByteArray()));
+
+        Set<NpcDialogue.Actor> visited = new HashSet<>();
+        for (int visit = 0; visit < 13; visit++) {
+            for (int frame = 0; frame < 8; frame++) npcs.step(.1f, 0f, 0f, 22f, true);
+            NpcSystem.Actor resident = npcs.actorAt(0);
+            check(resident != null, "the same street repopulates on each visit");
+            NpcDialogue.Actor profile = NpcDialogue.Actor.forIndex(resident.dialoguePersona);
+            check(visited.add(profile), "the street should use all thirteen residents before repeating " + profile);
+            npcs.step(.1f, 0f, 0f, 22f, true);
+            check(NpcDialogue.Actor.forIndex(resident.dialoguePersona) == profile, "a live resident keeps their identity");
+            for (int frame = 0; frame < 8; frame++) npcs.step(.1f, 0f, 0f, 180f, true);
+            check(npcs.actorAt(0) == null, "a resident outside the street streaming range is recycled");
+        }
+    }
+
     private static void anOrdinaryQuestionCanMentionAnEasterEggTopic() throws Exception {
         Floor map = new Floor();
         NpcSystem npcs = new NpcSystem(map);
@@ -243,11 +274,11 @@ public final class NpcAgentCheck {
         });
         try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear)) {
             encounters.setRemoteEnabled(true, true);
-            check(remote(encounters, "Где живут слоны?", "Слоны живут в Азии").startsWith("Борис"),
+            check(remote(encounters, "Где живут слоны?", "Слоны живут в Азии").startsWith("Мира"),
                     "an ordinary real-world question reaches the model and the factual line is preserved");
             JSONObject request = sent.get();
-            check(request.getString("resident").equals("Борис") && request.getString("routine").contains("фонар")
-                    && request.getString("manner").contains("Короткие"), "the model sees the resident's personal context");
+            check(request.getString("resident").equals("Мира") && request.getString("routine").contains("канала")
+                    && request.getString("manner").contains("внимательная"), "the model sees the resident's personal context");
         }
         check(NpcDialogue.parsePlan(envelope("{\"action\":\"talk\",\"egg\":\"none\",\"tone\":\"plain\",\"line\":\"56.\"}")) != null,
                 "a numeric answer is accepted for speech");
@@ -260,6 +291,7 @@ public final class NpcAgentCheck {
         onlinePlansHaveContextAndCannotAddClues();
         acceptedRepliesSurviveTransientCaptions();
         eachLiveResidentHasABiography();
+        streetRepopulationCyclesThroughEveryResident();
         anOrdinaryQuestionCanMentionAnEasterEggTopic();
         check(NpcAgent.local(new NpcAgent.Context("Я здесь впервые, что интересного у вас посмотреть?", "", 0,
                 false, false, NpcAgent.Action.TALK)).action == NpcAgent.Action.HINT,

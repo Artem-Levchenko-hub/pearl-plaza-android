@@ -126,13 +126,17 @@ final class GrishaMotorcycles {
         return a + (b - a) * fraction;
     }
 
-    static final class Bike {
+    static class RoadPose {
+        float x, z, heading, spin, rearSpin, lean, steer, rev;
+    }
+
+    static final class Bike extends RoadPose {
         final int variant, paint;
         final boolean running;
         final float jacket;
         private final Circuit circuit;
         private final double phase;
-        float x, y, z, heading, spin, rearSpin, lean, steer, rev;
+        float y;
 
         private Bike(int seed, Circuit circuit, double phase) {
             this.circuit = circuit;
@@ -145,12 +149,12 @@ final class GrishaMotorcycles {
     }
 
     /** Rounded road corners with a speed profile constrained by braking and corner grip. */
-    private static final class Circuit {
+    static final class Circuit {
         private static final int TURN_STEPS = 10;
         private static final float ACCEL = 2.40f, BRAKE = 3.05f, LATERAL_ACCEL = 3.60f;
         private final Node[] nodes;
         private final float speedLimit, distance;
-        private final double duration;
+        final double duration;
 
         Circuit(float speedLimit, float trim, float[][] waypoints) {
             this.speedLimit = speedLimit;
@@ -218,7 +222,27 @@ final class GrishaMotorcycles {
             }
         }
 
-        void place(double seconds, Bike bike) {
+        double phaseAt(float x, float z, float heading) {
+            float directionX = (float) Math.sin(heading), directionZ = -(float) Math.cos(heading);
+            float best = .09f * .09f;
+            double phase = Double.NaN;
+            for (int i = 0; i < nodes.length; i++) {
+                Node a = nodes[i], b = nodes[(i + 1) % nodes.length];
+                if (a.dx * directionX + a.dz * directionZ < .84f) continue;
+                float dx = b.x - a.x, dz = b.z - a.z;
+                float span2 = dx * dx + dz * dz;
+                float t = Math.max(0f, Math.min(1f, ((x - a.x) * dx + (z - a.z) * dz) / span2));
+                float missX = x - (a.x + t * dx), missZ = z - (a.z + t * dz);
+                float miss2 = missX * missX + missZ * missZ;
+                if (miss2 >= best) continue;
+                best = miss2;
+                float speed = (float) Math.sqrt(mix(a.speed * a.speed, b.speed * b.speed, t));
+                phase = a.time + 2f * t * (float) Math.sqrt(span2) / (a.speed + speed);
+            }
+            return phase;
+        }
+
+        void place(double seconds, RoadPose bike) {
             double laps = Math.floor(seconds / duration), time = seconds - laps * duration;
             int low = 0, high = nodes.length;
             while (high - low > 1) {

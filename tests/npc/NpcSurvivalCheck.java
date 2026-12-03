@@ -237,7 +237,8 @@ final class NpcSurvivalCheck {
             int idleReads = clockReads.get();
             check(!encounters.hasVoiceListener(0f, 0f, 0f), "a rival cannot be the voice listener");
             npcs.spawn(NpcSystem.Kind.HUMAN, 4.2f, 0f, 0f, 1);
-            npcs.spawn(NpcSystem.Kind.HUMAN, -3.1f, 0f, 0f, 0);
+            NpcSystem.Actor nearest = npcs.find(npcs.spawn(NpcSystem.Kind.HUMAN, -3.1f, 0f, 0f, 0));
+            NpcDialogue.Actor resident = NpcDialogue.Actor.forIndex(nearest.dialoguePersona);
             check(encounters.hasVoiceListener(0f, 0f, 0f) && !encounters.hasVoiceListener(0f, 1.3f, 0f)
                     && !encounters.hasVoiceListener(0f, 0f, -6f), "voice listener requires a living NPC within five metres on the same level");
             map.wall = true;
@@ -253,7 +254,7 @@ final class NpcSurvivalCheck {
                 NpcEncounters.Speech line = encounters.speech();
                 if (line != null && !captions.contains(line.caption)) captions.add(line.caption);
             }
-            check(captions.size() == 1 && captions.get(0).startsWith("Мира") && captions.get(0).endsWith("Привет.")
+            check(captions.size() == 1 && captions.get(0).startsWith(resident.displayName()) && captions.get(0).endsWith(resident.greeting)
                     && !captions.toString().contains(privateMarker) && clockReads.get() == idleReads && requests.get() == 0,
                     "only the addressed NPC gives the local reply even with ambient online replies enabled");
         }

@@ -164,7 +164,7 @@ final class Scene implements GLSurfaceView.Renderer {
     private int requestedFps=60;
     volatile int frames;
     Scene(Context c,World w)throws Exception {
-        context=c;world=w;runner=new Runner(w);rides=new RideSystem(w);yaw=w.spawnYaw;
+        context=c;world=w;runner=new Runner(w);rides=new RideSystem(w,CourierTerritories.parking(w));yaw=w.spawnYaw;
         roofHay=new RoofHaySite(w);
         web=new WebSwing(c,w);
         motorcycles=new GrishaMotorcycles(w);
@@ -215,12 +215,7 @@ final class Scene implements GLSurfaceView.Renderer {
         try(InputStream in=c.getAssets().open("pedestrian-routes.bin")){npcs.loadStreetRoutes(in);}
         birthday=new BirthdayScenario(npcs);
         vladCrowd=new VladCrowd(npcs);
-        if(w.interiorAt(inventory.pickupX,inventory.pickupZ)){
-            npcs.spawn(NpcSystem.Kind.HUMAN,-54.0f,452.6f,.3f,0);
-            npcs.spawn(NpcSystem.Kind.HUMAN,-45.5f,438.2f,2.2f,1);
-            npcs.spawn(NpcSystem.Kind.HUMAN,-64.4f,420.5f,-1.4f,2);
-            npcs.spawn(NpcSystem.Kind.HUMAN,-45.2f,466.0f,2.6f,3);
-        }
+        if(w.interiorAt(inventory.pickupX,inventory.pickupZ))npcs.enablePlazaCrowd();
         bladeOcclusion=(x,z,radius,y)->{
             if(rides.vehicleSolidAt(x,z,radius,y))return true;
             if(!w.solidAt(x,z,radius,y))return false;

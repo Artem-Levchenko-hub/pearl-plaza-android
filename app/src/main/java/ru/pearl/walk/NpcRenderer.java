@@ -342,7 +342,7 @@ final class NpcRenderer {
             boolean nurse = a.kind == NpcSystem.Kind.STORY && a.appearance == ClinicConversation.NURSE_APPEARANCE;
             boolean spectator = a.storySpectator >= 0;
             int pedestrian = spectator ? VladCrowd.model(a.storySpectator)
-                    : a.kind == NpcSystem.Kind.HUMAN ? a.appearance - NpcSystem.STREET_APPEARANCE : -1;
+                    : a.kind == NpcSystem.Kind.HUMAN ? a.pedestrianModel() : -1;
             float dx = a.x - eyeX, dz = a.z - eyeZ;
             boolean detailedPedestrian = pedestrian >= 0 && pedestrian < pedestrianCounts.length
                     && (spectator || dx * dx + dz * dz <= PEDESTRIAN_DETAIL_DISTANCE_SQUARED);
@@ -610,7 +610,7 @@ final class NpcRenderer {
             glUniform1f(seryogaGripUniform, hallExtra[4]);
         }
         RideSystem.Vehicle bicycle = scene.couriers.bicycleFor(actor);
-        if (bicycle != null) setBicyclePose(bicycle, scene.world, style);
+        if (bicycle != null) setCourierRidePose(bicycle, scene.world, style);
         if (markSeat > 0f) setMarkSeat(style, markSeat);
         SeryogaStaging staging = scene.seryogaStaging;
         if (actor.id == staging.passerId && staging.armWeight > 0f && !actor.reactingToImpact())
@@ -817,8 +817,10 @@ final class NpcRenderer {
         return t * t * (3f - 2f * t);
     }
 
-    private void setBicyclePose(RideSystem.Vehicle bicycle, World world, Style style) {
-        BikeRig.pose(bicycle, world, grips);
+    private void setCourierRidePose(RideSystem.Vehicle vehicle, World world, Style style) {
+        if (vehicle.kind == RideSystem.Kind.MOTORCYCLE) MotorcycleRig.pose(vehicle, world, grips);
+        else if (vehicle.kind == RideSystem.Kind.SCOOTER) RideSystem.scooterPose(vehicle, world, grips);
+        else BikeRig.pose(vehicle, world, grips);
         float seat = grips[9] + .90f;
         float rear = grips[10];
         pose[0] -= rear * pose[4];

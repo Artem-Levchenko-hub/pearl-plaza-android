@@ -31,7 +31,11 @@ final class NpcSystem {
     private static final int MAX_STREET = 8;
     private static final float STREET_NEAR = 12f, STREET_FAR = 60f, STREET_REMOVE = 80f;
     private static final float STREET_DRIFT = .44f;
-    static final int MAX_COURIERS = 3;
+    private static final float[][] PLAZA_PEDESTRIANS = {
+            {-54.0f, 452.6f, .3f}, {-45.5f, 438.2f, 2.2f},
+            {-64.4f, 420.5f, -1.4f}, {-45.2f, 466.0f, 2.6f}
+    };
+    static final int MAX_COURIERS = TerritorySystem.GUARDS;
     static final int MAX_STORY = 8;
     static final int GRISHA_APPEARANCE = 6;
     static final int ARTEM_APPEARANCE = 7;
@@ -136,6 +140,8 @@ final class NpcSystem {
         private float descentRecovery;
 
         boolean livingHuman() { return id >= 0 && kind == Kind.HUMAN && health > 0; }
+
+        int pedestrianModel() { return (dialoguePersona + 1) % STREET_MODELS; }
 
         boolean readyToTalk() {
             return livingHuman() && !reactingToImpact() && dangerId < 0 && heightMove == null && descentRecovery == 0f
@@ -292,13 +298,14 @@ final class NpcSystem {
     private final World.Footprint carFootprint = new World.Footprint(), carSweep = new World.Footprint();
     private final World.Contact carContact = new World.Contact(), walkContact = new World.Contact();
     private final float[] carShiftX = new float[CAPACITY], carShiftZ = new float[CAPACITY];
-    private int nextId;
+    private int nextId, nextResident;
     private int noiseRevision, previousHalf;
     private float noiseX, noiseY, noiseZ, noiseRadius, noiseTime;
     private boolean previousHero, previousGrounded;
     private StreetRoute[] streets = new StreetRoute[0];
     private StreetRoute benchRoute;
     private float streetRefresh;
+    private int[] plazaResidents;
 
     NpcSystem(Environment environment) {
         this(environment, null);
@@ -353,6 +360,12 @@ final class NpcSystem {
         streetRefresh = 0f;
     }
 
+    void enablePlazaCrowd() {
+        if (plazaResidents != null) return;
+        plazaResidents = new int[PLAZA_PEDESTRIANS.length];
+        java.util.Arrays.fill(plazaResidents, -1);
+    }
+
     /** Returns a stable ID, or -1 if the location or kind cannot be spawned. Heading zero faces -Z. */
     int spawn(Kind kind, float x, float z, float heading, int appearance) {
         if (kind == null || !finite(x) || !finite(z) || !finite(heading) || nextId < 0) return -1;
@@ -373,12 +386,12 @@ final class NpcSystem {
 
         slot.id = nextId++;
         slot.kind = kind;
-        int persona = appearance % MAX_HUMANS;
-        if (persona < 0) persona += MAX_HUMANS;
         if (kind == Kind.HUMAN) {
+            int persona = nextResident;
             while ((occupiedPersonas & (1 << persona)) != 0) persona = (persona + 1) % MAX_HUMANS;
+            slot.dialoguePersona = persona;
+            nextResident = (persona + 1) % MAX_HUMANS;
         }
-        slot.dialoguePersona = persona;
         slot.street = null;
         slot.appearance = appearance;
         slot.x = slot.homeX = slot.goalX = x;
@@ -1067,6 +1080,7 @@ final class NpcSystem {
             } else if (a.street != benchRoute) count++;
         }
         streetRefresh = count >= MAX_STREET ? .55f : .17f;
+        refreshPlazaCrowd(heroX, heroZ);
         if (benchRoute.actor < 0) {
             float distance = distance2(heroX, heroZ, benchRoute.x, benchRoute.z);
             if (distance >= 8f * 8f && distance <= 42f * 42f) spawnStreet(benchRoute, 2, 1);
@@ -1090,6 +1104,21 @@ final class NpcSystem {
         int direction = (nextId & 1) == 0 ? 1 : -1;
         int target = choice.seed + (direction > 0 ? 2 : 0);
         spawnStreet(choice, target, direction);
+    }
+
+    private void refreshPlazaCrowd(float heroX, float heroZ) {
+        if (plazaResidents == null) return;
+        for (int i = 0; i < plazaResidents.length; i++) {
+            Actor resident = find(plazaResidents[i]);
+            if (resident != null) {
+                if (!resident.reactingToImpact() && distance2(heroX, heroZ, resident.x, resident.z) > STREET_REMOVE * STREET_REMOVE)
+                    resident.id = plazaResidents[i] = -1;
+                continue;
+            }
+            float[] point = PLAZA_PEDESTRIANS[i];
+            if (distance2(heroX, heroZ, point[0], point[1]) <= STREET_FAR * STREET_FAR)
+                plazaResidents[i] = spawn(Kind.HUMAN, point[0], point[1], point[2], i);
+        }
     }
 
     private void spawnStreet(StreetRoute choice, int target, int direction) {

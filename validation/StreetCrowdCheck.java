@@ -107,7 +107,7 @@ final class StreetCrowdCheck {
                     if (step == 0) stopped++;
                     prior[0] = a.x;
                     prior[1] = a.z;
-                    appearanceMask |= 1<<(a.appearance-NpcSystem.STREET_APPEARANCE);
+                    appearanceMask |= 1 << a.pedestrianModel();
                     seen++;
                 }
                 require(seen <= 8,"Crowd budget exceeded");
