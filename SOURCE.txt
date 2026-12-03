@@ -1,0 +1,2 @@
+Source revision 8d47aafcec48cade2ebc7559a9a374be0bbfbb17
+APK SHA-256 51c7fb9efc54939d8f2ccaabea2c17f0697e221e390576e5f023891b2e134c37
