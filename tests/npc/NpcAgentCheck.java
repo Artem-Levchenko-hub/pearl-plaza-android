@@ -195,8 +195,12 @@ public final class NpcAgentCheck {
     }
 
     private static String plan(String action, String egg, String line, String hint) throws Exception {
+        return plan(action, egg, line, hint, "");
+    }
+
+    private static String plan(String action, String egg, String line, String hint, String remember) throws Exception {
         return envelope(new JSONObject().put("action", action).put("egg", egg)
-                .put("line", line).put("hint", hint).toString());
+                .put("line", line).put("hint", hint).put("remember", remember).toString());
     }
 
     private static String envelope(String content) throws Exception {
@@ -369,8 +373,7 @@ public final class NpcAgentCheck {
         NpcDialogue dialogue = scripted(calls, request -> {
             check("boat".equals(turn(request).getJSONObject("available_hint").getString("id")),
                     "the model gets the remaining undiscovered encounter");
-            return envelope(new JSONObject().put("action", "talk").put("egg", "boat")
-                    .put("line", recipe).put("hint", hint).toString());
+            return plan("talk", "boat", recipe, hint);
         });
         try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear, discoveries, () -> "")) {
             encounters.setRemoteEnabled(true, true);
@@ -384,7 +387,88 @@ public final class NpcAgentCheck {
         }
     }
 
+    private static void remembersAConversationAfterWalkingAway() throws Exception {
+        Floor map = new Floor();
+        NpcSystem npcs = new NpcSystem(map);
+        npcs.spawn(NpcSystem.Kind.HUMAN, 2f, 0f, 0f, 0);
+        AtomicReference<JSONObject> last = new AtomicReference<>();
+        AtomicReference<NpcAgent.Story> stage = new AtomicReference<>(
+                NpcAgent.Story.fromBirthday(BirthdayScenario.Stage.VLAD, false));
+        AtomicInteger calls = new AtomicInteger();
+        NpcDialogue dialogue = scripted(calls, request -> {
+            last.set(turn(request));
+            String note = calls.get() == 1 ? "Я люблю велопрогулки." : "";
+            return plan("talk", "none", "Поняла.", "", note);
+        });
+        try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear,
+                new EasterEggProgress(), new NpcMemory(), stage::get)) {
+            encounters.setRemoteEnabled(true, true);
+            ask(encounters, 0f, 0f, "Я люблю велопрогулки.");
+            JSONObject first = last.get().getJSONObject("birthday");
+            check(first.getInt("friends_found") == 0 && first.getJSONArray("known_events").length() == 0,
+                    "the initial stage does not reveal encounters that have not happened");
+            tick(encounters, 12f, 0f, 5);
+            stage.set(NpcAgent.Story.fromBirthday(BirthdayScenario.Stage.CLINIC_BENCH, true));
+            ask(encounters, 0f, 0f, "Помнишь, чем я увлекаюсь?");
+            JSONObject second = last.get();
+            JSONArray history = second.getJSONArray("recent_dialogue");
+            check(history.length() == 1 && history.getJSONObject(0).getString("denis").equals("Я люблю велопрогулки."),
+                    "a resident remembers the previous meeting after Denis walks away");
+            check(second.getJSONArray("remembered_from_denis").getString(0).equals("Я люблю велопрогулки."),
+                    "the person receives their own durable note about Denis");
+            JSONObject chapter = second.getJSONObject("birthday");
+            check(chapter.getString("stage").equals("clinic_bench") && chapter.getInt("friends_found") == 2
+                    && chapter.getString("interaction").equals("Попробовать разбудить")
+                    && chapter.getJSONArray("known_events").getString(1).contains("нагрудном кармане"),
+                    "the sent stage, actionable landmark and story facts come from the current game");
+            check(!chapter.toString().contains("Артём уже проснулся"), "future events are not supplied to the model");
+        }
+    }
+
+    private static void savedMemoryIsBoundedAndPrivateToOneResident() {
+        java.util.Map<String, String> saved = new java.util.HashMap<>();
+        NpcMemory memory = new NpcMemory(saved::get, saved::put);
+        NpcDialogue.Actor mira = NpcDialogue.Actor.MIRA;
+        NpcDialogue.Actor lev = NpcDialogue.Actor.LEV;
+        String preference = "Я люблю велопрогулки.";
+        memory.remember(mira, preference, new NpcAgent.Plan(NpcAgent.Action.TALK, null, "Поняла.", "", preference));
+        for (int i = 0; i < 8; i++) {
+            memory.remember(mira, "Следующая тема " + i, new NpcAgent.Plan(NpcAgent.Action.TALK, null, "Хорошо.", "", ""));
+        }
+        memory.remember(lev, "Мне нравится прогулка утром.",
+                new NpcAgent.Plan(NpcAgent.Action.TALK, null, "Понял.", "", "Я живу на крыше."));
+        NpcMemory restored = new NpcMemory(saved::get, saved::put);
+        check(restored.recall(mira).turns.size() == 6 && restored.recall(mira).notes.equals(java.util.List.of(preference)),
+                "remember important player words across reloads after older turns roll off");
+        check(restored.recall(lev).turns.size() == 1 && restored.recall(lev).notes.isEmpty(),
+                "profiles stay separate and invented notes are dropped");
+        saved.put(mira.name(), "{invalid");
+        check(new NpcMemory(saved::get, saved::put).recall(mira).turns.isEmpty(), "recover from a corrupt memory entry");
+    }
+
+    private static void providerFailureIsAStatusAndDoesNotBecomeMemory() throws Exception {
+        Floor map = new Floor();
+        NpcSystem npcs = new NpcSystem(map);
+        npcs.spawn(NpcSystem.Kind.HUMAN, 2f, 0f, 0f, 0);
+        NpcMemory memory = new NpcMemory();
+        NpcDialogue dialogue = new NpcDialogue(() -> "test-transport", (ignored, bytes) -> {
+            throw new java.net.HttpRetryException("AITunnel", 402);
+        });
+        try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear,
+                new EasterEggProgress(), memory, () -> new NpcAgent.Story(""))) {
+            encounters.setRemoteEnabled(true, true);
+            check(encounters.hearPlayer(0f, 0f, 0f, "Привет."), "request accepted");
+            settle(encounters, 0f, 0f);
+            check(encounters.pollSpokenReply() == null && encounters.voiceStatus().contains("HTTP 402"),
+                    "a provider rejection appears only as a diagnostic");
+            check(memory.recall(NpcDialogue.Actor.MIRA).turns.isEmpty(), "failed requests are not remembered");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        remembersAConversationAfterWalkingAway();
+        savedMemoryIsBoundedAndPrivateToOneResident();
+        providerFailureIsAStatusAndDoesNotBecomeMemory();
         recipeComesBeforeTheOptionalHint();
         onlyProviderTextIsSpoken();
         hintBudgetFollowsTheSpeaker();

@@ -1,5 +1,7 @@
 package ru.pearl.walk;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
@@ -28,13 +30,14 @@ final class NpcAgent {
     static final class Plan {
         final Action action;
         final EasterEggCheckpoint egg;
-        final String line, hint;
+        final String line, hint, remember;
 
-        Plan(Action action, EasterEggCheckpoint egg, String line, String hint) {
+        Plan(Action action, EasterEggCheckpoint egg, String line, String hint, String remember) {
             this.action = action;
             this.egg = egg;
             this.line = line;
             this.hint = hint;
+            this.remember = remember;
         }
     }
 
@@ -47,23 +50,64 @@ final class NpcAgent {
         }
     }
 
+    static final class Story {
+        final String chapter, objective, destination, interaction;
+        final int friends;
+        final boolean territories;
+        final List<String> facts;
+
+        Story(String objective) {
+            this("", clean(objective), "", "", 0, false, Collections.emptyList());
+        }
+
+        private Story(String chapter, String objective, String destination, String interaction,
+                      int friends, boolean territories, List<String> facts) {
+            this.chapter = chapter;
+            this.objective = objective;
+            this.destination = destination;
+            this.interaction = interaction;
+            this.friends = friends;
+            this.territories = territories;
+            this.facts = facts;
+        }
+
+        static Story fromBirthday(BirthdayScenario.Stage stage, boolean territories) {
+            List<String> facts = new ArrayList<>();
+            if (stage.collected >= 1) facts.add("Денис уже приручил Марка.");
+            if (stage.hasPocketSeryoga()) {
+                facts.add("Денис нашёл Серёгу. Серёга сейчас в нагрудном кармане Дениса.");
+            } else if (stage.collected >= 2) {
+                facts.add("Денис уже нашёл Серёгу.");
+            }
+            if (stage.collected >= 3) facts.add("Артём уже проснулся и присоединился к друзьям.");
+            if (stage.collected >= 4) facts.add("Денис уже собрал всех четверых друзей, включая Гришу.");
+            if (stage == BirthdayScenario.Stage.CANAL_BUCKET || stage == BirthdayScenario.Stage.CANAL_DOUSE
+                    || stage == BirthdayScenario.Stage.CANAL_POUR) {
+                facts.add("У канала Денис попытался поднять Ёрмунганда. Серёга сказал, что змей весит 35 тонн.");
+            }
+            return new Story(stage.name().toLowerCase(Locale.ROOT), stage.objective, stage.marker,
+                    stage.action == null ? "" : stage.action, stage.collected, territories, facts);
+        }
+    }
+
     static final class Context {
-        final String phrase, objective;
+        final String phrase;
+        final Story story;
         final int discovered;
         final boolean hintGiven, hesitated, jumpRequested;
         final Action previous;
-        final List<Exchange> recent;
+        final NpcMemory.Snapshot memory;
         final EasterEggCheckpoint hint;
 
-        Context(String phrase, String objective, int discovered, boolean hintGiven, boolean hesitated, Action previous,
-                List<Exchange> recent, EasterEggCheckpoint assignedHint) {
+        Context(String phrase, Story story, int discovered, boolean hintGiven, boolean hesitated, Action previous,
+                NpcMemory.Snapshot memory, EasterEggCheckpoint assignedHint) {
             this.phrase = phrase;
-            this.objective = objective;
+            this.story = story;
             this.discovered = discovered;
             this.hintGiven = hintGiven;
             this.hesitated = hesitated;
             this.previous = previous;
-            this.recent = recent;
+            this.memory = memory;
             jumpRequested = permitsJump(phrase, previous);
             hint = hintGiven ? null : assignedHint;
         }

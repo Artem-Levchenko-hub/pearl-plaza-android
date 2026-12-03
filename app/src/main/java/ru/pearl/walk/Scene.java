@@ -1,6 +1,7 @@
 package ru.pearl.walk;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.opengl.*;
@@ -231,8 +232,11 @@ final class Scene implements GLSurfaceView.Renderer {
         streetMelee=this::streetPunch;
         couriers=new CourierTerritories(w,npcs,rides,npcGround);
         npcKeys=new NpcKeyStore(c);
+        SharedPreferences npcNotes=c.getSharedPreferences("npc_memory",Context.MODE_PRIVATE);
+        NpcMemory memory=new NpcMemory(name->npcNotes.getString(name,""),
+                (name,value)->npcNotes.edit().putString(name,value).apply());
         encounters=new NpcEncounters(npcs,new NpcDialogue(npcKeys),this::npcLineClear,
-                easterEggs,()->birthday.stage().objective);
+                easterEggs,memory,()->NpcAgent.Story.fromBirthday(birthday.stage(),territoryMode));
         clinic=new ClinicConversation(npcs);
         elephant=new SchoolElephant(world);
         chalkCircle=new ChalkCircle(world);

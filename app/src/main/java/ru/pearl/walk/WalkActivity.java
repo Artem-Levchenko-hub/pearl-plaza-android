@@ -570,7 +570,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
 
     private NpcEncounters.Speech npcCaption(){
         if(npcOutput.isSpeaking()&&playingNpcSpeech!=null&&!playingNpcSpeech.cancelled)return playingNpcSpeech;
-        return scene.encounters.speech();
+        NpcEncounters.Speech current=scene.encounters.speech();
+        return current!=null&&current.spoken?current:null;
     }
 
     private boolean hasVoicePermission(){
@@ -635,10 +636,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                         .setNegativeButton("Удалить ключ",(d,id)->deleteNpcKey());
                 }else{
                     boolean repair=source==NpcKeyStore.Source.PUBLIC_TEST_WITH_UNAVAILABLE_PERSONAL;
-                    String status=connected?"Подключён общий тестовый доступ через AITunnel."
-                            :"Общий тестовый доступ выключен.";
+                    String status=connected?"Подключён общий доступ через AITunnel."
+                            :"Общий доступ выключен.";
                     if(repair)status+=" Сохранённый личный ключ недоступен.";
-                    settings.setMessage(status+"\n\nDeepSeek получает вымышленное имя, игровые сведения и текст нескольких реплик. Микрофон распознаёт речь на устройстве.")
+                    settings.setMessage(status+"\n\nDeepSeek получает этап сюжета, вымышленное имя, последние реплики и запомнённые слова Дениса. Микрофон распознаёт речь на устройстве.")
                         .setNeutralButton(repair?"Заменить свой ключ":"Ввести свой ключ",(d,id)->showNpcKeyEntry())
                         .setNegativeButton(connected?"Отключить":"К игре",(d,id)->{if(connected)setNpcRemote(false);});
                 }
@@ -662,7 +663,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         input.setSaveEnabled(false);
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("DeepSeek V4 Flash через AITunnel")
-            .setMessage("Введите ключ один раз. При подключении DeepSeek получает вымышленное имя, игровые сведения и текст нескольких реплик. Микрофон распознаёт речь на устройстве.")
+            .setMessage("Введите ключ один раз. При подключении DeepSeek получает этап сюжета, вымышленное имя, последние реплики и запомнённые слова Дениса. Микрофон распознаёт речь на устройстве.")
             .setView(input)
             .setPositiveButton("Подключить",null)
             .setNegativeButton("Закрыть",null).create();

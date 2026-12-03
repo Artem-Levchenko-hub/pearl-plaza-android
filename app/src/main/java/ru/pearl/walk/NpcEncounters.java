@@ -1,7 +1,5 @@
 package ru.pearl.walk;
 
-import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicReference;
@@ -56,20 +54,19 @@ final class NpcEncounters implements AutoCloseable {
     private static final float VOICE_RANGE = 5f;
     private static final float VOICE_LEVEL = .65f;
     private static final float DIALOGUE_IDLE_SECONDS = 25f;
-    private static final int REMEMBERED_TURNS = 3;
     private static final String WAITING_FOR_REPLY = "Ожидаем ответ DeepSeek…";
 
     private static final class Conversation {
         final NpcSystem.Actor actor;
+        final NpcDialogue.Actor resident;
         final int id;
         EasterEggCheckpoint hint;
         boolean hinted, hesitated;
         float idle = DIALOGUE_IDLE_SECONDS;
         NpcAgent.Action last = NpcAgent.Action.TALK;
-        final ArrayDeque<NpcAgent.Exchange> recent = new ArrayDeque<>(REMEMBERED_TURNS);
-
         Conversation(NpcSystem.Actor actor) {
             this.actor = actor;
+            resident = NpcDialogue.Actor.forIndex(actor.dialoguePersona);
             this.id = actor.id;
         }
     }
@@ -97,7 +94,8 @@ final class NpcEncounters implements AutoCloseable {
     private final NpcDialogue dialogue;
     private final Sight sight;
     private final EasterEggProgress discoveries;
-    private final Supplier<String> objective;
+    private final NpcMemory memory;
+    private final Supplier<NpcAgent.Story> story;
     private final AtomicReference<Remote> pending = new AtomicReference<>();
     private final ArrayBlockingQueue<Speech> spokenReplies = new ArrayBlockingQueue<>(4);
     private final int[] actorIds = new int[NpcSystem.CAPACITY];
@@ -124,11 +122,17 @@ final class NpcEncounters implements AutoCloseable {
     }
 
     NpcEncounters(NpcSystem npcs, NpcDialogue dialogue, Sight sight, EasterEggProgress discoveries, Supplier<String> objective) {
+        this(npcs, dialogue, sight, discoveries, new NpcMemory(), () -> new NpcAgent.Story(objective.get()));
+    }
+
+    NpcEncounters(NpcSystem npcs, NpcDialogue dialogue, Sight sight, EasterEggProgress discoveries,
+                  NpcMemory memory, Supplier<NpcAgent.Story> story) {
         this.npcs = npcs;
         this.dialogue = dialogue;
         this.sight = sight;
         this.discoveries = discoveries;
-        this.objective = objective;
+        this.memory = memory;
+        this.story = story;
         for (int i = 0; i < actorIds.length; i++) actorIds[i] = -1;
     }
 
@@ -188,11 +192,11 @@ final class NpcEncounters implements AutoCloseable {
         if (!conversation.hinted) {
             conversation.hint = NpcAgent.pickHint(conversation.hint, discovered, ThreadLocalRandom.current());
         }
-        NpcAgent.Context context = new NpcAgent.Context(phrase, NpcAgent.clean(objective.get()), discovered,
-                conversation.hinted, conversation.hesitated, conversation.last, new ArrayList<>(conversation.recent),
+        NpcAgent.Context context = new NpcAgent.Context(phrase, story.get(), discovered,
+                conversation.hinted, conversation.hesitated, conversation.last, memory.recall(conversation.resident),
                 conversation.hint);
         VoiceTurn turn = new VoiceTurn(context, epoch);
-        if (!dialogue.requestPlan(context, NpcDialogue.Actor.forIndex(actor.dialoguePersona), turn.ticket, turn::complete)) {
+        if (!dialogue.requestPlan(context, conversation.resident, turn.ticket, turn::complete)) {
             showVoiceStatus("DeepSeek занят. Попробуйте чуть позже.");
             return false;
         }
@@ -389,7 +393,11 @@ final class NpcEncounters implements AutoCloseable {
         NpcAgent.Plan plan = turn.completed && turn.epoch == epoch ? turn.result : null;
         cancelTurn();
         if (plan == null) {
-            showVoiceStatus("DeepSeek не ответил. Попробуйте ещё раз.");
+            showVoiceStatus(turn.ticket.failure == null ? "DeepSeek не ответил. Попробуйте ещё раз." : turn.ticket.failure);
+            return true;
+        }
+        if (!turn.context.story.chapter.equals(story.get().chapter)) {
+            showVoiceStatus("Задание изменилось. Спросите ещё раз.");
             return true;
         }
         if (plan.action == NpcAgent.Action.JUMP) {
@@ -402,11 +410,11 @@ final class NpcEncounters implements AutoCloseable {
         String hint = turn.context.clueFor(plan, discoveries.mask());
         if (!hint.isEmpty()) conversation.hinted = true;
         conversation.idle = DIALOGUE_IDLE_SECONDS;
-        if (conversation.recent.size() == REMEMBERED_TURNS) conversation.recent.removeFirst();
-        conversation.recent.addLast(new NpcAgent.Exchange(turn.context.phrase, plan.line));
+        NpcDialogue.Actor resident = conversation.resident;
+        memory.remember(resident, turn.context.phrase, plan);
         conversation.last = plan.action;
         if (plan.action == NpcAgent.Action.GOODBYE) endConversation();
-        beginVoice(actor, plan.line, hint);
+        beginVoice(actor, resident, plan.line, hint);
         return true;
     }
 
@@ -415,14 +423,13 @@ final class NpcEncounters implements AutoCloseable {
         voiceStatusRemaining = 4f;
     }
 
-    private synchronized void beginVoice(NpcSystem.Actor actor, String line, String hint) {
+    private synchronized void beginVoice(NpcSystem.Actor actor, NpcDialogue.Actor resident, String line, String hint) {
         if (closed) return;
         dismiss();
         currentActor = actor;
         currentActorId = actor.id;
         currentCue = actor.cueRevision;
         remaining = Math.min(12f, 1.7f + line.length() * .064f);
-        NpcDialogue.Actor resident = NpcDialogue.Actor.forIndex(actor.dialoguePersona);
         Speech next = new Speech(resident, line, NpcDialogue.Emotion.CALM, actor);
         speech = next;
         spokenReplies.add(next);
