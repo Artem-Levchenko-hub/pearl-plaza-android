@@ -3,6 +3,7 @@ package ru.pearl.walk;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.EnumSet;
 
 /** Local pedestrian simulation. Positions and distances use the world's metre coordinates. */
 final class NpcSystem {
@@ -11,6 +12,7 @@ final class NpcSystem {
     enum Cue { NONE, BUMP, STARTLE, RETREAT, FLEE, WARN, SHELTER, RECOVER }
     private enum ConversationJump { NONE, PREPARE, FLIGHT, LANDING }
     private enum SocialMotion { NONE, GIVE_SPACE, BRACE, FLEE }
+    private enum DailyStage { WALKING, PERFORMING, RETURNING }
 
     interface Environment {
         float floor(float x, float z);
@@ -89,6 +91,9 @@ final class NpcSystem {
     private static final float CONVERSATION_RANGE = 5f, CONVERSATION_LEVEL = .65f, CONVERSATION_LINGER = .24f;
     private static final float SPACE_DISTANCE = 2.55f, THREAT_CLOSE = 1.15f, PURSUIT_DISTANCE = 2.70f;
     private static final float GESTURE_COOLDOWN = .75f;
+    static final float DAILY_RANGE = 12f;
+    private static final float DAILY_VIEW_RANGE = 14f, DAILY_ROUTE_LIMIT = 17f;
+    private static final float DAILY_SITE_TOLERANCE = .055f, DAILY_LANDING = .045f;
     private static final float JUMP_PREPARATION = .16f, JUMP_RECOVERY = .22f;
     private static final float JUMP_SPEED = 3.15f, JUMP_GRAVITY = 10f;
     private static final float JUMP_HEIGHT = .5f * JUMP_SPEED * JUMP_SPEED / JUMP_GRAVITY;
@@ -118,6 +123,8 @@ final class NpcSystem {
         NpcAgent.Mood mood = NpcAgent.Mood.CALM;
         NpcAgent.Gesture gesture = NpcAgent.Gesture.NONE;
         float gesturePhase, gestureYaw, socialBrace, socialListen, speechEnergy;
+        NpcDailyClip dailyClip = NpcDailyClip.NONE;
+        float dailyClipTime;
         float storyDance, storyCrouch, storyCheer, storyGrapple;
         int storySpectator = -1;
         boolean onBicycle, storyDog, storyDogMounted, storyOnMark, storyAsleep;
@@ -148,6 +155,8 @@ final class NpcSystem {
         private Guide returnFromGuide;
         private NpcAgency.Action chosenActivity = NpcAgency.Action.ROUTE;
         private float activityLeft, activityX, activityZ;
+        private DailyWork dailyWork;
+        private float dailyCooldown;
         private float conversationTime, conversationX, conversationZ;
         private ConversationJump conversationJump = ConversationJump.NONE;
         private float jumpAge, jumpFloor, jumpVelocity;
@@ -349,8 +358,38 @@ final class NpcSystem {
         }
     }
 
+    private static final class DailyWork {
+        final NpcAgency.Action action;
+        final Actor owner, neighbor;
+        final int ownerId, neighborId;
+        final NpcDailySite site;
+        final float startX, startY, startZ, x, y, z;
+        final float[] path;
+        DailyStage stage = DailyStage.WALKING;
+        int next;
+        float age, blocked, away;
+
+        DailyWork(NpcAgency.Action action, Actor owner, Actor neighbor, NpcDailySite site,
+                  float x, float y, float z, float[] path) {
+            this.action = action;
+            this.owner = owner;
+            this.neighbor = neighbor;
+            ownerId = owner.id;
+            neighborId = neighbor == null ? -1 : neighbor.id;
+            this.site = site;
+            startX = owner.x;
+            startY = owner.y;
+            startZ = owner.z;
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.path = path;
+        }
+    }
+
     private final Environment environment;
     private final RideSystem rides;
+    private final NpcDailySite[] dailySites;
     private final Actor[] actors = new Actor[CAPACITY];
     private final World.Footprint carFootprint = new World.Footprint(), carSweep = new World.Footprint();
     private final World.Contact carContact = new World.Contact(), walkContact = new World.Contact();
@@ -373,8 +412,13 @@ final class NpcSystem {
     }
 
     NpcSystem(Environment environment, RideSystem rides) {
+        this(environment, rides, NpcDailySite.ALL);
+    }
+
+    NpcSystem(Environment environment, RideSystem rides, NpcDailySite[] dailySites) {
         this.environment = environment;
         this.rides = rides;
+        this.dailySites = dailySites.clone();
         for (int i = 0; i < CAPACITY; i++) actors[i] = new Actor();
     }
 
@@ -413,6 +457,7 @@ final class NpcSystem {
         }
         if (in.read() != -1) throw new IOException("Trailing pedestrian route data");
         for (Actor a : actors) if (a.street != null) {
+            interruptDailyWork(a, false);
             stopConversationMotion(a);
             a.id = -1;
             a.street = null;
@@ -452,6 +497,19 @@ final class NpcSystem {
 
     String currentActivity(Actor actor) {
         if (isGuiding(actor)) return "показывает Денису дорогу";
+        DailyWork work = actor.dailyWork;
+        if (work != null) {
+            if (work.stage == DailyStage.RETURNING) return "возвращается к своему маршруту";
+            switch (work.action) {
+                case COFFEE: return actor.dailyClip == NpcDailyClip.COFFEE_SIP ? "пьёт кофе" : "подходит за кофе";
+                case BENCH: return actor.dailyClip == NpcDailyClip.NONE ? "идёт к скамье" : "передыхает у скамьи";
+                case PHONE: return "проверяет телефон";
+                case STRETCH: return "остановился размяться";
+                case MEET: return actor.dailyClip == NpcDailyClip.NONE ? "заметил соседа" : "здоровается с соседом";
+                case READ_SIGN: return actor.dailyClip == NpcDailyClip.NONE ? "идёт к указателю" : "читает указатель";
+                default: break;
+            }
+        }
         if (actor.activityLeft > 0f) {
             switch (actor.chosenActivity) {
                 case APPROACH: return "подходит ближе к Денису";
@@ -494,6 +552,7 @@ final class NpcSystem {
         float y = environment.floor(x, z);
         if (!finite(y) || !canOccupy(x, z, RADIUS, y) || occupied(null, x, y, z, RADIUS)) return -1;
 
+        interruptDailyWork(slot, false);
         slot.id = nextId++;
         slot.kind = kind;
         if (kind == Kind.HUMAN) {
@@ -510,6 +569,9 @@ final class NpcSystem {
         slot.returnFromGuide = null;
         slot.chosenActivity = NpcAgency.Action.ROUTE;
         slot.activityLeft = 0f;
+        slot.dailyWork = null;
+        slot.dailyClip = NpcDailyClip.NONE;
+        slot.dailyClipTime = slot.dailyCooldown = 0f;
         slot.courierTerritory = null;
         slot.courierPath = null;
         slot.appearance = appearance;
@@ -680,7 +742,8 @@ final class NpcSystem {
         actor.conversationX = heroX;
         actor.conversationZ = heroZ;
         actor.conversationTime = CONVERSATION_LINGER;
-        if (!isGuiding(actor) && actor.socialMotion != SocialMotion.GIVE_SPACE && actor.socialMotion != SocialMotion.FLEE)
+        if (!isGuiding(actor) && actor.dailyWork == null
+                && actor.socialMotion != SocialMotion.GIVE_SPACE && actor.socialMotion != SocialMotion.FLEE)
             actor.speed = 0f;
     }
 
@@ -692,7 +755,7 @@ final class NpcSystem {
 
     boolean startGuide(Actor actor, NpcNavigation.Destination destination, float[] route, float heroX, float heroZ) {
         if (actor == null || destination == null || route == null || route.length < 2 || (route.length & 1) != 0
-                || find(actor.id) != actor || actor.mood != NpcAgent.Mood.CALM || !canConverseMotion(actor)
+                || find(actor.id) != actor || actor.dailyWork != null || actor.mood != NpcAgent.Mood.CALM || !canConverseMotion(actor)
                 || distance2(actor.x, actor.z, heroX, heroZ) > CONVERSATION_RANGE * CONVERSATION_RANGE) return false;
         checkNearbyDanger(actor);
         if (!canConverseMotion(actor) || actor.conversationJump != ConversationJump.NONE
@@ -711,7 +774,7 @@ final class NpcSystem {
 
     boolean canActAroundPlayer(Actor actor, float x, float y, float z) {
         return canConverseMotion(actor) && actor.mood == NpcAgent.Mood.CALM && !isGuiding(actor)
-                && actor.returnFromGuide == null && actor.conversationJump == ConversationJump.NONE
+                && actor.returnFromGuide == null && actor.dailyWork == null && actor.conversationJump == ConversationJump.NONE
                 && Math.abs(y - actor.y) <= CONVERSATION_LEVEL
                 && environment.lineClear(actor.x, actor.y + 1.24f, actor.z, x, y + 1.24f, z);
     }
@@ -725,6 +788,11 @@ final class NpcSystem {
     }
 
     void applyAgencyDecision(Actor actor, NpcAgency.Action action, float heroX, float heroZ) {
+        if (actor == null || action == null || actor.dailyWork != null) return;
+        if (action.daily) {
+            startDailyWork(actor, action, heroX, heroZ);
+            return;
+        }
         if (action == NpcAgency.Action.APPROACH) {
             if (!canApproachForAgency(actor, heroX, heroZ)) return;
             float dx = heroX - actor.x, dz = heroZ - actor.z;
@@ -740,6 +808,392 @@ final class NpcSystem {
             case APPROACH: actor.activityLeft = 5f; break;
             default: actor.activityLeft = 0f;
         }
+    }
+
+    EnumSet<NpcAgency.Action> dailyOptions(Actor actor) {
+        EnumSet<NpcAgency.Action> options = EnumSet.noneOf(NpcAgency.Action.class);
+        if (!canStartDailyWork(actor)) return options;
+        for (NpcAgency.Action action : NpcAgency.Action.values()) {
+            if (action.daily && planDailyWork(actor, action) != null) options.add(action);
+        }
+        return options;
+    }
+
+    private boolean canStartDailyWork(Actor actor) {
+        return actor != null && find(actor.id) == actor && canContinueDailyWork(actor)
+                && actor.dailyWork == null && actor.dailyCooldown == 0f && actor.returnFromGuide == null
+                && actor.conversationTime <= 0f && actor.gesture == NpcAgent.Gesture.NONE && finite(standingFloor(actor));
+    }
+
+    private boolean canContinueDailyWork(Actor actor) {
+        return canConverseMotion(actor) && !isGuiding(actor) && actor.mood == NpcAgent.Mood.CALM
+                && actor.conversationJump == ConversationJump.NONE && actor.socialMotion == SocialMotion.NONE;
+    }
+
+    private void startDailyWork(Actor actor, NpcAgency.Action action, float heroX, float heroZ) {
+        if (!canStartDailyWork(actor) || !finite(heroX) || !finite(heroZ)
+                || distance2(actor.x, actor.z, heroX, heroZ) > DAILY_RANGE * DAILY_RANGE) return;
+        checkNearbyDanger(actor);
+        if (!canStartDailyWork(actor)) return;
+        DailyWork work = planDailyWork(actor, action);
+        if (work == null) return;
+        if (work.neighbor != null) {
+            checkNearbyDanger(work.neighbor);
+            if (!canStartDailyWork(work.neighbor)) return;
+            reserveDailyWork(work.neighbor, work);
+        }
+        reserveDailyWork(actor, work);
+    }
+
+    private static void reserveDailyWork(Actor actor, DailyWork work) {
+        actor.dailyWork = work;
+        actor.activityLeft = 0f;
+        actor.speed = 0f;
+    }
+
+    private boolean dailyWindow(NpcAgency.Action action) {
+        int minute = Math.floorMod(residentMinute, 24 * 60);
+        if (action == NpcAgency.Action.PHONE) return true;
+        if (action == NpcAgency.Action.COFFEE) return minute >= 7 * 60 && minute < 20 * 60;
+        return minute >= 6 * 60 && minute < 22 * 60;
+    }
+
+    private DailyWork planDailyWork(Actor actor, NpcAgency.Action action) {
+        if (!dailyWindow(action)) return null;
+        switch (action) {
+            case PHONE: case STRETCH:
+                return dailyPoseClear(actor, actor.x, actor.y, actor.z, action)
+                        ? new DailyWork(action, actor, null, null, actor.x, actor.y, actor.z, new float[0]) : null;
+            case MEET: return planNeighborMeeting(actor);
+            case COFFEE: return planSiteVisit(actor, action, NpcDailySite.Kind.COFFEE);
+            case BENCH: return planSiteVisit(actor, action, NpcDailySite.Kind.BENCH);
+            case READ_SIGN: return planSiteVisit(actor, action, NpcDailySite.Kind.SIGN);
+            default: return null;
+        }
+    }
+
+    private DailyWork planSiteVisit(Actor actor, NpcAgency.Action action, NpcDailySite.Kind kind) {
+        DailyWork nearest = null;
+        float best = DAILY_RANGE * DAILY_RANGE;
+        for (NpcDailySite site : dailySites) {
+            float distance = distance2(actor.x, actor.z, site.x, site.z);
+            if (site.kind != kind || distance >= best || Math.abs(site.y - actor.y) > CONVERSATION_LEVEL
+                    || siteReserved(site) || !dailyPoseClear(actor, site.x, site.y, site.z, action)) continue;
+            float[] path = site.kind == NpcDailySite.Kind.BENCH ? dailyBenchPath(actor, site)
+                    : dailyPath(actor, site.label, site.x, site.y, site.z);
+            if (path == null) continue;
+            nearest = new DailyWork(action, actor, null, site, site.x, site.y, site.z, path);
+            best = distance;
+        }
+        return nearest;
+    }
+
+    private boolean siteReserved(NpcDailySite site) {
+        for (Actor other : actors) {
+            DailyWork work = other.dailyWork;
+            if (work != null && work.owner == other && work.ownerId == other.id && work.site == site
+                    && work.stage != DailyStage.RETURNING) return true;
+        }
+        return false;
+    }
+
+    private DailyWork planNeighborMeeting(Actor actor) {
+        DailyWork nearest = null;
+        float best = 6.5f * 6.5f;
+        for (Actor other : actors) {
+            float gap = distance2(actor.x, actor.z, other.x, other.z);
+            if (other == actor || other.dialoguePersona == actor.dialoguePersona || gap >= best || gap < .001f
+                    || Math.abs(actor.y - other.y) > CONVERSATION_LEVEL || other.activityLeft > 0f || !canStartDailyWork(other)
+                    || !dailyPoseClear(other, other.x, other.y, other.z, NpcAgency.Action.MEET)
+                    || !environment.lineClear(actor.x, actor.y + 1.24f, actor.z, other.x, other.y + 1.24f, other.z)) continue;
+            float ratio = 1f - 1.12f / (float) Math.sqrt(gap);
+            float x = actor.x + (other.x - actor.x) * ratio;
+            float z = actor.z + (other.z - actor.z) * ratio;
+            float y = environment.bodyFloor(x, z, actor.y + .18f, RADIUS);
+            if (!dailyPoseClear(actor, x, y, z, NpcAgency.Action.MEET)) continue;
+            float[] path = dailyPath(actor, "сосед", x, y, z);
+            if (path == null) continue;
+            nearest = new DailyWork(NpcAgency.Action.MEET, actor, other, null, x, y, z, path);
+            best = gap;
+        }
+        return nearest;
+    }
+
+    private boolean dailyPoseClear(Actor actor, float x, float y, float z, NpcAgency.Action action) {
+        if (!finite(y) || !closeLevel(environment.bodyFloor(x, z, y + .055f, RADIUS), y)
+                || !canOccupy(x, z, RADIUS, y) || occupied(actor, x, y, z, RADIUS)) return false;
+        if (action == NpcAgency.Action.BENCH) {
+            return dailyWalkVolumeClear(x, y, z) && environment.bodyClear(x, y + .33f, z, .28f);
+        }
+        if (!bodyVolumeClear(x, y, z)) return false;
+        if (action == NpcAgency.Action.STRETCH) {
+            return environment.bodyClear(x, y + 1.48f, z, .69f)
+                    && environment.bodyClear(x, y + 1.92f, z, .44f);
+        }
+        return action != NpcAgency.Action.MEET || environment.bodyClear(x, y + 1.26f, z, .56f);
+    }
+
+    private float[] dailyBenchPath(Actor actor, NpcDailySite site) {
+        if (dailyLinkClear(actor, actor.x, actor.y, actor.z, site.x, site.y, site.z)) return new float[]{site.x, site.z};
+        // The seat often hides its standing anchor from an approach on the sidewalk behind it.
+        float frontX = site.x + 1.25f * sine(site.heading), frontZ = site.z - 1.25f * cosine(site.heading);
+        float frontY = environment.bodyFloor(frontX, frontZ, site.y + .18f, RADIUS);
+        if (!finite(frontY) || !dailyLinkClear(actor, frontX, frontY, frontZ, site.x, site.y, site.z)) return null;
+        float[] approach = dailyPath(actor, site.label, frontX, frontY, frontZ);
+        if (approach == null) {
+            float sideX = cosine(site.heading), sideZ = sine(site.heading);
+            float near = Math.copySign(1.45f, (actor.x - site.x) * sideX + (actor.z - site.z) * sideZ);
+            approach = dailyBenchSide(actor, site.label, frontX, frontY, frontZ, sideX * near, sideZ * near);
+            if (approach == null) approach = dailyBenchSide(actor, site.label, frontX, frontY, frontZ, -sideX * near, -sideZ * near);
+        }
+        return approach == null ? null : appendWaypoint(approach, site.x, site.z);
+    }
+
+    private float[] dailyBenchSide(Actor actor, String label, float frontX, float frontY, float frontZ, float dx, float dz) {
+        float x = frontX + dx, z = frontZ + dz;
+        float y = environment.bodyFloor(x, z, frontY + .18f, RADIUS);
+        if (!finite(y) || !dailyLinkClear(actor, x, y, z, frontX, frontY, frontZ)) return null;
+        float[] path = dailyPath(actor, label, x, y, z);
+        return path == null ? null : appendWaypoint(path, frontX, frontZ);
+    }
+
+    private static float[] appendWaypoint(float[] path, float x, float z) {
+        float[] extended = java.util.Arrays.copyOf(path, path.length + 2);
+        extended[path.length] = x;
+        extended[path.length + 1] = z;
+        return extended;
+    }
+
+    private float[] dailyPath(Actor actor, String label, float x, float y, float z) {
+        if (dailyLinkClear(actor, actor.x, actor.y, actor.z, x, y, z)) return new float[]{x, z};
+        if (navigation == null) return null;
+        float[] path = navigation.route(actor.x, actor.y, actor.z, new NpcNavigation.Destination(label, x, y, z));
+        if (path == null || path.length > 24) return null;
+        float px = actor.x, py = actor.y, pz = actor.z, travel = 0f;
+        for (int i = 0; i < path.length; i += 2) {
+            float tx = path[i], tz = path[i + 1];
+            travel += (float) Math.hypot(tx - px, tz - pz);
+            if (travel > DAILY_ROUTE_LIMIT) return null;
+            py = dailyLegFloor(actor, px, py, pz, tx, tz);
+            if (!finite(py)) return null;
+            px = tx;
+            pz = tz;
+        }
+        return Math.abs(py - y) <= DAILY_SITE_TOLERANCE ? path : null;
+    }
+
+    private boolean dailyLinkClear(Actor actor, float x, float y, float z, float tx, float ty, float tz) {
+        return environment.lineClear(x, y + 1f, z, tx, ty + 1f, tz)
+                && Math.abs(dailyLegFloor(actor, x, y, z, tx, tz) - ty) <= DAILY_SITE_TOLERANCE;
+    }
+
+    private float dailyLegFloor(Actor actor, float x, float y, float z, float tx, float tz) {
+        int samples = Math.max(1, (int) Math.ceil(Math.hypot(tx - x, tz - z) / .18f));
+        for (int i = 1; i <= samples; i++) {
+            float t = (float) i / samples;
+            float px = x + (tx - x) * t, pz = z + (tz - z) * t;
+            float floor = environment.bodyFloor(px, pz, y + .18f, RADIUS);
+            if (!validStep(px, pz, y, floor) || occupied(actor, px, floor, pz, RADIUS)
+                    || !dailyWalkVolumeClear(px, floor, pz)) return Float.NaN;
+            y = floor;
+        }
+        return y;
+    }
+
+    private boolean dailyWalkVolumeClear(float x, float y, float z) {
+        return environment.bodyClear(x, y + 1.02f, z, RADIUS) && environment.bodyClear(x, y + 1.65f, z, .23f);
+    }
+
+    private boolean tickDailyWork(Actor actor, float dt, float heroX, float heroY, float heroZ) {
+        DailyWork work = actor.dailyWork;
+        if (work == null) return false;
+        if (!canContinueDailyWork(actor)) {
+            interruptDailyWork(actor, true);
+            return false;
+        }
+        actor.conversationTime = Math.max(0f, actor.conversationTime - dt);
+        actor.socialListen = approach(actor.socialListen, 0f, dt * 5f);
+        if (actor == work.neighbor) {
+            if (work.owner.id != work.ownerId || work.owner.dailyWork != work) {
+                clearDailyWork(actor);
+                return false;
+            }
+            actor.speed = 0f;
+            return true;
+        }
+        work.age += dt;
+        if (work.stage == DailyStage.RETURNING) return tickDailyReturn(actor, work, dt, heroX, heroY, heroZ);
+        boolean far = Math.abs(heroY - actor.y) > 1.25f
+                || distance2(actor.x, actor.z, heroX, heroZ) > DAILY_VIEW_RANGE * DAILY_VIEW_RANGE;
+        work.away = far ? work.away + dt : 0f;
+        if (work.age > 25f || work.away > 1.2f || !dailyWindow(work.action) || !dailyNeighborReady(work)) {
+            interruptDailyWork(actor, true);
+            return true;
+        }
+        if (work.stage == DailyStage.PERFORMING) {
+            actor.speed = 0f;
+            if (!dailyPoseClear(actor, actor.x, actor.y, actor.z, work.action)
+                    || Math.abs(actor.y - work.y) > DAILY_SITE_TOLERANCE
+                    || distance2(actor.x, actor.z, work.x, work.z) > .07f * .07f) interruptDailyWork(actor, true);
+            else tickDailyClip(work, dt);
+            return true;
+        }
+        if (work.next < work.path.length) {
+            float x = work.path[work.next], z = work.path[work.next + 1];
+            float tolerance = work.next + 2 == work.path.length ? DAILY_LANDING : .13f;
+            if (distance2(actor.x, actor.z, x, z) > tolerance * tolerance) {
+                if (!walkDailyLeg(actor, work, dt, x, z, heroX, heroY, heroZ)) interruptDailyWork(actor, true);
+                return true;
+            }
+            work.next += 2;
+            work.blocked = 0f;
+        }
+        if (work.next == work.path.length) beginDailyClip(work, dt);
+        return true;
+    }
+
+    private boolean dailyNeighborReady(DailyWork work) {
+        Actor neighbor = work.neighbor;
+        return neighbor == null || (neighbor.id == work.neighborId && neighbor.dailyWork == work
+                && canContinueDailyWork(neighbor) && Math.abs(neighbor.y - work.y) <= CONVERSATION_LEVEL
+                && distance2(neighbor.x, neighbor.z, work.x, work.z) <= 1.55f * 1.55f
+                && (work.stage != DailyStage.PERFORMING || environment.lineClear(work.owner.x, work.owner.y + 1.24f,
+                        work.owner.z, neighbor.x, neighbor.y + 1.24f, neighbor.z))
+                && dailyPoseClear(neighbor, neighbor.x, neighbor.y, neighbor.z, work.action));
+    }
+
+    private void beginDailyClip(DailyWork work, float dt) {
+        Actor a = work.owner, neighbor = work.neighbor;
+        a.speed = 0f;
+        if (Math.abs(a.y - work.y) > DAILY_SITE_TOLERANCE
+                || distance2(a.x, a.z, work.x, work.z) > DAILY_LANDING * DAILY_LANDING
+                || !dailyPoseClear(a, a.x, a.y, a.z, work.action)) {
+            if ((work.blocked += dt) > 1.4f) interruptDailyWork(a, true);
+            return;
+        }
+        if (neighbor != null) {
+            if (!environment.lineClear(a.x, a.y + 1.24f, a.z, neighbor.x, neighbor.y + 1.24f, neighbor.z)) {
+                interruptDailyWork(a, true);
+                return;
+            }
+            float direction = bearing(neighbor.x - a.x, neighbor.z - a.z);
+            float first = turn(a, direction, 5.2f * dt);
+            float second = turn(neighbor, direction + PI, 5.2f * dt);
+            if (first > .08f || second > .08f) return;
+        } else if (work.site != null && turn(a, work.site.heading, 5.2f * dt) > .06f) return;
+
+        NpcDailyClip clip;
+        switch (work.action) {
+            case COFFEE: clip = NpcDailyClip.COFFEE_PICKUP; break;
+            case BENCH: clip = NpcDailyClip.BENCH_SIT; break;
+            case PHONE: clip = NpcDailyClip.PHONE; break;
+            case STRETCH: clip = NpcDailyClip.STRETCH; break;
+            case MEET: clip = NpcDailyClip.NEIGHBOR_WAVE; break;
+            default: clip = NpcDailyClip.READ_SIGN; break;
+        }
+        work.stage = DailyStage.PERFORMING;
+        showDailyClip(work, clip, 0f);
+    }
+
+    private static void tickDailyClip(DailyWork work, float dt) {
+        Actor actor = work.owner;
+        NpcDailyClip current = actor.dailyClip;
+        float elapsed = actor.dailyClipTime + dt;
+        if (elapsed < current.duration) {
+            showDailyClip(work, current, elapsed);
+            return;
+        }
+        NpcDailyClip next;
+        switch (current) {
+            case COFFEE_PICKUP: next = NpcDailyClip.COFFEE_SIP; break;
+            case BENCH_SIT: next = NpcDailyClip.BENCH_REST; break;
+            case BENCH_REST: next = NpcDailyClip.BENCH_RISE; break;
+            default: interruptDailyWork(actor, true); return;
+        }
+        showDailyClip(work, next, elapsed - current.duration);
+    }
+
+    private static void showDailyClip(DailyWork work, NpcDailyClip clip, float elapsed) {
+        work.owner.dailyClip = clip;
+        work.owner.dailyClipTime = elapsed;
+        if (work.neighbor != null) {
+            work.neighbor.dailyClip = clip;
+            work.neighbor.dailyClipTime = elapsed;
+        }
+    }
+
+    private boolean tickDailyReturn(Actor actor, DailyWork work, float dt, float heroX, float heroY, float heroZ) {
+        float x = work.next < 0 ? work.startX : work.path[work.next];
+        float z = work.next < 0 ? work.startZ : work.path[work.next + 1];
+        if (distance2(actor.x, actor.z, x, z) <= DAILY_LANDING * DAILY_LANDING) {
+            if (work.next < 0) finishDailyReturn(actor);
+            else {
+                work.next -= 2;
+                work.blocked = 0f;
+            }
+            return true;
+        }
+        if (work.age > 23f) finishDailyReturn(actor);
+        else if (!walkDailyLeg(actor, work, dt, x, z, heroX, heroY, heroZ)) {
+            if (actor.street != null && actor.street.contains(actor.x, actor.z)) finishDailyReturn(actor);
+            else if (work.next >= 0 && Math.abs(dailyLegFloor(actor, actor.x, actor.y, actor.z,
+                    work.startX, work.startZ) - work.startY) <= DAILY_SITE_TOLERANCE) {
+                work.next = -2;
+                work.blocked = 0f;
+            } else if (work.blocked > 3f) finishDailyReturn(actor);
+        }
+        return true;
+    }
+
+    private boolean walkDailyLeg(Actor actor, DailyWork work, float dt, float x, float z,
+                                 float heroX, float heroY, float heroZ) {
+        float dx = x - actor.x, dz = z - actor.z;
+        float direction = bearing(dx, dz), distance = (float) Math.hypot(dx, dz);
+        if (turn(actor, direction, 5.5f * dt) > .24f) {
+            actor.speed = 0f;
+            return true;
+        }
+        float pace = Math.min(1.20f, .28f + distance * 3.1f);
+        if (advance(actor, dt, pace, distance, direction, heroX, heroY, heroZ)) work.blocked = 0f;
+        else work.blocked += dt;
+        return work.blocked <= 1.55f;
+    }
+
+    private static void interruptDailyWork(Actor actor, boolean returnToRoute) {
+        DailyWork work = actor.dailyWork;
+        if (work == null) return;
+        Actor lead = work.owner;
+        Actor neighbor = work.neighbor;
+        if (neighbor != null && neighbor.id == work.neighborId && neighbor.dailyWork == work) clearDailyWork(neighbor);
+        if (lead.id != work.ownerId || lead.dailyWork != work) return;
+        if ((!returnToRoute && actor == lead)
+                || distance2(lead.x, lead.z, work.startX, work.startZ) <= DAILY_LANDING * DAILY_LANDING) {
+            clearDailyWork(lead);
+        } else if (work.stage != DailyStage.RETURNING) {
+            lead.dailyClip = NpcDailyClip.NONE;
+            lead.dailyClipTime = lead.speed = 0f;
+            work.stage = DailyStage.RETURNING;
+            work.next = Math.min(work.next, work.path.length - 2) - 2;
+            work.age = work.blocked = 0f;
+        }
+    }
+
+    private static void clearDailyWork(Actor actor) {
+        actor.dailyWork = null;
+        actor.dailyClip = NpcDailyClip.NONE;
+        actor.dailyClipTime = actor.speed = 0f;
+        actor.dailyCooldown = 6f;
+    }
+
+    private static void finishDailyReturn(Actor actor) {
+        if (actor.street != null && !actor.street.contains(actor.x, actor.z)) {
+            actor.street.actor = -1;
+            actor.street = null;
+            actor.homeX = actor.x;
+            actor.homeZ = actor.z;
+        }
+        clearDailyWork(actor);
+        pause(actor, .38f);
     }
 
     private boolean tickAgencyActivity(Actor actor, float dt, float heroX, float heroY, float heroZ) {
@@ -956,6 +1410,7 @@ final class NpcSystem {
                 || actor.conversationJump == ConversationJump.LANDING) return actor.mood;
 
         focusConversation(actor, heroX, heroZ);
+        if (tone == NpcAgent.PlayerTone.THREAT || tone == NpcAgent.PlayerTone.SPACE) interruptDailyWork(actor, true);
         float distance = (float) Math.hypot(heroX - actor.x, heroZ - actor.z);
         switch (tone) {
             case SPACE:
@@ -1058,7 +1513,8 @@ final class NpcSystem {
 
     private boolean canStartConversationAction(Actor actor) {
         return actor != null && find(actor.id) == actor && canConverseMotion(actor) && actor.conversationTime > 0f
-                && !isGuiding(actor) && actor.socialMotion == SocialMotion.NONE && actor.gesture == NpcAgent.Gesture.NONE
+                && !isGuiding(actor) && actor.dailyWork == null
+                && actor.socialMotion == SocialMotion.NONE && actor.gesture == NpcAgent.Gesture.NONE
                 && actor.conversationJump == ConversationJump.NONE && actor.speed <= .22f;
     }
 
@@ -1421,6 +1877,7 @@ final class NpcSystem {
     }
 
     private static void replaceAfterMarkImpact(Actor a) {
+        interruptDailyWork(a, false);
         stopConversationMotion(a);
         if (a.kind == Kind.RIVAL) {
             // Territory progress still needs this ID. A cyclist observes defeat and releases its bike.
@@ -1448,6 +1905,7 @@ final class NpcSystem {
             a.heightMove = null;
         }
         a.descentRecovery = 0f;
+        interruptDailyWork(a, true);
         stopConversationMotion(a);
         float side = Math.max(-8f, Math.min(8f, tangent)) * (.11f + .12f * strength);
         float push = player ? .32f + 3.52f * strength : .62f + 3.55f * strength;
@@ -1618,9 +2076,13 @@ final class NpcSystem {
         recordFootfall(dt, heroX, heroY, heroZ, heroTargetable, heroSpeed, heroPhase, heroGrounded);
         if (streets.length != 0 && finite(heroX) && finite(heroZ)) refreshStreets(dt, heroX, heroZ);
         for (Actor a : actors) {
+            if (a.dailyWork != null && (!heroTargetable || a.onBicycle || a.storyOnMark || a.storyAsleep)) {
+                interruptDailyWork(a, true);
+            }
             if (a.id < 0 || a.replacedByImpact || a.storyAsleep) continue;
             a.elapsed += dt;
             if (a.elapsed >= 10f) a.elapsed -= 10f;
+            a.dailyCooldown = Math.max(0f, a.dailyCooldown - dt);
             a.cueAge += dt;
             if (a.onBicycle || a.storyOnMark) continue;
             if (a.reactingToImpact()) {
@@ -1648,6 +2110,7 @@ final class NpcSystem {
         for (Actor a : actors) {
             if (a.id < 0 || !a.streamedResident) continue;
             if (!a.reactingToImpact() && distance2(heroX, heroZ, a.x, a.z) > STREET_REMOVE * STREET_REMOVE) {
+                interruptDailyWork(a, false);
                 stopConversationMotion(a);
                 if (a.street != null) a.street.actor = -1;
                 a.id = -1;
@@ -1691,6 +2154,7 @@ final class NpcSystem {
             Actor resident = find(plazaResidents[i]);
             if (resident != null) {
                 if (!resident.reactingToImpact() && distance2(heroX, heroZ, resident.x, resident.z) > STREET_REMOVE * STREET_REMOVE) {
+                    interruptDailyWork(resident, false);
                     stopConversationMotion(resident);
                     resident.id = plazaResidents[i] = -1;
                 }
@@ -1757,11 +2221,13 @@ final class NpcSystem {
         }
         a.lookYaw = approach(a.lookYaw, glance, 3.8f * dt);
         if (a.heightMove != null) {
+            interruptDailyWork(a, true);
             clearSocialState(a);
             tickHeightMove(a, dt, heroX, heroY, heroZ);
             return;
         }
         if (isGuiding(a) && tickGuide(a, dt, heroX, heroY, heroZ)) return;
+        if (tickDailyWork(a, dt, heroX, heroY, heroZ)) return;
         if (tickConversationMotion(a, dt, heroX, heroY, heroZ)) return;
         if (returnFromGuide(a, dt, heroX, heroY, heroZ)) return;
         if (tickAgencyActivity(a, dt, heroX, heroY, heroZ)) return;
@@ -2121,6 +2587,7 @@ final class NpcSystem {
     }
 
     private void startle(Actor a, float alarm) {
+        interruptDailyWork(a, true);
         clearSocialState(a);
         a.faceHeading = bearing(a.dangerX - a.x, a.dangerZ - a.z);
         a.alarm = alarm;
@@ -2294,7 +2761,11 @@ final class NpcSystem {
     }
 
     private boolean walkablePath(Actor a, float x, float z) {
-        return walkablePath(a, x, z, isGuiding(a) || a.returnFromGuide != null);
+        return walkablePath(a, x, z, isGuiding(a) || a.returnFromGuide != null || onDailyRoute(a));
+    }
+
+    private static boolean onDailyRoute(Actor actor) {
+        return actor.dailyWork != null && actor.dailyWork.owner == actor;
     }
 
     private boolean walkablePath(Actor a, float x, float z, boolean outsideStreet) {
@@ -2637,6 +3108,7 @@ final class NpcSystem {
     private void hurtHuman(Actor a, Actor attacker) {
         a.health = Math.max(0, a.health - RIVAL_DAMAGE);
         if (a.health == 0) {
+            interruptDailyWork(a, false);
             if (a.conversationJump == ConversationJump.FLIGHT) a.y = a.jumpFloor;
             if (a.heightMove != null) {
                 float support = environment.bodyFloor(a.x, a.z, a.y + .04f, 0f);
@@ -2808,10 +3280,12 @@ final class NpcSystem {
                 && distance2(x, z, heroX, heroZ) <= distance2(a.x, a.z, heroX, heroZ)) return false;
         if (a.kind == Kind.RIVAL && !withinLeash(a, x, z) &&
                 distance2(x, z, a.homeX, a.homeZ) >= distance2(a.x, a.z, a.homeX, a.homeZ)) return false;
-        boolean offStreet = isGuiding(a) || a.returnFromGuide != null;
+        boolean dailyRoute = onDailyRoute(a);
+        boolean offStreet = isGuiding(a) || a.returnFromGuide != null || dailyRoute;
         if (a.street != null && !a.vehicleReturning && !offStreet && !a.street.contains(x, z)) return false;
         float y = offStreet ? environment.bodyFloor(x, z, a.y + .18f, RADIUS) : environment.floor(x, z);
-        if (!validStep(x, z, a.y, y) || occupied(a, x, y, z, RADIUS)) return false;
+        if (!validStep(x, z, a.y, y) || occupied(a, x, y, z, RADIUS)
+                || dailyRoute && !dailyWalkVolumeClear(x, y, z)) return false;
         a.x = x;
         a.y = y;
         a.z = z;

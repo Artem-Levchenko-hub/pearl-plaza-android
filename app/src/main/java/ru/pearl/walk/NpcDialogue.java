@@ -412,10 +412,19 @@ final class NpcDialogue implements AutoCloseable {
             for (NpcAgency.Action action : resident.allowed) actions.put(action.name().toLowerCase(Locale.ROOT));
             allActions.addAll(resident.allowed);
             ids.put(resident.id);
-            offered.put(new JSONObject().put("id", resident.id).put("resident", resident.actor.displayName())
+            JSONObject state = new JSONObject().put("id", resident.id).put("resident", resident.actor.displayName())
                     .put("routine", resident.actor.routine).put("manner", resident.actor.manner).put("activity", resident.activity)
                     .put("mood", resident.mood.name().toLowerCase(Locale.ROOT))
-                    .put("distance_m", Math.round(resident.distance * 10.0) / 10.0).put("allowed_actions", actions));
+                    .put("distance_m", Math.round(resident.distance * 10.0) / 10.0).put("allowed_actions", actions);
+            if (resident.previousDailyChoice != null) {
+                state.put("previous_daily_choice", resident.previousDailyChoice.name().toLowerCase(Locale.ROOT));
+            }
+            JSONObject sites = new JSONObject();
+            if (resident.allowed.contains(NpcAgency.Action.COFFEE)) sites.put("coffee", NpcDailySite.COFFEE.label);
+            if (resident.allowed.contains(NpcAgency.Action.BENCH)) sites.put("bench", NpcDailySite.BENCH.label);
+            if (resident.allowed.contains(NpcAgency.Action.READ_SIGN)) sites.put("read_sign", NpcDailySite.SIGN.label);
+            if (sites.length() > 0) state.put("daily_sites", sites);
+            offered.put(state);
         }
         JSONArray actions = new JSONArray();
         for (NpcAgency.Action action : allActions) actions.put(action.name().toLowerCase(Locale.ROOT));
@@ -434,11 +443,19 @@ final class NpcDialogue implements AutoCloseable {
                         + "minute означает минуты с игровой полуночи. У каждого жителя своя причина действовать. "
                         + "route продолжает обычный маршрут. hurry ускоряет шаг по делу. wait даёт короткую паузу. "
                         + "look_around позволяет осмотреться. approach означает добровольно обратить внимание на Дениса и подойти. "
+                        + "coffee означает подойти к отмеченному кофейному окну, взять стакан и сделать глоток. "
+                        + "bench означает дойти до свободной скамьи Плазы, сесть, отдохнуть и встать. "
+                        + "phone означает проверить телефон. stretch позволяет размяться. "
+                        + "meet означает подойти к доступному соседу и обменяться взмахом руки. "
+                        + "read_sign означает подойти к ближайшей вывеске и прочитать её. "
+                        + "В daily_sites указаны доступные жителю места этих дел. "
+                        + "Предпочти подходящее повседневное дело продолжению пути и паузе, когда у жителя есть для него причина. "
+                        + "Учитывай activity и previous_daily_choice, чтобы не повторять одно дело при каждой встрече. "
                         + "greet подходит для естественного приветствия поблизости. Используй его максимум один раз за ответ. "
                         + "Для greet напиши живое короткое приветствие голосом жителя по-русски до 120 знаков. "
                         + "Обращайся к тому, что видно сейчас. Не выдумывай счёт кругов, уже сделанные дела или прошлые встречи. "
                         + "При остальных действиях оставь line пустым. Для каждого id выбирай только из его allowed_actions. "
-                        + "Данные описывают текущее состояние игры. Движок сам проверяет и выполняет действие."))
+                        + "Данные описывают текущее состояние игры. Движок проверяет место, выполняет действие и возвращает жителя к маршруту."))
                 .put(new JSONObject().put("role", "user").put("content", turn.toString()));
         return body(messages, "npc_activities", properties, new JSONArray().put("decisions"), 192);
     }

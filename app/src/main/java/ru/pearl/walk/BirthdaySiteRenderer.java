@@ -21,6 +21,8 @@ final class BirthdaySiteRenderer {
             "void main(){gl_FragColor=vec4(vColor,vOpacity);}";
 
     private Prop ashtray, cigarette, ember, smoke, bench, bucket, snake;
+    private final Prop[] dailyFixtures = new Prop[NpcDailySite.ALL.length];
+    private Prop dailyCup, dailyPhone;
     private final float[] placed = new float[16], propModel = new float[16];
     private float bucketFloor, snakeFloor;
     private final Facade bakery = new Facade("story/bakery-exterior.site", BirthdayScenario.Stage.BAKERY_LIZA);
@@ -60,6 +62,7 @@ final class BirthdaySiteRenderer {
         bucketFloor = geometry.y;
         buildBucket(geometry);
         bucket = geometry.finish(28f);
+        loadDailyProps(geometry);
 
         int[] handle = new int[1];
         glGenBuffers(1, handle, 0);
@@ -179,6 +182,125 @@ final class BirthdaySiteRenderer {
         begin(placed, lighting);
         bucket.draw();
         end();
+    }
+
+    private void loadDailyProps(Geometry g) {
+        for (int i = 0; i < dailyFixtures.length; i++) {
+            g.begin(0f, 0f, 0f);
+            switch (NpcDailySite.ALL[i].kind) {
+                case COFFEE: buildCoffeeCounter(g); break;
+                case BENCH: buildResidentBench(g); break;
+                case SIGN: buildDirectionSign(g); break;
+            }
+            dailyFixtures[i] = g.finish(42f);
+        }
+        g.begin(0f, 0f, 0f);
+        g.ring(-.038f, .025f, -.010f, .028f, 0xe3d6b9);
+        g.ring(-.010f, .028f, .038f, .034f, 0xc28c55);
+        g.ring(.038f, .034f, .065f, .037f, 0xf1e5cc);
+        g.ring(.065f, .039f, .077f, .038f, 0x352c27);
+        g.disk(.077f, .038f, 0x413832);
+        dailyCup = g.finish(24f);
+        g.begin(0f, 0f, 0f);
+        g.box(-.034f, -.064f, -.010f, .034f, .078f, .009f, 0x26323a);
+        g.box(-.029f, -.054f, .009f, .029f, .073f, .011f, 0x86a9b7);
+        g.box(-.023f, .016f, .011f, .023f, .055f, .012f, 0xd0e4db);
+        g.box(-.018f, -.025f, .011f, .018f, -.020f, .012f, 0x5e8197);
+        dailyPhone = g.finish(24f);
+    }
+
+    void drawDaily(Scene scene, NpcRenderer actors, float eyeX, float eyeZ, float[] lighting) {
+        if (program == 0) return;
+        boolean bound = false;
+        for (int i = 0; i < dailyFixtures.length; i++) {
+            NpcDailySite site = NpcDailySite.ALL[i];
+            Prop fixture = dailyFixtures[i];
+            float dx = site.x - eyeX, dz = site.z - eyeZ;
+            if (dx * dx + dz * dz > fixture.range2 || !Mesh.visible(scene.planes,
+                    site.x - 1.18f, site.y, site.z - 1.18f, site.x + 1.18f, site.y + 2f, site.z + 1.18f)) continue;
+            siteTransform(scene, site.x, site.y, site.z, site.heading);
+            if (!bound) begin(placed, lighting);
+            else glUniformMatrix4fv(vp, 1, false, placed, 0);
+            bound = true;
+            fixture.draw();
+            if (site.kind == NpcDailySite.Kind.COFFEE && !actors.dailyCoffeeTaken) {
+                Matrix.translateM(placed, 0, .290f, 1.073f, -.475f);
+                glUniformMatrix4fv(vp, 1, false, placed, 0);
+                dailyCup.draw();
+            }
+        }
+        for (int i = 0; i < actors.dailyPropCount; i++) {
+            NpcRenderer.DailyPropPose hand = actors.dailyProps[i];
+            Prop prop = hand.phone ? dailyPhone : dailyCup;
+            float dx = hand.x - eyeX, dz = hand.z - eyeZ;
+            if (dx * dx + dz * dz > prop.range2) continue;
+            siteTransform(scene, hand.x, hand.y, hand.z, hand.heading);
+            Matrix.rotateM(placed, 0, (float) Math.toDegrees(hand.tilt), 1f, 0f, 0f);
+            if (!bound) begin(placed, lighting);
+            else glUniformMatrix4fv(vp, 1, false, placed, 0);
+            bound = true;
+            prop.draw();
+        }
+        if (bound) end();
+    }
+
+    private void siteTransform(Scene scene, float x, float y, float z, float heading) {
+        Matrix.translateM(placed, 0, scene.vp, 0, x, y, z);
+        Matrix.rotateM(placed, 0, (float) -Math.toDegrees(heading), 0f, 1f, 0f);
+    }
+
+    private static void buildCoffeeCounter(Geometry g) {
+        g.box(-.59f, .014f, -1.01f, .59f, .080f, -.53f, 0x2c3333);
+        g.box(-.57f, .080f, -.998f, .57f, 1.004f, -.55f, 0x445454);
+        g.box(-.61f, 1.004f, -1.03f, .61f, 1.035f, -.435f, 0xc29b74);
+        for (int i = 0; i < 10; i++) {
+            float x = -.536f + .108f * i;
+            g.box(x, .102f, -.554f, x + .100f, .977f, -.542f, i % 3 == 0 ? 0x51716d : 0x4a6663);
+        }
+        g.box(-.50f, 1.036f, -1.015f, .085f, 1.660f, -.684f, 0x313536);
+        g.box(-.471f, 1.445f, -.685f, .063f, 1.625f, -.670f, 0xcbd0cb);
+        g.box(-.418f, 1.489f, -.670f, -.154f, 1.580f, -.668f, 0x293b40);
+        g.box(-.403f, 1.536f, -.668f, -.170f, 1.557f, -.666f, 0x9dd0b7);
+        g.box(-.122f, 1.499f, -.671f, -.075f, 1.569f, -.662f, 0xcb754e);
+        g.box(-.434f, 1.040f, -.695f, .026f, 1.075f, -.548f, 0x7e8d8c);
+        g.box(-.290f, 1.307f, -.691f, -.156f, 1.446f, -.610f, 0x202724);
+        g.box(.145f, 1.038f, -.797f, .514f, 1.060f, -.613f, 0x555754);
+        g.box(.196f, 1.064f, -.760f, .465f, 1.176f, -.649f, 0xeee3cd);
+        g.box(-.57f, 1.661f, -1.01f, .57f, 1.938f, -.925f, 0x355b53);
+        g.box(-.19f, 1.718f, -.925f, .16f, 1.735f, -.919f, 0xf5e5c8);
+        g.box(-.15f, 1.744f, -.925f, .087f, 1.854f, -.917f, 0xf5e5c8);
+        g.box(.084f, 1.810f, -.925f, .146f, 1.835f, -.916f, 0xf5e5c8);
+        g.box(.126f, 1.768f, -.925f, .146f, 1.832f, -.916f, 0xf5e5c8);
+    }
+
+    private static void buildResidentBench(Geometry g) {
+        for (float side : new float[]{-.73f, .73f}) {
+            g.box(side - .055f, .016f, .321f, side + .055f, .399f, .398f, 0x353e3c);
+            g.box(side - .056f, .016f, .649f, side + .056f, .831f, .723f, 0x394241);
+            g.box(side - .062f, .355f, .228f, side + .062f, .394f, .710f, 0x424c47);
+        }
+        for (int i = 0; i < 5; i++) {
+            float z = .163f + i * .095f;
+            g.box(-.92f, .392f, z, .92f, .435f, z + .088f, i % 2 == 0 ? 0xae8053 : 0xbe9065);
+        }
+        for (int i = 0; i < 3; i++) {
+            float y = .526f + i * .103f;
+            g.box(-.92f, y, .621f + i * .014f, .92f, y + .083f, .663f + i * .014f, 0xb78558);
+        }
+    }
+
+    private static void buildDirectionSign(Geometry g) {
+        g.box(-.118f, .010f, -1.067f, .118f, .059f, -.869f, 0x667273);
+        g.box(-.054f, .059f, -1.009f, .054f, 1.765f, -.922f, 0x53716f);
+        for (int i = 0; i < 3; i++) {
+            float y = 1.173f + i * .188f, arrow = i == 1 ? -1f : 1f;
+            g.box(-.536f, y, -1.064f, .536f, y + .165f, -.875f, i == 2 ? 0x427e79 : 0x295651);
+            g.box(-.412f * arrow - .087f, y + .067f, -.875f, -.412f * arrow + .087f, y + .089f, -.867f, 0xffefd6);
+            float tip = -.261f * arrow, edge = -.351f * arrow;
+            g.triangle(new Point(edge, y + .033f, -.865f), new Point(tip, y + .078f, -.865f),
+                    new Point(edge, y + .124f, -.865f), 0xffefd6, 0);
+            g.box(-.14f, y + .068f, -.875f, .16f, y + .091f, -.867f, 0xe2dfc7);
+        }
     }
 
     private void begin(float[] viewProjection, float[] lighting) {

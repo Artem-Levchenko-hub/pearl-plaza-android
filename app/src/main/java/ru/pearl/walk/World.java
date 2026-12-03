@@ -82,6 +82,8 @@ final class World {
         JSONArray spawn = scene.getJSONArray("spawn");
         spawnX=(float)spawn.getDouble(0); spawnZ=(float)spawn.getDouble(1);
         spawnYaw=(float)scene.getDouble("yaw");
+        if(interior!=null&&asset.equals("world.json"))
+            for(NpcDailySite site:NpcDailySite.ALL)indexSolid(site.fixture(),true);
     }
 
     private void indexSolid(Solid solid,boolean add){

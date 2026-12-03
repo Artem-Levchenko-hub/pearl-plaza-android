@@ -16,6 +16,7 @@ final class NpcRenderer {
     private static final int STRIDE = 20;
     private static final float HIP = .875f, KNEE = .485f, ANKLE = .112f;
     private static final float SHOULDER = 1.395f, ELBOW = 1.112f;
+    private static final float RIGHT_PALM_X = .196f, PALM_Y = .850f, PALM_Z = .018f;
     private static final float TOE_REACH = .170f;
     private static final float PI = (float) Math.PI;
     private static final int TORSO = 0, LEFT_THIGH = 1, RIGHT_THIGH = 4, LEFT_ARM = 7, RIGHT_ARM = 9, HEAD = 11;
@@ -90,6 +91,12 @@ final class NpcRenderer {
     private final int[] seryogaBuffers = new int[2], seryogaVao = new int[1];
     private final float[] pose = new float[32];
     private final float[] socialPose = new float[4]; // head pitch, active arm yaw, jaw opening, lip height
+    private final float[] dailyFrame = new float[NpcDailyClips.CHANNELS];
+    final DailyPropPose[] dailyProps = new DailyPropPose[NpcSystem.MAX_HUMANS];
+    int dailyPropCount;
+    boolean dailyCoffeeTaken;
+    private NpcDailyClips dailyClips;
+    private float dailyArmYaw, dailyGrip;
     private final float[] grips = new float[32];
     private final float[] hallExtra = new float[5];
     private final float[] ragdollPose = new float[NpcRagdoll.TRANSFORM_FLOATS];
@@ -107,6 +114,11 @@ final class NpcRenderer {
     private int[] pedestrianStarts, pedestrianCounts;
     private BirthdayStageData.Npc sleepingArtem;
 
+    static final class DailyPropPose {
+        boolean phone;
+        float x, y, z, heading, tilt;
+    }
+
     /** Recreates handles in the current context, including after GLSurfaceView context loss. */
     void load(Scene scene, boolean useVao, int bodyTexture) throws Exception {
         program = buffers[0] = buffers[1] = vao[0] = portraitTexture = artemTexture = 0;
@@ -115,6 +127,13 @@ final class NpcRenderer {
         this.bodyTexture = bodyTexture;
         if (sleepingArtem == null) sleepingArtem = readSleepingArtem(scene);
         loadArtemMotion(scene);
+        if (dailyClips == null) {
+            try {
+                dailyClips = NpcDailyClips.read(scene.context.getAssets().open(NpcDailyClips.ASSET));
+            } catch (IOException e) {
+                Log.w("PearlWalk", "Daily resident animations unavailable", e);
+            }
+        }
         try {
             PortraitMesh head = PortraitMesh.read(scene.context.getAssets().open(PORTRAIT_HEAD), false);
             PortraitMesh artem = readOptional(scene, ARTEM_HEAD, false);
@@ -315,6 +334,8 @@ final class NpcRenderer {
 
     /** lighting is DayCycle's [night, twilight, sunX, sunZ]. */
     void draw(Scene scene, NpcSystem npcs, float eyeX, float eyeY, float eyeZ, float[] lighting) {
+        dailyPropCount = 0;
+        dailyCoffeeTaken = false;
         if (program == 0) return;
         int lightingZone = -1, glassCount = 0;
         NpcSystem.Actor dog = null;
@@ -363,6 +384,9 @@ final class NpcRenderer {
             } else {
                 uploadPose(scene, a, rival, style, seat);
                 glUniform3fv(paletteUniform, 4, style.palette, 0);
+                if (dailyGrip > .5f) captureDailyProp(a);
+                dailyCoffeeTaken |= dailyClips != null && (a.dailyClip == NpcDailyClip.COFFEE_SIP
+                        || a.dailyClip == NpcDailyClip.COFFEE_PICKUP && dailyGrip > .5f);
             }
             int first = grisha ? humanIndices + rivalIndices : rival ? humanIndices : 0;
             int count = grisha ? grishaIndices - grishaGlassIndices : rival ? rivalIndices : humanIndices;
@@ -386,7 +410,9 @@ final class NpcRenderer {
             boolean clinicSpeaker = scene.clinic.speaking(a.id);
             boolean social = !a.storyAsleep && (socialPose[0] != 0f || socialPose[1] != 0f || socialPose[2] > 0f);
             boolean artemCloth = artem && artemIndices > 0 && worldArtemMotion != null && !a.storyAsleep;
+            boolean dailyArm = !a.storyAsleep && dailyArmYaw != 0f;
             try {
+                if (dailyArm) glUniform1f(seryogaGripUniform, dailyArmYaw);
                 if (social) {
                     if (socialPose[2] > 0f)
                         socialPose[3] = detailedPedestrian ? PEDESTRIAN_MOUTH_HEIGHTS[pedestrian] : STOCK_MOUTH_HEIGHT;
@@ -410,6 +436,7 @@ final class NpcRenderer {
                     bindMesh(vao[0], buffers);
                 }
             } finally {
+                if (dailyArm) glUniform1f(seryogaGripUniform, 0f);
                 if (social) glUniform4f(socialPoseUniform, 0f, 0f, 0f, 0f);
                 if (artemCloth) glUniform2f(artemClothUniform, 0f, 0f);
                 if (isPasser || clinicSpeaker) glUniform2f(seryogaFaceUniform, 0f, 0f);
@@ -684,18 +711,20 @@ final class NpcRenderer {
         if (dx * dx + dz * dz > 64f * 64f) return false;
         boolean falling = a.fall > 0f || a.ragdoll != null && a.ragdoll.active();
         boolean reaching = a.gesture == NpcAgent.Gesture.POINT || a.gesture == NpcAgent.Gesture.WAVE
-                || a.attackPose != 0f;
+                || a.attackPose != 0f || a.dailyClip != NpcDailyClip.NONE;
+        float vertical = a.dailyClip == NpcDailyClip.STRETCH ? 1.34f : 1.07f;
         float radius = dog ? 1.14f : falling || a.storyAsleep ? 2.1f : reaching ? 1.08f : .79f;
         for (int i = 0; i < 24; i += 4) {
             float x = planes[i], y = planes[i + 1], z = planes[i + 2];
             float center = x * a.x + y * (a.y + .90f) + z * a.z + planes[i + 3];
-            if (center + radius * (Math.abs(x) + Math.abs(z)) + 1.07f * Math.abs(y) < 0f) return false;
+            if (center + radius * (Math.abs(x) + Math.abs(z)) + vertical * Math.abs(y) < 0f) return false;
         }
         return true;
     }
 
     private void setPose(NpcSystem.Actor a, boolean rival, float height, float width) {
         socialPose[0] = socialPose[1] = socialPose[2] = socialPose[3] = 0f;
+        dailyArmYaw = dailyGrip = 0f;
         float swing = a.swing * (1f - a.fall);
         float wave = (float) Math.cos(a.phase * 2f * PI);
         float bob = (float) Math.cos(a.phase * 4f * PI);
@@ -780,11 +809,57 @@ final class NpcRenderer {
         if (Float.isFinite(mantleTime)) mantlePose(mantleTime);
         float descentTime = a.descentPoseTime();
         if (Float.isFinite(descentTime)) descentPose(descentTime);
-        if ((a.gesture != NpcAgent.Gesture.NONE || a.socialListen > 0f || a.socialBrace > 0f || a.speechEnergy > 0f)
-                && a.livingHuman() && !a.onBicycle && !a.storyOnMark && !a.reactingToImpact()
+        if (a.livingHuman() && !a.onBicycle && !a.storyOnMark && !a.reactingToImpact()
                 && a.fall == 0f && a.kneel == 0f && (a.ragdoll == null || !a.ragdoll.active())
-                && !Float.isFinite(jumpTime) && !Float.isFinite(mantleTime) && !Float.isFinite(descentTime))
-            applySocialPose(a);
+                && !Float.isFinite(jumpTime) && !Float.isFinite(mantleTime) && !Float.isFinite(descentTime)) {
+            if (dailyClips != null && a.dailyClip != NpcDailyClip.NONE) applyDailyPose(a);
+            else if (a.gesture != NpcAgent.Gesture.NONE || a.socialListen > 0f || a.socialBrace > 0f || a.speechEnergy > 0f)
+                applySocialPose(a);
+        }
+    }
+
+    private void applyDailyPose(NpcSystem.Actor actor) {
+        dailyClips.sample(actor.dailyClip, actor.dailyClipTime, dailyFrame);
+        float root = dailyFrame[NpcDailyClips.ROOT_FORWARD] * pose[28];
+        pose[0] += pose[4] * root;
+        pose[2] -= pose[3] * root;
+        pose[5] = dailyFrame[NpcDailyClips.HIP_DROP];
+        rotation(6, dailyFrame[NpcDailyClips.TORSO_PITCH]);
+        float standing = HIP - ANKLE - pose[5];
+        solveLimb(8, dailyFrame[NpcDailyClips.LEFT_STEP], standing - dailyFrame[NpcDailyClips.LEFT_LIFT],
+                HIP - KNEE, KNEE - ANKLE, 1f);
+        solveLimb(12, dailyFrame[NpcDailyClips.RIGHT_STEP], standing - dailyFrame[NpcDailyClips.RIGHT_LIFT],
+                HIP - KNEE, KNEE - ANKLE, 1f);
+        rotation(16, dailyFrame[NpcDailyClips.LEFT_UPPER]);
+        rotation(18, dailyFrame[NpcDailyClips.LEFT_FOREARM]);
+        rotation(20, dailyFrame[NpcDailyClips.RIGHT_UPPER]);
+        rotation(22, dailyFrame[NpcDailyClips.RIGHT_FOREARM]);
+        rotation(30, dailyFrame[NpcDailyClips.HEAD_YAW]);
+        socialPose[0] = dailyFrame[NpcDailyClips.HEAD_PITCH];
+        dailyArmYaw = dailyFrame[NpcDailyClips.RIGHT_ARM_YAW];
+        dailyGrip = dailyFrame[NpcDailyClips.PROP_GRIP];
+    }
+
+    private void captureDailyProp(NpcSystem.Actor actor) {
+        // Follow the same shoulder, wrist, torso and heading transforms as the vertex shader.
+        float upper = ELBOW - SHOULDER, lower = PALM_Y - ELBOW;
+        float y = SHOULDER + upper * pose[20] + lower * pose[22] - PALM_Z * pose[23] - HIP;
+        float armZ = upper * pose[21] + lower * pose[23] + PALM_Z * pose[22];
+        float c = (float) Math.cos(dailyArmYaw), s = (float) Math.sin(dailyArmYaw);
+        float handFromPivot = RIGHT_PALM_X - .194f;
+        float armYawZ = armZ * c + handFromPivot * s;
+        float x = (.194f + handFromPivot * c - armZ * s) * pose[28];
+        float z = (armYawZ * pose[6] + y * pose[7]) * pose[28];
+        float handY = (HIP - pose[5] + y * pose[6] - armYawZ * pose[7]) * pose[29];
+        DailyPropPose prop = dailyProps[dailyPropCount];
+        if (prop == null) dailyProps[dailyPropCount] = prop = new DailyPropPose();
+        dailyPropCount++;
+        prop.x = pose[0] + x * pose[3] - z * pose[4];
+        prop.y = pose[1] + handY;
+        prop.z = pose[2] + x * pose[4] + z * pose[3];
+        prop.heading = actor.heading;
+        prop.phone = actor.dailyClip == NpcDailyClip.PHONE;
+        prop.tilt = dailyFrame[NpcDailyClips.PROP_TILT];
     }
 
     private void applySocialPose(NpcSystem.Actor actor) {

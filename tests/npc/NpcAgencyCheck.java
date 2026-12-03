@@ -68,6 +68,99 @@ public final class NpcAgencyCheck {
                 "relaxed JSON cannot bypass the protocol");
     }
 
+    private static void dailyTasksUseTheCurrentResidentsOffer() throws Exception {
+        List<NpcAgency.Resident> offered = List.of(
+                new NpcAgency.Resident(12, NpcDialogue.Actor.MIRA, "Гуляет у Плазы.", NpcAgent.Mood.CALM, 4f,
+                        EnumSet.of(NpcAgency.Action.ROUTE, NpcAgency.Action.COFFEE, NpcAgency.Action.BENCH, NpcAgency.Action.PHONE),
+                        NpcAgency.Action.READ_SIGN),
+                new NpcAgency.Resident(18, NpcDialogue.Actor.PASHA, "Закончил пробежку.", NpcAgent.Mood.CALM, 8f,
+                        EnumSet.of(NpcAgency.Action.ROUTE, NpcAgency.Action.STRETCH, NpcAgency.Action.MEET, NpcAgency.Action.READ_SIGN)));
+
+        JSONObject request = new JSONObject(new String(NpcDialogue.activitiesBody(offered, 735, STORY), StandardCharsets.UTF_8));
+        JSONObject payload = new JSONObject(request.getJSONArray("messages").getJSONObject(1).getString("content"));
+        JSONArray residents = payload.getJSONArray("residents");
+        List<String> miraActions = List.of("coffee", "bench", "phone");
+        List<String> pashaActions = List.of("stretch", "meet", "read_sign");
+        check(residents.getJSONObject(0).getJSONArray("allowed_actions").toList()
+                        .equals(List.of("route", "coffee", "bench", "phone"))
+                && residents.getJSONObject(1).getJSONArray("allowed_actions").toList()
+                        .equals(List.of("route", "stretch", "meet", "read_sign")),
+                "the genuine DeepSeek payload gives each resident only currently available daily tasks");
+        check(residents.getJSONObject(0).getString("previous_daily_choice").equals("read_sign")
+                && !residents.getJSONObject(1).has("previous_daily_choice"),
+                "the recent choice is context and does not become an offer");
+        JSONObject miraSites = residents.getJSONObject(0).getJSONObject("daily_sites");
+        JSONObject pashaSites = residents.getJSONObject(1).getJSONObject("daily_sites");
+        check(miraSites.length() == 2 && miraSites.getString("coffee").equals(NpcDailySite.COFFEE.label)
+                && miraSites.getString("bench").equals(NpcDailySite.BENCH.label)
+                && pashaSites.length() == 1 && pashaSites.getString("read_sign").equals(NpcDailySite.SIGN.label),
+                "the same request provides actual world labels for the offered venues only");
+        for (String action : miraActions) {
+            check(NpcDialogue.parseActivities(activities(decision(12, action, "")), offered).size() == 1
+                    && NpcDialogue.parseActivities(activities(decision(18, action, "")), offered).isEmpty(),
+                    "Mira's offered action only works for her: " + action);
+        }
+        for (String action : pashaActions) {
+            check(NpcDialogue.parseActivities(activities(decision(18, action, "")), offered).size() == 1
+                    && NpcDialogue.parseActivities(activities(decision(12, action, "")), offered).isEmpty(),
+                    "Pasha's offered action only works for him: " + action);
+        }
+        check(NpcDialogue.parseActivities(activities(decision(12, "coffee", "Уже выпила кофе.")), offered).isEmpty(),
+                "a daily activity can never claim success through the greeting field");
+    }
+
+    private static void dailyTasksStayWithinTheResidentsReach() throws Exception {
+        NpcSystem npcs = new NpcSystem(new NpcSystem.Environment() {
+            @Override public float floor(float x, float z) { return 0f; }
+            @Override public boolean canOccupy(float x, float z, float radius, float y) { return true; }
+            @Override public boolean lineClear(float x, float y, float z, float xx, float yy, float zz) { return true; }
+        });
+        NpcSystem.Actor near = npcs.find(npcs.spawn(NpcSystem.Kind.HUMAN, 3f, 0f, 0f, 0));
+        NpcSystem.Actor far = npcs.find(npcs.spawn(NpcSystem.Kind.HUMAN, 15f, 0f, 0f, 1));
+        CountDownLatch sent = new CountDownLatch(1), release = new CountDownLatch(1);
+        AtomicReference<JSONObject> firstBatch = new AtomicReference<>(), nextBatch = new AtomicReference<>();
+        String proposed = activities(decision(near.id, "phone", ""));
+        try (NpcDialogue dialogue = new NpcDialogue(() -> "test-transport", (ignored, bytes) -> {
+            JSONObject request = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+            JSONObject payload = new JSONObject(request.getJSONArray("messages").getJSONObject(1).getString("content"));
+            if (firstBatch.compareAndSet(null, payload)) {
+                sent.countDown();
+                awaitTransport(release);
+            } else nextBatch.set(payload);
+            return proposed;
+        })) {
+            dialogue.setEnabled(true);
+            NpcAutonomy autonomy = new NpcAutonomy(npcs, dialogue);
+            autonomy.update(2.1f, 0f, 0f, 0f, true, 735, BirthdayScenario.Stage.VLAD, () -> STORY, (actor, line) -> {});
+            try {
+                check(sent.await(2, TimeUnit.SECONDS), "the running district offers decisions to nearby residents");
+                check(resident(firstBatch.get(), near.id).getJSONArray("allowed_actions").toList().contains("phone"),
+                        "a nearby resident can check their phone");
+                List<Object> distantActions = resident(firstBatch.get(), far.id).getJSONArray("allowed_actions").toList();
+                check(distantActions.contains("route") && !distantActions.contains("phone"),
+                        "the ordinary route stays available when the resident is too far away for daily work");
+                near.x = 13f;
+            } finally {
+                release.countDown();
+            }
+            for (int step = 0; step < 210 && nextBatch.get() == null; step++) {
+                autonomy.update(.20f, 0f, 0f, 0f, true, 735, BirthdayScenario.Stage.VLAD, () -> STORY, (actor, line) -> {});
+                Thread.sleep(3);
+            }
+            check(nextBatch.get() != null && !resident(nextBatch.get(), near.id).has("previous_daily_choice"),
+                    "a daily decision is discarded if the resident crosses the distance limit before it returns");
+        }
+    }
+
+    private static JSONObject resident(JSONObject payload, int id) {
+        JSONArray residents = payload.getJSONArray("residents");
+        for (int i = 0; i < residents.length(); i++) {
+            JSONObject resident = residents.getJSONObject(i);
+            if (resident.getInt("id") == id) return resident;
+        }
+        throw new AssertionError("Missing offered resident " + id);
+    }
+
     private static void playerAnswerCanFinishDuringAnActivityRequest() throws Exception {
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -186,6 +279,8 @@ public final class NpcAgencyCheck {
     public static void main(String[] args) throws Exception {
         sendsCurrentResidentState();
         rejectsActionsOutsideTheOfferedCapabilities();
+        dailyTasksUseTheCurrentResidentsOffer();
+        dailyTasksStayWithinTheResidentsReach();
         playerAnswerCanFinishDuringAnActivityRequest();
         providerFailureCompletesWithoutInventedChoices();
         agencyUsesTheExistingAttemptBudget();

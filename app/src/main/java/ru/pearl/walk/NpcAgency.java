@@ -11,7 +11,16 @@ import java.util.Set;
 final class NpcAgency {
     static final int MAX_BATCH = 4;
 
-    enum Action { ROUTE, HURRY, WAIT, LOOK_AROUND, APPROACH, GREET }
+    enum Action {
+        ROUTE, HURRY, WAIT, LOOK_AROUND, APPROACH, GREET,
+        COFFEE(true), BENCH(true), PHONE(true), STRETCH(true), MEET(true), READ_SIGN(true);
+
+        final boolean daily;
+
+        Action() { this(false); }
+
+        Action(boolean daily) { this.daily = daily; }
+    }
 
     static final class Resident {
         final int id;
@@ -20,9 +29,15 @@ final class NpcAgency {
         final NpcAgent.Mood mood;
         final float distance;
         final Set<Action> allowed;
+        final Action previousDailyChoice;
 
         Resident(int id, NpcDialogue.Actor actor, String activity, NpcAgent.Mood mood, float distance,
                  EnumSet<Action> allowed) {
+            this(id, actor, activity, mood, distance, allowed, null);
+        }
+
+        Resident(int id, NpcDialogue.Actor actor, String activity, NpcAgent.Mood mood, float distance,
+                 EnumSet<Action> allowed, Action previousDailyChoice) {
             if (id < 0 || !Float.isFinite(distance) || distance < 0f || allowed.isEmpty())
                 throw new IllegalArgumentException("Invalid resident snapshot");
             this.id = id;
@@ -31,6 +46,7 @@ final class NpcAgency {
             this.mood = Objects.requireNonNull(mood);
             this.distance = distance;
             this.allowed = Collections.unmodifiableSet(allowed.clone());
+            this.previousDailyChoice = previousDailyChoice != null && previousDailyChoice.daily ? previousDailyChoice : null;
         }
     }
 

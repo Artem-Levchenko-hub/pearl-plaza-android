@@ -28,6 +28,7 @@ final class NpcAutonomy {
     private final NpcSystem npcs;
     private final NpcDialogue dialogue;
     private final float[] residentCooldown = new float[NpcSystem.MAX_HUMANS];
+    private final NpcAgency.Action[] previousDailyChoices = new NpcAgency.Action[NpcSystem.MAX_HUMANS];
     private int cursor, attempts;
     private float interval = 2f, window, greetingIn;
     private Request pending;
@@ -80,8 +81,9 @@ final class NpcAutonomy {
                     NpcAgency.Action.WAIT, NpcAgency.Action.LOOK_AROUND);
             if (distance > 2.4f && npcs.canApproachForAgency(actor, heroX, heroZ)) choices.add(NpcAgency.Action.APPROACH);
             if (distance <= 3.1f && greetingIn <= 0f) choices.add(NpcAgency.Action.GREET);
+            if (distance <= NpcSystem.DAILY_RANGE) choices.addAll(npcs.dailyOptions(actor));
             residents.add(new NpcAgency.Resident(actor.id, NpcDialogue.Actor.forIndex(actor.dialoguePersona),
-                    npcs.currentActivity(actor), actor.mood, distance, choices));
+                    npcs.currentActivity(actor), actor.mood, distance, choices, previousDailyChoices[actor.dialoguePersona]));
             residentCooldown[actor.dialoguePersona] = 30f;
         }
         if (residents.isEmpty()) {
@@ -100,13 +102,19 @@ final class NpcAutonomy {
     private void apply(List<NpcAgency.Decision> decisions, float x, float y, float z, Greeting greeting) {
         for (NpcAgency.Decision decision : decisions) {
             NpcSystem.Actor actor = npcs.find(decision.id);
-            if (actor == null || Math.hypot(actor.x - x, actor.z - z) > MAX_DISTANCE
-                    || !npcs.canActAroundPlayer(actor, x, y, z)) continue;
+            if (actor == null) continue;
+            double distance = Math.hypot(actor.x - x, actor.z - z);
+            if (distance > MAX_DISTANCE || !npcs.canActAroundPlayer(actor, x, y, z)) continue;
+            if (decision.action.daily && (distance > NpcSystem.DAILY_RANGE
+                    || !npcs.dailyOptions(actor).contains(decision.action))) continue;
             if (decision.action == NpcAgency.Action.GREET) {
-                if (greetingIn > 0f || Math.hypot(actor.x - x, actor.z - z) > 3.1f || decision.line.isEmpty()) continue;
+                if (greetingIn > 0f || distance > 3.1f || decision.line.isEmpty()) continue;
                 greeting.speak(actor, decision.line);
                 greetingIn = 65f;
-            } else npcs.applyAgencyDecision(actor, decision.action, x, z);
+            } else {
+                npcs.applyAgencyDecision(actor, decision.action, x, z);
+                if (decision.action.daily) previousDailyChoices[actor.dialoguePersona] = decision.action;
+            }
         }
     }
 }

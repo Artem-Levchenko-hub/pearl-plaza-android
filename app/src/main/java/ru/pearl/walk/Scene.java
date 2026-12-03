@@ -1081,6 +1081,7 @@ final class Scene implements GLSurfaceView.Renderer {
         rideRenderer.draw(this,eyeX,eyeY,eyeZ);
         if(!vertexArrays){glDisableVertexAttribArray(p);glDisableVertexAttribArray(uv);glDisableVertexAttribArray(col);}
         npcRenderer.draw(this,npcs,eyeX,eyeY,eyeZ,lighting);
+        birthdayProps.drawDaily(this,npcRenderer,eyeX,eyeZ,lighting);
         markNote.draw(vp,lighting);
         if(ashtrayScene)drawSeryoga(live,eyeX,eyeY,eyeZ,0f);
         else if(seatedSeryoga){
