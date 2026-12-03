@@ -58,46 +58,69 @@ public final class NpcAgentCheck {
         NpcSystem npcs = new NpcSystem(map);
         npcs.spawn(NpcSystem.Kind.HUMAN, -2f, 0f, 0f, 0);
         npcs.spawn(NpcSystem.Kind.HUMAN, 3f, 0f, 0f, 1);
+        EasterEggProgress discoveries = discoveriesExcept(EasterEggProgress.Egg.FISHERMAN);
         AtomicInteger calls = new AtomicInteger();
         NpcDialogue dialogue = scripted(calls, request -> {
+            JSONObject context = turn(request);
             switch (calls.get()) {
-                case 1: return plan("hint", "fisherman", "Рыбака увидишь на причале у Плазы.");
-                case 2: return plan("talk", "none", "Я уже поделилась одной подсказкой, Денис.");
+                case 1:
+                    check(context.getJSONObject("available_hint").getString("id").equals("fisherman"), "assign the only remaining hint");
+                    return plan("talk", "fisherman", "Тут тихо утром.", "Если пойдёшь гулять, поговори с рыбаком на причале.");
+                case 2:
+                    check(context.isNull("available_hint") && context.getBoolean("hint_given"), "same speaker already gave a hint");
+                    return plan("talk", "none", "У меня на районе есть любимая лавочка.");
                 case 3: return plan("goodbye", "none", "Хорошей прогулки, Денис.");
-                default: return plan("hint", "chalk_circle", "Ищи белый круг у Decathlon.");
+                default:
+                    check(context.getJSONObject("available_hint").getString("id").equals("fisherman"), "new speaker has an allowance");
+                    return plan("talk", "fisherman", "Привет, Денис!", "У канала поговори с рыбаком.");
             }
         });
-        try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear)) {
+        try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear, discoveries, () -> "")) {
             encounters.setRemoteEnabled(true, true);
-            String first = ask(encounters, 0f, 0f, "Где найти рыбака?");
-            check(first.startsWith("Мира") && first.endsWith("Рыбака увидишь на причале у Плазы."),
-                    "the nearest NPC speaks the model's phrasing of the verified fact");
+            String first = ask(encounters, 0f, 0f, "Как тут утром?");
+            check(first.startsWith("Мира") && first.endsWith("Тут тихо утром."), "the ordinary reply stays intact");
+            NpcEncounters.Speech firstHint = encounters.pollSpokenReply();
+            check(firstHint != null && firstHint.line.endsWith("рыбаком на причале."), "the hint follows the reply");
+            encounters.pollSpokenReply();
             tick(encounters, 1f, 0f, 190);
-            String second = ask(encounters, 1f, 0f, "А где меловой круг?");
-            check(second.startsWith("Мира") && second.endsWith("Я уже поделилась одной подсказкой, Денис."),
+            String second = ask(encounters, 1f, 0f, "А тебе тут нравится?");
+            check(second.startsWith("Мира") && second.endsWith("есть любимая лавочка."),
                     "a nearer passerby and an expired caption do not reset the established conversation");
+            check(encounters.pollSpokenReply() == null, "no more than one hint per conversation");
             check(ask(encounters, 1f, 0f, "До свидания").endsWith("Хорошей прогулки, Денис."),
                     "the model writes the farewell before closing the conversation");
-            String fresh = ask(encounters, 1f, 0f, "Где меловой круг?");
-            check(fresh.startsWith("Лев") && fresh.contains("Decathlon") && calls.get() == 4,
-                    "the next resident has a new allowance and receives a request");
+            String fresh = ask(encounters, 1f, 0f, "Привет.");
+            NpcEncounters.Speech freshHint = encounters.pollSpokenReply();
+            check(fresh.startsWith("Лев") && freshHint != null && freshHint.caption.startsWith("Лев") && calls.get() == 4,
+                    "the next resident gets a new allowance");
         }
     }
 
-    private static void allDiscoveriesHaveVerifiedHints() {
+    private static EasterEggProgress discoveriesExcept(EasterEggProgress.Egg remaining) {
+        EasterEggProgress progress = new EasterEggProgress();
+        for (EasterEggProgress.Egg egg : EasterEggProgress.Egg.values()) {
+            if (egg != remaining) progress.complete(egg);
+        }
+        return progress;
+    }
+
+    private static void randomHintIsGroundedAndSticky() {
         Set<EasterEggProgress.Egg> records = new HashSet<>();
         Set<String> hints = new HashSet<>();
+        java.util.Random random = new java.util.Random(547L);
         for (EasterEggCheckpoint checkpoint : EasterEggCheckpoint.values()) {
             check(records.add(checkpoint.egg) && hints.add(checkpoint.hint), "each clue belongs to one discovery");
-            NpcAgent.Context context = new NpcAgent.Context("Где искать " + checkpoint.label + "?", "", 0,
-                    false, false, NpcAgent.Action.TALK, java.util.List.of(), 0f, 0f, 0f);
-            check(context.hint == checkpoint, "recognizes " + checkpoint.label);
+            check(NpcAgent.pickHint(null, discoveriesExcept(checkpoint.egg).mask(), random) == checkpoint,
+                    "draw the single available fact for " + checkpoint.label);
         }
         check(records.size() == EasterEggProgress.Egg.values().length, "the catalogue covers every discovery");
-        EasterEggCheckpoint nearPier = NpcAgent.closestUndiscovered(0, -41f, -3.65f, 349f);
-        check(nearPier == EasterEggCheckpoint.FISHERMAN, "a general question prefers a nearby discovery");
-        check(NpcAgent.closestUndiscovered(nearPier.egg.bit, -41f, -3.65f, 349f) != nearPier,
-                "skip found discoveries for an unspecified request");
+        Set<EasterEggCheckpoint> draw = new HashSet<>();
+        for (int i = 0; i < 100; i++) draw.add(NpcAgent.pickHint(null, 0, random));
+        check(draw.size() == records.size(), "seeded draws reach each possible clue");
+        EasterEggCheckpoint selected = NpcAgent.pickHint(null, 0, random);
+        check(NpcAgent.pickHint(selected, 0, random) == selected, "keep the assigned clue while it is undiscovered");
+        check(NpcAgent.pickHint(selected, selected.egg.bit, random) != selected, "replace a clue completed during a conversation");
+        check(NpcAgent.pickHint(null, discoveriesExcept(null).mask(), random) == null, "an exhausted catalogue has no clue");
     }
 
     private static void onlyTheAddressedActorJumps() throws Exception {
@@ -168,7 +191,12 @@ public final class NpcAgentCheck {
     }
 
     private static String plan(String action, String egg, String line) throws Exception {
-        return envelope(new JSONObject().put("action", action).put("egg", egg).put("line", line).toString());
+        return plan(action, egg, line, "");
+    }
+
+    private static String plan(String action, String egg, String line, String hint) throws Exception {
+        return envelope(new JSONObject().put("action", action).put("egg", egg)
+                .put("line", line).put("hint", hint).toString());
     }
 
     private static String envelope(String content) throws Exception {
@@ -182,17 +210,18 @@ public final class NpcAgentCheck {
         npcs.spawn(NpcSystem.Kind.HUMAN, 3f, 0f, 0f, 0);
         AtomicInteger calls = new AtomicInteger();
         AtomicReference<JSONObject> sent = new AtomicReference<>();
-        AtomicReference<JSONArray> schemaActions = new AtomicReference<>();
-        EasterEggProgress discoveries = new EasterEggProgress();
-        discoveries.complete(EasterEggProgress.Egg.BOAT);
+        AtomicReference<JSONArray> schemaEggs = new AtomicReference<>();
+        EasterEggProgress discoveries = discoveriesExcept(EasterEggProgress.Egg.FISHERMAN);
+        String firstReply = "С канала тянет прохладой. Я люблю здесь гулять вечером.";
+        String firstHint = "Раз уж о прогулках, к рыбаку спустись на причал у канала.";
         NpcDialogue dialogue = scripted(calls, request -> {
             sent.set(turn(request));
-            schemaActions.set(request.getJSONObject("response_format").getJSONObject("json_schema").getJSONObject("schema")
-                    .getJSONObject("properties").getJSONObject("action").getJSONArray("enum"));
+            schemaEggs.set(request.getJSONObject("response_format").getJSONObject("json_schema").getJSONObject("schema")
+                    .getJSONObject("properties").getJSONObject("egg").getJSONArray("enum"));
             switch (calls.get()) {
-                case 1: return plan("talk", "none", "С канала тянет прохладой. Я люблю здесь гулять вечером.");
-                case 2: return plan("hint", "fisherman", "К рыбаку спустись на причал у канала.");
-                case 3: return plan("hint", "chalk_circle", "Поищи меловой круг около Decathlon.");
+                case 1: return plan("talk", "none", firstReply);
+                case 2: return plan("talk", "fisherman", "У канала приятно гулять и днём.", firstHint);
+                case 3: return plan("talk", "chalk_circle", "Пожалуй, на сегодня хватит советов.", "Поищи меловой круг около Decathlon.");
                 case 4: return plan("talk", "none", "Поищи меловой круг около Decathlon.");
                 default: return plan("talk", "none", "Я уже подсказала, зато могу рассказать про район.");
             }
@@ -202,27 +231,32 @@ public final class NpcAgentCheck {
             check(!encounters.hearPlayer(0f, 0f, 0f, "Удиви меня чем-нибудь") && calls.get() == 0,
                     "ambient reply permission does not transmit recognized speech");
             encounters.setRemoteEnabled(true, true);
-            check(ask(encounters, 0f, 0f, "Как тут по вечерам?").endsWith("Я люблю здесь гулять вечером."),
-                    "a freeform reply becomes the addressed resident's answer");
-            check(ask(encounters, 0f, 0f, "Подскажи про рыбака.").endsWith("К рыбаку спустись на причал у канала."),
-                    "a provider phrases the selected clue");
+            check(ask(encounters, 0f, 0f, "Как тут по вечерам?").endsWith(firstReply),
+                    "a freeform reply does not require an immediate hint");
+            String assignment = sent.get().getJSONObject("available_hint").getString("id");
+            check(encounters.pollSpokenReply() == null, "no hint has been delivered if the model leaves it empty");
+            check(ask(encounters, 0f, 0f, "А что делать на прогулке днём?").endsWith("У канала приятно гулять и днём."),
+                    "the model answers the follow-up before bringing up the clue");
+            NpcEncounters.Speech aside = encounters.pollSpokenReply();
+            check(aside != null && aside.line.equals(firstHint), "the model can naturally introduce the assigned clue later");
             JSONObject first = sent.get();
             JSONArray eggs = first.getJSONArray("discoveries");
             check(first.getString("resident").equals("Мира") && first.getString("objective").equals("Найди Влада")
-                    && first.getString("denis_said").equals("Подскажи про рыбака.") && eggs.length() == 9,
+                    && first.getString("denis_said").equals("А что делать на прогулке днём?") && eggs.length() == 9,
                     "payload has the addressed resident, current objective, phrase and discovery states");
             check(eggs.getJSONObject(EasterEggCheckpoint.BOAT.ordinal()).getBoolean("discovered"),
                     "payload reflects the saved discovery mask");
             check(first.getJSONArray("recent_dialogue").length() == 1
+                    && first.getJSONObject("available_hint").getString("id").equals(assignment)
                     && first.getJSONObject("available_hint").getString("fact").equals(EasterEggCheckpoint.FISHERMAN.hint)
                     && !first.toString().contains(EasterEggCheckpoint.CHALK_CIRCLE.hint),
-                    "a follow-up has memory and only the authorized clue fact");
-            check(encounters.hearPlayer(0f, 0f, 0f, "А меловой круг?"), "second clue request still reaches the model");
-            settle(encounters, 0f, 0f);
+                    "a follow-up has memory and the same authorized clue");
+            check(ask(encounters, 0f, 0f, "А меловой круг?").endsWith("на сегодня хватит советов."),
+                    "a valid ordinary reply survives an extra unapproved hint");
             check(encounters.pollSpokenReply() == null && sent.get().getBoolean("hint_given")
-                    && sent.get().isNull("available_hint") && !schemaActions.get().toString().contains("\"hint\"")
-                    && !sent.get().getJSONArray("recent_dialogue").toString().contains("спустись на причал"),
-                    "reject an extra clue and keep its fact out of the next prompt");
+                    && sent.get().isNull("available_hint") && schemaEggs.get().length() == 1
+                    && !sent.get().getJSONArray("recent_dialogue").toString().contains("к рыбаку спустись"),
+                    "do not deliver a second hint or include the first hint in subsequent prompts");
             check(encounters.hearPlayer(0f, 0f, 0f, "Расскажи ещё"), "ordinary follow-up reaches the model");
             settle(encounters, 0f, 0f);
             check(encounters.pollSpokenReply() == null, "reject a second clue presented as ordinary speech");
@@ -308,8 +342,7 @@ public final class NpcAgentCheck {
             try {
                 JSONObject body = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
                 sent.set(new JSONObject(body.getJSONArray("messages").getJSONObject(1).getString("content")));
-                return envelope("{\"action\":\"talk\",\"egg\":\"none\","
-                        + "\"line\":\"Слоны живут в Азии и Африке. Они и правда большие.\"}");
+                return plan("talk", "none", "Слоны живут в Азии и Африке. Они и правда большие.");
             } catch (Exception failure) {
                 throw new java.io.IOException(failure);
             }
@@ -324,17 +357,45 @@ public final class NpcAgentCheck {
         }
     }
 
+    private static void recipeComesBeforeTheOptionalHint() throws Exception {
+        Floor map = new Floor();
+        NpcSystem npcs = new NpcSystem(map);
+        npcs.spawn(NpcSystem.Kind.HUMAN, 2f, 0f, 0f, 0);
+        EasterEggProgress discoveries = discoveriesExcept(EasterEggProgress.Egg.BOAT);
+        String recipe = "Обжарь лук и перец, добавь чеснок, зиру и паприку. Влей банку томатов, посоли и туши 10 минут. "
+                + "Сделай три лунки, разбей в них яйца и накрой на 5–7 минут, пока белок схватится. Подавай с хлебом.";
+        String hint = "После такого завтрака я бы прогулялась к каналу у Плазы. Там можно сесть в лодку с попутчицей.";
+        AtomicInteger calls = new AtomicInteger();
+        NpcDialogue dialogue = scripted(calls, request -> {
+            check("boat".equals(turn(request).getJSONObject("available_hint").getString("id")),
+                    "the model gets the remaining undiscovered encounter");
+            return envelope(new JSONObject().put("action", "talk").put("egg", "boat")
+                    .put("line", recipe).put("hint", hint).toString());
+        });
+        try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear, discoveries, () -> "")) {
+            encounters.setRemoteEnabled(true, true);
+            askWithoutPlayback(encounters, 0f, 0f, "Как приготовить шакшуку?");
+            NpcEncounters.Speech first = encounters.pollSpokenReply();
+            NpcEncounters.Speech second = encounters.pollSpokenReply();
+            check(first != null && first.line.equals(recipe), "read the complete recipe first");
+            check(second != null && second.line.equals(hint) && second.actor == first.actor,
+                    "the same resident then voices the contextual hint");
+            check(calls.get() == 1 && encounters.pollSpokenReply() == null, "one request with one optional hint");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
+        recipeComesBeforeTheOptionalHint();
         onlyProviderTextIsSpoken();
         hintBudgetFollowsTheSpeaker();
-        allDiscoveriesHaveVerifiedHints();
+        randomHintIsGroundedAndSticky();
         onlyTheAddressedActorJumps();
         onlinePlansHaveContextAndCannotAddClues();
         acceptedRepliesSurviveTransientCaptions();
         eachLiveResidentHasABiography();
         streetRepopulationCyclesThroughEveryResident();
         anOrdinaryQuestionCanMentionAnEasterEggTopic();
-        System.out.println("NPC agents: provider-only speech, grounded clues, memory, permission and a physical jump passed.");
+        System.out.println("NPC agents: open-topic replies, random sticky clues, two-part speech, memory, permission and a physical jump passed.");
     }
 
     private static void onlyProviderTextIsSpoken() throws Exception {

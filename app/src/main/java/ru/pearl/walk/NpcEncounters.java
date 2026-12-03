@@ -3,6 +3,7 @@ package ru.pearl.walk;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
@@ -61,6 +62,7 @@ final class NpcEncounters implements AutoCloseable {
     private static final class Conversation {
         final NpcSystem.Actor actor;
         final int id;
+        EasterEggCheckpoint hint;
         boolean hinted, hesitated;
         float idle = DIALOGUE_IDLE_SECONDS;
         NpcAgent.Action last = NpcAgent.Action.TALK;
@@ -167,7 +169,7 @@ final class NpcEncounters implements AutoCloseable {
     }
 
     boolean hearPlayer(float x, float y, float z, String finalPhrase) {
-        if (closed || voiceTurn != null || spokenReplies.remainingCapacity() == 0) return false;
+        if (closed || voiceTurn != null || spokenReplies.remainingCapacity() < 2) return false;
         String phrase = NpcAgent.clean(finalPhrase);
         if (phrase.isEmpty()) return false;
         if (!onlineConversation) {
@@ -182,9 +184,13 @@ final class NpcEncounters implements AutoCloseable {
         }
         NpcSystem.Actor actor = conversation.actor;
         if (!actor.readyToTalk()) return false;
-        NpcAgent.Context context = new NpcAgent.Context(phrase, NpcAgent.clean(objective.get()), discoveries.mask(),
+        int discovered = discoveries.mask();
+        if (!conversation.hinted) {
+            conversation.hint = NpcAgent.pickHint(conversation.hint, discovered, ThreadLocalRandom.current());
+        }
+        NpcAgent.Context context = new NpcAgent.Context(phrase, NpcAgent.clean(objective.get()), discovered,
                 conversation.hinted, conversation.hesitated, conversation.last, new ArrayList<>(conversation.recent),
-                x, y, z);
+                conversation.hint);
         VoiceTurn turn = new VoiceTurn(context, epoch);
         if (!dialogue.requestPlan(context, NpcDialogue.Actor.forIndex(actor.dialoguePersona), turn.ticket, turn::complete)) {
             showVoiceStatus("DeepSeek занят. Попробуйте чуть позже.");
@@ -263,7 +269,9 @@ final class NpcEncounters implements AutoCloseable {
             if (voiceStatusRemaining <= 0f || !onFoot) voiceStatus = null;
         }
         if (conversation != null) {
-            conversation.idle -= dt;
+            Speech playing = playingReply;
+            boolean speaking = playing != null && playing.speaker == conversation.actor && !playing.cancelled;
+            if (voiceTurn == null && !speaking && spokenReplies.isEmpty()) conversation.idle -= dt;
             if (!onFoot || conversation.idle <= 0f || !sameConversation(heroX, heroY, heroZ)) endConversation();
             else npcs.focusConversation(conversation.actor, heroX, heroZ);
         }
@@ -384,26 +392,21 @@ final class NpcEncounters implements AutoCloseable {
             showVoiceStatus("DeepSeek не ответил. Попробуйте ещё раз.");
             return true;
         }
-        switch (plan.action) {
-            case HINT:
-                conversation.hinted = true;
-                break;
-            case JUMP:
-                if (!conversation.hesitated) {
-                    conversation.hesitated = true;
-                } else if (!npcs.jumpForConversation(actor)) {
-                    showVoiceStatus("Здесь прохожий не может прыгнуть.");
-                }
-                break;
-            default:
-                break;
+        if (plan.action == NpcAgent.Action.JUMP) {
+            if (!conversation.hesitated) {
+                conversation.hesitated = true;
+            } else if (!npcs.jumpForConversation(actor)) {
+                showVoiceStatus("Здесь прохожий не может прыгнуть.");
+            }
         }
+        String hint = turn.context.clueFor(plan, discoveries.mask());
+        if (!hint.isEmpty()) conversation.hinted = true;
+        conversation.idle = DIALOGUE_IDLE_SECONDS;
         if (conversation.recent.size() == REMEMBERED_TURNS) conversation.recent.removeFirst();
-        String memory = plan.action == NpcAgent.Action.HINT ? "Обсудили подсказку о районе." : plan.line;
-        conversation.recent.addLast(new NpcAgent.Exchange(turn.context.phrase, memory));
+        conversation.recent.addLast(new NpcAgent.Exchange(turn.context.phrase, plan.line));
         conversation.last = plan.action;
         if (plan.action == NpcAgent.Action.GOODBYE) endConversation();
-        beginVoice(actor, plan.line);
+        beginVoice(actor, plan.line, hint);
         return true;
     }
 
@@ -412,17 +415,18 @@ final class NpcEncounters implements AutoCloseable {
         voiceStatusRemaining = 4f;
     }
 
-    private synchronized void beginVoice(NpcSystem.Actor actor, String line) {
+    private synchronized void beginVoice(NpcSystem.Actor actor, String line, String hint) {
         if (closed) return;
         dismiss();
         currentActor = actor;
         currentActorId = actor.id;
         currentCue = actor.cueRevision;
         remaining = Math.min(12f, 1.7f + line.length() * .064f);
-        Speech next = new Speech(NpcDialogue.Actor.forIndex(actor.dialoguePersona), line, NpcDialogue.Emotion.CALM,
-                actor);
+        NpcDialogue.Actor resident = NpcDialogue.Actor.forIndex(actor.dialoguePersona);
+        Speech next = new Speech(resident, line, NpcDialogue.Emotion.CALM, actor);
         speech = next;
         spokenReplies.add(next);
+        if (!hint.isEmpty()) spokenReplies.add(new Speech(resident, hint, NpcDialogue.Emotion.CALM, actor));
     }
 
     private void cancelTurn() {

@@ -2,11 +2,12 @@ package ru.pearl.walk;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Random;
 import java.util.regex.Pattern;
 
 /** Game facts and the permitted effects of a DeepSeek conversation turn. */
 final class NpcAgent {
-    enum Action { TALK, HINT, JUMP, GOODBYE }
+    enum Action { TALK, JUMP, GOODBYE }
 
     private static final int MAX_PHRASE = 240;
     private static final EasterEggCheckpoint[] EGGS = EasterEggCheckpoint.values();
@@ -27,12 +28,13 @@ final class NpcAgent {
     static final class Plan {
         final Action action;
         final EasterEggCheckpoint egg;
-        final String line;
+        final String line, hint;
 
-        Plan(Action action, EasterEggCheckpoint egg, String line) {
+        Plan(Action action, EasterEggCheckpoint egg, String line, String hint) {
             this.action = action;
             this.egg = egg;
             this.line = line;
+            this.hint = hint;
         }
     }
 
@@ -54,7 +56,7 @@ final class NpcAgent {
         final EasterEggCheckpoint hint;
 
         Context(String phrase, String objective, int discovered, boolean hintGiven, boolean hesitated, Action previous,
-                List<Exchange> recent, float x, float y, float z) {
+                List<Exchange> recent, EasterEggCheckpoint assignedHint) {
             this.phrase = phrase;
             this.objective = objective;
             this.discovered = discovered;
@@ -63,20 +65,20 @@ final class NpcAgent {
             this.previous = previous;
             this.recent = recent;
             jumpRequested = permitsJump(phrase, previous);
-            EasterEggCheckpoint named = namedEgg(words(phrase));
-            hint = hintGiven ? null : named != null ? named : closestUndiscovered(discovered, x, y, z);
+            hint = hintGiven ? null : assignedHint;
         }
 
         boolean allows(Action action) {
-            if (action == Action.HINT) return hint != null;
-            if (action == Action.JUMP) return jumpRequested;
-            return true;
+            return action != Action.JUMP || jumpRequested;
         }
 
         boolean accepts(Plan plan) {
-            if (plan == null || !allows(plan.action)) return false;
-            if (plan.action == Action.HINT) return plan.egg == hint;
-            return !spoilsClue(words(plan.line));
+            return plan != null && allows(plan.action) && !spoilsClue(words(plan.line));
+        }
+
+        String clueFor(Plan plan, int discoveredNow) {
+            return plan.action == Action.TALK && hint != null && plan.egg == hint
+                    && (discoveredNow & hint.egg.bit) == 0 ? plan.hint : "";
         }
     }
 
@@ -103,34 +105,25 @@ final class NpcAgent {
 
     private static boolean spoilsClue(String normalized) {
         return CLUE_ACTION.matcher(normalized).find()
-                || (namedEgg(normalized) != null && CLUE_LOCATION.matcher(normalized).find());
+                || (CLUE_LOCATION.matcher(normalized).find() && mentionsKnownClue(normalized));
     }
 
-    private static EasterEggCheckpoint namedEgg(String words) {
-        EasterEggCheckpoint result = null;
-        int longest = 0;
+    private static boolean mentionsKnownClue(String words) {
         for (EasterEggCheckpoint egg : EGGS) {
             for (String alias : egg.aliases) {
-                if (alias.length() > longest && words.contains(alias)) {
-                    result = egg;
-                    longest = alias.length();
-                }
+                if (words.contains(alias)) return true;
             }
         }
-        return result;
+        return false;
     }
 
-    static EasterEggCheckpoint closestUndiscovered(int discovered, float x, float y, float z) {
+    static EasterEggCheckpoint pickHint(EasterEggCheckpoint assigned, int discovered, Random random) {
+        if (assigned != null && (discovered & assigned.egg.bit) == 0) return assigned;
         EasterEggCheckpoint result = null;
-        float closest = Float.POSITIVE_INFINITY;
+        int eligible = 0;
         for (EasterEggCheckpoint egg : EGGS) {
             if ((discovered & egg.egg.bit) != 0) continue;
-            float dx = x - egg.x, dy = 3f * (y - egg.y), dz = z - egg.z;
-            float distance = dx * dx + dy * dy + dz * dz;
-            if (distance < closest) {
-                result = egg;
-                closest = distance;
-            }
+            if (random.nextInt(++eligible) == 0) result = egg;
         }
         return result;
     }

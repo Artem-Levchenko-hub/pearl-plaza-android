@@ -256,7 +256,7 @@ final class NpcSurvivalCheck {
         f.floor.confined = true;
         NpcSystem.Actor person = f.npcs.actorAt(0);
         String response = "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":"
-                + "\"{\\\"action\\\":\\\"talk\\\",\\\"egg\\\":\\\"none\\\",\\\"line\\\":\\\"Привет, Денис.\\\"}\"}}]}";
+                + "\"{\\\"action\\\":\\\"talk\\\",\\\"egg\\\":\\\"none\\\",\\\"line\\\":\\\"Привет, Денис.\\\",\\\"hint\\\":\\\"\\\"}\"}}]}";
         try (NpcEncounters encounters = new NpcEncounters(f.npcs,
                 new NpcDialogue(() -> "test-transport", (ignored, payload) -> response), f.floor::lineClear)) {
             encounters.setRemoteEnabled(true, true);
