@@ -4,6 +4,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -149,7 +151,7 @@ public final class NpcAgentCheck {
                 "only an explicitly resolved escort request offers guidance without a detour for a clue");
         check(Float.isFinite(story.targetX) && Float.isFinite(story.targetY) && Float.isFinite(story.targetZ)
                 && Float.isNaN(new NpcAgent.Story("").targetX)
-                && !payload.getJSONObject("birthday").has("target_x"),
+                && !payload.has("birthday") && !payload.has("objective"),
                 "verified marker coordinates remain in the engine");
         check(request(ready, sent, plan("guide", "none", "Мы на месте.")) == null,
                 "guidance may be offered before movement and arrival is confirmed by the engine");
@@ -422,7 +424,7 @@ public final class NpcAgentCheck {
             check(peak > .38f && Math.abs(mira.y) < .001f, "the addressed NPC takes off and lands on the floor");
             check(encounters.hearPlayer(0f, 0f, 0f, "Не надо попрыгать"), "negative request is still sent as dialogue");
             settle(encounters, 0f, 0f);
-            check(encounters.pollSpokenReply() == null && calls.get() == 3, "an unauthorized jump plan is rejected");
+            check(encounters.pollSpokenReply() == null && calls.get() == 4, "an unauthorized jump plan is rejected even after the rewrite");
         }
     }
 
@@ -489,7 +491,8 @@ public final class NpcAgentCheck {
                 case 2: return plan("talk", NpcDialogue.hintId(EasterEggCheckpoint.FISHERMAN),
                         "У канала приятно гулять и днём.", firstHint);
                 case 3: return plan("talk", "chalk_circle", "Пожалуй, на сегодня хватит советов.", "Поищи меловой круг около Decathlon.");
-                case 4: return plan("talk", "none", "Поищи меловой круг около Decathlon.");
+                case 4:
+                case 5: return plan("talk", "none", "Поищи меловой круг около Decathlon.");
                 default: return plan("talk", "none", "Я уже подсказала, зато могу рассказать про район.");
             }
         });
@@ -508,9 +511,9 @@ public final class NpcAgentCheck {
             check(aside != null && aside.line.equals(firstHint), "the model can naturally introduce the assigned clue later");
             JSONObject first = sent.get();
             JSONArray eggs = first.getJSONArray("discoveries");
-            check(first.getString("resident").equals("Мира") && first.getString("objective").equals("Найди Влада")
+            check(first.getString("resident").equals("Мира") && !first.has("objective") && !first.has("birthday")
                     && first.getString("denis_said").equals("А что делать на прогулке днём?") && eggs.length() == 9,
-                    "payload has the addressed resident, current objective, phrase and discovery states");
+                    "an ordinary conversation receives the resident, phrase, and discovery states without a story objective");
             check(eggs.getJSONObject(EasterEggCheckpoint.BOAT.ordinal()).getBoolean("discovered"),
                     "payload reflects the saved discovery mask");
             check(first.getJSONArray("recent_dialogue").length() == 1
@@ -669,9 +672,7 @@ public final class NpcAgentCheck {
                 new EasterEggProgress(), new NpcMemory(), stage::get)) {
             encounters.setRemoteEnabled(true, true);
             ask(encounters, 0f, 0f, "Я люблю велопрогулки.");
-            JSONObject first = last.get().getJSONObject("birthday");
-            check(first.getInt("friends_found") == 0 && first.getJSONArray("known_events").length() == 0,
-                    "the initial stage does not reveal encounters that have not happened");
+            check(!last.get().has("birthday"), "a personal conversation does not receive plot information");
             tick(encounters, 12f, 0f, 5);
             stage.set(NpcAgent.Story.fromBirthday(BirthdayScenario.Stage.CLINIC_BENCH, true));
             ask(encounters, 0f, 0f, "Помнишь, чем я увлекаюсь?");
@@ -681,7 +682,9 @@ public final class NpcAgentCheck {
                     "a resident remembers the previous meeting after Denis walks away");
             check(second.getJSONArray("remembered_from_denis").getString(0).equals("Я люблю велопрогулки."),
                     "the person receives their own durable note about Denis");
-            JSONObject chapter = second.getJSONObject("birthday");
+            check(!second.has("birthday"), "remembering a hobby does not turn into quest guidance");
+            ask(encounters, 0f, 0f, "Мира, что мне делать дальше?");
+            JSONObject chapter = last.get().getJSONObject("birthday");
             check(chapter.getString("stage").equals("clinic_bench") && chapter.getInt("friends_found") == 2
                     && chapter.getString("interaction").equals("Попробовать разбудить")
                     && chapter.getJSONArray("known_events").getString(1).contains("нагрудном кармане"),
@@ -775,7 +778,8 @@ public final class NpcAgentCheck {
         NpcDialogue.Ticket ticket = new NpcDialogue.Ticket();
         CountDownLatch completed = new CountDownLatch(1);
         AtomicReference<NpcAgent.Plan> accepted = new AtomicReference<>();
-        try (NpcDialogue dialogue = scripted(new AtomicInteger(), request -> content)) {
+        AtomicInteger calls = new AtomicInteger();
+        try (NpcDialogue dialogue = scripted(calls, request -> content)) {
             dialogue.setEnabled(true);
             NpcAgent.Context question = context("Что во дворе школы?", NpcAgent.Mood.CALM, false, false, null);
             check(dialogue.requestPlan(question, NpcDialogue.Actor.MIRA, ticket, reply -> {
@@ -783,7 +787,69 @@ public final class NpcAgentCheck {
                 completed.countDown();
             }) && completed.await(2, TimeUnit.SECONDS), "check the reply after receiving a valid plan");
             check(NpcDialogue.parsePlan(content) != null && accepted.get() == null, "the reply is structured but reveals a surprise");
+            check(calls.get() == 2, "a rule rejection allows one rewrite, with no loop");
             check(ticket.failure != null && ticket.failure.contains("игры"), "a rule rejection reports the game as its source");
+        }
+    }
+
+    private static void bakeryRideStaysOnTopic() throws Exception {
+        String phrase = "Подвези меня до Хлебника";
+        String answer = "До Хлебника сейчас не подвезу.";
+        NpcPlaces places = NpcPlaces.read(Files.readString(Path.of("app/src/main/assets/npc-places.json")));
+        Floor map = new Floor();
+        NpcSystem npcs = new NpcSystem(map);
+        npcs.spawn(NpcSystem.Kind.HUMAN, -2f, 0f, 0f, 0);
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<JSONObject> sent = new AtomicReference<>();
+        NpcDialogue dialogue = scripted(calls, request -> {
+            sent.set(turn(request));
+            return plan("talk", "none", calls.get() == 1 ? "Марк в парке у фонаря." : answer);
+        });
+        BirthdayScenario.Stage stage = BirthdayScenario.Stage.MARK;
+        NpcAgent.Story story = NpcAgent.Story.fromBirthday(stage, false);
+        NpcMemory memory = new NpcMemory();
+        memory.remember(NpcDialogue.Actor.MIRA, "Где Марк?", new NpcAgent.Plan(NpcAgent.Action.TALK, null,
+                "Марк в парке.", "", ""));
+        try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear, new EasterEggProgress(),
+                memory, () -> story, () -> stage, places)) {
+            encounters.setRemoteEnabled(true, true);
+            check(ask(encounters, 0f, 0f, phrase).endsWith(answer), "do not answer the bakery ride with a Mark hint");
+            JSONObject turn = sent.get();
+            check(calls.get() == 2 && turn.getString("drive_request").equals("Хлебник")
+                    && turn.getJSONObject("district_place").getString("address").equals("улица Адмирала Черокова, 18 к3")
+                    && !turn.getBoolean("drive_ready") && turn.isNull("available_hint")
+                    && !turn.has("objective") && !turn.has("birthday") && turn.getJSONArray("recent_dialogue").length() == 0,
+                    "send the real bakery, readiness, and the current request without the Mark story or old dialogue");
+            check(npcs.driveListener() == null && memory.recall(NpcDialogue.Actor.MIRA).turns.get(1).resident.equals(answer),
+                    "the false reply does not start a trip or enter memory");
+        }
+        NpcAgent.Context ready = new NpcAgent.Context(phrase, story, 0, false, false, NpcAgent.Action.TALK,
+                memory.recall(NpcDialogue.Actor.MIRA), null, NpcAgent.Mood.CALM, "", 0, false, "", false, "Хлебник", true);
+        check(request(ready, sent, plan("drive_to", "none", "Подвезу до Хлебника. Пойдём к машине.")) != null
+                && schema(sent.get()).getJSONObject("properties").getJSONObject("action").getJSONArray("enum")
+                        .toList().equals(java.util.List.of("drive_to")),
+                "a reachable passenger trip offers only the actual drive action");
+    }
+
+    private static void malformedAnswerIsRewrittenOnce() throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<JSONObject> sent = new AtomicReference<>();
+        AtomicReference<NpcAgent.Plan> reply = new AtomicReference<>();
+        CountDownLatch completed = new CountDownLatch(1);
+        NpcDialogue.Ticket ticket = new NpcDialogue.Ticket();
+        try (NpcDialogue dialogue = scripted(calls, request -> {
+            sent.set(turn(request));
+            return calls.get() == 1 ? envelope("Попробую, конечно.") : plan("talk", "none", "На улице свежо.");
+        })) {
+            dialogue.setEnabled(true);
+            NpcAgent.Context context = context("Как на улице?", NpcAgent.Mood.CALM, false, true, null);
+            check(dialogue.requestPlan(context, NpcDialogue.Actor.MIRA, ticket, answer -> {
+                reply.set(answer);
+                completed.countDown();
+            }) && completed.await(2, TimeUnit.SECONDS), "make a corrected request when the first answer has no object");
+            check(calls.get() == 2 && reply.get() != null && reply.get().line.equals("На улице свежо.")
+                    && ticket.failure == null && sent.get().getString("denis_said").equals("Как на улице?"),
+                    "play the corrected model response to the original question");
         }
     }
 
@@ -834,6 +900,8 @@ public final class NpcAgentCheck {
     }
 
     public static void main(String[] args) throws Exception {
+        bakeryRideStaysOnTopic();
+        malformedAnswerIsRewrittenOnce();
         publicMapNamesAreSpoken();
         aRuleRejectionIsNotAFormatError();
         explicitJumpCannotBecomePlotAdvice();

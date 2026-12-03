@@ -3,7 +3,6 @@ package ru.pearl.walk;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
-import java.util.function.Supplier;
 
 /** Batches decisions for residents who can currently act near Denis. */
 final class NpcAutonomy {
@@ -44,7 +43,7 @@ final class NpcAutonomy {
     }
 
     void update(float dt, float heroX, float heroY, float heroZ, boolean available, int minute,
-                BirthdayScenario.Stage stage, Supplier<NpcAgent.Story> story, Greeting greeting) {
+                BirthdayScenario.Stage stage, Greeting greeting) {
         if (!(dt > 0f) || !Float.isFinite(dt)) return;
         interval -= dt;
         greetingIn -= dt;
@@ -93,7 +92,7 @@ final class NpcAutonomy {
         }
 
         Request request = new Request(stage);
-        if (dialogue.requestActivities(residents, minute, story.get(), request.ticket, result -> request.result = result)) {
+        if (dialogue.requestActivities(residents, minute, request.ticket, result -> request.result = result)) {
             pending = request;
             attempts++;
             interval = INTERVAL_SECONDS;

@@ -481,7 +481,7 @@ final class NpcEncounters implements AutoCloseable {
         Speech playing = playingReply;
         boolean available = inPlay && !closed && onlineConversation && conversation == null && voiceTurn == null
                 && (playing == null || playing.cancelled || playing.playbackHandled) && spokenReplies.isEmpty();
-        autonomy.update(dt, hero.x, hero.y, hero.z, available, minute, birthdayStage.get(), story, (actor, line) -> {
+        autonomy.update(dt, hero.x, hero.y, hero.z, available, minute, birthdayStage.get(), (actor, line) -> {
             BirthdayScenario.Stage stage = birthdayStage.get();
             Acting acting = new Acting(stage == null ? story.get().chapter : "", stage,
                     NpcAgent.Gesture.WAVE, Float.NaN, Float.NaN, false, false, null, null);

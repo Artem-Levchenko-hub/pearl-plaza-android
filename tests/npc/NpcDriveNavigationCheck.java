@@ -9,6 +9,8 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 
 public final class NpcDriveNavigationCheck {
@@ -113,6 +115,19 @@ public final class NpcDriveNavigationCheck {
         require(Math.hypot(x - target.x, z - target.z) <= 60f, "The car stopped too far from КБ");
         System.out.printf(java.util.Locale.ROOT, "Plaza to КБ in %.0f ms, %d waypoints, stop (%.1f, %.1f)%n",
                 (System.nanoTime() - started) / 1e6, path.length / 2, x, z);
+
+        NpcPlaces places = NpcPlaces.read(Files.readString(Path.of("app/src/main/assets/npc-places.json")));
+        String bakeryRequest = NpcAgent.driveTarget("Подвези меня до Хлебника");
+        NpcPlaces.Lookup bakery = places.find(bakeryRequest, plazaCar.x, plazaCar.y, plazaCar.z);
+        require(bakery.candidates.size() == 1 && bakery.candidates.get(0).name.equals("Хлебник"),
+                "The player's exact passenger request resolves to the mapped bakery");
+        for (NpcNavigation.Destination entrance : bakery.candidates.get(0).approaches) {
+            float[] bakeryRoute = routes.route(rides, plazaCar, entrance.x, entrance.y, entrance.z);
+            if (bakeryRoute != null && bakeryRoute.length >= 6
+                    && Math.hypot(bakeryRoute[bakeryRoute.length - 2] - entrance.x, bakeryRoute[bakeryRoute.length - 1] - entrance.z) < 44f)
+                return;
+        }
+        throw new AssertionError("Parked Plaza car could not reach a roadside stop near Хлебник");
     }
 
     public static void main(String[] args) throws Exception {

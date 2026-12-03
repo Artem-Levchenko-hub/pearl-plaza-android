@@ -28,17 +28,17 @@ public final class NpcAgencyCheck {
 
     private static void sendsCurrentResidentState() throws Exception {
         List<NpcAgency.Resident> offered = residents();
-        JSONObject request = new JSONObject(new String(NpcDialogue.activitiesBody(offered, 675, STORY), StandardCharsets.UTF_8));
+        JSONObject request = new JSONObject(new String(NpcDialogue.activitiesBody(offered, 675), StandardCharsets.UTF_8));
         JSONObject schema = request.getJSONObject("response_format").getJSONObject("json_schema");
         JSONObject batch = new JSONObject(request.getJSONArray("messages").getJSONObject(1).getString("content"));
         JSONObject mira = batch.getJSONArray("residents").getJSONObject(0);
         check(request.getString("model").equals("deepseek-v4-flash") && schema.getString("name").equals("npc_activities"),
                 "activities use the configured model and the autonomous decision schema");
-        check(batch.getInt("minute") == 675 && batch.getJSONObject("birthday").getString("stage").equals("vlad")
+        check(batch.getInt("minute") == 675 && !batch.has("birthday") && !batch.has("objective")
                 && mira.getInt("id") == 12 && mira.getString("resident").equals("Мира")
                 && mira.getString("activity").equals("Ищет тихий берег.") && mira.getString("mood").equals("calm")
                 && Math.abs(mira.getDouble("distance_m") - 2.6) < .02,
-                "a decision uses game time, story state and the resident's actual activity and distance");
+                "a decision uses game time, actual activity and distance without plot instructions");
         check(mira.getJSONArray("allowed_actions").toList().equals(List.of("route", "look_around", "greet")),
                 "the provider receives the current capabilities for each resident");
         JSONObject decisions = schema.getJSONObject("schema").getJSONObject("properties").getJSONObject("decisions");
@@ -64,6 +64,8 @@ public final class NpcAgencyCheck {
         check(NpcDialogue.parseActivities(activities(decision(12, "route", "Привет.")), offered).isEmpty(), "route must be silent");
         check(NpcDialogue.parseActivities(activities(decision(12, "greet", "")), offered).isEmpty(), "greet requires spoken Russian");
         check(NpcDialogue.parseActivities(activities(decision(12, "greet", "Hi, Denis.")), offered).isEmpty(), "greet stays in Russian");
+        check(NpcDialogue.parseActivities(activities(decision(12, "greet", "Денис, найди Марка в парке.")), offered).isEmpty(),
+                "an autonomous greeting cannot suggest a story objective");
         check(NpcDialogue.parseActivities(envelope("{decisions:[{id:12,action:'route',line:''}]}"), offered).isEmpty(),
                 "relaxed JSON cannot bypass the protocol");
     }
@@ -76,7 +78,7 @@ public final class NpcAgencyCheck {
                 new NpcAgency.Resident(18, NpcDialogue.Actor.PASHA, "Закончил пробежку.", NpcAgent.Mood.CALM, 8f,
                         EnumSet.of(NpcAgency.Action.ROUTE, NpcAgency.Action.STRETCH, NpcAgency.Action.MEET, NpcAgency.Action.READ_SIGN)));
 
-        JSONObject request = new JSONObject(new String(NpcDialogue.activitiesBody(offered, 735, STORY), StandardCharsets.UTF_8));
+        JSONObject request = new JSONObject(new String(NpcDialogue.activitiesBody(offered, 735), StandardCharsets.UTF_8));
         JSONObject payload = new JSONObject(request.getJSONArray("messages").getJSONObject(1).getString("content"));
         JSONArray residents = payload.getJSONArray("residents");
         List<String> miraActions = List.of("coffee", "bench", "phone");
@@ -115,7 +117,7 @@ public final class NpcAgencyCheck {
                         EnumSet.of(NpcAgency.Action.DRIVE_CAR, NpcAgency.Action.RIDE_MOTORCYCLE, NpcAgency.Action.RIDE_BIKE)),
                 new NpcAgency.Resident(18, NpcDialogue.Actor.PASHA, "Идёт на набережную.", NpcAgent.Mood.CALM, 8f,
                         EnumSet.of(NpcAgency.Action.RIDE_SCOOTER, NpcAgency.Action.SWIM, NpcAgency.Action.PADDLE)));
-        JSONObject request = new JSONObject(new String(NpcDialogue.activitiesBody(offered, 735, STORY), StandardCharsets.UTF_8));
+        JSONObject request = new JSONObject(new String(NpcDialogue.activitiesBody(offered, 735), StandardCharsets.UTF_8));
         JSONObject payload = new JSONObject(request.getJSONArray("messages").getJSONObject(1).getString("content"));
         check(resident(payload, 12).getJSONArray("allowed_actions").toList().equals(List.of("drive_car", "ride_motorcycle", "ride_bike"))
                 && resident(payload, 18).getJSONArray("allowed_actions").toList().equals(List.of("ride_scooter", "swim", "paddle")),
@@ -157,7 +159,7 @@ public final class NpcAgencyCheck {
         })) {
             dialogue.setEnabled(true);
             NpcAutonomy autonomy = new NpcAutonomy(npcs, dialogue);
-            autonomy.update(2.1f, 0f, 0f, 0f, true, 735, BirthdayScenario.Stage.VLAD, () -> STORY, (actor, line) -> {});
+            autonomy.update(2.1f, 0f, 0f, 0f, true, 735, BirthdayScenario.Stage.VLAD, (actor, line) -> {});
             try {
                 check(sent.await(2, TimeUnit.SECONDS), "the running district offers decisions to nearby residents");
                 check(resident(firstBatch.get(), near.id).getJSONArray("allowed_actions").toList().contains("phone"),
@@ -170,7 +172,7 @@ public final class NpcAgencyCheck {
                 release.countDown();
             }
             for (int step = 0; step < 210 && nextBatch.get() == null; step++) {
-                autonomy.update(.20f, 0f, 0f, 0f, true, 735, BirthdayScenario.Stage.VLAD, () -> STORY, (actor, line) -> {});
+                autonomy.update(.20f, 0f, 0f, 0f, true, 735, BirthdayScenario.Stage.VLAD, (actor, line) -> {});
                 Thread.sleep(3);
             }
             check(nextBatch.get() != null && !resident(nextBatch.get(), near.id).has("previous_daily_choice"),
@@ -203,13 +205,13 @@ public final class NpcAgencyCheck {
             return activityResponse;
         })) {
             dialogue.setEnabled(true);
-            check(dialogue.requestActivities(residents(), 675, STORY, new NpcDialogue.Ticket(), result -> {
+            check(dialogue.requestActivities(residents(), 675, new NpcDialogue.Ticket(), result -> {
                 activity.set(result);
                 activityDone.countDown();
             }), "start one background request");
             try {
                 check(started.await(2, TimeUnit.SECONDS), "background request reaches the transport");
-                check(!dialogue.requestActivities(residents(), 675, STORY, new NpcDialogue.Ticket(), result -> {}),
+                check(!dialogue.requestActivities(residents(), 675, new NpcDialogue.Ticket(), result -> {}),
                         "a second activity is never queued behind a running one");
                 check(dialogue.requestPlan(conversation(), NpcDialogue.Actor.MIRA, new NpcDialogue.Ticket(), plan -> {
                     player.set(plan);
@@ -232,7 +234,7 @@ public final class NpcAgencyCheck {
             throw new HttpRetryException("AITunnel", 402);
         })) {
             dialogue.setEnabled(true);
-            check(dialogue.requestActivities(residents(), 675, STORY, ticket, result -> {
+            check(dialogue.requestActivities(residents(), 675, ticket, result -> {
                 delivered.set(result);
                 completed.countDown();
             }), "submit a background request that will fail");
@@ -253,7 +255,7 @@ public final class NpcAgencyCheck {
             NpcAgent.Context context = conversation();
             for (int i = 0; i < 20; i++) {
                 if (i == 15) {
-                    check(!dialogue.requestActivities(residents(), 675, STORY, null, decisions -> {}),
+                    check(!dialogue.requestActivities(residents(), 675, null, decisions -> {}),
                             "background activities cannot take the remaining player budget");
                 }
                 CountDownLatch answered = new CountDownLatch(1);

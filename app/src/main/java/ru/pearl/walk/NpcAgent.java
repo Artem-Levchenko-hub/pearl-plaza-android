@@ -104,6 +104,15 @@ final class NpcAgent {
             + "трет(?:ий|ьем) этаж|задн\\p{L}* вход|окно отдела полиции");
     private static final Pattern CLUE_ACTION = Pattern.compile("встань в круг|войти в круг|выбей стекло|"
             + "прыг\\p{L}* в стог|дослушай запись");
+    private static final Pattern STORY_PERSON = Pattern.compile("(?:^| )(марк|гриш|серег|артем|влад|ермунганд)"
+            + "(?:ос)?(?:а|у|е|ы|и|ом|ем|ой|ей)?(?= |$)");
+    private static final Pattern STORY_PROGRESS = Pattern.compile("(?:^| )(?:по (?:сюжету|заданию)|"
+            + "цел[ьи] задания|текущ\\p{L}* цел\\p{L}*|(?:твое|мое|следующее|текущее) задание|"
+            + "(?:собрать|найти) (?:всех )?друзей)(?= |$)");
+    private static final Pattern NEXT_STEP = Pattern.compile("^(?:а )?(?:"
+            + "что (?:мне |нам )?(?:дальше|(?:сейчас |дальше )?делать(?: дальше)?)|"
+            + "куда (?:мне |нам )?(?:дальше|(?:сейчас |дальше )?идти(?: дальше)?)|"
+            + "кого (?:мне |нам )?(?:еще |уже )?(?:найти|нашли))$");
 
     static final class Plan {
         final Action action;
@@ -248,13 +257,22 @@ final class NpcAgent {
         }
 
         boolean allows(Action action) {
-            if (action == Action.GUIDE) return escortReady;
-            if (escortReady) return false;
-            if (action == Action.JUMP) return jumpPossible;
-            if (jumpPossible) return false;
-            if (action == Action.DRIVE_TO) return driveReady;
-            if (action == Action.CLARIFY) return !jumpRequested && !driveReady;
-            return action == Action.TALK || action == Action.GOODBYE;
+            if (escortReady) return action == Action.GUIDE;
+            if (driveReady) return action == Action.DRIVE_TO;
+            if (jumpPossible) return action == Action.JUMP;
+            return action == Action.TALK || action == Action.CLARIFY && !jumpRequested
+                    || action == Action.GOODBYE && !directRequest();
+        }
+
+        boolean directRequest() {
+            return !driveRequest.isEmpty() || !escortRequest.isEmpty() || jumpRequested;
+        }
+
+        boolean storyQuestion() {
+            if (directRequest()) return false;
+            String spoken = words(phrase);
+            return STORY_PERSON.matcher(spoken).find() || STORY_PROGRESS.matcher(spoken).find()
+                    || NEXT_STEP.matcher(ADDRESS.matcher(spoken).replaceFirst("")).matches();
         }
 
         boolean allows(Gesture gesture) {
@@ -270,7 +288,8 @@ final class NpcAgent {
             String line = plan.action == Action.GUIDE ? guideConfirmation(plan.line) : plan.line;
             if (line.isEmpty()) return null;
             String spoken = words(line);
-            if (spoilsClue(spoken) || jumpRequested && COMPLETED_JUMP.matcher(spoken).find()
+            if (spoilsClue(spoken) || !storyQuestion() && (STORY_PROGRESS.matcher(spoken).find() || introducesStoryPerson(spoken))
+                    || jumpRequested && COMPLETED_JUMP.matcher(spoken).find()
                     || !escortRequest.isEmpty() && COMPLETED_ESCORT.matcher(spoken).find()) return null;
             if (!driveRequest.isEmpty() && (COMPLETED_DRIVE.matcher(spoken).find()
                     || (plan.action == Action.DRIVE_TO ? OTHER_TRANSPORT.matcher(spoken).find()
@@ -278,7 +297,8 @@ final class NpcAgent {
                             : DRIVE_PROMISE.matcher(spoken).find()))) return null;
             String verifiedHint = clueFor(plan, discovered);
             return new Plan(plan.action, verifiedHint.isEmpty() ? null : plan.egg, line, verifiedHint,
-                    mood == Mood.CALM && plan.action != Action.CLARIFY ? plan.remember : "", gestureFor(plan, discovered));
+                    mood == Mood.CALM && !directRequest() && plan.action != Action.CLARIFY ? plan.remember : "",
+                    gestureFor(plan, discovered));
         }
 
         Gesture gestureFor(Plan plan, int discoveredNow) {
@@ -297,7 +317,16 @@ final class NpcAgent {
         }
 
         private boolean hasPointTarget() {
-            return mapPlace != null ? mapPlace.destination != null : Float.isFinite(story.targetX);
+            return mapPlace != null ? mapPlace.destination != null : storyQuestion() && Float.isFinite(story.targetX);
+        }
+
+        private boolean introducesStoryPerson(String line) {
+            String request = words(phrase + " " + driveRequest + " " + escortRequest);
+            Matcher name = STORY_PERSON.matcher(line);
+            while (name.find()) {
+                if (!request.contains(name.group(1))) return true;
+            }
+            return false;
         }
 
         String clueFor(Plan plan, int discoveredNow) {
@@ -422,6 +451,11 @@ final class NpcAgent {
             }
         }
         return false;
+    }
+
+    static boolean startsPlotTalk(String line) {
+        String spoken = words(line);
+        return STORY_PERSON.matcher(spoken).find() || STORY_PROGRESS.matcher(spoken).find();
     }
 
     static EasterEggCheckpoint pickHint(EasterEggCheckpoint assigned, int discovered, Random random) {

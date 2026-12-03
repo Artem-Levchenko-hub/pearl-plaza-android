@@ -217,7 +217,7 @@ final class NpcInteractionCheck {
             dialogue.setEnabled(true);
             NpcAutonomy autonomy = new NpcAutonomy(npcs, dialogue);
             for (int i = 0; i < 100; i++) {
-                autonomy.update(.05f, 0f, 0f, 0f, true, 560, null, () -> new NpcAgent.Story(""),
+                autonomy.update(.05f, 0f, 0f, 0f, true, 560, null,
                         (speaker, line) -> { throw new AssertionError("movement does not invent speech"); });
                 if (npcs.currentActivity(actor).equals("подходит ближе к Денису")) break;
                 if (i >= 40) Thread.sleep(5);
