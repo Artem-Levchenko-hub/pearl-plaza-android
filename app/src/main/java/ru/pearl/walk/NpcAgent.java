@@ -1,14 +1,12 @@
 package ru.pearl.walk;
 
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-/** Local interpretation and the game-owned effects and facts available to a conversation. */
+/** Game facts and the permitted effects of a DeepSeek conversation turn. */
 final class NpcAgent {
-    enum Action { TALK, GREET, INTRODUCE, DIRECTIONS, OBJECTIVE, HELP, WARN, HINT, JUMP, GOODBYE }
-    enum Tone { PLAIN, WARM }
+    enum Action { TALK, HINT, JUMP, GOODBYE }
 
     private static final int MAX_PHRASE = 240;
     private static final EasterEggCheckpoint[] EGGS = EasterEggCheckpoint.values();
@@ -29,17 +27,11 @@ final class NpcAgent {
     static final class Plan {
         final Action action;
         final EasterEggCheckpoint egg;
-        final Tone tone;
         final String line;
 
-        Plan(Action action, EasterEggCheckpoint egg, Tone tone) {
-            this(action, egg, tone, "");
-        }
-
-        Plan(Action action, EasterEggCheckpoint egg, Tone tone, String line) {
+        Plan(Action action, EasterEggCheckpoint egg, String line) {
             this.action = action;
             this.egg = egg;
-            this.tone = tone;
             this.line = line;
         }
     }
@@ -56,16 +48,13 @@ final class NpcAgent {
     static final class Context {
         final String phrase, objective;
         final int discovered;
-        final boolean hintGiven, hesitated;
+        final boolean hintGiven, hesitated, jumpRequested;
         final Action previous;
         final List<Exchange> recent;
-
-        Context(String phrase, String objective, int discovered, boolean hintGiven, boolean hesitated, Action previous) {
-            this(phrase, objective, discovered, hintGiven, hesitated, previous, Collections.emptyList());
-        }
+        final EasterEggCheckpoint hint;
 
         Context(String phrase, String objective, int discovered, boolean hintGiven, boolean hesitated, Action previous,
-                List<Exchange> recent) {
+                List<Exchange> recent, float x, float y, float z) {
             this.phrase = phrase;
             this.objective = objective;
             this.discovered = discovered;
@@ -73,6 +62,21 @@ final class NpcAgent {
             this.hesitated = hesitated;
             this.previous = previous;
             this.recent = recent;
+            jumpRequested = permitsJump(phrase, previous);
+            EasterEggCheckpoint named = namedEgg(words(phrase));
+            hint = hintGiven ? null : named != null ? named : closestUndiscovered(discovered, x, y, z);
+        }
+
+        boolean allows(Action action) {
+            if (action == Action.HINT) return hint != null;
+            if (action == Action.JUMP) return jumpRequested;
+            return true;
+        }
+
+        boolean accepts(Plan plan) {
+            if (plan == null || !allows(plan.action)) return false;
+            if (plan.action == Action.HINT) return plan.egg == hint;
+            return !spoilsClue(words(plan.line));
         }
     }
 
@@ -87,7 +91,8 @@ final class NpcAgent {
 
     private static boolean acceptsJump(String words, Action previous) {
         return previous == Action.JUMP && (words.equals("давай") || words.equals("да")
-                || words.equals("пожалуйста") || words.equals("ну давай") || words.equals("ну пожалуйста"));
+                || words.equals("пожалуйста") || words.equals("ну давай") || words.equals("ну пожалуйста")
+                || words.equals("давай пожалуйста") || words.equals("ну давай пожалуйста"));
     }
 
     static boolean permitsJump(String input, Action previous) {
@@ -96,60 +101,9 @@ final class NpcAgent {
                 && (JUMP.matcher(words).find() || JUMP_PARAPHRASE.matcher(words).find() || acceptsJump(words, previous));
     }
 
-    static Plan local(Context context) {
-        String words = words(context.phrase);
-        EasterEggCheckpoint named = namedEgg(words);
-        if (words.equals("пока") || words.startsWith("до свидания") || words.contains("закончим разговор"))
-            return plain(Action.GOODBYE);
-        if (named != null && (words.contains("где") || words.contains("найти") || words.contains("расскажи")
-                || words.contains("подскажи") || words.contains("пасхал"))) return new Plan(Action.HINT, named, Tone.PLAIN);
-        if (permitsJump(context.phrase, context.previous)
-                && (JUMP.matcher(words).find() || acceptsJump(words, context.previous))) return plain(Action.JUMP);
-        if (words.contains("пасхал") || words.contains("секрет") || words.contains("подсказк") || words.contains("намек")
-                || words.contains("что интересн") || words.contains("что необычн")
-                || words.contains("куда сходить") || words.contains("что посмотреть"))
-            return new Plan(Action.HINT, named, Tone.PLAIN);
-        if (words.contains("как тебя зовут") || words.contains("кто ты")) return plain(Action.INTRODUCE);
-        if (words.contains("что делать") || words.contains("куда дальше") || words.contains("какая цель"))
-            return plain(Action.OBJECTIVE);
-        if (words.contains("где плаза") || words.contains("куда я попал") || words.contains("что за район"))
-            return plain(Action.DIRECTIONS);
-        if (words.contains("курьер") || words.contains("опасн") || words.contains("осторож")) return plain(Action.WARN);
-        if (words.contains("помо") || words.contains("укры") || words.contains("выход")) return plain(Action.HELP);
-        if (words.contains("привет") || words.contains("здравств") || words.contains("добрый")) return plain(Action.GREET);
-        return plain(Action.TALK);
-    }
-
-    private static Plan plain(Action action) { return new Plan(action, null, Tone.PLAIN); }
-
-    static boolean needsInterpretation(Plan local) {
-        return local.action != Action.JUMP && local.action != Action.GOODBYE;
-    }
-
-    static String reply(Plan plan, NpcDialogue.Actor character, String objective) {
-        String normalized = words(plan.line);
-        if (!normalized.isEmpty() && plan.action != Action.OBJECTIVE && plan.action != Action.DIRECTIONS
-                && !spoilsClue(normalized)) return plan.line;
-        return reply(plan.action, plan.tone, character, objective);
-    }
-
     private static boolean spoilsClue(String normalized) {
         return CLUE_ACTION.matcher(normalized).find()
                 || (namedEgg(normalized) != null && CLUE_LOCATION.matcher(normalized).find());
-    }
-
-    static String reply(Action action, Tone tone, NpcDialogue.Actor character, String objective) {
-        boolean warm = tone == Tone.WARM;
-        switch (action) {
-            case GREET: return warm ? "Привет, Денис. Как дела?" : character.greeting;
-            case INTRODUCE: return "Я " + character.displayName() + ". " + character.routine;
-            case DIRECTIONS: return "Мы в Балтийской Жемчужине. Торговый центр стоит у Матисова канала.";
-            case OBJECTIVE: return objective.isEmpty() ? "Загляни в задания Дениса." : objective;
-            case HELP: return warm ? "Я рядом. Скажи, чем помочь." : "Слушаю. Чем помочь?";
-            case WARN: return "Спасибо, что предупредил. Буду начеку.";
-            case GOODBYE: return warm ? "Увидимся, Денис." : "До встречи.";
-            default: return warm ? "Расскажи подробнее. Я слушаю." : "Я тебя слышу. О чём хочешь поговорить?";
-        }
     }
 
     private static EasterEggCheckpoint namedEgg(String words) {

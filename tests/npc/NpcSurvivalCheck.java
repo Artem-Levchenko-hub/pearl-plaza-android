@@ -1,6 +1,5 @@
 package ru.pearl.walk;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -237,39 +236,37 @@ final class NpcSurvivalCheck {
             int idleReads = clockReads.get();
             check(!encounters.hasVoiceListener(0f, 0f, 0f), "a rival cannot be the voice listener");
             npcs.spawn(NpcSystem.Kind.HUMAN, 4.2f, 0f, 0f, 1);
-            NpcSystem.Actor nearest = npcs.find(npcs.spawn(NpcSystem.Kind.HUMAN, -3.1f, 0f, 0f, 0));
-            NpcDialogue.Actor resident = NpcDialogue.Actor.forIndex(nearest.dialoguePersona);
+            npcs.spawn(NpcSystem.Kind.HUMAN, -3.1f, 0f, 0f, 0);
             check(encounters.hasVoiceListener(0f, 0f, 0f) && !encounters.hasVoiceListener(0f, 1.3f, 0f)
                     && !encounters.hasVoiceListener(0f, 0f, -6f), "voice listener requires a living NPC within five metres on the same level");
             map.wall = true;
             check(!encounters.hasVoiceListener(0f, 0f, 0f)
                     && !encounters.hearPlayer(0f, 0f, 0f, "Привет"), "wall suppresses voice acceptance");
             map.wall = false;
-            String privateMarker = "МЕТКА_ТОЛЬКО_В_ТЕСТЕ";
-            check(encounters.hearPlayer(0f, 0f, 0f, "Привет " + privateMarker)
-                    && !encounters.hearPlayer(0f, 0f, 0f, "Повтор"), "a pending turn rejects a duplicate utterance");
-            List<String> captions = new ArrayList<>();
-            for (int frame = 0; frame < 100; frame++) {
-                encounters.update(STEP, 0f, 0f, 0f, 0f, true, false);
-                NpcEncounters.Speech line = encounters.speech();
-                if (line != null && !captions.contains(line.caption)) captions.add(line.caption);
-            }
-            check(captions.size() == 1 && captions.get(0).startsWith(resident.displayName()) && captions.get(0).endsWith(resident.greeting)
-                    && !captions.toString().contains(privateMarker) && clockReads.get() == idleReads && requests.get() == 0,
-                    "only the addressed NPC gives the local reply even with ambient online replies enabled");
+            check(!encounters.hearPlayer(0f, 0f, 0f, "Привет МЕТКА_ТОЛЬКО_В_ТЕСТЕ")
+                    && !encounters.awaitingReply(), "ambient permission cannot start a dialogue request");
+            check(encounters.pollSpokenReply() == null && clockReads.get() == idleReads && requests.get() == 0,
+                    "local speech is neither transmitted nor answered without conversation access");
         }
     }
 
-    private static void threatsTakePriorityAndInactiveIsSilent() {
+    private static void threatsTakePriorityAndInactiveIsSilent() throws InterruptedException {
         Fixture f = new Fixture();
         f.npcs.spawn(NpcSystem.Kind.HUMAN, 0f, -.82f, 0f, 0);
         f.floor.confined = true;
         NpcSystem.Actor person = f.npcs.actorAt(0);
+        String response = "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":"
+                + "\"{\\\"action\\\":\\\"talk\\\",\\\"egg\\\":\\\"none\\\",\\\"line\\\":\\\"Привет, Денис.\\\"}\"}}]}";
         try (NpcEncounters encounters = new NpcEncounters(f.npcs,
-                new NpcDialogue(() -> null, (ignored, payload) -> null), f.floor::lineClear)) {
+                new NpcDialogue(() -> "test-transport", (ignored, payload) -> response), f.floor::lineClear)) {
+            encounters.setRemoteEnabled(true, true);
             check(encounters.hearPlayer(0f, 0f, 0f, "Привет"), "voice starts before there is a threat");
-            encounters.update(STEP, 0f, 0f, 0f, 0f, true, true);
-            check(encounters.speech().caption.endsWith("Привет."), "locally queued reply shows while calm");
+            for (int frame = 0; frame < 120 && encounters.awaitingReply(); frame++) {
+                encounters.update(STEP, 0f, 0f, 0f, 0f, true, true);
+                Thread.sleep(5);
+            }
+            check(encounters.speech() != null && encounters.speech().caption.endsWith("Привет, Денис."),
+                    "the provider's reply shows while calm");
             f.floor.confined = false;
             f.npcs.spawn(NpcSystem.Kind.RIVAL, 0f, 0f, 0f, 0);
             f.floor.confined = true;
@@ -278,10 +275,10 @@ final class NpcSurvivalCheck {
                 f.step(0f, 0f, 2.5f, false);
                 encounters.update(STEP, 0f, 0f, 2.5f, 0f, true, true);
                 NpcEncounters.Speech line = encounters.speech();
-                warned |= line != null && !line.caption.endsWith("Привет.") && line.emotion != NpcDialogue.Emotion.CALM;
+                warned |= line != null && !line.caption.endsWith("Привет, Денис.") && line.emotion != NpcDialogue.Emotion.CALM;
             }
             check(warned && (person.state == NpcSystem.State.STARTLED || person.state == NpcSystem.State.HOLD),
-                    "a threat dismisses local chatter and keeps the danger reaction");
+                    "a threat dismisses the ongoing conversation and keeps the danger reaction");
             for (int frame = 0; frame < MAX_FRAME_WAIT && person.livingHuman(); frame++) {
                 f.step(0f, 0f, 2.5f, false);
                 encounters.update(STEP, 0f, 0f, 2.5f, 0f, true, true);
@@ -306,7 +303,7 @@ final class NpcSurvivalCheck {
         checks++;
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws InterruptedException {
         playerContact();
         blocksAndCancellation();
         unreachableNearTarget();

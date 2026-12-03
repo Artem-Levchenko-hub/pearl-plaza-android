@@ -8,7 +8,6 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -30,49 +29,69 @@ public final class NpcAgentCheck {
         for (int i = 0; i < frames; i++) encounters.update(.05f, x, 0f, z, 0f, true, false);
     }
 
-    private static String ask(NpcEncounters encounters, float x, float z, String question) {
+    private static void settle(NpcEncounters encounters, float x, float z) throws Exception {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        do {
+            tick(encounters, x, z, 1);
+            if (!encounters.awaitingReply()) return;
+            Thread.sleep(5);
+        } while (System.nanoTime() < until);
+        throw new AssertionError("pending conversation did not complete");
+    }
+
+    private static String ask(NpcEncounters encounters, float x, float z, String question) throws Exception {
         String caption = askWithoutPlayback(encounters, x, z, question);
         encounters.pollSpokenReply();
         return caption;
     }
 
-    private static String askWithoutPlayback(NpcEncounters encounters, float x, float z, String question) {
+    private static String askWithoutPlayback(NpcEncounters encounters, float x, float z, String question) throws Exception {
         check(encounters.hearPlayer(x, 0f, z, question), "accept: " + question);
-        tick(encounters, x, z, 5);
+        settle(encounters, x, z);
         NpcEncounters.Speech speech = encounters.speech();
-        check(speech != null, "respond: " + question);
+        check(speech != null && speech.spoken, "speak: " + question);
         return speech.caption;
     }
 
-    private static void hintBudgetFollowsTheSpeaker() {
+    private static void hintBudgetFollowsTheSpeaker() throws Exception {
         Floor map = new Floor();
         NpcSystem npcs = new NpcSystem(map);
         npcs.spawn(NpcSystem.Kind.HUMAN, -2f, 0f, 0f, 0);
         npcs.spawn(NpcSystem.Kind.HUMAN, 3f, 0f, 0f, 1);
-        try (NpcEncounters encounters = new NpcEncounters(npcs, new NpcDialogue(() -> null, (key, request) -> null),
-                map::lineClear)) {
+        AtomicInteger calls = new AtomicInteger();
+        NpcDialogue dialogue = scripted(calls, request -> {
+            switch (calls.get()) {
+                case 1: return plan("hint", "fisherman", "Рыбака увидишь на причале у Плазы.");
+                case 2: return plan("talk", "none", "Я уже поделилась одной подсказкой, Денис.");
+                case 3: return plan("goodbye", "none", "Хорошей прогулки, Денис.");
+                default: return plan("hint", "chalk_circle", "Ищи белый круг у Decathlon.");
+            }
+        });
+        try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear)) {
+            encounters.setRemoteEnabled(true, true);
             String first = ask(encounters, 0f, 0f, "Где найти рыбака?");
-            check(first.startsWith("Мира") && first.contains("причал"), "the nearest NPC gives the actual pier clue: " + first);
+            check(first.startsWith("Мира") && first.endsWith("Рыбака увидишь на причале у Плазы."),
+                    "the nearest NPC speaks the model's phrasing of the verified fact");
             tick(encounters, 1f, 0f, 190);
             String second = ask(encounters, 1f, 0f, "А где меловой круг?");
-            check(second.startsWith("Мира") && !second.contains("Decathlon"),
-                    "a caption ending and a nearer passerby do not reset the current NPC's allowance: " + second);
-            tick(encounters, 1f, 0f, 22);
-            check(ask(encounters, 1f, 0f, "До свидания").startsWith("Мира"), "end the conversation with the same person");
-            tick(encounters, 1f, 0f, 22);
+            check(second.startsWith("Мира") && second.endsWith("Я уже поделилась одной подсказкой, Денис."),
+                    "a nearer passerby and an expired caption do not reset the established conversation");
+            check(ask(encounters, 1f, 0f, "До свидания").endsWith("Хорошей прогулки, Денис."),
+                    "the model writes the farewell before closing the conversation");
             String fresh = ask(encounters, 1f, 0f, "Где меловой круг?");
-            check(fresh.startsWith("Лев") && fresh.contains("Decathlon"), "a new conversation can have its own clue: " + fresh);
+            check(fresh.startsWith("Лев") && fresh.contains("Decathlon") && calls.get() == 4,
+                    "the next resident has a new allowance and receives a request");
         }
     }
 
-    private static void allDiscoveriesHaveLocalHints() {
+    private static void allDiscoveriesHaveVerifiedHints() {
         Set<EasterEggProgress.Egg> records = new HashSet<>();
         Set<String> hints = new HashSet<>();
         for (EasterEggCheckpoint checkpoint : EasterEggCheckpoint.values()) {
             check(records.add(checkpoint.egg) && hints.add(checkpoint.hint), "each clue belongs to one discovery");
-            NpcAgent.Plan plan = NpcAgent.local(new NpcAgent.Context("Где искать " + checkpoint.label + "?", "", 0,
-                    false, false, NpcAgent.Action.TALK));
-            check(plan.action == NpcAgent.Action.HINT && plan.egg == checkpoint, "recognizes " + checkpoint.label);
+            NpcAgent.Context context = new NpcAgent.Context("Где искать " + checkpoint.label + "?", "", 0,
+                    false, false, NpcAgent.Action.TALK, java.util.List.of(), 0f, 0f, 0f);
+            check(context.hint == checkpoint, "recognizes " + checkpoint.label);
         }
         check(records.size() == EasterEggProgress.Egg.values().length, "the catalogue covers every discovery");
         EasterEggCheckpoint nearPier = NpcAgent.closestUndiscovered(0, -41f, -3.65f, 349f);
@@ -81,21 +100,37 @@ public final class NpcAgentCheck {
                 "skip found discoveries for an unspecified request");
     }
 
-    private static void onlyTheAddressedActorJumps() {
+    private static void onlyTheAddressedActorJumps() throws Exception {
         Floor map = new Floor();
         NpcSystem npcs = new NpcSystem(map);
         npcs.spawn(NpcSystem.Kind.HUMAN, -2f, 0f, 0f, 0);
         npcs.spawn(NpcSystem.Kind.HUMAN, 3f, 0f, 0f, 1);
         NpcSystem.Actor mira = npcs.actorAt(0), lev = npcs.actorAt(1);
-        try (NpcEncounters encounters = new NpcEncounters(npcs, new NpcDialogue(() -> null, (key, request) -> null),
-                map::lineClear)) {
-            check(ask(encounters, 0f, 0f, "Можешь прыгнуть?").contains("уговори"), "the first request causes hesitation");
+        AtomicInteger calls = new AtomicInteger();
+        NpcDialogue dialogue = scripted(calls, request -> {
+            JSONObject turn = turn(request);
+            if (calls.get() == 1) {
+                check(turn.getBoolean("jump_requested") && !turn.getBoolean("hesitated"), "model sees the first request");
+                return plan("jump", "none", "А зачем прыгать посреди улицы?");
+            }
+            if (calls.get() == 2) {
+                check(turn.getBoolean("jump_requested") && turn.getBoolean("hesitated"), "model sees the confirmation");
+                return plan("jump", "none", "Ну хорошо, попробую.");
+            }
+            check(!turn.getBoolean("jump_requested"), "the model receives no permission to jump");
+            return plan("jump", "none", "Всё равно попробую.");
+        });
+        try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear)) {
+            encounters.setRemoteEnabled(true, true);
+            check(ask(encounters, 0f, 0f, "Можешь прыгнуть?").endsWith("А зачем прыгать посреди улицы?"),
+                    "the model expresses hesitation");
             for (int i = 0; i < 24; i++) {
                 npcs.step(.05f, 0f, 0f, 0f, true);
                 tick(encounters, 0f, 0f, 1);
                 check(Math.abs(mira.y) < .001f && Math.abs(lev.y) < .001f, "the first request leaves both on the ground");
             }
-            check(ask(encounters, 0f, 0f, "Ну давай").endsWith("Ладно, смотри!"), "the same NPC accepts the second request");
+            check(ask(encounters, 0f, 0f, "Ну давай, пожалуйста.").endsWith("Ну хорошо, попробую."),
+                    "the model voices the confirmation");
             float peak = 0f;
             for (int i = 0; i < 30; i++) {
                 npcs.step(.05f, 0f, 0f, 0f, true);
@@ -104,27 +139,36 @@ public final class NpcAgentCheck {
                 check(Math.abs(lev.y) < .001f, "an unaddressed NPC never jumps");
             }
             check(peak > .38f && Math.abs(mira.y) < .001f, "the addressed NPC takes off and lands on the floor");
-            check(NpcAgent.local(new NpcAgent.Context("Не прыгай", "", 0, false, true, NpcAgent.Action.JUMP)).action
-                    != NpcAgent.Action.JUMP, "negative jump request is not a command");
-            check(!NpcAgent.permitsJump("Я хочу научиться прыгать", NpcAgent.Action.JUMP)
-                    && NpcAgent.permitsJump("Сумеешь оторваться от земли?", NpcAgent.Action.TALK),
-                    "a remote jump needs a request directed at the resident");
+            check(encounters.hearPlayer(0f, 0f, 0f, "Не прыгай"), "negative request is still sent as dialogue");
+            settle(encounters, 0f, 0f);
+            check(encounters.pollSpokenReply() == null && calls.get() == 3, "an unauthorized jump plan is rejected");
         }
     }
 
-    private static String remote(NpcEncounters encounters, String phrase, String expected) throws Exception {
-        check(encounters.hearPlayer(0f, 0f, 0f, phrase), "accept an online conversation turn");
-        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-        do {
-            tick(encounters, 0f, 0f, 1);
-            NpcEncounters.Speech speech = encounters.speech();
-            if (speech != null && speech.caption.contains(expected)) {
-                encounters.pollSpokenReply();
-                return speech.caption;
+    private interface Script {
+        String respond(JSONObject request) throws Exception;
+    }
+
+    private static NpcDialogue scripted(AtomicInteger calls, Script script) {
+        // A fixed clock proves that back-to-back conversation turns bypass the ambient pacing.
+        return new NpcDialogue(() -> "test-transport", (ignored, bytes) -> {
+            try {
+                JSONObject request = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+                check(request.getString("model").equals("deepseek-v4-flash"), "configured DeepSeek model");
+                calls.incrementAndGet();
+                return script.respond(request);
+            } catch (Exception failure) {
+                throw new java.io.IOException(failure);
             }
-            Thread.sleep(8);
-        } while (System.nanoTime() < until);
-        throw new AssertionError("missing approved online reply " + expected);
+        }, () -> 0L);
+    }
+
+    private static JSONObject turn(JSONObject request) throws Exception {
+        return new JSONObject(request.getJSONArray("messages").getJSONObject(1).getString("content"));
+    }
+
+    private static String plan(String action, String egg, String line) throws Exception {
+        return envelope(new JSONObject().put("action", action).put("egg", egg).put("line", line).toString());
     }
 
     private static String envelope(String content) throws Exception {
@@ -136,81 +180,79 @@ public final class NpcAgentCheck {
         Floor map = new Floor();
         NpcSystem npcs = new NpcSystem(map);
         npcs.spawn(NpcSystem.Kind.HUMAN, 3f, 0f, 0f, 0);
-        AtomicLong clock = new AtomicLong();
         AtomicInteger calls = new AtomicInteger();
         AtomicReference<JSONObject> sent = new AtomicReference<>();
         AtomicReference<JSONArray> schemaActions = new AtomicReference<>();
         EasterEggProgress discoveries = new EasterEggProgress();
         discoveries.complete(EasterEggProgress.Egg.BOAT);
-        NpcDialogue dialogue = new NpcDialogue(() -> "fake-npc-transport-not-a-key", (ignored, request) -> {
-            try {
-                JSONObject body = new JSONObject(new String(request, StandardCharsets.UTF_8));
-                JSONObject text = new JSONObject(body.getJSONArray("messages").getJSONObject(1).getString("content"));
-                sent.set(text);
-                schemaActions.set(body.getJSONObject("response_format").getJSONObject("json_schema").getJSONObject("schema")
-                        .getJSONObject("properties").getJSONObject("action").getJSONArray("enum"));
-                int attempt = calls.incrementAndGet();
-                if (attempt == 1) return envelope("{\"action\":\"talk\",\"egg\":\"none\",\"tone\":\"warm\","
-                        + "\"line\":\"С канала тянет прохладой. Я люблю здесь гулять вечером.\"}");
-                if (attempt == 2) return envelope("{\"action\":\"hint\",\"egg\":\"fisherman\",\"tone\":\"warm\",\"line\":\"\"}");
-                if (attempt == 3) return envelope("{\"action\":\"hint\",\"egg\":\"chalk_circle\",\"tone\":\"warm\",\"line\":\"\"}");
-                return envelope("{\"action\":\"talk\",\"egg\":\"none\",\"tone\":\"warm\","
-                        + "\"line\":\"Поищи меловой круг около Decathlon.\"}");
-            } catch (Exception failure) {
-                throw new java.io.IOException(failure);
+        NpcDialogue dialogue = scripted(calls, request -> {
+            sent.set(turn(request));
+            schemaActions.set(request.getJSONObject("response_format").getJSONObject("json_schema").getJSONObject("schema")
+                    .getJSONObject("properties").getJSONObject("action").getJSONArray("enum"));
+            switch (calls.get()) {
+                case 1: return plan("talk", "none", "С канала тянет прохладой. Я люблю здесь гулять вечером.");
+                case 2: return plan("hint", "fisherman", "К рыбаку спустись на причал у канала.");
+                case 3: return plan("hint", "chalk_circle", "Поищи меловой круг около Decathlon.");
+                case 4: return plan("talk", "none", "Поищи меловой круг около Decathlon.");
+                default: return plan("talk", "none", "Я уже подсказала, зато могу рассказать про район.");
             }
-        }, clock::get);
+        });
         try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear, discoveries, () -> "Найди Влада")) {
             encounters.setRemoteEnabled(true);
-            check(ask(encounters, 0f, 0f, "Удиви меня чем-нибудь").contains("Я тебя слышу") && calls.get() == 0,
-                    "the earlier ambient-reply permission does not transmit recognized speech");
-            tick(encounters, 0f, 0f, 22);
+            check(!encounters.hearPlayer(0f, 0f, 0f, "Удиви меня чем-нибудь") && calls.get() == 0,
+                    "ambient reply permission does not transmit recognized speech");
             encounters.setRemoteEnabled(true, true);
-            check(remote(encounters, "Как тут по вечерам?", "С канала тянет прохладой").startsWith("Мира"),
+            check(ask(encounters, 0f, 0f, "Как тут по вечерам?").endsWith("Я люблю здесь гулять вечером."),
                     "a freeform reply becomes the addressed resident's answer");
-            tick(encounters, 0f, 0f, 22);
-            clock.addAndGet(TimeUnit.SECONDS.toNanos(4));
-            check(remote(encounters, "Тут бывает что-то необычное", "причал").startsWith("Мира"),
-                    "a provider can choose a game-owned clue for an unfamiliar turn");
+            check(ask(encounters, 0f, 0f, "Подскажи про рыбака.").endsWith("К рыбаку спустись на причал у канала."),
+                    "a provider phrases the selected clue");
             JSONObject first = sent.get();
             JSONArray eggs = first.getJSONArray("discoveries");
             check(first.getString("resident").equals("Мира") && first.getString("objective").equals("Найди Влада")
-                    && first.getString("denis_said").equals("Тут бывает что-то необычное") && eggs.length() == 9,
-                    "payload has the addressed resident, current objective, phrase and all nine discoveries");
+                    && first.getString("denis_said").equals("Подскажи про рыбака.") && eggs.length() == 9,
+                    "payload has the addressed resident, current objective, phrase and discovery states");
             check(eggs.getJSONObject(EasterEggCheckpoint.BOAT.ordinal()).getBoolean("discovered"),
                     "payload reflects the saved discovery mask");
-            check(first.getJSONArray("recent_dialogue").length() > 0
+            check(first.getJSONArray("recent_dialogue").length() == 1
+                    && first.getJSONObject("available_hint").getString("fact").equals(EasterEggCheckpoint.FISHERMAN.hint)
                     && !first.toString().contains(EasterEggCheckpoint.CHALK_CIRCLE.hint),
-                    "a real follow-up has conversation memory without authoritative clue text");
-            tick(encounters, 0f, 0f, 22);
-            clock.addAndGet(TimeUnit.SECONDS.toNanos(4));
-            String refused = remote(encounters, "Что-нибудь ещё", "одну подсказку");
-            check(!refused.contains("Decathlon") && sent.get().getBoolean("hint_given")
-                    && !schemaActions.get().toString().contains("\"hint\""), "enforce the local per-dialogue policy even on invalid plans");
-            tick(encounters, 0f, 0f, 22);
-            clock.addAndGet(TimeUnit.SECONDS.toNanos(4));
-            check(!remote(encounters, "Расскажи мне что-нибудь ещё", "Расскажи подробнее").contains("Decathlon"),
-                    "freeform text cannot carry a second clue");
-            check(NpcDialogue.parsePlan(envelope("{\"action\":\"talk\",\"egg\":\"none\",\"tone\":\"warm\",\"line\":\"Привет\",\"extra\":\"Decathlon\"}")) == null,
-                    "unexpected fields cannot bypass the response schema");
+                    "a follow-up has memory and only the authorized clue fact");
+            check(encounters.hearPlayer(0f, 0f, 0f, "А меловой круг?"), "second clue request still reaches the model");
+            settle(encounters, 0f, 0f);
+            check(encounters.pollSpokenReply() == null && sent.get().getBoolean("hint_given")
+                    && sent.get().isNull("available_hint") && !schemaActions.get().toString().contains("\"hint\"")
+                    && !sent.get().getJSONArray("recent_dialogue").toString().contains("спустись на причал"),
+                    "reject an extra clue and keep its fact out of the next prompt");
+            check(encounters.hearPlayer(0f, 0f, 0f, "Расскажи ещё"), "ordinary follow-up reaches the model");
+            settle(encounters, 0f, 0f);
+            check(encounters.pollSpokenReply() == null, "reject a second clue presented as ordinary speech");
+            check(ask(encounters, 0f, 0f, "Другую подсказку можно?").endsWith("зато могу рассказать про район."),
+                    "a valid refusal is spoken in the model's own words");
         }
+        check(NpcDialogue.parsePlan(envelope("{\"action\":\"talk\",\"egg\":\"none\",\"line\":\"Привет\",\"extra\":\"Decathlon\"}")) == null,
+                "unexpected members cannot bypass the response schema");
+        check(NpcDialogue.parsePlan(plan("jump", "none", "")) == null, "actions require spoken text");
+        check(NpcDialogue.parsePlan(plan("talk", "none", "56.")) != null, "a numeric answer is accepted for speech");
     }
 
     private static void acceptedRepliesSurviveTransientCaptions() throws Exception {
         Floor map = new Floor();
         NpcSystem npcs = new NpcSystem(map);
         npcs.spawn(NpcSystem.Kind.HUMAN, 2f, 0f, 0f, 0);
-        try (NpcEncounters encounters = new NpcEncounters(npcs, new NpcDialogue(() -> null, (key, body) -> null),
-                map::lineClear)) {
+        AtomicInteger calls = new AtomicInteger();
+        NpcDialogue dialogue = scripted(calls, request -> plan("talk", "none",
+                calls.get() == 1 ? "Здравствуй, Денис." : "Меня зовут Мира."));
+        try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear)) {
+            encounters.setRemoteEnabled(true, true);
             askWithoutPlayback(encounters, 0f, 0f, "Привет");
-            tick(encounters, 0f, 0f, 24);
             askWithoutPlayback(encounters, 0f, 0f, "Кто ты?");
             tick(encounters, 0f, 0f, 140);
             check(encounters.speech() == null, "transient display has gone");
             NpcEncounters.Speech first = encounters.pollSpokenReply();
             NpcEncounters.Speech second = encounters.pollSpokenReply();
-            check(first != null && first.line.equals("Привет.") && second != null && second.line.startsWith("Я Мира."),
-                    "each accepted reply is delivered once in conversation order");
+            check(first != null && first.line.equals("Здравствуй, Денис.")
+                    && second != null && second.line.equals("Меня зовут Мира."),
+                    "each provider answer is delivered once in conversation order");
             check(encounters.pollSpokenReply() == null, "no duplicate playback after captions expire");
         }
     }
@@ -266,7 +308,7 @@ public final class NpcAgentCheck {
             try {
                 JSONObject body = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
                 sent.set(new JSONObject(body.getJSONArray("messages").getJSONObject(1).getString("content")));
-                return envelope("{\"action\":\"talk\",\"egg\":\"none\",\"tone\":\"plain\","
+                return envelope("{\"action\":\"talk\",\"egg\":\"none\","
                         + "\"line\":\"Слоны живут в Азии и Африке. Они и правда большие.\"}");
             } catch (Exception failure) {
                 throw new java.io.IOException(failure);
@@ -274,28 +316,49 @@ public final class NpcAgentCheck {
         });
         try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear)) {
             encounters.setRemoteEnabled(true, true);
-            check(remote(encounters, "Где живут слоны?", "Слоны живут в Азии").startsWith("Мира"),
+            check(ask(encounters, 0f, 0f, "Где живут слоны?").endsWith("Слоны живут в Азии и Африке. Они и правда большие."),
                     "an ordinary real-world question reaches the model and the factual line is preserved");
             JSONObject request = sent.get();
             check(request.getString("resident").equals("Мира") && request.getString("routine").contains("канала")
                     && request.getString("manner").contains("внимательная"), "the model sees the resident's personal context");
         }
-        check(NpcDialogue.parsePlan(envelope("{\"action\":\"talk\",\"egg\":\"none\",\"tone\":\"plain\",\"line\":\"56.\"}")) != null,
-                "a numeric answer is accepted for speech");
     }
 
     public static void main(String[] args) throws Exception {
+        onlyProviderTextIsSpoken();
         hintBudgetFollowsTheSpeaker();
-        allDiscoveriesHaveLocalHints();
+        allDiscoveriesHaveVerifiedHints();
         onlyTheAddressedActorJumps();
         onlinePlansHaveContextAndCannotAddClues();
         acceptedRepliesSurviveTransientCaptions();
         eachLiveResidentHasABiography();
         streetRepopulationCyclesThroughEveryResident();
         anOrdinaryQuestionCanMentionAnEasterEggTopic();
-        check(NpcAgent.local(new NpcAgent.Context("Я здесь впервые, что интересного у вас посмотреть?", "", 0,
-                false, false, NpcAgent.Action.TALK)).action == NpcAgent.Action.HINT,
-                "a natural question about the district can uncover a clue without saying 'Easter egg'");
-        System.out.println("NPC agents: nine grounded clues, one per conversation, consent, scoped plans and a real jump passed.");
+        System.out.println("NPC agents: provider-only speech, grounded clues, memory, permission and a physical jump passed.");
+    }
+
+    private static void onlyProviderTextIsSpoken() throws Exception {
+        Floor map = new Floor();
+        NpcSystem npcs = new NpcSystem(map);
+        npcs.spawn(NpcSystem.Kind.HUMAN, 2f, 0f, 0f, 0);
+        AtomicInteger calls = new AtomicInteger();
+        NpcDialogue dialogue = new NpcDialogue(() -> "test-transport", (ignored, bytes) -> {
+            calls.incrementAndGet();
+            return null;
+        });
+        try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear)) {
+            encounters.hearPlayer(0f, 0f, 0f, "Привет!");
+            tick(encounters, 0f, 0f, 20);
+            check(encounters.pollSpokenReply() == null, "disconnected chat may not invent a reply");
+            check(calls.get() == 0 && encounters.voiceStatus().contains("Подключите"),
+                    "disconnected chat shows a status without transmitting the player's words");
+            encounters.setRemoteEnabled(true, true);
+            check(encounters.hearPlayer(0f, 0f, 0f, "Привет!"), "accept a live request with network enabled");
+            check(encounters.awaitingReply() && !encounters.hearPlayer(0f, 0f, 0f, "Повтор"),
+                    "a pending turn rejects a duplicate utterance");
+            settle(encounters, 0f, 0f);
+            check(encounters.pollSpokenReply() == null && calls.get() == 1
+                    && encounters.voiceStatus().contains("не ответил"), "a transport failure stays a status");
+        }
     }
 }

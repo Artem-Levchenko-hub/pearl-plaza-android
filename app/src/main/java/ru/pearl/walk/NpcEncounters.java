@@ -55,8 +55,8 @@ final class NpcEncounters implements AutoCloseable {
     private static final float VOICE_RANGE = 5f;
     private static final float VOICE_LEVEL = .65f;
     private static final float DIALOGUE_IDLE_SECONDS = 25f;
-    private static final float PLAN_WAIT_SECONDS = 6.5f;
     private static final int REMEMBERED_TURNS = 3;
+    private static final String WAITING_FOR_REPLY = "Ожидаем ответ DeepSeek…";
 
     private static final class Conversation {
         final NpcSystem.Actor actor;
@@ -74,16 +74,20 @@ final class NpcEncounters implements AutoCloseable {
 
     private static final class VoiceTurn {
         final NpcAgent.Context context;
-        final NpcAgent.Plan local;
         final NpcDialogue.Ticket ticket = new NpcDialogue.Ticket();
         final int epoch;
-        volatile NpcAgent.Plan result;
-        float wait;
+        NpcAgent.Plan result;
+        volatile boolean completed;
+        float wait = NpcDialogue.REPLY_TIMEOUT_SECONDS;
 
         VoiceTurn(NpcAgent.Context context, int epoch) {
             this.context = context;
             this.epoch = epoch;
-            local = NpcAgent.local(context);
+        }
+
+        void complete(NpcAgent.Plan reply) {
+            result = reply;
+            completed = true;
         }
     }
 
@@ -99,8 +103,9 @@ final class NpcEncounters implements AutoCloseable {
     private final float[] greetingIn = new float[NpcSystem.CAPACITY];
     private final float[] reactIn = new float[NpcSystem.CAPACITY];
     private Conversation conversation;
-    private VoiceTurn voiceTurn;
-    private float voiceCooldown;
+    private volatile VoiceTurn voiceTurn;
+    private volatile String voiceStatus;
+    private float voiceStatusRemaining;
     private volatile int epoch;
     private volatile Speech speech;
     private volatile Speech playingReply;
@@ -126,6 +131,10 @@ final class NpcEncounters implements AutoCloseable {
     }
 
     Speech speech() { return speech; }
+
+    boolean awaitingReply() { return voiceTurn != null; }
+
+    String voiceStatus() { return voiceStatus; }
 
     boolean hasSpokenReply() { return !spokenReplies.isEmpty(); }
 
@@ -158,9 +167,13 @@ final class NpcEncounters implements AutoCloseable {
     }
 
     boolean hearPlayer(float x, float y, float z, String finalPhrase) {
-        if (closed || voiceTurn != null || voiceCooldown > 0f || spokenReplies.remainingCapacity() == 0) return false;
+        if (closed || voiceTurn != null || spokenReplies.remainingCapacity() == 0) return false;
         String phrase = NpcAgent.clean(finalPhrase);
         if (phrase.isEmpty()) return false;
+        if (!onlineConversation) {
+            showVoiceStatus("Подключите DeepSeek в настройках.");
+            return false;
+        }
         if (conversation != null && !sameConversation(x, y, z)) endConversation();
         if (conversation == null) {
             NpcSystem.Actor actor = nearestListener(x, y, z);
@@ -169,18 +182,19 @@ final class NpcEncounters implements AutoCloseable {
         }
         NpcSystem.Actor actor = conversation.actor;
         if (!actor.readyToTalk()) return false;
-        conversation.idle = DIALOGUE_IDLE_SECONDS;
-        voiceCooldown = .75f;
-        npcs.focusConversation(actor, x, z);
         NpcAgent.Context context = new NpcAgent.Context(phrase, NpcAgent.clean(objective.get()), discoveries.mask(),
-                conversation.hinted, conversation.hesitated, conversation.last, new ArrayList<>(conversation.recent));
+                conversation.hinted, conversation.hesitated, conversation.last, new ArrayList<>(conversation.recent),
+                x, y, z);
         VoiceTurn turn = new VoiceTurn(context, epoch);
+        if (!dialogue.requestPlan(context, NpcDialogue.Actor.forIndex(actor.dialoguePersona), turn.ticket, turn::complete)) {
+            showVoiceStatus("DeepSeek занят. Попробуйте чуть позже.");
+            return false;
+        }
+        conversation.idle = DIALOGUE_IDLE_SECONDS;
+        npcs.focusConversation(actor, x, z);
         voiceTurn = turn;
-        if (onlineConversation && NpcAgent.needsInterpretation(turn.local) && dialogue.requestPlan(context,
-                NpcDialogue.Actor.forIndex(actor.dialoguePersona), turn.ticket, plan -> turn.result = plan == null ? turn.local : plan)) {
-            turn.wait = PLAN_WAIT_SECONDS;
-            if (remaining == 0f || currentEvent == null || priority(currentEvent) == 1) beginVoice(actor, "Дай сообразить.", false);
-        } else turn.result = turn.local;
+        if (currentEvent == null || currentEvent == NpcDialogue.Event.APPROACH) dismiss();
+        voiceStatus = WAITING_FOR_REPLY;
         return true;
     }
 
@@ -226,6 +240,7 @@ final class NpcEncounters implements AutoCloseable {
     @Override public synchronized void close() {
         closed = true;
         speech = null;
+        voiceStatus = null;
         epoch++;
         pending.set(null);
         spokenReplies.clear();
@@ -240,8 +255,13 @@ final class NpcEncounters implements AutoCloseable {
     void update(float dt, float heroX, float heroY, float heroZ, float heroSpeed, boolean onFoot, boolean territoryMode) {
         if (closed || !(dt > 0f) || Float.isInfinite(dt)) return;
         updateSpokenReplies(heroX, heroY, heroZ, onFoot);
-        voiceCooldown = Math.max(0f, voiceCooldown - dt);
-        if (voiceTurn != null) voiceTurn.wait -= dt;
+        if (voiceTurn != null) {
+            if (voiceTurn.epoch != epoch) cancelTurn();
+            else voiceTurn.wait -= dt;
+        } else if (voiceStatus != null) {
+            voiceStatusRemaining -= dt;
+            if (voiceStatusRemaining <= 0f || !onFoot) voiceStatus = null;
+        }
         if (conversation != null) {
             conversation.idle -= dt;
             if (!onFoot || conversation.idle <= 0f || !sameConversation(heroX, heroY, heroZ)) endConversation();
@@ -357,46 +377,42 @@ final class NpcEncounters implements AutoCloseable {
             cancelTurn();
             return false;
         }
-        NpcAgent.Plan plan = turn.epoch == epoch ? turn.result : turn.local;
-        if (plan == null && turn.wait > 0f) return false;
-        if (plan == null || (plan.action == NpcAgent.Action.JUMP
-                && !NpcAgent.permitsJump(turn.context.phrase, conversation.last))) plan = turn.local;
+        if (!turn.completed && turn.wait > 0f) return false;
+        NpcAgent.Plan plan = turn.completed && turn.epoch == epoch ? turn.result : null;
         cancelTurn();
-        String line;
+        if (plan == null) {
+            showVoiceStatus("DeepSeek не ответил. Попробуйте ещё раз.");
+            return true;
+        }
         switch (plan.action) {
             case HINT:
-                line = hint(plan.egg, x, y, z);
+                conversation.hinted = true;
                 break;
             case JUMP:
                 if (!conversation.hesitated) {
                     conversation.hesitated = true;
-                    line = "Прыгнуть? Зачем? Ну, уговори меня.";
-                } else {
-                    line = npcs.jumpForConversation(actor) ? "Ладно, смотри!" : "Сейчас здесь не получится прыгнуть.";
+                } else if (!npcs.jumpForConversation(actor)) {
+                    showVoiceStatus("Здесь прохожий не может прыгнуть.");
                 }
                 break;
             default:
-                line = NpcAgent.reply(plan, NpcDialogue.Actor.forIndex(actor.dialoguePersona), turn.context.objective);
                 break;
         }
         if (conversation.recent.size() == REMEMBERED_TURNS) conversation.recent.removeFirst();
-        String memory = plan.action == NpcAgent.Action.HINT ? "Обсудили подсказку о районе." : line;
+        String memory = plan.action == NpcAgent.Action.HINT ? "Обсудили подсказку о районе." : plan.line;
         conversation.recent.addLast(new NpcAgent.Exchange(turn.context.phrase, memory));
         conversation.last = plan.action;
         if (plan.action == NpcAgent.Action.GOODBYE) endConversation();
-        beginVoice(actor, line, true);
+        beginVoice(actor, plan.line);
         return true;
     }
 
-    private String hint(EasterEggCheckpoint named, float x, float y, float z) {
-        if (conversation.hinted) return "Я уже дал одну подсказку. Давай о чём-нибудь другом.";
-        EasterEggCheckpoint egg = named != null ? named : NpcAgent.closestUndiscovered(discoveries.mask(), x, y, z);
-        if (egg == null) return "Похоже, ты уже нашёл все пасхалки района.";
-        conversation.hinted = true;
-        return egg.hint;
+    private void showVoiceStatus(String message) {
+        voiceStatus = message;
+        voiceStatusRemaining = 4f;
     }
 
-    private synchronized void beginVoice(NpcSystem.Actor actor, String line, boolean spoken) {
+    private synchronized void beginVoice(NpcSystem.Actor actor, String line) {
         if (closed) return;
         dismiss();
         currentActor = actor;
@@ -404,14 +420,16 @@ final class NpcEncounters implements AutoCloseable {
         currentCue = actor.cueRevision;
         remaining = Math.min(12f, 1.7f + line.length() * .064f);
         Speech next = new Speech(NpcDialogue.Actor.forIndex(actor.dialoguePersona), line, NpcDialogue.Emotion.CALM,
-                spoken ? actor : null);
+                actor);
         speech = next;
-        if (next.spoken) spokenReplies.add(next);
+        spokenReplies.add(next);
     }
 
     private void cancelTurn() {
-        if (voiceTurn != null) voiceTurn.ticket.cancel();
+        if (voiceTurn == null) return;
+        voiceTurn.ticket.cancel();
         voiceTurn = null;
+        voiceStatus = null;
     }
 
     private void endConversation() {

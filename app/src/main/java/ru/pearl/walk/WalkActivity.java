@@ -519,11 +519,11 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
 
     private boolean canOpenVoice(){
         return voiceEnabled&&canTalkToNpc()&&!npcOutput.isSpeaking()
-                &&!restartNpcSpeech&&!scene.encounters.hasSpokenReply();
+                &&!restartNpcSpeech&&!scene.encounters.hasSpokenReply()&&!scene.encounters.awaitingReply();
     }
 
     private void showNpcMessage(){
-        if(!canTalkToNpc())return;
+        if(!canTalkToNpc()||scene.encounters.awaitingReply())return;
         EditText input=new EditText(this);
         input.setHint("Реплика Дениса");
         input.setSingleLine(true);
@@ -1258,7 +1258,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 if(!scene.hallGrabbed)drawFightButton(c,guardX(),"Блок",guardId>=0);
             }
             NpcEncounters.Speech speech=((WalkActivity)getContext()).npcCaption();
-            if(speech!=null)drawSpeech(c,speech.caption,w,h,d);
+            String voiceStatus=scene.encounters.voiceStatus();
+            if(voiceStatus!=null&&(speech==null||!speech.spoken&&speech.emotion==NpcDialogue.Emotion.CALM))
+                drawSpeech(c,voiceStatus,w,h,d);
+            else if(speech!=null)drawSpeech(c,speech.caption,w,h,d);
             if(scene.mountedPocketHintAvailable())drawActionButton(c,Scene.ASK_SERYOGA,pocketHintY(),pocketHintId>=0);
             if(scene.webAvailable)drawActionButton(c,"Паутина",webY(),webId>=0);
             if(actionLabel!=null){
