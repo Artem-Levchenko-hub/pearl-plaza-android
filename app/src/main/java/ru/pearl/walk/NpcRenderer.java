@@ -46,6 +46,9 @@ final class NpcRenderer {
     private static final Style ARTEM = new Style(0x5d7d8a, 0x353b47, 0xc29c83, 0x403238, 1f, 1.19f);
     private static final Style SERYOGA = new Style(0xd3c7d6, 0x343238, 0xca9d85, 0x422c24, .98f, .95f);
     private static final Style CLINIC_NURSE = new Style(0xe2ece8, 0x487a84, 0xc49879, 0x3c2c26, .99f, .90f);
+    private static final Style NIKA_RUN = new Style(0x227f77, 0x1d343a, 0xc69e80, 0x362725, 1f, 1f);
+    private static final Style PASHA_RUN = new Style(0xb34d36, 0x2f383f, 0xb9856f, 0x322c27, 1f, 1f);
+    private static final Style TIKHON_RUN = new Style(0x496db0, 0x243247, 0xc69d81, 0x322b27, 1f, 1f);
 
     private enum Model { HUMAN, RIVAL, GRISHA }
 
@@ -89,6 +92,7 @@ final class NpcRenderer {
     private final int[] buffers = new int[2], vao = new int[1];
     private final int[] clinicBuffers = new int[2], clinicVao = new int[1];
     private final int[] seryogaBuffers = new int[2], seryogaVao = new int[1];
+    private final int[] activityBuffers = new int[2], activityVao = new int[1];
     private final float[] pose = new float[32];
     private final float[] socialPose = new float[4]; // head pitch, active arm yaw, jaw opening, lip height
     private final float[] dailyFrame = new float[NpcDailyClips.CHANNELS];
@@ -98,11 +102,14 @@ final class NpcRenderer {
     private NpcDailyClips dailyClips;
     private float dailyArmYaw, dailyGrip;
     private final float[] grips = new float[32];
+    private final NpcTravelPose travelPose = new NpcTravelPose();
+    private final ResidentSwim[] swims = new ResidentSwim[NpcSystem.CAPACITY];
+    private boolean residentPaddle, residentSwimmer;
     private final float[] hallExtra = new float[5];
     private final float[] ragdollPose = new float[NpcRagdoll.TRANSFORM_FLOATS];
     private final int[] glassSlots = new int[NpcSystem.CAPACITY];
     private int program, matrix, poseUniform, paletteUniform, lightingUniform, sunUniform, eyeUniform;
-    private int socialPoseUniform, ragdollUniform, ragdollWeightUniform, markSeatUniform;
+    private int socialPoseUniform, ragdollUniform, ragdollWeightUniform, markSeatUniform, wetnessUniform;
     private int seryogaIndices, thimbleIndices, seryogaFaceUniform, seryogaGripUniform;
     private int storyPoseUniform, storyHeadLiftUniform, grishaEarUniform;
     private int artemClothUniform, artemWorldId = -1;
@@ -112,6 +119,8 @@ final class NpcRenderer {
     private int clinicNurseIndices;
     private int portraitTexture, artemTexture, bodyTexture;
     private int[] pedestrianStarts, pedestrianCounts;
+    private int[] joggerStarts, joggerCounts;
+    private int paddleFirst, paddleCount;
     private BirthdayStageData.Npc sleepingArtem;
 
     static final class DailyPropPose {
@@ -119,11 +128,25 @@ final class NpcRenderer {
         float x, y, z, heading, tilt;
     }
 
+    private static final class ResidentSwim {
+        final SwimPose pose = new SwimPose();
+        final WaterSystem session;
+        final int id;
+        float lastFrame;
+
+        ResidentSwim(NpcSystem.Actor actor) {
+            session = actor.residentWater;
+            id = actor.id;
+            lastFrame = actor.elapsed;
+        }
+    }
+
     /** Recreates handles in the current context, including after GLSurfaceView context loss. */
     void load(Scene scene, boolean useVao, int bodyTexture) throws Exception {
         program = buffers[0] = buffers[1] = vao[0] = portraitTexture = artemTexture = 0;
         clinicNurseIndices = clinicBuffers[0] = clinicBuffers[1] = clinicVao[0] = 0;
         seryogaIndices = thimbleIndices = seryogaBuffers[0] = seryogaBuffers[1] = seryogaVao[0] = 0;
+        paddleCount = activityBuffers[0] = activityBuffers[1] = activityVao[0] = 0;
         this.bodyTexture = bodyTexture;
         if (sleepingArtem == null) sleepingArtem = readSleepingArtem(scene);
         loadArtemMotion(scene);
@@ -146,12 +169,17 @@ final class NpcRenderer {
             clinicNurseIndices = mesh.clinicIndices.remaining() / Short.BYTES;
             pedestrianStarts = mesh.pedestrianStarts;
             pedestrianCounts = mesh.pedestrianCounts;
+            joggerStarts = mesh.joggerStarts;
+            joggerCounts = mesh.joggerCounts;
+            paddleFirst = mesh.paddleFirst;
+            paddleCount = mesh.paddleCount;
             program = scene.link(VERTEX, FRAGMENT);
             matrix = glGetUniformLocation(program, "uVP");
             poseUniform = glGetUniformLocation(program, "uPose[0]");
             socialPoseUniform = glGetUniformLocation(program, "uSocialPose");
             ragdollUniform = glGetUniformLocation(program, "uFallParts[0]");
             ragdollWeightUniform = glGetUniformLocation(program, "uFallWeight");
+            wetnessUniform = glGetUniformLocation(program, "uResidentWetness");
             markSeatUniform = glGetUniformLocation(program, "uMarkSeat");
             seryogaFaceUniform = glGetUniformLocation(program, "uSeryogaFace");
             seryogaGripUniform = glGetUniformLocation(program, "uSeryogaGrip");
@@ -165,6 +193,7 @@ final class NpcRenderer {
             eyeUniform = glGetUniformLocation(program, "uEye");
             uploadMesh(useVao, buffers, vao, mesh.vertices, mesh.indices);
             uploadMesh(useVao, clinicBuffers, clinicVao, mesh.clinicVertices, mesh.clinicIndices);
+            uploadMesh(useVao, activityBuffers, activityVao, mesh.activityVertices, mesh.activityIndices);
             try {
                 portraitTexture = scene.texture("grisha-portrait.webp", PORTRAIT_UNIT, false);
                 if (artem != null) artemTexture = scene.texture(ARTEM_ATLAS, PORTRAIT_UNIT, false);
@@ -291,12 +320,15 @@ final class NpcRenderer {
         if (clinicBuffers[0] != 0 || clinicBuffers[1] != 0) glDeleteBuffers(2, clinicBuffers, 0);
         if (seryogaVao[0] != 0) GLES30.glDeleteVertexArrays(1, seryogaVao, 0);
         if (seryogaBuffers[0] != 0 || seryogaBuffers[1] != 0) glDeleteBuffers(2, seryogaBuffers, 0);
+        if (activityVao[0] != 0) GLES30.glDeleteVertexArrays(1, activityVao, 0);
+        if (activityBuffers[0] != 0 || activityBuffers[1] != 0) glDeleteBuffers(2, activityBuffers, 0);
         if (program != 0) glDeleteProgram(program);
         if (portraitTexture != 0) glDeleteTextures(1, new int[]{portraitTexture}, 0);
         if (artemTexture != 0) glDeleteTextures(1, new int[]{artemTexture}, 0);
         program = buffers[0] = buffers[1] = vao[0] = portraitTexture = artemTexture = bodyTexture = 0;
         clinicNurseIndices = clinicBuffers[0] = clinicBuffers[1] = clinicVao[0] = 0;
         seryogaIndices = thimbleIndices = seryogaBuffers[0] = seryogaBuffers[1] = seryogaVao[0] = 0;
+        paddleCount = activityBuffers[0] = activityBuffers[1] = activityVao[0] = 0;
     }
 
     private static void bindBuffers(int[] handles) {
@@ -341,6 +373,7 @@ final class NpcRenderer {
         NpcSystem.Actor dog = null;
         for (int slot = 0; slot < NpcSystem.CAPACITY; slot++) {
             NpcSystem.Actor a = npcs.actorAt(slot);
+            if (swims[slot] != null && (a == null || a.residentWater == null)) swims[slot] = null;
             if (a == null || a.storyAsleep && sleepingArtem == null) continue;
             boolean dogSkin = a.kind == NpcSystem.Kind.STORY
                     && a.storyDog && markDog.available();
@@ -367,6 +400,7 @@ final class NpcRenderer {
             boolean artem = a.kind == NpcSystem.Kind.STORY && a.appearance == NpcSystem.ARTEM_APPEARANCE;
             boolean nurse = a.kind == NpcSystem.Kind.STORY && a.appearance == ClinicConversation.NURSE_APPEARANCE;
             boolean spectator = a.storySpectator >= 0;
+            boolean jogger = a.residentJogger();
             int pedestrian = spectator ? VladCrowd.model(a.storySpectator)
                     : a.kind == NpcSystem.Kind.HUMAN ? a.pedestrianModel() : -1;
             float dx = a.x - eyeX, dz = a.z - eyeZ;
@@ -377,12 +411,13 @@ final class NpcRenderer {
             Style style = grisha ? GRISHA : artem ? ARTEM : nurse ? CLINIC_NURSE : detailedPedestrian
                     ? (spectator ? SPECTATORS[a.storySpectator] : PEDESTRIAN_STYLE)
                     : styles[index < 0 ? index + styles.length : index];
+            if (jogger) style = tracksuit(a.dialoguePersona);
             float seat = scene.birthday.mark.guestSeat(a);
             if (a.storyAsleep) {
                 uploadStoryPose(sleepingArtem.model, sleepingArtem.pose, sleepingArtem.extra);
                 glUniform3fv(paletteUniform, 4, sleepingArtem.palette, 0);
             } else {
-                uploadPose(scene, a, rival, style, seat);
+                uploadPose(scene, a, rival, style, seat, slot);
                 glUniform3fv(paletteUniform, 4, style.palette, 0);
                 if (dailyGrip > .5f) captureDailyProp(a);
                 dailyCoffeeTaken |= dailyClips != null && (a.dailyClip == NpcDailyClip.COFFEE_SIP
@@ -397,6 +432,10 @@ final class NpcRenderer {
                 first = humanIndices + rivalIndices + grishaIndices;
                 count = artemIndices;
                 texture = artemTexture;
+            } else if (jogger) {
+                int model = detailedPedestrian ? pedestrian + 1 : 0;
+                first = joggerStarts[model];
+                count = joggerCounts[model];
             } else if (detailedPedestrian) {
                 first = pedestrianStarts[pedestrian];
                 count = pedestrianCounts[pedestrian];
@@ -411,7 +450,11 @@ final class NpcRenderer {
             boolean social = !a.storyAsleep && (socialPose[0] != 0f || socialPose[1] != 0f || socialPose[2] > 0f);
             boolean artemCloth = artem && artemIndices > 0 && worldArtemMotion != null && !a.storyAsleep;
             boolean dailyArm = !a.storyAsleep && dailyArmYaw != 0f;
+            boolean swimmer = !a.storyAsleep && residentSwimmer;
+            boolean paddle = swimmer && residentPaddle;
             try {
+                if (swimmer) glUniform2f(wetnessUniform, a.residentWater.clothingWet(), a.residentWater.hairWet());
+                if (jogger) bindMesh(activityVao[0], activityBuffers);
                 if (dailyArm) glUniform1f(seryogaGripUniform, dailyArmYaw);
                 if (social) {
                     if (socialPose[2] > 0f)
@@ -430,12 +473,21 @@ final class NpcRenderer {
                 if (isPasser) glUniform2f(seryogaFaceUniform, staging.headPitch, 0f);
                 else if (clinicSpeaker) glUniform2f(seryogaFaceUniform, scene.clinic.nod(), -scene.clinic.jaw());
                 glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
+                if (paddle) {
+                    if (!jogger) bindMesh(activityVao[0], activityBuffers);
+                    glUniform2f(wetnessUniform, 0f, 0f);
+                    travelPose.paddle();
+                    glUniform4fv(ragdollUniform, 3, travelPose.parts, 0);
+                    glDrawElements(GL_TRIANGLES, paddleCount, GL_UNSIGNED_SHORT, paddleFirst * Short.BYTES);
+                }
                 if (nurse) {
                     bindMesh(clinicVao[0], clinicBuffers);
                     glDrawElements(GL_TRIANGLES, clinicNurseIndices, GL_UNSIGNED_SHORT, 0);
                     bindMesh(vao[0], buffers);
                 }
             } finally {
+                if (jogger || paddle) bindMesh(vao[0], buffers);
+                if (swimmer) glUniform2f(wetnessUniform, 0f, 0f);
                 if (dailyArm) glUniform1f(seryogaGripUniform, 0f);
                 if (social) glUniform4f(socialPoseUniform, 0f, 0f, 0f, 0f);
                 if (artemCloth) glUniform2f(artemClothUniform, 0f, 0f);
@@ -454,6 +506,14 @@ final class NpcRenderer {
             unbindMesh(vao[0]);
         }
         if (dog != null) markDog.draw(scene, dog, eyeX, eyeY, eyeZ, lighting, bodyTexture);
+    }
+
+    private static Style tracksuit(int persona) {
+        switch (NpcDialogue.Actor.forIndex(persona)) {
+            case NIKA: return NIKA_RUN;
+            case PASHA: return PASHA_RUN;
+            default: return TIKHON_RUN;
+        }
     }
 
     /** Draw at the miniature's planted soles. Heading zero faces north (-Z). */
@@ -641,8 +701,12 @@ final class NpcRenderer {
         }
     }
 
-    private void uploadPose(Scene scene, NpcSystem.Actor actor, boolean rival, Style style, float markSeat) {
+    private void uploadPose(Scene scene, NpcSystem.Actor actor, boolean rival, Style style, float markSeat, int slot) {
+        residentPaddle = residentSwimmer = false;
         setPose(actor, rival, style.height, style.width);
+        NpcRagdoll ragdoll = actor.ragdoll;
+        if (actor.inResidentTransport() && !actor.reactingToImpact() && (ragdoll == null || !ragdoll.active())
+                && residentTravel(scene, actor, style, slot)) return;
         if (scene.insideGrishaHall()) {
             scene.applyHallOpponentPose(actor, pose, hallExtra);
             glUniform4fv(storyPoseUniform, 1, hallExtra, 0);
@@ -655,13 +719,37 @@ final class NpcRenderer {
         if (actor.id == staging.passerId && staging.armWeight > 0f && !actor.reactingToImpact())
             reachSeryogaCigarette(staging);
         glUniform4fv(poseUniform, 8, pose, 0);
-        NpcRagdoll ragdoll = actor.ragdoll;
         float weight = ragdoll == null || bicycle != null ? 0f : ragdoll.weight();
         glUniform1f(ragdollWeightUniform, weight);
         if (weight > 0f) {
             ragdoll.writeTransforms(ragdollPose);
             glUniform4fv(ragdollUniform, ragdollPose.length / 4, ragdollPose, 0);
         }
+    }
+
+    private boolean residentTravel(Scene scene, NpcSystem.Actor actor, Style style, int slot) {
+        if (actor.residentRide != null) {
+            scene.rides.residentRiderPose(actor.residentRide, grips);
+            travelPose.vehicle(actor.residentRide, grips, style.height, style.width);
+        } else {
+            WaterSystem water = actor.residentWater;
+            Runner runner = actor.residentWaterRunner;
+            if (water == null || runner == null) return false;
+            ResidentSwim swim = swims[slot];
+            if (swim == null || swim.session != water || swim.id != actor.id)
+                swims[slot] = swim = new ResidentSwim(actor);
+            float dt = Math.max(0f, Math.min(.10f, actor.elapsed - swim.lastFrame));
+            swim.lastFrame = actor.elapsed;
+            travelPose.water(water, runner, swim.pose, dt, pose, style.height, style.width);
+            residentSwimmer = true;
+            residentPaddle = water.riding() && swim.pose.seatedWeight() > .18f;
+        }
+        socialPose[0] = socialPose[1] = socialPose[2] = 0f;
+        dailyArmYaw = dailyGrip = 0f;
+        glUniform4fv(poseUniform, 8, pose, 0);
+        glUniform1f(ragdollWeightUniform, 1f);
+        glUniform4fv(ragdollUniform, travelPose.parts.length / 4, travelPose.parts, 0);
+        return true;
     }
 
     private void reachSeryogaCigarette(SeryogaStaging staging) {
@@ -695,7 +783,7 @@ final class NpcRenderer {
                 NpcSystem.Actor actor = npcs.actorAt(glassSlots[i]);
                 uploadLighting(lighting, scene.world.interiorAt(actor.x, actor.z));
                 float seat = scene.birthday.mark.guestSeat(actor);
-                uploadPose(scene, actor, false, GRISHA, seat);
+                uploadPose(scene, actor, false, GRISHA, seat, glassSlots[i]);
                 glUniform1f(markSeatUniform, seat);
                 glDrawElements(GL_TRIANGLES, grishaGlassIndices, GL_UNSIGNED_SHORT, start);
             }
@@ -714,6 +802,8 @@ final class NpcRenderer {
                 || a.attackPose != 0f || a.dailyClip != NpcDailyClip.NONE;
         float vertical = a.dailyClip == NpcDailyClip.STRETCH ? 1.34f : 1.07f;
         float radius = dog ? 1.14f : falling || a.storyAsleep ? 2.1f : reaching ? 1.08f : .79f;
+        if (a.residentWater != null) { radius = 1.8f; vertical = 1.55f; }
+        else if (a.residentRide != null) radius = 1.34f;
         for (int i = 0; i < 24; i += 4) {
             float x = planes[i], y = planes[i + 1], z = planes[i + 2];
             float center = x * a.x + y * (a.y + .90f) + z * a.z + planes[i + 3];
@@ -776,6 +866,11 @@ final class NpcRenderer {
         float right = rival ? .08f + a.aggression * .29f + armSwing : -.04f + armSwing + .61f * a.startle;
         float elbow = rival ? .27f + a.recoil * .35f + .31f * drawBack - .19f * extension
                 : .18f + .53f * a.guard;
+        if (a.residentJogger()) {
+            left += .13f * run;
+            right += .13f * run;
+            elbow += .80f * run;
+        }
         if (gesturing) {
             float raise = .52f * dance + .23f * crouch;
             left += raise - .62f * rock;
@@ -1165,9 +1260,11 @@ final class NpcRenderer {
                 1.315f,1.349f,1.380f,1.405f,1.435f};
         private static final float[] ARTEM_CHEST_LIFT = {0f,-.009f,-.011f,.002f,.014f,.021f,.021f,.017f,.008f,0f};
         private static final float[] ARTEM_CHEST_DEPTH = {0f,.044f,.114f,.182f,.222f,.205f,.169f,.117f,.054f,0f};
-        final ByteBuffer vertices, indices, clinicVertices, clinicIndices;
+        final ByteBuffer vertices, indices, clinicVertices, clinicIndices, activityVertices, activityIndices;
         final int humanIndices, rivalIndices, grishaIndices, artemIndices;
         final int[] pedestrianStarts, pedestrianCounts;
+        final int[] joggerStarts, joggerCounts;
+        final int paddleFirst, paddleCount;
         private int indexBase;
 
         MeshData(PortraitMesh head, PortraitMesh body) {
@@ -1183,13 +1280,17 @@ final class NpcRenderer {
             int bodyIndices = body == null ? 0 : body.indexCount;
             int extraVertices = artem == null ? 0 : artem.vertexCount;
             int extraIndices = artem == null ? 0 : artem.indexCount;
+            int joggerHeadVertices = 0, joggerHeadIndices = 0;
             for (PortraitMesh pedestrian : pedestrians) {
                 extraVertices += pedestrian.vertexCount;
                 extraIndices += pedestrian.indexCount;
+                for (int i = 0; i < pedestrian.vertexCount; i++)
+                    if (pedestrian.data.getFloat(i * STRIDE + 4) >= 1.43f) joggerHeadVertices++;
+                joggerHeadIndices += pedestrian.indexCount;
             }
             // Artëm shares the original legs and hands, with a fitted jacket.
-            int generatedVertexBytes = artem == null ? 92_000 : 98_000;
-            int generatedIndexBytes = artem == null ? 49_000 : 88_000;
+            int generatedVertexBytes = (artem == null ? 92_000 : 98_000) + 28_000 + joggerHeadVertices * STRIDE;
+            int generatedIndexBytes = (artem == null ? 49_000 : 88_000) + 46_000 + joggerHeadIndices * Short.BYTES;
             vertices = ByteBuffer.allocateDirect(generatedVertexBytes + (head.vertexCount + bodyVertices + extraVertices) * STRIDE)
                     .order(ByteOrder.nativeOrder());
             indices = ByteBuffer.allocateDirect(generatedIndexBytes + (head.indexCount + bodyIndices + extraIndices) * Short.BYTES)
@@ -1220,8 +1321,29 @@ final class NpcRenderer {
             int clinicVertexStart = vertices.position(), clinicIndexStart = indices.position();
             indexBase = vertexCount();
             appendClinicNurse();
+            int activityVertexStart = vertices.position(), activityIndexStart = indices.position();
+            indexBase = vertexCount();
+            joggerStarts = new int[pedestrians.length + 1];
+            joggerCounts = new int[pedestrians.length + 1];
+            appendTracksuit();
+            int clothesEnd = indices.position();
+            standardHead(false);
+            joggerCounts[0] = (indices.position() - activityIndexStart) / Short.BYTES;
+            for (int i = 0; i < pedestrians.length; i++) {
+                int first = indices.position();
+                joggerStarts[i + 1] = (first - activityIndexStart) / Short.BYTES;
+                for (int at = activityIndexStart; at < clothesEnd; at += Short.BYTES)
+                    indices.putShort(indices.getShort(at));
+                appendJoggerHead(pedestrians[i]);
+                joggerCounts[i + 1] = (indices.position() - first) / Short.BYTES;
+            }
+            paddleFirst = (indices.position() - activityIndexStart) / Short.BYTES;
+            appendPaddle();
+            paddleCount = (indices.position() - activityIndexStart) / Short.BYTES - paddleFirst;
             vertices.flip();
             indices.flip();
+            activityVertices = splitTail(vertices, activityVertexStart);
+            activityIndices = splitTail(indices, activityIndexStart);
             clinicVertices = splitTail(vertices, clinicVertexStart);
             clinicIndices = splitTail(indices, clinicIndexStart);
         }
@@ -1231,6 +1353,126 @@ final class NpcRenderer {
             tail.position(split);
             buffer.limit(split);
             return tail.slice().order(buffer.order());
+        }
+
+        private void appendJoggerHead(PortraitMesh pedestrian) {
+            ByteBuffer source = pedestrian.data;
+            int[] mapping = new int[pedestrian.vertexCount];
+            java.util.Arrays.fill(mapping, -1);
+            for (int index = pedestrian.vertexCount * STRIDE; index < source.limit(); index += 6) {
+                int a = source.getShort(index) & 0xffff, b = source.getShort(index + 2) & 0xffff;
+                int c = source.getShort(index + 4) & 0xffff;
+                if (source.get(a * STRIDE + 15) != HEAD && source.get(b * STRIDE + 15) != HEAD
+                        && source.get(c * STRIDE + 15) != HEAD) continue;
+                if (source.getFloat(a * STRIDE + 4) < 1.43f || source.getFloat(b * STRIDE + 4) < 1.43f
+                        || source.getFloat(c * STRIDE + 4) < 1.43f) continue;
+                triangle(joggerVertex(source, a, mapping), joggerVertex(source, b, mapping), joggerVertex(source, c, mapping));
+            }
+        }
+
+        private int joggerVertex(ByteBuffer source, int original, int[] mapping) {
+            if (mapping[original] >= 0) return mapping[original];
+            int next = vertexCount(), offset = original * STRIDE;
+            vertices.putFloat(source.getFloat(offset)).putFloat(source.getFloat(offset + 4))
+                    .putFloat(source.getFloat(offset + 8));
+            vertices.put(source.array(), offset + 12, STRIDE - 12);
+            return mapping[original] = next;
+        }
+
+        private void appendTracksuit() {
+            final int seam = 0xded6bc, trim = 0x9caeaa;
+            profile(TORSO, TROUSERS, WHITE, 12, 0f,
+                    .817f,.007f,.117f,.069f, .863f,.007f,.146f,.087f, .973f,.007f,.140f,.092f);
+            profile(TORSO, COAT, WHITE, 16, 0f,
+                    .908f,.006f,.150f,.101f, .935f,.006f,.154f,.103f, 1.081f,.003f,.155f,.105f,
+                    1.241f,.003f,.173f,.110f, 1.374f,.005f,.187f,.107f, 1.438f,.005f,.129f,.081f,
+                    1.455f,.003f,.065f,.059f);
+            profile(TORSO, COAT, 0xb2bdc0, 12, 0f,
+                    1.423f,.004f,.071f,.061f, 1.465f,.004f,.069f,.058f, 1.479f,.004f,.059f,.052f);
+            profile(TORSO, SKIN, WHITE, 10, 0f,
+                    1.445f,.004f,.050f,.046f, 1.532f,-.010f,.049f,.054f);
+            strip(TORSO, PAINT, 0xb1bbb7, 0f,.914f,-.100f, 0f,1.08f,-.104f,.007f);
+            strip(TORSO, PAINT, 0xb1bbb7, 0f,1.08f,-.104f, 0f,1.38f,-.107f,.007f);
+            strip(TORSO, PAINT, 0xb1bbb7, 0f,1.38f,-.107f, 0f,1.465f,-.061f,.007f);
+            for (int side = -1; side <= 1; side += 2) {
+                int thigh = side < 0 ? LEFT_THIGH : RIGHT_THIGH, arm = side < 0 ? LEFT_ARM : RIGHT_ARM;
+                float x = side * .089f, shoulder = side * .196f;
+                strip(TORSO, PAINT, seam, side * .022f, 1.333f,-.110f, side * .146f,1.387f,-.069f,.021f);
+                strip(TORSO, PAINT, trim, side * .059f, 1.121f,-.104f, side * .120f,1.146f,-.081f,.012f);
+                sportLimb(thigh, TROUSERS, seam, x, side,
+                        .453f,0f,.051f,.051f, .573f,.007f,.058f,.057f, .727f,.013f,.075f,.071f, .890f,.009f,.078f,.079f);
+                sportLimb(thigh + 1, TROUSERS, seam, x, side,
+                        .108f,0f,.035f,.036f, .218f,.004f,.043f,.042f, .386f,.006f,.051f,.050f, .516f,0f,.055f,.050f);
+                profile(thigh + 2, PAINT, 0x38484e, 10, x,
+                        .009f,-.034f,.065f,.128f, .031f,-.033f,.064f,.131f, .065f,-.037f,.060f,.113f,
+                        .113f,-.010f,.046f,.061f);
+                profile(thigh + 2, PAINT, 0xdfdeda, 10, x,
+                        .011f,-.034f,.066f,.129f, .027f,-.034f,.066f,.132f);
+                sportLimb(arm, COAT, seam, shoulder, side,
+                        1.081f,.002f,.048f,.047f, 1.205f,.004f,.052f,.054f,
+                        1.343f,.005f,.060f,.061f, 1.422f,.006f,.055f,.053f);
+                sportLimb(arm + 1, COAT, seam, shoulder, side,
+                        .906f,.001f,.033f,.035f, 1.027f,.004f,.039f,.040f, 1.147f,.002f,.048f,.049f);
+                profile(arm + 1, SKIN, WHITE, 8, shoulder,
+                        .798f,-.006f,.021f,.023f, .843f,-.004f,.033f,.025f, .900f,0f,.030f,.025f, .919f,0f,.027f,.024f);
+            }
+        }
+
+        private void sportLimb(int part, int baseMaterial, int panel, float center, int side, float... rings) {
+            // A single fabric panel wraps the outer sleeve or leg and follows its rigid joint.
+            profile(part, baseMaterial, WHITE, 12, center, rings);
+            int first = vertexCount();
+            for (int at = 0; at < rings.length; at += 4) {
+                for (int edge = 0; edge < 2; edge++) {
+                    float angle = (side < 0 ? PI : 0f) + (edge == 0 ? -.21f : .16f);
+                    float c = (float) Math.cos(angle), s = (float) Math.sin(angle);
+                    vertex(center + (rings[at + 2] + .002f) * c, rings[at],
+                            rings[at + 1] + (rings[at + 3] + .002f) * s, c, 0f, s, part, PAINT, panel);
+                }
+                if (at > 0) {
+                    int low = first + at / 2 - 2, high = low + 2;
+                    triangle(low, high, high + 1);
+                    triangle(low, high + 1, low + 1);
+                }
+            }
+        }
+
+        private void appendPaddle() {
+            paddleTube(-.653f, .723f, .015f, 0x354248);
+            paddleTube(-.655f, -.581f, .025f, 0x657579);
+            float[] shape = {.612f,-.015f, .777f,-.065f, .936f,-.093f, 1.007f,-.071f, 1.035f,-.020f,
+                    1.028f,.052f, .988f,.086f, .905f,.092f, .764f,.057f, .612f,.015f};
+            int low = vertexCount(), size = shape.length / 2;
+            for (int side = -1; side <= 1; side += 2) {
+                for (int i = 0; i < size; i++)
+                    vertex(shape[2*i], shape[2*i+1], side*.009f, 0f, 0f, side, TORSO, PAINT, 0x267e83);
+                int first = side < 0 ? low : low + size;
+                for (int i = 1; i < size - 1; i++) {
+                    if (side > 0) triangle(first, first + i, first + i + 1);
+                    else triangle(first, first + i + 1, first + i);
+                }
+            }
+            for (int i = 0; i < size; i++) {
+                int next = (i + 1) % size;
+                triangle(low + i, low + next, low + size + next);
+                triangle(low + i, low + size + next, low + size + i);
+            }
+        }
+
+        private void paddleTube(float from, float to, float radius, int color) {
+            int first = vertexCount(), sides = 8;
+            for (int ring = 0; ring < 2; ring++) {
+                for (int i = 0; i < sides; i++) {
+                    float angle = 2f * PI * i / sides;
+                    float c = (float) Math.cos(angle), s = (float) Math.sin(angle);
+                    vertex(ring == 0 ? from : to, radius*c, radius*s, 0f,c,s, TORSO,PAINT,color);
+                }
+            }
+            for (int i = 0; i < sides; i++) {
+                int next = (i + 1) % sides;
+                triangle(first + i, first + next, first + sides + next);
+                triangle(first + i, first + sides + next, first + sides + i);
+            }
         }
 
         private void appendClinicNurse() {
@@ -1561,7 +1803,10 @@ final class NpcRenderer {
                         .886f,-.002f,.036f,.029f, .924f,0f,.029f,.027f);
             }
 
-            if (grisha) return;
+            if (!grisha) standardHead(rival);
+        }
+
+        private void standardHead(boolean rival) {
             profile(HEAD, SKIN, WHITE, 12, 0f,
                     1.488f,-.020f,.034f,.042f, 1.534f,-.013f,.066f,.074f,
                     1.576f,-.017f,.087f,.076f, 1.635f,-.007f,.093f,.089f,
@@ -1668,6 +1913,7 @@ final class NpcRenderer {
             "attribute vec3 aPos;attribute vec4 aUv,aColor;\n" +
             "uniform mat4 uVP;uniform vec4 uPose[8];uniform vec3 uPalette[4],uLighting,uSun,uEye;\n" +
             "uniform vec4 uSocialPose;\n" +
+            "uniform vec2 uResidentWetness;\n" +
             "uniform vec2 uSeryogaFace;uniform float uSeryogaGrip;\n" +
             "uniform vec2 uArtemCloth;\n" +
             "uniform vec4 uStoryPose;uniform float uStoryHeadLift;\n" +
@@ -1786,10 +2032,12 @@ final class NpcRenderer {
             "  float material=floor(aColor.a*255.+.5);vec3 color=aColor.rgb;\n" +
             "  if(material==0.)color*=uPalette[0];else if(material==1.)color*=uPalette[1];\n" +
             "  else if(material==2.)color*=uPalette[2];else if(material==3.)color*=uPalette[3];\n" +
+            "  float wet=part<11.?uResidentWetness.x:uResidentWetness.y*smoothstep(1.57,1.70,aPos.y);\n" +
+            "  color*=1.-.23*wet;\n" +
             "  vec3 sun=normalize(uSun);\n" +
             "  float light=.63+.35*max(dot(n,sun),0.)+.10*max(n.y,0.);\n" +
             "  vec3 h=normalize(sun+normalize(uEye-world));\n" +
-            "  float sheen=.052*pow(max(dot(n,h),0.),14.);\n" +
+            "  float sheen=(.052+.039*wet)*pow(max(dot(n,h),0.),14.);\n" +
             "  vPaint=clamp((color*light+sheen)*uLighting,0.,1.);\n" +
             "  vPortraitNormal=vec3(0.);vPortraitView=vec3(0.);\n" +
             "  vPortraitSun=vec3(0.);vPortraitLighting=vec3(0.);\n" +

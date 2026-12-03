@@ -130,6 +130,7 @@ final class WaterRenderer {
             glUniformMatrix4fv(transform,1,false,model,0);
             glDrawArrays(GL_TRIANGLES,hullFirst[variant],hullCount[variant]);
 
+            if(water.residentHoldsPaddle(i))continue;
             if(pose!=null&&runner!=null&&pose.seatedBoard()==i&&pose.seatedWeight()>0)
                 heldPaddle(board,runner,pose,c,s);
             else{

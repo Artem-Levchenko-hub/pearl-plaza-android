@@ -29,6 +29,9 @@ final class WaterSystem {
     private static final int ENTERING_BANK = 6, LEAVING_BANK = 7;
     private static final float BANK_NEAR = .50f, BANK_REACH = 1.10f, BANK_SAMPLE = .075f;
     private static final float MAX_BANK_DROP = 4.25f, MAX_BANK_EXIT = .60f, GRAVITY = 9.81f;
+    private static final float[] SHORE_LAND_OFFSETS = {.35f, .46f, .58f, .69f};
+    private static final float[] SHORE_WATER_OFFSETS = {.36f, .48f, .60f};
+    private static final float SHORE_STEP = 1.1f;
     private static final byte SHORE_CELL = 1, DRY_CELL = 2, WET_CELL = 3;
     private static final float MAX_ROW_RADIUS = .51f, ROW_MARGIN = .75f, ROW_COORDINATE_LIMIT = 8192f;
     private static final int MAX_INDEX_ROWS = 1024;
@@ -40,6 +43,7 @@ final class WaterSystem {
         float x, z, heading, speed, y;
         final boolean boat;
         final float length, width, deck, maxSpeed, sliceLength, hullRadius;
+        private WaterSystem rider;
 
         Board(float x, float z, float heading, float level, boolean boat) {
             this.x = x;
@@ -124,7 +128,30 @@ final class WaterSystem {
         }
     }
 
+    static final class ShoreTransition {
+        final float landX, landY, landZ, waterX, waterZ;
+        final boolean canExit;
+        private final World.Solid body;
+        private final Access access;
+
+        private ShoreTransition(float landX, float landY, float landZ, float waterX, float waterZ,
+                                boolean canExit, World.Solid body, Access access) {
+            this.landX = landX;
+            this.landY = landY;
+            this.landZ = landZ;
+            this.waterX = waterX;
+            this.waterZ = waterZ;
+            this.canExit = canExit;
+            this.body = body;
+            this.access = access;
+        }
+    }
+
+    private static final ShoreTransition[] NO_SHORES = new ShoreTransition[0];
+
     private final World world;
+    private final WaterSystem playerWater;
+    private final Set<WaterSystem> residentUsers;
     private final LandObstruction landObstruction;
     private final float level;
     private final World.Solid[] areas;
@@ -136,13 +163,13 @@ final class WaterSystem {
     private final int supCount;
     private final BoatDialogue boatDialogue = new BoatDialogue();
     private boolean boatDialogueCompleted;
-    private final Set<World.Solid> shoreGuards = new HashSet<>();
+    private final Set<World.Solid> shoreGuards;
     private final World.Contact contact = new World.Contact();
     private Runner player;
     private Access ramp;
     private BankCrossing bank;
     private boolean floating;
-    private int occupied = -1, departing = -1;
+    private int occupied = -1, departing = -1, reservedBoard = -1;
     private float stamina = 1, clothingWet, hairWet, swimWeight, stroke, phase, clock;
     private float mountTime, mountX, mountZ, mountY, dismountTime, exitX, exitZ;
     private float dryX, dryZ;
@@ -155,6 +182,9 @@ final class WaterSystem {
     WaterSystem(World world,JSONObject data,LandObstruction landObstruction) throws Exception {
         this.world = world;
         this.landObstruction=landObstruction;
+        playerWater = null;
+        residentUsers = new HashSet<>();
+        shoreGuards = new HashSet<>();
         if (data == null) {
             level = 0;
             areas = new World.Solid[0];
@@ -206,6 +236,25 @@ final class WaterSystem {
         }
     }
 
+    private WaterSystem(WaterSystem shared) {
+        world = shared.world;
+        landObstruction = shared.landObstruction;
+        playerWater = shared;
+        residentUsers = shared.residentUsers;
+        level = shared.level;
+        areas = shared.areas;
+        areaRows = shared.areaRows;
+        extendedShore = shared.extendedShore;
+        shoreCells = shared.shoreCells;
+        accesses = shared.accesses;
+        boards = shared.boards;
+        supCount = shared.supCount;
+        shoreGuards = shared.shoreGuards;
+    }
+
+    /** Rider state is separate. Shore geometry and the live craft remain under the Scene's rides lock. */
+    WaterSystem residentSession() { return new WaterSystem(playerWater == null ? this : playerWater); }
+
     float level() { return level; }
     int boardCount() { return supCount; }
     int craftCount() { return boards.length; }
@@ -227,6 +276,72 @@ final class WaterSystem {
     float wadeFloor(float x, float z) { return wading() ? rampFloor(ramp, x, z) : world.floor(x, z); }
     boolean riding() { return occupied >= 0; }
     boolean ownsRunner() { return floating || ramp != null || bank != null || riding(); }
+
+    boolean residentHoldsPaddle(int index) {
+        if (index < 0 || index >= supCount) return false;
+        WaterSystem rider = boards[index].rider;
+        return rider != null && rider.playerWater != null && rider.riding() && rider.boardWeight() > .18f;
+    }
+
+    int npcBoardCandidate(float x, float z, float maxDistance) {
+        if (!finite(x) || !finite(z) || !finite(maxDistance) || maxDistance <= 0) return -1;
+        World.Solid body = waterArea(x, z, 0);
+        float best = maxDistance * maxDistance;
+        int candidate = -1;
+        for (int i = 0; i < supCount; i++) {
+            Board b = boards[i];
+            float distance = distanceSquared(x, z, b.x, b.z);
+            boolean available = playerWater == null ? b.rider == null : canClaimBoard(i);
+            if (distance >= best || !available || (body != null && body != waterArea(b.x, b.z, 0))) continue;
+            best = distance;
+            candidate = i;
+        }
+        return candidate;
+    }
+
+    boolean reserveBoard(int index) { return playerWater != null && claimBoard(index); }
+
+    void releaseBoardReservation() {
+        if (playerWater == null || occupied >= 0 || departing >= 0) return;
+        releaseBoard();
+        if (!ownsRunner()) residentUsers.remove(this);
+    }
+
+    void resetResident() {
+        if (playerWater == null) return;
+        boolean inUse = ownsRunner();
+        if (occupied >= 0) boards[occupied].speed = 0;
+        releaseBoard();
+        occupied = departing = -1;
+        if (inUse && player != null) rescue(player);
+        ramp = null;
+        bank = null;
+        floating = haveDryAnchor = reentryLocked = false;
+        stamina = 1;
+        clothingWet = hairWet = swimWeight = stroke = phase = clock = 0;
+        player = null;
+        residentUsers.remove(this);
+    }
+
+    private boolean canClaimBoard(int index) {
+        int limit = playerWater == null ? boards.length : supCount;
+        return index >= 0 && index < limit && (reservedBoard < 0 || index == reservedBoard)
+                && (boards[index].rider == null || boards[index].rider == this);
+    }
+
+    private boolean claimBoard(int index) {
+        if (!canClaimBoard(index)) return false;
+        boards[index].rider = this;
+        reservedBoard = index;
+        if (playerWater != null) residentUsers.add(this);
+        return true;
+    }
+
+    private void releaseBoard() {
+        if (reservedBoard < 0) return;
+        if (boards[reservedBoard].rider == this) boards[reservedBoard].rider = null;
+        reservedBoard = -1;
+    }
     float stamina() { return stamina; }
     float clothingWet() { return clothingWet; }
     float hairWet() { return hairWet; }
@@ -308,6 +423,7 @@ final class WaterSystem {
 
     /** Before Runner.step. Returning true consumes the current physical substep. */
     boolean step(Runner runner, float dx, float dz, float dt) {
+        if (playerWater != null && ownsRunner() && player != runner) return false;
         if (!finite(dt) || dt <= 0) return ownsRunner();
         if (!finite(dx) || !finite(dz)) { dx = 0; dz = 0; }
         float raw = (float) Math.hypot(dx, dz);
@@ -326,6 +442,7 @@ final class WaterSystem {
             }
         }
         player = runner;
+        if (playerWater != null) residentUsers.add(this);
         timeStep(dt);
         if (riding()) stepBoard(runner, dx, dz, drive, dt);
         else if (departing >= 0) stepDismount(runner, dt);
@@ -349,29 +466,177 @@ final class WaterSystem {
     }
 
     boolean interact(Runner runner) {
-        if (bank != null) return false;
+        if (bank != null || playerWater != null && player != runner) return false;
         if (riding()) {
             if (!findExit()) return false;
-            boards[occupied].speed = 0;
-            departing = occupied;
-            occupied = -1;
-            dismountTime = 0;
-            floating = true;
-            runner.vx = runner.vz = runner.vy = runner.speed = runner.turnRate = 0;
-        } else {
-            int index = nearbyBoard(runner);
-            if (index < 0) return false;
-            ramp = null;
-            floating = false;
-            occupied = index;
-            mountTime = 0;
-            mountX = runner.x;
-            mountZ = runner.z;
-            mountY = runner.y;
+            startDismount(runner);
+            return true;
         }
+        return interactBoard(runner, nearbyBoard(runner));
+    }
+
+    boolean interactBoard(Runner runner, int index) {
+        if (bank != null || riding() || playerWater != null && runner != player
+                || !mountable(runner, index) || !claimBoard(index)) return false;
+        ramp = null;
+        floating = false;
+        occupied = index;
+        mountTime = 0;
+        mountX = runner.x;
+        mountZ = runner.z;
+        mountY = runner.y;
         boatDialogue.restore(0);
         player = runner;
         return true;
+    }
+
+    private void startDismount(Runner runner) {
+        boards[occupied].speed = 0;
+        departing = occupied;
+        occupied = -1;
+        dismountTime = 0;
+        floating = true;
+        runner.vx = runner.vz = runner.vy = runner.speed = runner.turnRate = 0;
+        boatDialogue.restore(0);
+        player = runner;
+    }
+
+    boolean dismountResident(Runner runner, ShoreTransition shore) {
+        if (playerWater == null || !riding() || runner != player || shore == null || !shore.canExit
+                || shore.body != waterArea(runner.x, runner.z, 0) || !dryPoint(shore.landX, shore.landZ)
+                || !findExit(shore)) return false;
+        startDismount(runner);
+        return true;
+    }
+
+    /** Nearest checked edges, including each water body's ordinary banks and authored access ramps. */
+    ShoreTransition[] residentShoreTransitions(float x, float z, float maxDistance) {
+        if (!finite(x) || !finite(z) || !finite(maxDistance) || maxDistance <= 0) return NO_SHORES;
+        World.Solid body = waterArea(x, z, 0);
+        float limit = maxDistance * maxDistance;
+        List<ShoreTransition> shores = new ArrayList<>();
+        for (Access access : accesses) {
+            float beyondRamp = access.length + .26f;
+            float wetX = access.xAt(beyondRamp, 0), wetZ = access.zAt(beyondRamp, 0);
+            if (shoreDistance(x, z, body, access.x, access.z, wetX, wetZ) > limit) continue;
+            World.Solid rampBody = waterArea(wetX, wetZ, 0);
+            if (rampBody == null || (body != null && body != rampBody) || !dryPoint(access.x, access.z)
+                    || !swimFits(boards, wetX, wetZ, -1) || !clearRamp(access)) continue;
+            shores.add(new ShoreTransition(access.x, world.floor(access.x, access.z), access.z, wetX, wetZ,
+                    true, rampBody, access));
+        }
+        if (extendedShore) {
+            for (World.Solid area : areas) {
+                if (body != null && area != body) continue;
+                if (x < area.minX - maxDistance - BANK_REACH || x > area.maxX + maxDistance + BANK_REACH
+                        || z < area.minZ - maxDistance - BANK_REACH || z > area.maxZ + maxDistance + BANK_REACH) continue;
+                for (float[] ring : area.rings) collectBanks(shores, ring, area, body, x, z, maxDistance);
+            }
+        }
+        shores.sort((a, b) -> Float.compare(shoreDistance(x, z, body, a.landX, a.landZ, a.waterX, a.waterZ),
+                shoreDistance(x, z, body, b.landX, b.landZ, b.waterX, b.waterZ)));
+        return shores.toArray(NO_SHORES);
+    }
+
+    private boolean clearRamp(Access access) {
+        for (float along = 0; along < access.length; along += BANK_SAMPLE * 2) {
+            if (!rampFits(access, access.xAt(along, 0), access.zAt(along, 0), boards)) return false;
+        }
+        return true;
+    }
+
+    private void collectBanks(List<ShoreTransition> results, float[] ring, World.Solid area, World.Solid queryBody,
+                              float x, float z, float reach) {
+        float span = reach + BANK_REACH;
+        for (int i = 2; i < ring.length; i += 2) {
+            float ax = ring[i - 2], az = ring[i - 1];
+            float dx = ring[i] - ax, dz = ring[i + 1] - az;
+            float length = (float) Math.hypot(dx, dz);
+            if (length < .04f) continue;
+            float ux = dx / length, uz = dz / length;
+            float nearest = Math.max(0, Math.min(length, (x - ax) * ux + (z - az) * uz));
+            if (distanceSquared(x, z, ax + ux * nearest, az + uz * nearest) > span * span) continue;
+            int count = Math.max(1, (int) Math.ceil(Math.min(span, length) / SHORE_STEP));
+            collectBank(results, area, queryBody, x, z, reach, ax + ux * nearest, az + uz * nearest, -uz, ux);
+            for (int step = 1; step <= count; step++) {
+                float before = nearest - step * SHORE_STEP, after = nearest + step * SHORE_STEP;
+                if (before >= 0) collectBank(results, area, queryBody, x, z, reach, ax + ux * before, az + uz * before, -uz, ux);
+                if (after <= length) collectBank(results, area, queryBody, x, z, reach, ax + ux * after, az + uz * after, -uz, ux);
+            }
+        }
+    }
+
+    private void collectBank(List<ShoreTransition> results, World.Solid area, World.Solid queryBody,
+                             float x, float z, float reach, float edgeX, float edgeZ, float nx, float nz) {
+        float sign = waterArea(edgeX + nx * .2f, edgeZ + nz * .2f, 0) == area ? 1 : -1;
+        nx *= sign;
+        nz *= sign;
+        for (float dry : SHORE_LAND_OFFSETS) {
+            float landX = edgeX - nx * dry, landZ = edgeZ - nz * dry;
+            float y = world.floor(landX, landZ);
+            if (y - level > MAX_BANK_DROP || inWater(landX, landZ, 0) || !dryPoint(landX, landZ)) continue;
+            for (float wet : SHORE_WATER_OFFSETS) {
+                if (dry + wet > BANK_REACH) break;
+                float waterX = edgeX + nx * wet, waterZ = edgeZ + nz * wet;
+                if (shoreDistance(x, z, queryBody, landX, landZ, waterX, waterZ) > reach * reach
+                        || waterArea(waterX, waterZ, 0) != area || !swimFits(boards, waterX, waterZ, -1)
+                        || !bankLineClear(landX, landZ, waterX, waterZ, y)) continue;
+                boolean exit = y - level <= MAX_BANK_EXIT && bankClear(waterX, waterZ, y);
+                results.add(new ShoreTransition(landX, y, landZ, waterX, waterZ, exit, area, null));
+                return;
+            }
+        }
+    }
+
+    private static float shoreDistance(float x, float z, World.Solid queryBody,
+                                       float landX, float landZ, float waterX, float waterZ) {
+        return queryBody == null ? distanceSquared(x, z, landX, landZ) : distanceSquared(x, z, waterX, waterZ);
+    }
+
+    boolean enterResidentWater(Runner runner, ShoreTransition shore) {
+        if (playerWater == null || shore == null || ownsRunner() || !runner.grounded || runner.fallen
+                || stamina < .15f || Math.abs(runner.y - shore.landY) > .16f
+                || distanceSquared(runner.x, runner.z, shore.landX, shore.landZ) > .36f * .36f) return false;
+        if (shore.access != null) {
+            if (!startAccess(runner, shore.access.ux, shore.access.uz)) return false;
+        } else {
+            if (!dryPoint(runner.x, runner.z) || inWater(runner.x, runner.z, 0)
+                    || distanceSquared(runner.x, runner.z, shore.waterX, shore.waterZ) > BANK_REACH * BANK_REACH
+                    || waterArea(shore.waterX, shore.waterZ, 0) != shore.body
+                    || !swimFits(boards, shore.waterX, shore.waterZ, -1)
+                    || !bankLineClear(runner.x, runner.z, shore.waterX, shore.waterZ, runner.y)) return false;
+            bank = new BankCrossing(true, runner.x, runner.z, shore.waterX, shore.waterZ, 1.40f);
+            dryX = runner.x;
+            dryZ = runner.z;
+            haveDryAnchor = true;
+        }
+        player = runner;
+        residentUsers.add(this);
+        return true;
+    }
+
+    boolean exitResidentWater(Runner runner, ShoreTransition shore) {
+        if (playerWater == null || shore == null || !shore.canExit || runner != player
+                || bank != null || departing >= 0 || !dryPoint(shore.landX, shore.landZ)) return false;
+        if (shore.access != null) {
+            if (ramp == shore.access) return true;
+            // Steering in toward land will acquire the ramp when the swimmer reaches its slab.
+            return floating && shore.access.inWidth(runner.x, runner.z)
+                    && distanceSquared(runner.x, runner.z, shore.waterX, shore.waterZ) <= .55f * .55f
+                    && rampFits(shore.access, runner.x, runner.z, boards);
+        }
+        if (!floating || stamina <= 0 || waterArea(runner.x, runner.z, 0) != shore.body
+                || distanceSquared(runner.x, runner.z, shore.waterX, shore.waterZ) > .48f * .48f
+                || distanceSquared(runner.x, runner.z, shore.landX, shore.landZ) > BANK_REACH * BANK_REACH
+                || !bankClear(runner.x, runner.z, shore.landY)
+                || !bankLineClear(runner.x, runner.z, shore.landX, shore.landZ, shore.landY)) return false;
+        bank = new BankCrossing(false, runner.x, runner.z, shore.landX, shore.landZ, 1.40f);
+        return true;
+    }
+
+    boolean residentSwimLine(float x, float z, float targetX, float targetZ, int ignoreBoard) {
+        return finite(x) && finite(z) && finite(targetX) && finite(targetZ)
+                && clearSwimLine(boards, x, z, targetX, targetZ, ignoreBoard);
     }
 
     boolean vehicleShoreApproach(float x,float z,float y) {
@@ -653,6 +918,11 @@ final class WaterSystem {
     private boolean moveSwimmer(Runner r, float x, float z) {
         if (ramp != null) {
             float along = ramp.along(x, z);
+            if (playerWater != null && along <= .07f && r.vx * ramp.ux + r.vz * ramp.uz < -.02f
+                    && dryPoint(x, z) && Math.abs(r.y - world.floor(x, z)) < .035f) {
+                finishDry(r, x, z, true);
+                return true;
+            }
             if (along >= -.10f && along < ramp.length && ramp.inWidth(x, z) && rampFits(ramp, x, z, boards)) {
                 r.x = x;
                 r.z = z;
@@ -759,7 +1029,7 @@ final class WaterSystem {
         for (int i = 0; i < boards.length; i++) {
             Board board = boards[i];
             float distance = board.gapSquared(r.x, r.z);
-            if (distance < best && clearSwimLine(boards, r.x, r.z, board.seatX(), board.seatZ(), i)) {
+            if (distance < best && mountable(r, i)) {
                 best = distance;
                 index = i;
             }
@@ -767,7 +1037,16 @@ final class WaterSystem {
         return index;
     }
 
-    private boolean findExit() {
+    private boolean mountable(Runner r, int index) {
+        if (!canClaimBoard(index) || departing >= 0 || !floating && (ramp == null || swimWeight < .66f)) return false;
+        Board b = boards[index];
+        return b.gapSquared(r.x, r.z) < BOARD_REACH * BOARD_REACH
+                && clearSwimLine(boards, r.x, r.z, b.seatX(), b.seatZ(), index);
+    }
+
+    private boolean findExit() { return findExit(null); }
+
+    private boolean findExit(ShoreTransition shore) {
         Board b = boards[occupied];
         if (mountTime < MOUNT_SECONDS || b.speed > EXIT_SPEED) return false;
         float s = (float) Math.sin(b.heading), c = (float) Math.cos(b.heading);
@@ -777,7 +1056,7 @@ final class WaterSystem {
             float along = EXIT_ALONG[i];
             if (EXIT_SIDE[i] == 0) along += Math.copySign((b.length - BOARD_LENGTH) * .5f, along);
             float x = b.x + c * side + s * along, z = b.z + s * side - c * along;
-            float score = exitScore(b, x, z);
+            float score = shore == null ? exitScore(b, x, z) : exitToward(b, x, z, shore.waterX, shore.waterZ);
             if (score >= best || b.gapSquared(x, z) < RADIUS * RADIUS ||
                     !clearSwimLine(boards, b.seatX(), b.seatZ(), x, z, occupied)) continue;
             best = score;
@@ -791,20 +1070,19 @@ final class WaterSystem {
         if (accesses.length == 0) return distanceSquared(b.x, b.z, x, z);
         float score = Float.POSITIVE_INFINITY;
         for (Access a : accesses) {
-            float tx = a.xAt(a.length, 0), tz = a.zAt(a.length, 0);
-            float distance = (float) Math.hypot(tx - x, tz - z);
-            float candidate = distance;
-            // Prefer the side that lets the swimmer head straight for the ramp.
-            for (float d = .20f; d < Math.min(distance, b.length + 1); d += .20f) {
-                float t = d / distance;
-                if (b.gapSquared(mix(x, tx, t), mix(z, tz, t)) < RADIUS * RADIUS) {
-                    candidate += 100;
-                    break;
-                }
-            }
-            score = Math.min(score, candidate);
+            score = Math.min(score, exitToward(b, x, z, a.xAt(a.length, 0), a.zAt(a.length, 0)));
         }
         return score;
+    }
+
+    private float exitToward(Board b, float x, float z, float targetX, float targetZ) {
+        float distance = (float) Math.hypot(targetX - x, targetZ - z);
+        // Prefer the side that lets the swimmer head straight for shore.
+        for (float d = .20f; d < Math.min(distance, b.length + 1); d += .20f) {
+            float t = d / distance;
+            if (b.gapSquared(mix(x, targetX, t), mix(z, targetZ, t)) < RADIUS * RADIUS) return distance + 100;
+        }
+        return distance;
     }
 
     private void stepDismount(Runner r, float dt) {
@@ -830,6 +1108,7 @@ final class WaterSystem {
         updateWetness(r, dt);
         if (dismountTime >= duration) {
             departing = -1;
+            releaseBoard();
             ramp = a;
             floating = a == null;
             r.vx = r.vz = r.vy = r.speed = 0;
@@ -858,6 +1137,7 @@ final class WaterSystem {
             float px = x + s * along, pz = z - c * along;
             if (!inWater(px, pz, radius) ||
                     hitsCollider(px, pz, radius, level - .06f, level - .12f)) return false;
+            if (fleet == boards && blocksOtherSwimmer(px, pz, radius)) return false;
             for (Access a : accesses) {
                 float position = a.along(px, pz) - radius;
                 if (position < a.length && Math.abs(a.side(px, pz)) < a.width * .5f + radius &&
@@ -868,6 +1148,21 @@ final class WaterSystem {
             }
         }
         return true;
+    }
+
+    private boolean blocksOtherSwimmer(float x, float z, float radius) {
+        if (playerWater != null && playerWater.blocksSwimmer(x, z, radius)) return true;
+        for (WaterSystem resident : residentUsers) {
+            if (resident != this && resident.blocksSwimmer(x, z, radius)) return true;
+        }
+        return false;
+    }
+
+    private boolean blocksSwimmer(float x, float z, float radius) {
+        if (player == null || !ownsRunner() || occupied >= 0 && mountTime >= MOUNT_SECONDS) return false;
+        float reach = radius + RADIUS;
+        return (player.y <= level + .28f && distanceSquared(x, z, player.x, player.z) < reach * reach)
+                || departing >= 0 && distanceSquared(x, z, exitX, exitZ) < reach * reach;
     }
 
     private boolean swimFits(Board[] fleet, float x, float z, int ignoreBoard) {
@@ -1099,6 +1394,7 @@ final class WaterSystem {
         r.speed = (float) Math.hypot(r.vx, r.vz);
         publishStance(r);
         swimWeight = stroke = 0;
+        if (playerWater != null) releaseBoardReservation();
     }
 
     private static void publishStance(Runner r) {
@@ -1209,7 +1505,7 @@ final class WaterSystem {
 
     /** Call after the host's land restore. A false result leaves its Runner position alone. */
     boolean restore(float[] src, Runner r) {
-        if (areas.length == 0 || src == null || src.length < SAVE_HEADER) return false;
+        if (playerWater != null || areas.length == 0 || src == null || src.length < SAVE_HEADER) return false;
         boolean legacy = src.length == SAVE_HEADER + supCount * 4 && src[0] == SAVE_VERSION;
         boolean hasBoat = boat() != null;
         if (!legacy && (!hasBoat || src.length != SAVE_HEADER + boards.length * 4 + 1 ||
@@ -1270,6 +1566,9 @@ final class WaterSystem {
                     y < level - 1.1f || y > level + .14f) return false;
         }
 
+        while (!residentUsers.isEmpty()) residentUsers.iterator().next().resetResident();
+        releaseBoard();
+        if (onBoard || leaving) claimBoard(boardIndex);
         for (int i = 0; i < boards.length; i++) {
             Board b = boards[i], saved = restored[i];
             b.x = saved.x; b.z = saved.z; b.heading = saved.heading; b.speed = saved.speed;
@@ -1372,6 +1671,7 @@ final class WaterSystem {
 
     private void timeStep(float dt) {
         clock += dt;
+        if (playerWater != null) return;
         for (int i = 0; i < boards.length; i++) {
             Board b = boards[i];
             b.y = level + .018f * (float) Math.sin(clock * 2.5f + b.x * .28f - b.z * .23f + i);

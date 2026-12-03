@@ -11,15 +11,23 @@ import java.util.Set;
 final class NpcAgency {
     static final int MAX_BATCH = 4;
 
+    private enum Family { BASIC, DAILY, MOBILITY }
+
     enum Action {
         ROUTE, HURRY, WAIT, LOOK_AROUND, APPROACH, GREET,
-        COFFEE(true), BENCH(true), PHONE(true), STRETCH(true), MEET(true), READ_SIGN(true);
+        COFFEE(Family.DAILY), BENCH(Family.DAILY), PHONE(Family.DAILY), STRETCH(Family.DAILY),
+        MEET(Family.DAILY), READ_SIGN(Family.DAILY),
+        DRIVE_CAR(Family.MOBILITY), RIDE_MOTORCYCLE(Family.MOBILITY), RIDE_BIKE(Family.MOBILITY),
+        RIDE_SCOOTER(Family.MOBILITY), SWIM(Family.MOBILITY), PADDLE(Family.MOBILITY);
 
-        final boolean daily;
+        final boolean daily, mobility;
 
-        Action() { this(false); }
+        Action() { this(Family.BASIC); }
 
-        Action(boolean daily) { this.daily = daily; }
+        Action(Family family) {
+            daily = family == Family.DAILY;
+            mobility = family == Family.MOBILITY;
+        }
     }
 
     static final class Resident {

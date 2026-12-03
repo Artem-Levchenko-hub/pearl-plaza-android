@@ -1251,7 +1251,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             boolean onFoot=riding==null&&!scene.inWater;
             String actionLabel=scene.actionLabel;
             if(riding!=null){
-                label(c,riding.label+"  ·  "+scene.rideKph+" км/ч",w/2,29*d,13*d,0xfffaf6e8,true,true);
+                label(c,(scene.npcPassenger?"Пассажир":riding.label)+"  ·  "+scene.rideKph+" км/ч",w/2,29*d,13*d,0xfffaf6e8,true,true);
             }else if(onFoot){
                 fill(jumpId>=0?0xb3a9986a:0x90364342);c.drawCircle(jumpX,jumpY,jumpR,paint);
                 ring(c,jumpX,jumpY,jumpR,0x9cf4edcf,1.2f*d);

@@ -82,6 +82,7 @@ final class NpcAutonomy {
             if (distance > 2.4f && npcs.canApproachForAgency(actor, heroX, heroZ)) choices.add(NpcAgency.Action.APPROACH);
             if (distance <= 3.1f && greetingIn <= 0f) choices.add(NpcAgency.Action.GREET);
             if (distance <= NpcSystem.DAILY_RANGE) choices.addAll(npcs.dailyOptions(actor));
+            choices.addAll(npcs.mobilityOptions(actor));
             residents.add(new NpcAgency.Resident(actor.id, NpcDialogue.Actor.forIndex(actor.dialoguePersona),
                     npcs.currentActivity(actor), actor.mood, distance, choices, previousDailyChoices[actor.dialoguePersona]));
             residentCooldown[actor.dialoguePersona] = 30f;
@@ -107,6 +108,7 @@ final class NpcAutonomy {
             if (distance > MAX_DISTANCE || !npcs.canActAroundPlayer(actor, x, y, z)) continue;
             if (decision.action.daily && (distance > NpcSystem.DAILY_RANGE
                     || !npcs.dailyOptions(actor).contains(decision.action))) continue;
+            if (decision.action.mobility && !npcs.mobilityOptions(actor).contains(decision.action)) continue;
             if (decision.action == NpcAgency.Action.GREET) {
                 if (greetingIn > 0f || distance > 3.1f || decision.line.isEmpty()) continue;
                 greeting.speak(actor, decision.line);

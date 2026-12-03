@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 
 /** Game facts and the permitted effects of a DeepSeek conversation turn. */
 final class NpcAgent {
-    enum Action { TALK, JUMP, GOODBYE, GUIDE }
+    enum Action { TALK, JUMP, GOODBYE, GUIDE, DRIVE_TO }
 
     enum Gesture { NONE, NOD, SHAKE_HEAD, WAVE, POINT }
 
@@ -69,6 +69,32 @@ final class NpcAgent {
             + "(?:под)?прыгнул[аи]?(?: |$)|^(?:под)?прыгнул[аи]?(?: |$)");
     private static final Pattern COMPLETED_ESCORT = Pattern.compile("(?:^| )(?:мы (?:уже )?(?:пришли|дошли|на месте)|вот и дошли|"
             + "я (?:уже )?(?:проводил[аи]?|довел[аи]?) (?:тебя|вас)|я (?:уже )?(?:тебя|вас) (?:проводил[аи]?|довел[аи]?))(?: |$)");
+    private static final String DRIVE_VERB = "(?:(?:до|от|под|за|по)вез(?:и(?:те)?|ешь|ете)|вези(?:те)?)";
+    private static final String DRIVE_INFINITIVE = "(?:до|от|под|за|по)?везти";
+    private static final Pattern DRIVE_REQUEST = Pattern.compile("^(?:а )?(?:(?:ты|вы) )?(?:" + DRIVE_VERB + "|"
+            + "(?:можешь|сможешь|можете|сможете|можно|давай|давайте|не мог бы|не могла бы|не могли бы)"
+            + "(?: (?:ты|вы|меня|нас|пожалуйста)){0,4} " + DRIVE_INFINITIVE + ")"
+            + "(?=$| (?:меня|нас|пожалуйста|к|ко|до|в|во|на|от|из)(?: |$))");
+    private static final Pattern DESTINATION_FIRST_DRIVE = Pattern.compile("^((?:к|ко|до|в|во|на) .+?)(?: (?:меня|нас))? "
+            + DRIVE_VERB + "(?: (?:меня|нас|пожалуйста))*$");
+    private static final Pattern DRIVE_CANCELLATION = Pattern.compile("^(?:нет )?(?:стоп|стой(?:те)?|остановись|остановитесь|"
+            + "(?:отмени|прекрати)(?:те)? поездку|(?:высади|выпусти)(?:те)? (?:меня|нас)|"
+            + "(?:можешь|можете) (?:остановиться|высадить меня)|"
+            + "не (?:(?:надо|нужно|стоит|хочу|меня|нас|больше|дальше) ){0,4}(?:" + DRIVE_VERB + "|" + DRIVE_INFINITIVE
+            + "|(?:до|от|под|за|по)?воз(?:и|ите)|подвозить))(?: |$)");
+    private static final Pattern TRAVEL_REFERENCE = Pattern.compile("(?:^| )(?:что (?:значит|означает)|"
+            + "как (?:мне )?(?:сказать|попросить|перевести))(?: |$)");
+    private static final Pattern OTHER_TRANSPORT = Pattern.compile("(?:^| )(?:лодк\\p{L}*|катер\\p{L}*|корабл\\p{L}*|яхт\\p{L}*|"
+            + "мотоцикл\\p{L}*|велосипед\\p{L}*|самокат\\p{L}*|скутер\\p{L}*|сап(?:а|е|у|ом)?|sup|"
+            + "автобус\\p{L}*|трамва\\p{L}*|метро|такси|вплавь)(?: |$)");
+    private static final Pattern DRIVE_DIRECTIONS = Pattern.compile(" (?:через|мимо|по пути|в обход|а потом)(?: |$)");
+    private static final Pattern COMPLETED_DRIVE = Pattern.compile("(?:^| )(?:мы (?:уже )?(?:доехали|приехали|едем|в машине)|"
+            + "вот и приехали|ты (?:уже )?(?:в машине|сел в машину|сел пассажиром)|"
+            + "я (?:уже )?(?:за рулем|довез[ла]*|отвез[ла]*|подвез[ла]*))(?: |$)");
+    private static final Pattern DRIVE_PROMISE = Pattern.compile("(?:^| )(?:(?<!не )(?:довезу|отвезу|подвезу|повезу|поехали)|"
+            + "садись (?:в машину|ко мне)|сядь (?:в машину|пассажиром))(?: |$)");
+    private static final Pattern PLAYER_DRIVER = Pattern.compile("(?:^| )(?:садись за руль|сяд(?:ь|ешь) за руль|"
+            + "ты (?:повезешь|отвезешь|довезешь))(?: |$)");
     private static final Pattern ESCORT_DIRECTIONS = Pattern.compile("(?:^| )(?:направо|налево|напрямик|"
             + "сверн(?:ем|и|ешь|ете)|через (?:двор\\p{L}*|мост\\p{L}*|арк\\p{L}*|плазу|переход\\p{L}*|парк\\p{L}*)|"
             + "(?:идем|пойдем) (?:прямо(?! сейчас)|вдоль))(?: |$)");
@@ -162,9 +188,9 @@ final class NpcAgent {
         final NpcMemory.Snapshot memory;
         final EasterEggCheckpoint hint;
         final Mood mood;
-        final String activity, escortRequest;
+        final String activity, escortRequest, driveRequest;
         final int familiarity;
-        final boolean jumpPossible, escortReady;
+        final boolean jumpPossible, escortReady, driveReady;
 
         Context(String phrase, Story story, int discovered, boolean hintGiven, boolean hesitated, Action previous,
                 NpcMemory.Snapshot memory, EasterEggCheckpoint assignedHint) {
@@ -181,6 +207,14 @@ final class NpcAgent {
         Context(String phrase, Story story, int discovered, boolean hintGiven, boolean hesitated, Action previous,
                 NpcMemory.Snapshot memory, EasterEggCheckpoint assignedHint,
                 Mood mood, String activity, int familiarity, boolean jumpPossible, String escortRequest, boolean escortReady) {
+            this(phrase, story, discovered, hintGiven, hesitated, previous, memory, assignedHint,
+                    mood, activity, familiarity, jumpPossible, escortRequest, escortReady, "", false);
+        }
+
+        Context(String phrase, Story story, int discovered, boolean hintGiven, boolean hesitated, Action previous,
+                NpcMemory.Snapshot memory, EasterEggCheckpoint assignedHint,
+                Mood mood, String activity, int familiarity, boolean jumpPossible, String escortRequest, boolean escortReady,
+                String driveRequest, boolean driveReady) {
             this.phrase = clean(phrase);
             this.story = story;
             this.discovered = discovered;
@@ -191,24 +225,29 @@ final class NpcAgent {
             this.mood = mood;
             this.activity = clean(activity);
             this.familiarity = Math.max(0, familiarity);
-            this.escortRequest = clean(escortRequest);
+            this.driveRequest = clean(driveRequest);
+            this.driveReady = mood == Mood.CALM && !this.driveRequest.isEmpty() && driveReady;
+            this.escortRequest = this.driveRequest.isEmpty() ? clean(escortRequest) : "";
             this.escortReady = mood == Mood.CALM && !this.escortRequest.isEmpty() && escortReady;
             jumpRequested = permitsJump(this.phrase, previous);
-            this.jumpPossible = mood == Mood.CALM && this.escortRequest.isEmpty() && jumpRequested && jumpPossible;
-            hint = mood == Mood.CALM && this.escortRequest.isEmpty() && !hintGiven && assignedHint != null
+            boolean travelRequested = !this.driveRequest.isEmpty() || !this.escortRequest.isEmpty();
+            this.jumpPossible = mood == Mood.CALM && !travelRequested && jumpRequested && jumpPossible;
+            hint = mood == Mood.CALM && !travelRequested && !hintGiven && assignedHint != null
                     && (discovered & assignedHint.egg.bit) == 0 ? assignedHint : null;
         }
 
         boolean allows(Action action) {
             if (action == Action.JUMP) return jumpPossible;
             if (action == Action.GUIDE) return escortReady;
+            if (action == Action.DRIVE_TO) return driveReady;
             return action == Action.TALK || action == Action.GOODBYE;
         }
 
         boolean allows(Gesture gesture) {
             if (gesture == Gesture.NONE || gesture == Gesture.SHAKE_HEAD) return true;
             if (mood != Mood.CALM) return false;
-            if (gesture == Gesture.POINT) return escortRequest.isEmpty() && (hint != null || Float.isFinite(story.targetX));
+            if (gesture == Gesture.POINT) return escortRequest.isEmpty() && driveRequest.isEmpty()
+                    && (hint != null || Float.isFinite(story.targetX));
             return gesture == Gesture.NOD || gesture == Gesture.WAVE;
         }
 
@@ -219,6 +258,10 @@ final class NpcAgent {
             String spoken = words(line);
             if (spoilsClue(spoken) || jumpRequested && COMPLETED_JUMP.matcher(spoken).find()
                     || !escortRequest.isEmpty() && COMPLETED_ESCORT.matcher(spoken).find()) return null;
+            if (!driveRequest.isEmpty() && (COMPLETED_DRIVE.matcher(spoken).find()
+                    || (plan.action == Action.DRIVE_TO ? OTHER_TRANSPORT.matcher(spoken).find()
+                            || PLAYER_DRIVER.matcher(spoken).find() || ESCORT_DIRECTIONS.matcher(spoken).find()
+                            : DRIVE_PROMISE.matcher(spoken).find()))) return null;
             String verifiedHint = clueFor(plan, discovered);
             return new Plan(plan.action, verifiedHint.isEmpty() ? null : plan.egg, line, verifiedHint,
                     mood == Mood.CALM ? plan.remember : "", gestureFor(plan, discovered));
@@ -230,7 +273,7 @@ final class NpcAgent {
             if (plan.action == Action.JUMP) {
                 return !hesitated && gesture == Gesture.SHAKE_HEAD ? gesture : Gesture.NONE;
             }
-            if (plan.action == Action.GUIDE) return Gesture.NONE;
+            if (plan.action == Action.GUIDE || plan.action == Action.DRIVE_TO) return Gesture.NONE;
             if (gesture == Gesture.POINT) {
                 boolean pointsAtClue = plan.egg != null || !plan.hint.isEmpty();
                 boolean hasTarget = pointsAtClue ? !clueFor(plan, discoveredNow).isEmpty() : Float.isFinite(story.targetX);
@@ -255,6 +298,49 @@ final class NpcAgent {
         Matcher end = SENTENCE_END.matcher(line);
         String confirmation = end.find() ? line.substring(0, end.end()) : line;
         return ESCORT_DIRECTIONS.matcher(words(confirmation)).find() ? "" : confirmation;
+    }
+
+    static boolean asksForDrive(String phrase) {
+        return driveWords(phrase) != null;
+    }
+
+    static boolean asksToEndDrive(String phrase) {
+        Matcher sentences = SENTENCE.matcher(QUOTED_WORDS.matcher(clean(phrase)).replaceAll(" "));
+        while (sentences.find()) {
+            String spoken = ADDRESS.matcher(words(sentences.group(1))).replaceFirst("");
+            if (!travelReference(spoken) && DRIVE_CANCELLATION.matcher(spoken).find()) return true;
+        }
+        return false;
+    }
+
+    static NpcNavigation.Destination driveDestination(String phrase, BirthdayScenario.Stage stage) {
+        String request = driveWords(phrase);
+        if (request == null || OTHER_TRANSPORT.matcher(request).find()) return null;
+        Matcher qualifier = DRIVE_DIRECTIONS.matcher(request);
+        if (qualifier.find()) request = request.substring(0, qualifier.start());
+        // The district resolves named destinations and story markers through one dictionary.
+        return NpcNavigation.destination("проводи " + request, stage);
+    }
+
+    private static String driveWords(String phrase) {
+        String raw = clean(phrase);
+        String spoken = ADDRESS.matcher(words(QUOTED_WORDS.matcher(raw).replaceAll(" место "))).replaceFirst("");
+        String target = driveTargetWords(spoken);
+        if (target == null || travelReference(spoken) || asksToEndDrive(raw)) return null;
+        // A direct command can use a quoted name, but the command itself must be spoken directly.
+        String namedTarget = driveTargetWords(ADDRESS.matcher(words(raw)).replaceFirst(""));
+        return namedTarget == null ? target : namedTarget;
+    }
+
+    private static String driveTargetWords(String command) {
+        Matcher verb = DRIVE_REQUEST.matcher(command);
+        if (verb.find()) return command.substring(verb.end()).trim();
+        Matcher reversed = DESTINATION_FIRST_DRIVE.matcher(command);
+        return reversed.matches() ? reversed.group(1) : null;
+    }
+
+    private static boolean travelReference(String spoken) {
+        return REPORTED_OR_PLAYFUL.matcher(spoken).find() || TRAVEL_REFERENCE.matcher(spoken).find();
     }
 
     private static String words(String input) {

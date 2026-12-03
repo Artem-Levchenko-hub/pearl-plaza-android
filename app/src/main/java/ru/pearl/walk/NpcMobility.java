@@ -1,0 +1,677 @@
+package ru.pearl.walk;
+
+import java.util.Arrays;
+import java.util.EnumSet;
+
+/** Coordinates a resident's walk to a shared vehicle or shore, its use and a safe exit. */
+final class NpcMobility {
+    private static final float VEHICLE_SEARCH = 25f, SHORE_SEARCH = 26f, BOARD_SEARCH = 38f;
+    private static final float BOARD_DISTANCE = 1.22f, FOOT_ARRIVAL = .14f;
+    private static final float MAX_BOARD_WAIT = 32f, MAX_TRIP_SECONDS = 420f;
+    private static final float MOVEMENT_STEP = 1f / 60f;
+
+    enum Phase {
+        WALK, WAIT_PASSENGER, GET_IN, DRIVE, PARK,
+        ENTER_WATER, SWIM, PADDLE, LEAVE_WATER
+    }
+
+    static final class Trip {
+        final NpcSystem.Actor actor;
+        final int resident;
+        final RideSystem.Vehicle vehicle;
+        final NpcNavigation.Destination destination;
+        final float[] approach;
+        final float startX, startZ, parkingX, parkingZ, parkingHeading;
+        final WaterSystem.ShoreTransition entry, exit;
+        final int board;
+        float[] road;
+        WaterSystem water;
+        Runner swimmer;
+        Phase phase = Phase.WALK;
+        int next, roadPoint, driveSign, replans, parkingChanges;
+        float age, phaseAge, stopped, lastPointDistance = Float.POSITIVE_INFINITY;
+        float walkWait, swimGoalX, swimGoalZ;
+        boolean stoppedByPlayer, seekingExit, arrival, tripFailed;
+
+        Trip(NpcSystem.Actor actor, RideSystem.Vehicle vehicle, NpcNavigation.Destination destination,
+             float[] approach, float[] road, WaterSystem.ShoreTransition entry,
+             WaterSystem.ShoreTransition exit, int board) {
+            this.actor = actor;
+            resident = actor.id;
+            this.vehicle = vehicle;
+            this.destination = destination;
+            this.approach = approach;
+            startX = actor.x;
+            startZ = actor.z;
+            parkingX = vehicle == null ? 0f : vehicle.x;
+            parkingZ = vehicle == null ? 0f : vehicle.z;
+            parkingHeading = vehicle == null ? 0f : vehicle.heading;
+            this.road = road;
+            this.entry = entry;
+            this.exit = exit;
+            this.board = board;
+        }
+
+        boolean withPlayer() { return destination != null; }
+
+        String activity() {
+            switch (phase) {
+                case WALK: return vehicle != null ? "идёт к транспорту" : "идёт к воде";
+                case WAIT_PASSENGER: return "ждёт Дениса у машины";
+                case GET_IN: return "садится в транспорт";
+                case DRIVE: return withPlayer() ? "везёт Дениса" : "едет по району";
+                case PARK: return "останавливается";
+                case ENTER_WATER: return "заходит в воду";
+                case PADDLE: return "гребёт на SUP";
+                case LEAVE_WATER: return "выходит на берег";
+                default: return "плывёт";
+            }
+        }
+    }
+
+    private final World world;
+    private final RideSystem rides;
+    private final WaterSystem water;
+    private final NpcSystem npcs;
+    private final NpcDriveNavigation roads;
+    private final RideSystem.Vehicle[] nearby;
+    private final Trip[] running = new Trip[NpcSystem.MAX_HUMANS];
+    private Trip passengerTrip, prepared;
+    private volatile NpcSystem.GuideView guidance;
+    private float guidanceHold;
+
+    NpcMobility(World world, RideSystem rides, WaterSystem water, NpcSystem npcs, NpcDriveNavigation roads) {
+        this.world = world;
+        this.rides = rides;
+        this.water = water;
+        this.npcs = npcs;
+        this.roads = roads;
+        nearby = new RideSystem.Vehicle[rides.vehicles.length];
+    }
+
+    static boolean supports(NpcAgency.Action action) {
+        return rideKind(action) != null || action == NpcAgency.Action.SWIM || action == NpcAgency.Action.PADDLE;
+    }
+
+    private static RideSystem.Kind rideKind(NpcAgency.Action action) {
+        switch (action) {
+            case DRIVE_CAR: return RideSystem.Kind.CAR;
+            case RIDE_MOTORCYCLE: return RideSystem.Kind.MOTORCYCLE;
+            case RIDE_BIKE: return RideSystem.Kind.BICYCLE;
+            case RIDE_SCOOTER: return RideSystem.Kind.SCOOTER;
+            default: return null;
+        }
+    }
+
+    EnumSet<NpcAgency.Action> options(NpcSystem.Actor actor) {
+        EnumSet<NpcAgency.Action> choices = EnumSet.noneOf(NpcAgency.Action.class);
+        if (roads != null) {
+            int count = rides.collect(actor.x, actor.z, VEHICLE_SEARCH, nearby);
+            boolean indoors = world.interiorAt(actor.x, actor.z);
+            for (int i = 0; i < count && choices.size() < 4; i++) {
+                RideSystem.Vehicle vehicle = nearby[i];
+                if (indoors && vehicle.kind != RideSystem.Kind.BICYCLE || !availableDoor(actor, vehicle, false)) continue;
+                NpcAgency.Action action;
+                switch (vehicle.kind) {
+                    case CAR: action = NpcAgency.Action.DRIVE_CAR; break;
+                    case MOTORCYCLE: action = NpcAgency.Action.RIDE_MOTORCYCLE; break;
+                    case BICYCLE: action = NpcAgency.Action.RIDE_BIKE; break;
+                    default: action = NpcAgency.Action.RIDE_SCOOTER;
+                }
+                if (!choices.contains(action) && walkToDoor(actor, vehicle) != null) choices.add(action);
+            }
+        }
+        if (planWater(actor, false) != null) choices.add(NpcAgency.Action.SWIM);
+        if (planWater(actor, true) != null) choices.add(NpcAgency.Action.PADDLE);
+        return choices;
+    }
+
+    void startAutonomous(NpcSystem.Actor actor, NpcAgency.Action action, float heroX, float heroZ) {
+        if (!Float.isFinite(heroX) || !Float.isFinite(heroZ) || distance(actor.x, actor.z, heroX, heroZ) > 19f) return;
+        RideSystem.Kind kind = rideKind(action);
+        Trip trip = kind == null ? planWater(actor, action == NpcAgency.Action.PADDLE)
+                : planRoad(actor, kind, null);
+        if (trip == null || !begin(trip)) actor.mobilityCooldown = 8f;
+    }
+
+    boolean canOfferRide(NpcSystem.Actor actor, NpcNavigation.Destination dest, float x, float y, float z) {
+        if (!passengerRequestAllowed(actor, x, y, z)) return false;
+        if (!validPreparation(actor, dest)) prepared = planRoad(actor, RideSystem.Kind.CAR, dest);
+        return prepared != null;
+    }
+
+    boolean startRideWithPlayer(NpcSystem.Actor actor, NpcNavigation.Destination dest, float x, float y, float z) {
+        if (!canOfferRide(actor, dest, x, y, z)) return false;
+        Trip trip = prepared;
+        prepared = null;
+        if (!begin(trip)) return false;
+        passengerTrip = trip;
+        describe(trip, "идёт к машине. Иди за ним");
+        return true;
+    }
+
+    private boolean passengerRequestAllowed(NpcSystem.Actor actor, float x, float y, float z) {
+        return passengerTrip == null && rides.active == null && !water.ownsRunner() && npcs.readyForMobility(actor)
+                && Float.isFinite(x) && Float.isFinite(y) && Float.isFinite(z)
+                && Math.abs(actor.y - y) < .55f && distance(actor.x, actor.z, x, z) < 6.1f;
+    }
+
+    private boolean validPreparation(NpcSystem.Actor actor, NpcNavigation.Destination dest) {
+        return prepared != null && prepared.actor == actor && prepared.resident == actor.id
+                && prepared.destination.x == dest.x && prepared.destination.z == dest.z
+                && distance(actor.x, actor.z, prepared.startX, prepared.startZ) < .54f
+                && distance(prepared.vehicle.x, prepared.vehicle.z, prepared.parkingX, prepared.parkingZ) < .20f
+                && Math.abs(angle(prepared.vehicle.heading - prepared.parkingHeading)) < .09f
+                && availableDoor(actor, prepared.vehicle, true);
+    }
+
+    NpcSystem.Actor driver() { return passengerTrip == null ? null : passengerTrip.actor; }
+
+    NpcSystem.GuideView guidance() { return guidance; }
+
+    boolean requestStop(NpcSystem.Actor actor) {
+        if (actor == null || passengerTrip == null || passengerTrip.actor != actor) return false;
+        Trip trip = passengerTrip;
+        trip.stoppedByPlayer = true;
+        if (trip.phase == Phase.DRIVE || trip.phase == Phase.PARK) park(trip, false);
+        else finish(trip, true, false);
+        return true;
+    }
+
+    String interactionLabel(Runner hero) {
+        Trip trip = passengerTrip;
+        if (trip == null) return null;
+        if (rides.residentPassenger()) return trip.phase == Phase.PARK ? "Выйти" : "Попросить остановиться";
+        if (trip.phase == Phase.WAIT_PASSENGER && rides.residentBoardable(trip.vehicle, hero))
+            return "Сесть пассажиром";
+        return null;
+    }
+
+    boolean interact(Runner hero) {
+        Trip trip = passengerTrip;
+        if (trip == null) return false;
+        if (rides.residentPassenger()) {
+            if (trip.phase == Phase.PARK) rides.exitResidentPassenger(hero);
+            else requestStop(trip.actor);
+            return true;
+        }
+        if (trip.phase != Phase.WAIT_PASSENGER || !rides.boardResidentPassenger(trip.vehicle, hero)) return false;
+        startBoarding(trip);
+        describe(trip, "садится за руль");
+        return true;
+    }
+
+    private boolean begin(Trip trip) {
+        for (int i = 0; i < running.length; i++) {
+            if (running[i] != null) continue;
+            if (trip.vehicle != null && rides.reserveResidentRide(trip.vehicle) == null) return false;
+            if (trip.entry != null) {
+                trip.water = water.residentSession();
+                if (trip.board >= 0 && !trip.water.reserveBoard(trip.board)) {
+                    trip.water.resetResident();
+                    return false;
+                }
+            }
+            running[i] = trip;
+            npcs.beginMobility(trip.actor, trip);
+            return true;
+        }
+        return false;
+    }
+
+    void remove(NpcSystem.Actor actor) {
+        Trip trip = actor.mobilityTrip;
+        if (trip != null) finish(trip, false, false);
+        if (prepared != null && prepared.actor == actor) prepared = null;
+    }
+
+    void reset() {
+        for (Trip trip : running) if (trip != null) finish(trip, false, false);
+        guidance = null;
+        guidanceHold = 0f;
+        prepared = null;
+    }
+
+    void step(Runner hero, float dt, boolean activeWorld) {
+        if (!(dt > 0f)) return;
+        if (guidanceHold > 0f && (guidanceHold -= dt) <= 0f && passengerTrip == null) guidance = null;
+        for (Trip trip : running) {
+            if (trip == null) continue;
+            if (trip.actor.id != trip.resident || !trip.actor.livingHuman() || !activeWorld) {
+                finish(trip, false, false);
+                continue;
+            }
+            trip.age += dt;
+            trip.phaseAge += dt;
+            if (trip.phase == Phase.WALK || trip.phase == Phase.WAIT_PASSENGER || trip.phase == Phase.GET_IN) {
+                if (!npcs.canContinueMobileWalk(trip.actor) || trip.age > 75f) finish(trip, false, false);
+                else stepPreparation(trip, hero, dt);
+            } else if (trip.vehicle != null) {
+                int substeps = Math.max(1, (int)Math.ceil(dt / MOVEMENT_STEP));
+                for (int i = 0; i < substeps && trip.actor.mobilityTrip == trip; i++)
+                    stepRoad(trip, hero, dt / substeps);
+            } else {
+                int substeps = Math.max(1, (int)Math.ceil(dt * 120f));
+                for (int i = 0; i < substeps && trip.actor.mobilityTrip == trip; i++)
+                    stepWater(trip, dt / substeps);
+            }
+        }
+    }
+
+    private Trip planRoad(NpcSystem.Actor actor, RideSystem.Kind kind, NpcNavigation.Destination destination) {
+        if (roads == null || kind != RideSystem.Kind.BICYCLE && world.interiorAt(actor.x, actor.z)) return null;
+        int count = rides.collect(actor.x, actor.z, VEHICLE_SEARCH, nearby);
+        for (int attempt = 0; attempt < 7 && count > 0; attempt++) {
+            int nearest = -1;
+            float best = VEHICLE_SEARCH;
+            for (int i = 0; i < count; i++) {
+                RideSystem.Vehicle v = nearby[i];
+                if (v == null || v.kind != kind || !availableDoor(actor, v, destination != null)) continue;
+                float gap = distance(actor.x, actor.z, v.x, v.z);
+                if (gap < best) { nearest = i; best = gap; }
+            }
+            if (nearest < 0) return null;
+            RideSystem.Vehicle v = nearby[nearest];
+            nearby[nearest] = nearby[--count];
+            float[] approach = walkToDoor(actor, v);
+            if (approach == null) continue;
+            float[] path = destination == null ? roads.cruise(rides, v, actor.id)
+                    : roads.route(rides, v, destination.x, destination.y, destination.z);
+            if (path == null && destination == null && (kind == RideSystem.Kind.BICYCLE || kind == RideSystem.Kind.SCOOTER))
+                path = shortCyclePath(v);
+            if (path != null && path.length >= 2)
+                return new Trip(actor, v, destination, approach, path, null, null, -1);
+        }
+        return null;
+    }
+
+    private boolean availableDoor(NpcSystem.Actor actor, RideSystem.Vehicle v, boolean twoSeats) {
+        return rides.residentRideAvailable(v) && Math.abs(actor.y - v.y) < .66f
+                && rides.residentDoorClear(v, false) && (!twoSeats || rides.residentDoorClear(v, true));
+    }
+
+    private float[] walkToDoor(NpcSystem.Actor actor, RideSystem.Vehicle vehicle) {
+        float x = RideSystem.residentDoorX(vehicle, false), z = RideSystem.residentDoorZ(vehicle, false);
+        float y = world.floorNear(x, z, vehicle.y);
+        return npcs.mobilityStandingClear(actor, x, y, z) ? npcs.mobilityPath(actor, x, y, z) : null;
+    }
+
+    private float[] shortCyclePath(RideSystem.Vehicle v) {
+        RideSystem.GroundSample floor = new RideSystem.GroundSample();
+        float[] path = new float[48];
+        float dx = (float)Math.sin(v.heading), dz = -(float)Math.cos(v.heading);
+        for (int direction : new int[]{1, -1}) {
+            floor.copyFrom(v.ground);
+            int count = 0, safeEnd = 0;
+            for (int i = 1; i <= 24; i++) {
+                float x = v.x + dx * direction * i * .44f, z = v.z + dz * direction * i * .44f;
+                if (!rides.npcDriveFits(v, x, z, v.heading, floor, floor)) break;
+                path[count++] = x;
+                path[count++] = z;
+                if (i >= 10 && rides.npcDriverExitFits(v, x, z, v.heading, floor.level())) safeEnd = count;
+            }
+            if (safeEnd > 0) return Arrays.copyOf(path, safeEnd);
+        }
+        return null;
+    }
+
+    private Trip planWater(NpcSystem.Actor actor, boolean paddle) {
+        if (Math.abs(actor.y - water.level()) > 4.25f || world.interiorAt(actor.x, actor.z)) return null;
+        int board = paddle ? water.npcBoardCandidate(actor.x, actor.z, BOARD_SEARCH) : -1;
+        if (paddle && board < 0) return null;
+        WaterSystem.Board target = board < 0 ? null : water.board(board);
+        WaterSystem.ShoreTransition[] shores = water.residentShoreTransitions(actor.x, actor.z, SHORE_SEARCH);
+        for (WaterSystem.ShoreTransition entry : shores) {
+            if (!npcs.mobilityStandingClear(actor, entry.landX, entry.landY, entry.landZ)) continue;
+            if (target != null && !water.residentSwimLine(entry.waterX, entry.waterZ, target.x, target.z, board)) continue;
+            WaterSystem.ShoreTransition exit = entry.canExit ? entry : exitNear(entry.waterX, entry.waterZ, board);
+            float[] path = npcs.mobilityPath(actor, entry.landX, entry.landY, entry.landZ);
+            if (path == null) continue;
+            Trip trip = new Trip(actor, null, null, path, null, entry, exit, board);
+            chooseSwimGoal(trip);
+            return trip;
+        }
+        return null;
+    }
+
+    private WaterSystem.ShoreTransition exitNear(float x, float z, int board) {
+        WaterSystem.ShoreTransition[] shores = water.residentShoreTransitions(x, z, 48f);
+        for (WaterSystem.ShoreTransition shore : shores) {
+            if (shore.canExit && water.residentSwimLine(x, z, shore.waterX, shore.waterZ, board)) return shore;
+        }
+        return null;
+    }
+
+    private void chooseSwimGoal(Trip trip) {
+        WaterSystem.ShoreTransition shore = trip.entry;
+        float length = Math.max(.01f, distance(shore.landX, shore.landZ, shore.waterX, shore.waterZ));
+        float nx = (shore.waterX - shore.landX) / length, nz = (shore.waterZ - shore.landZ) / length;
+        for (float reach = 5f; reach >= .8f; reach -= 1.05f) {
+            float x = shore.waterX + nx * reach, z = shore.waterZ + nz * reach;
+            if (!water.residentSwimLine(shore.waterX, shore.waterZ, x, z, -1)) continue;
+            trip.swimGoalX = x;
+            trip.swimGoalZ = z;
+            return;
+        }
+        trip.swimGoalX = shore.waterX;
+        trip.swimGoalZ = shore.waterZ;
+    }
+
+    private void stepPreparation(Trip trip, Runner hero, float dt) {
+        if (trip.phase == Phase.WAIT_PASSENGER) {
+            if (trip.phaseAge > MAX_BOARD_WAIT || rides.active != null) finish(trip, true, false);
+            return;
+        }
+        if (trip.phase == Phase.GET_IN) {
+            if (trip.phaseAge >= .43f) {
+                trip.actor.residentRide = trip.vehicle;
+                syncDriver(trip);
+                changePhase(trip, Phase.DRIVE);
+                if (trip.withPlayer()) describe(trip, "везёт тебя");
+            }
+            return;
+        }
+        if (trip.withPlayer() && distance(trip.actor.x, trip.actor.z, hero.x, hero.z) > 7f) {
+            trip.actor.speed = 0f;
+            if (trip.walkWait == 0f) describe(trip, "ждёт тебя");
+            if ((trip.walkWait += dt) > 20f) finish(trip, true, false);
+            return;
+        }
+        if (trip.walkWait > 0f) {
+            trip.walkWait = 0f;
+            describe(trip, "идёт к машине. Иди за ним");
+        }
+        if (trip.next < trip.approach.length) {
+            float x = trip.approach[trip.next], z = trip.approach[trip.next + 1];
+            float tolerance = trip.entry != null && trip.next == trip.approach.length - 2 ? .045f : FOOT_ARRIVAL;
+            if (distance(trip.actor.x, trip.actor.z, x, z) > tolerance) {
+                if (npcs.mobilityWalkStep(trip.actor, x, z, dt, hero)) trip.stopped = 0f;
+                else if ((trip.stopped += dt) > 4f) finish(trip, true, false);
+                return;
+            }
+            trip.next += 2;
+        }
+        if (trip.next < trip.approach.length) return;
+        trip.actor.speed = 0f;
+        if (trip.entry != null) startWater(trip);
+        else if (!rides.residentDoorClear(trip.vehicle, false) || distance(trip.actor.x, trip.actor.z,
+                RideSystem.residentDoorX(trip.vehicle, false), RideSystem.residentDoorZ(trip.vehicle, false)) > .44f)
+            finish(trip, true, false);
+        else if (trip.withPlayer()) {
+            changePhase(trip, Phase.WAIT_PASSENGER);
+            describe(trip, "ждёт у машины. Подойди к правой передней двери");
+        } else startBoarding(trip);
+    }
+
+    private void startBoarding(Trip trip) {
+        trip.actor.heading = trip.vehicle.heading;
+        changePhase(trip, Phase.GET_IN);
+    }
+
+    private void stepRoad(Trip trip, Runner hero, float dt) {
+        RideSystem.Vehicle v = trip.vehicle;
+        if (!rides.residentDriving(v)) { finish(trip, true, true); return; }
+        if (trip.phase == Phase.PARK) {
+            rides.stepResidentRide(v, 0f, 0f, true, dt, hero);
+            syncDriver(trip);
+            if (v.groundSpeed() <= .33f) disembark(trip, hero);
+            return;
+        }
+        if (trip.age > MAX_TRIP_SECONDS) { park(trip, false); return; }
+        float distance = pointDistance(trip, v);
+        boolean last = trip.roadPoint + 2 >= trip.road.length;
+        if (!last && distance < .74f) {
+            trip.roadPoint += 2;
+            trip.driveSign = 0;
+            trip.lastPointDistance = Float.POSITIVE_INFINITY;
+            distance = pointDistance(trip, v);
+            last = trip.roadPoint + 2 >= trip.road.length;
+        }
+        if (last && distance < .48f) {
+            park(trip, trip.seekingExit ? trip.arrival : !trip.stoppedByPlayer);
+            return;
+        }
+        float dx = trip.road[trip.roadPoint] - v.x, dz = trip.road[trip.roadPoint + 1] - v.z;
+        float bearing = (float)Math.atan2(dx, -dz);
+        float turn = angle(bearing - v.heading);
+        if (trip.driveSign == 0)
+            trip.driveSign = Math.abs(turn) > 1.95f && distance <= 10f ? -1 : 1;
+        int sign = trip.driveSign;
+        if (sign < 0) turn = angle(turn - (float)Math.PI);
+        float target = (float)Math.atan2(2f * v.kind.wheelbase * Math.sin(turn), Math.max(.82f, distance));
+        float steer = clamp(sign * target / v.kind.maxSteer, -1f, 1f);
+        float cruise = v.kind == RideSystem.Kind.MOTORCYCLE ? 7.8f : v.kind == RideSystem.Kind.CAR ? 6.8f : 4.8f;
+        float limit = sign < 0 ? 1.65f : Math.min(cruise, 2.1f + 5f * Math.max(0f, 1f - 1.8f * Math.abs(turn)));
+        float remaining = remainingRoad(trip, distance);
+        limit = Math.min(limit, (float)Math.sqrt(5.6f * Math.max(.10f, remaining - .24f)));
+        if (!last && distance < 4f) limit = Math.min(limit, cornerSpeed(trip, v, turn, distance));
+        float oldX = v.x, oldZ = v.z;
+        float speed = v.groundSpeed();
+        boolean passingHero = rides.active != v && hero.grounded && Math.abs(v.y - hero.y) < .65f
+                && blocksCar(v, hero, sign, speed);
+        boolean brake = passingHero || speed > limit + .32f || v.speed * sign < -.14f;
+        float demand = speed + .24f < limit ? .67f
+                : Math.max(.065f, limit / (sign < 0 ? v.kind.reverseSpeed : v.kind.topSpeed));
+        rides.stepResidentRide(v, steer, sign * demand, brake, dt, hero);
+        syncDriver(trip);
+        float moved = distance(v.x, v.z, oldX, oldZ);
+        if (distance < trip.lastPointDistance - .16f) {
+            trip.lastPointDistance = distance;
+            trip.stopped = 0f;
+        } else if (moved < .018f || distance > trip.lastPointDistance + 1.1f) {
+            trip.stopped += dt;
+        }
+        if (trip.stopped > (passingHero ? 6f : 3.1f)) replan(trip);
+    }
+
+    private float pointDistance(Trip trip, RideSystem.Vehicle v) {
+        return distance(v.x, v.z, trip.road[trip.roadPoint], trip.road[trip.roadPoint + 1]);
+    }
+
+    private static float remainingRoad(Trip trip, float distance) {
+        float[] path = trip.road;
+        for (int i = trip.roadPoint; i + 3 < path.length && distance < 12f; i += 2)
+            distance += distance(path[i], path[i + 1], path[i + 2], path[i + 3]);
+        return distance;
+    }
+
+    private float cornerSpeed(Trip trip, RideSystem.Vehicle v, float turn, float distance) {
+        int at = trip.roadPoint;
+        float following = (float)Math.atan2(trip.road[at + 2] - trip.road[at],
+                trip.road[at + 1] - trip.road[at + 3]);
+        float bend = Math.abs(angle(following - v.heading - turn));
+        return bend < .4f ? 6f : 1.45f + .72f * distance;
+    }
+
+    private boolean blocksCar(RideSystem.Vehicle v, Runner hero, int sign, float speed) {
+        float dx = hero.x - v.x, dz = hero.z - v.z;
+        float c = (float)Math.cos(v.heading), s = (float)Math.sin(v.heading);
+        float along = sign * (s * dx - c * dz), across = Math.abs(c * dx + s * dz);
+        return along > 0f && along < v.model.length * .5f + 1.0f + speed * .32f
+                && across < v.model.width * .5f + .44f;
+    }
+
+    private void replan(Trip trip) {
+        float[] path = null;
+        if (++trip.replans <= 2 && !trip.stoppedByPlayer) {
+            if (trip.destination == null) {
+                path = roads.cruise(rides, trip.vehicle, trip.resident + trip.replans);
+                if (path == null && (trip.vehicle.kind == RideSystem.Kind.BICYCLE
+                        || trip.vehicle.kind == RideSystem.Kind.SCOOTER)) path = shortCyclePath(trip.vehicle);
+            }
+            else path = roads.route(rides, trip.vehicle, trip.destination.x, trip.destination.y, trip.destination.z);
+        }
+        if (path == null || path.length < 2) park(trip, false);
+        else {
+            trip.road = path;
+            trip.roadPoint = trip.driveSign = 0;
+            trip.lastPointDistance = Float.POSITIVE_INFINITY;
+            trip.stopped = 0f;
+        }
+    }
+
+    private void park(Trip trip, boolean arrived) {
+        if (trip.phase == Phase.PARK) return;
+        trip.arrival = arrived;
+        trip.tripFailed = !arrived && !trip.stoppedByPlayer;
+        changePhase(trip, Phase.PARK);
+        if (trip.withPlayer()) describe(trip, arrived ? "паркуется у цели" : "останавливается");
+    }
+
+    private void disembark(Trip trip, Runner hero) {
+        RideSystem.Vehicle v = trip.vehicle;
+        float x = RideSystem.residentDoorX(v, false), z = RideSystem.residentDoorZ(v, false);
+        float y = world.floorNear(x, z, v.y);
+        boolean driverExit = rides.residentDoorClear(v, false) && npcs.mobilityStandingClear(trip.actor, x, y, z)
+                && distance(hero.x, hero.z, x, z) >= .60f;
+        if (!driverExit || trip.withPlayer() && rides.residentPassenger() && !rides.exitResidentPassenger(hero)) {
+            if (trip.phaseAge > 1.3f && trip.parkingChanges < 2) pullOver(trip);
+            return;
+        }
+        trip.actor.x = x;
+        trip.actor.y = y;
+        trip.actor.z = z;
+        finish(trip, true, true);
+    }
+
+    private void pullOver(Trip trip) {
+        trip.parkingChanges++;
+        RideSystem.Vehicle v = trip.vehicle;
+        float length = pointDistance(trip, v);
+        for (int at = trip.roadPoint + 2; at + 1 < trip.road.length && length < 14f; at += 2) {
+            float x = trip.road[at], z = trip.road[at + 1];
+            float px = trip.road[at - 2], pz = trip.road[at - 1];
+            length += distance(px, pz, x, z);
+            if (length < 2.3f) continue;
+            float heading = (float)Math.atan2(x - px, pz - z);
+            float y = world.floorNear(x, z, v.y);
+            if (!rides.npcDriverExitFits(v, x, z, heading, y)
+                    || trip.withPlayer() && !rides.npcPassengerExitFits(v, x, z, heading, y, null)) continue;
+            trip.road = Arrays.copyOf(trip.road, at + 2);
+            trip.seekingExit = true;
+            trip.driveSign = 0;
+            trip.lastPointDistance = Float.POSITIVE_INFINITY;
+            changePhase(trip, Phase.DRIVE);
+            if (trip.withPlayer()) describe(trip, "ищет место для остановки");
+            return;
+        }
+    }
+
+    private void syncDriver(Trip trip) {
+        NpcSystem.Actor a = trip.actor;
+        RideSystem.Vehicle v = trip.vehicle;
+        a.x = v.x; a.y = v.y; a.z = v.z;
+        a.heading = v.heading;
+        a.speed = 0f;
+    }
+
+    private void startWater(Trip trip) {
+        Runner r = new Runner(world);
+        NpcSystem.Actor a = trip.actor;
+        r.x = a.x; r.y = a.y; r.z = a.z; r.heading = a.heading;
+        r.grounded = true;
+        if (!trip.water.enterResidentWater(r, trip.entry)) { finish(trip, true, false); return; }
+        trip.swimmer = r;
+        a.residentWater = trip.water;
+        a.residentWaterRunner = r;
+        changePhase(trip, Phase.ENTER_WATER);
+    }
+
+    private void stepWater(Trip trip, float dt) {
+        WaterSystem session = trip.water;
+        Runner r = trip.swimmer;
+        if (!session.ownsRunner()) { syncSwimmer(trip); finish(trip, true, true); return; }
+        if (trip.phase == Phase.ENTER_WATER) {
+            waterStep(trip, trip.entry.waterX, trip.entry.waterZ, dt);
+            if (session.swimming()) changePhase(trip, Phase.SWIM);
+            return;
+        }
+        if (trip.phase == Phase.SWIM && trip.board >= 0) {
+            WaterSystem.Board b = water.board(trip.board);
+            if (distance(r.x, r.z, b.x, b.z) < BOARD_DISTANCE && session.interactBoard(r, trip.board)) {
+                changePhase(trip, Phase.PADDLE);
+            } else if (trip.phaseAge > 20f) {
+                session.releaseBoardReservation();
+                changePhase(trip, Phase.LEAVE_WATER);
+            } else waterStep(trip, b.x, b.z, dt);
+            return;
+        }
+        if (trip.phase == Phase.SWIM) {
+            waterStep(trip, trip.swimGoalX, trip.swimGoalZ, dt);
+            if (distance(r.x, r.z, trip.swimGoalX, trip.swimGoalZ) < .58f || trip.phaseAge > 9f)
+                changePhase(trip, Phase.LEAVE_WATER);
+            return;
+        }
+        if (trip.phase == Phase.PADDLE) {
+            WaterSystem.ShoreTransition shore = trip.exit == null ? trip.entry : trip.exit;
+            waterStep(trip, shore.waterX, shore.waterZ, dt);
+            if (!session.riding() || (trip.phaseAge > 2.1f
+                    && (session.dismountResident(r, shore) || trip.phaseAge > 19f && session.interact(r)))) {
+                changePhase(trip, Phase.LEAVE_WATER);
+            }
+            return;
+        }
+        WaterSystem.ShoreTransition exit = trip.exit;
+        if (exit != null && trip.phaseAge <= 32f) {
+            if (session.exitResidentWater(r, exit) || session.wading())
+                waterStep(trip, exit.landX, exit.landZ, dt);
+            else waterStep(trip, exit.waterX, exit.waterZ, dt);
+        } else {
+            waterStep(trip, trip.entry.landX, trip.entry.landZ, dt);
+        }
+    }
+
+    private void waterStep(Trip trip, float x, float z, float dt) {
+        Runner r = trip.swimmer;
+        float dx = x - r.x, dz = z - r.z;
+        float length = Math.max(.16f, (float)Math.hypot(dx, dz));
+        trip.water.step(r, dx / length, dz / length, dt);
+        syncSwimmer(trip);
+    }
+
+    private void syncSwimmer(Trip trip) {
+        Runner r = trip.swimmer;
+        NpcSystem.Actor a = trip.actor;
+        a.x = r.x; a.y = r.y; a.z = r.z;
+        a.heading = r.heading;
+        a.speed = r.speed;
+    }
+
+    private void finish(Trip trip, boolean resume, boolean newPatrol) {
+        if (trip.vehicle != null) rides.releaseResidentRide(trip.vehicle);
+        if (trip.water != null) {
+            trip.water.resetResident();
+            if (trip.swimmer != null && trip.actor.id == trip.resident) syncSwimmer(trip);
+        }
+        for (int i = 0; i < running.length; i++) if (running[i] == trip) running[i] = null;
+        if (trip.actor.mobilityTrip == trip) npcs.endMobility(trip.actor, resume, newPatrol);
+        if (passengerTrip == trip) {
+            passengerTrip = null;
+            if (trip.arrival) describe(trip, "привёз тебя");
+            else if (trip.stoppedByPlayer) describe(trip, "остановил поездку");
+            else describe(trip, trip.tripFailed ? "остановился. Дорога занята" : "закончил поездку");
+            guidanceHold = 3.2f;
+        }
+    }
+
+    private void describe(Trip trip, String caption) {
+        guidance = new NpcSystem.GuideView(trip.destination,
+                NpcDialogue.Actor.forIndex(trip.actor.dialoguePersona).displayName()
+                        + " · " + caption + " · " + trip.destination.label);
+    }
+
+    private static void changePhase(Trip trip, Phase phase) {
+        trip.phase = phase;
+        trip.phaseAge = trip.stopped = 0f;
+    }
+
+    private static float angle(float value) { return (float)Math.atan2(Math.sin(value), Math.cos(value)); }
+
+    private static float clamp(float value, float lower, float upper) {
+        return Math.min(upper, Math.max(lower, value));
+    }
+
+    private static float distance(float x, float z, float tx, float tz) {
+        return (float)Math.hypot(tx - x, tz - z);
+    }
+}

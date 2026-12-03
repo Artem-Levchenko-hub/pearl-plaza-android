@@ -109,6 +109,32 @@ public final class NpcAgencyCheck {
                 "a daily activity can never claim success through the greeting field");
     }
 
+    private static void mobilityChoicesBelongToTheOfferedResident() throws Exception {
+        List<NpcAgency.Resident> offered = List.of(
+                new NpcAgency.Resident(12, NpcDialogue.Actor.MIRA, "У парковки.", NpcAgent.Mood.CALM, 4f,
+                        EnumSet.of(NpcAgency.Action.DRIVE_CAR, NpcAgency.Action.RIDE_MOTORCYCLE, NpcAgency.Action.RIDE_BIKE)),
+                new NpcAgency.Resident(18, NpcDialogue.Actor.PASHA, "Идёт на набережную.", NpcAgent.Mood.CALM, 8f,
+                        EnumSet.of(NpcAgency.Action.RIDE_SCOOTER, NpcAgency.Action.SWIM, NpcAgency.Action.PADDLE)));
+        JSONObject request = new JSONObject(new String(NpcDialogue.activitiesBody(offered, 735, STORY), StandardCharsets.UTF_8));
+        JSONObject payload = new JSONObject(request.getJSONArray("messages").getJSONObject(1).getString("content"));
+        check(resident(payload, 12).getJSONArray("allowed_actions").toList().equals(List.of("drive_car", "ride_motorcycle", "ride_bike"))
+                && resident(payload, 18).getJSONArray("allowed_actions").toList().equals(List.of("ride_scooter", "swim", "paddle")),
+                "the mobility fixture uses only the ride and water permissions supplied by the engine");
+        for (String action : List.of("drive_car", "ride_motorcycle", "ride_bike")) {
+            check(NpcDialogue.parseActivities(activities(decision(12, action, "")), offered).size() == 1
+                    && NpcDialogue.parseActivities(activities(decision(18, action, "")), offered).isEmpty(),
+                    "transport permission belongs to its resident: " + action);
+        }
+        for (String action : List.of("ride_scooter", "swim", "paddle")) {
+            check(NpcDialogue.parseActivities(activities(decision(18, action, "")), offered).size() == 1
+                    && NpcDialogue.parseActivities(activities(decision(12, action, "")), offered).isEmpty(),
+                    "transport permission belongs to its resident: " + action);
+        }
+        check(NpcDialogue.parseActivities(activities(decision(18, "ride_boat", "")), offered).isEmpty()
+                && NpcDialogue.parseActivities(activities(decision(18, "paddle", "Я уже плыву.")), offered).isEmpty(),
+                "a boat is unavailable and a mobility decision never supplies narration");
+    }
+
     private static void dailyTasksStayWithinTheResidentsReach() throws Exception {
         NpcSystem npcs = new NpcSystem(new NpcSystem.Environment() {
             @Override public float floor(float x, float z) { return 0f; }
@@ -280,6 +306,7 @@ public final class NpcAgencyCheck {
         sendsCurrentResidentState();
         rejectsActionsOutsideTheOfferedCapabilities();
         dailyTasksUseTheCurrentResidentsOffer();
+        mobilityChoicesBelongToTheOfferedResident();
         dailyTasksStayWithinTheResidentsReach();
         playerAnswerCanFinishDuringAnActivityRequest();
         providerFailureCompletesWithoutInventedChoices();

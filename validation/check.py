@@ -19,6 +19,7 @@ sources.extend(root/'app/src/main/java/ru/pearl/walk'/name for name in (
     'ChaseCamera.java','HeroVitals.java','ImpactEffects.java','ImpactAudio.java',
     'NpcSystem.java','NpcRagdoll.java','NpcAgent.java','NpcAgency.java','NpcDialogue.java','NpcMemory.java','NpcResidents.java','NpcNavigation.java',
     'NpcDailyClip.java','NpcDailySite.java',
+    'NpcMobility.java','NpcDriveNavigation.java',
     'TerritorySystem.java','CourierCyclist.java','CourierTerritories.java','BirthdayScenario.java',
     'LiveCutscene.java','BirthdayStageData.java','BirthdayCheckpoint.java','MarkEncounter.java','VladCrowd.java','GrishaHall.java',
     'EasterEggProgress.java','EasterEggCheckpoint.java','TraversalCheckpoint.java','ClinicConversation.java','HatShop.java','SchoolElephant.java','PoliceWindow.java',
@@ -40,7 +41,8 @@ with tempfile.TemporaryDirectory() as tmp:
     sources.append(keystore_stub(tmp))
     subprocess.run([jdk('javac'),'-encoding','UTF-8','-cp',str(jar),'-d',str(tmp),*map(str,sources)],cwd=root,check=True)
     for test in ('Check','MotionCheck','StrideCheck','MotionMetrics','FootCheck','GaitCheck','FrameClockCheck','RenderProfileCheck',
-                 'RunReleaseCheck','RideCheck','MotorcycleCheck','RideWaterCheck','ImpactEffectsCheck','ImpactAudioCheck',
+                 'RunReleaseCheck','RideCheck','RideNpcCheck','MotorcycleCheck','RideWaterCheck','NpcWaterMobilityCheck',
+                 'NpcMobilityCheck','ImpactEffectsCheck','ImpactAudioCheck',
                  'CameraCheck','HeroVitalsCheck','InteriorCheck','RailContract','FenceClimbCheck',
                  'TerritoryCheck','BirthdayScenarioCheck','LiveCutsceneCheck','GrishaHallCheck','HallMovesCheck','HeroCombatSmoke',
                  'EasterEggProgressCheck','EasterEggCheckpointCheck','ClinicConversationCheck','HatShopCheck',

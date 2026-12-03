@@ -125,6 +125,11 @@ final class NpcSystem {
         float gesturePhase, gestureYaw, socialBrace, socialListen, speechEnergy;
         NpcDailyClip dailyClip = NpcDailyClip.NONE;
         float dailyClipTime;
+        NpcMobility.Trip mobilityTrip;
+        RideSystem.Vehicle residentRide;
+        WaterSystem residentWater;
+        Runner residentWaterRunner;
+        float mobilityCooldown;
         float storyDance, storyCrouch, storyCheer, storyGrapple;
         int storySpectator = -1;
         boolean onBicycle, storyDog, storyDogMounted, storyOnMark, storyAsleep;
@@ -169,6 +174,15 @@ final class NpcSystem {
         private int patrolStart, patrolNext, patrolDirection;
 
         boolean livingHuman() { return id >= 0 && kind == Kind.HUMAN && health > 0; }
+
+        boolean residentJogger() {
+            if (!livingHuman()) return false;
+            NpcDialogue.Actor persona = NpcDialogue.Actor.forIndex(dialoguePersona);
+            return persona == NpcDialogue.Actor.PASHA || persona == NpcDialogue.Actor.NIKA
+                    || persona == NpcDialogue.Actor.TIKHON;
+        }
+
+        boolean inResidentTransport() { return residentRide != null || residentWater != null; }
 
         int pedestrianModel() { return (dialoguePersona + 1) % STREET_MODELS; }
 
@@ -331,10 +345,14 @@ final class NpcSystem {
         final String caption;
 
         GuideView(NpcNavigation.Destination destination, int resident, boolean waiting, boolean arrived, boolean blocked) {
-            this.destination = destination;
-            caption = NpcDialogue.Actor.forIndex(resident).displayName()
+            this(destination, NpcDialogue.Actor.forIndex(resident).displayName()
                     + (arrived ? " у цели" : blocked ? " ждёт свободного прохода" : waiting ? " ждёт тебя" : " ведёт тебя")
-                    + " · " + destination.label;
+                    + " · " + destination.label);
+        }
+
+        GuideView(NpcNavigation.Destination destination, String caption) {
+            this.destination = destination;
+            this.caption = caption;
         }
     }
 
@@ -389,6 +407,7 @@ final class NpcSystem {
 
     private final Environment environment;
     private final RideSystem rides;
+    private NpcMobility mobility;
     private final NpcDailySite[] dailySites;
     private final Actor[] actors = new Actor[CAPACITY];
     private final World.Footprint carFootprint = new World.Footprint(), carSweep = new World.Footprint();
@@ -457,6 +476,7 @@ final class NpcSystem {
         }
         if (in.read() != -1) throw new IOException("Trailing pedestrian route data");
         for (Actor a : actors) if (a.street != null) {
+            if (mobility != null) mobility.remove(a);
             interruptDailyWork(a, false);
             stopConversationMotion(a);
             a.id = -1;
@@ -497,6 +517,7 @@ final class NpcSystem {
 
     String currentActivity(Actor actor) {
         if (isGuiding(actor)) return "показывает Денису дорогу";
+        if (actor.mobilityTrip != null) return actor.mobilityTrip.activity();
         DailyWork work = actor.dailyWork;
         if (work != null) {
             if (work.stage == DailyStage.RETURNING) return "возвращается к своему маршруту";
@@ -520,6 +541,7 @@ final class NpcSystem {
             }
         }
         NpcResidents.Activity activity = actor.resident.at(residentMinute);
+        if (actor.residentJogger() && actor.speed > 1.75f) return "бежит по району";
         return actor.speed > .25f ? activity.walking : activity.resting;
     }
 
@@ -552,6 +574,7 @@ final class NpcSystem {
         float y = environment.floor(x, z);
         if (!finite(y) || !canOccupy(x, z, RADIUS, y) || occupied(null, x, y, z, RADIUS)) return -1;
 
+        if (mobility != null) mobility.remove(slot);
         interruptDailyWork(slot, false);
         slot.id = nextId++;
         slot.kind = kind;
@@ -572,6 +595,7 @@ final class NpcSystem {
         slot.dailyWork = null;
         slot.dailyClip = NpcDailyClip.NONE;
         slot.dailyClipTime = slot.dailyCooldown = 0f;
+        slot.mobilityCooldown = 0f;
         slot.courierTerritory = null;
         slot.courierPath = null;
         slot.appearance = appearance;
@@ -768,9 +792,90 @@ final class NpcSystem {
         return true;
     }
 
-    GuideView guidance() { return guideView; }
+    GuideView guidance() {
+        GuideView drive = mobility == null ? null : mobility.guidance();
+        return drive == null ? guideView : drive;
+    }
 
     Actor guideListener() { return activeGuide == null ? null : activeGuide.actor; }
+
+    void setMobility(NpcMobility system) { mobility = system; }
+
+    Actor driveListener() { return mobility == null ? null : mobility.driver(); }
+
+    boolean canDriveTo(Actor actor, NpcNavigation.Destination dest, float x, float y, float z) {
+        return mobility != null && dest != null && mobility.canOfferRide(actor, dest, x, y, z);
+    }
+
+    boolean startDriveTo(Actor actor, NpcNavigation.Destination dest, float x, float y, float z) {
+        return mobility != null && dest != null && mobility.startRideWithPlayer(actor, dest, x, y, z);
+    }
+
+    boolean stopDriveFor(Actor actor) { return mobility != null && mobility.requestStop(actor); }
+
+    EnumSet<NpcAgency.Action> mobilityOptions(Actor actor) {
+        if (mobility == null || !readyForMobility(actor)) return EnumSet.noneOf(NpcAgency.Action.class);
+        return mobility.options(actor);
+    }
+
+    boolean readyForMobility(Actor actor) {
+        return actor != null && find(actor.id) == actor && canConverseMotion(actor)
+                && actor.dailyWork == null && actor.returnFromGuide == null && !isGuiding(actor)
+                && actor.mobilityCooldown <= 0f && actor.mood == NpcAgent.Mood.CALM
+                && actor.conversationJump == ConversationJump.NONE && actor.socialMotion == SocialMotion.NONE;
+    }
+
+    boolean canContinueMobileWalk(Actor actor) {
+        return actor.mood == NpcAgent.Mood.CALM && actor.readyToTalk() && !actor.onBicycle
+                && !actor.storyOnMark && !actor.vehicleReturning && actor.kneel == 0f && actor.fall == 0f;
+    }
+
+    float[] mobilityPath(Actor actor, float x, float y, float z) {
+        if (dailyLinkClear(actor, actor.x, actor.y, actor.z, x, y, z)) return new float[]{x, z};
+        if (navigation == null) return null;
+        return navigation.route(actor.x, actor.y, actor.z, new NpcNavigation.Destination("", x, y, z));
+    }
+
+    void beginMobility(Actor actor, NpcMobility.Trip trip) {
+        stopConversationMotion(actor);
+        actor.chosenActivity = NpcAgency.Action.ROUTE;
+        actor.activityLeft = actor.speed = 0f;
+        actor.mobilityTrip = trip;
+    }
+
+    boolean mobilityWalkStep(Actor a, float x, float z, float dt, Runner hero) {
+        float dx = x - a.x, dz = z - a.z;
+        float distance = (float)Math.hypot(dx, dz), heading = bearing(dx, dz);
+        if (turn(a, heading, 5.8f * dt) > .26f) {
+            a.speed = 0f;
+            return true;
+        }
+        return advance(a, dt, Math.min(1.42f, .32f + distance * 2.6f),
+                distance, heading, hero.x, hero.y, hero.z);
+    }
+
+    boolean mobilityStandingClear(Actor actor, float x, float y, float z) {
+        return finite(y) && canOccupy(x, z, RADIUS, y) && !occupied(actor, x, y, z, RADIUS)
+                && dailyWalkVolumeClear(x, y, z);
+    }
+
+    void endMobility(Actor actor, boolean resume, boolean newPatrol) {
+        actor.mobilityTrip = null;
+        actor.residentRide = null;
+        actor.residentWater = null;
+        actor.residentWaterRunner = null;
+        actor.mobilityCooldown = 44f;
+        if (!resume || !actor.livingHuman()) return;
+        if (newPatrol && actor.street != null && !actor.street.contains(actor.x, actor.z)) {
+            actor.street.actor = -1;
+            actor.street = null;
+        }
+        if (actor.street == null) {
+            actor.homeX = actor.x;
+            actor.homeZ = actor.z;
+        }
+        pause(actor, .44f);
+    }
 
     boolean canActAroundPlayer(Actor actor, float x, float y, float z) {
         return canConverseMotion(actor) && actor.mood == NpcAgent.Mood.CALM && !isGuiding(actor)
@@ -788,7 +893,11 @@ final class NpcSystem {
     }
 
     void applyAgencyDecision(Actor actor, NpcAgency.Action action, float heroX, float heroZ) {
-        if (actor == null || action == null || actor.dailyWork != null) return;
+        if (actor == null || action == null || actor.dailyWork != null || actor.mobilityTrip != null) return;
+        if (NpcMobility.supports(action)) {
+            if (mobility != null && readyForMobility(actor)) mobility.startAutonomous(actor, action, heroX, heroZ);
+            return;
+        }
         if (action.daily) {
             startDailyWork(actor, action, heroX, heroZ);
             return;
@@ -1523,7 +1632,7 @@ final class NpcSystem {
     }
 
     private static boolean canConverseMotion(Actor actor) {
-        return actor.readyToTalk() && !actor.onBicycle && !actor.storyOnMark && !actor.storyAsleep &&
+        return actor.readyToTalk() && actor.mobilityTrip == null && !actor.onBicycle && !actor.storyOnMark && !actor.storyAsleep &&
                 !actor.vehicleReturning && actor.fall == 0f && actor.kneel == 0f &&
                 (actor.ragdoll == null || !actor.ragdoll.active());
     }
@@ -1644,6 +1753,7 @@ final class NpcSystem {
 
     private static boolean nearDrivenCar(Actor a, RideSystem.Vehicle car, float margin) {
         return a.id >= 0 && !a.replacedByImpact && !a.storyDogMounted && !a.storyOnMark && !a.storyAsleep
+                && !a.inResidentTransport()
                 && Math.abs(a.x - car.x) < margin && Math.abs(a.z - car.z) < margin;
     }
 
@@ -1732,7 +1842,7 @@ final class NpcSystem {
         float minZ = Math.min(fromZ, toZ) - margin, maxZ = Math.max(fromZ, toZ) + margin;
         float minY = Math.min(fromY, toY) - level, maxY = Math.max(fromY, toY) + level;
         for (Actor a : actors) {
-            if (a.id < 0 || a.storyDogMounted || a.storyOnMark || a.storyAsleep || a.reactingToImpact() || a.state == State.STAGGER
+            if (a.id < 0 || a.inResidentTransport() || a.storyDogMounted || a.storyOnMark || a.storyAsleep || a.reactingToImpact() || a.state == State.STAGGER
                     || a.state == State.FALL || a.state == State.DOWN
                     || markEffects != null && a.kind == Kind.STORY
                     || a.x < minX || a.x > maxX || a.z < minZ || a.z > maxZ
@@ -1776,7 +1886,7 @@ final class NpcSystem {
         float vx = dx / dt, vz = dz / dt;
         float radius = Runner.RADIUS + RADIUS, response = 0f;
         for (Actor actor : actors) {
-            if (actor.id < 0 || actor.storyDog || actor.storyOnMark || actor.storyAsleep || actor.reactingToImpact() || actor.state == State.FALL
+            if (actor.id < 0 || actor.inResidentTransport() || actor.storyDog || actor.storyOnMark || actor.storyAsleep || actor.reactingToImpact() || actor.state == State.FALL
                     || actor.state == State.DOWN || actor.state == State.STAGGER
                     || Math.abs(actor.y - toY) > .44f) continue;
             float ax = fromX - actor.x, az = fromZ - actor.z;
@@ -1905,6 +2015,7 @@ final class NpcSystem {
             a.heightMove = null;
         }
         a.descentRecovery = 0f;
+        if (mobility != null) mobility.remove(a);
         interruptDailyWork(a, true);
         stopConversationMotion(a);
         float side = Math.max(-8f, Math.min(8f, tangent)) * (.11f + .12f * strength);
@@ -2083,13 +2194,16 @@ final class NpcSystem {
             a.elapsed += dt;
             if (a.elapsed >= 10f) a.elapsed -= 10f;
             a.dailyCooldown = Math.max(0f, a.dailyCooldown - dt);
+            a.mobilityCooldown = Math.max(0f, a.mobilityCooldown - dt);
             a.cueAge += dt;
             if (a.onBicycle || a.storyOnMark) continue;
             if (a.reactingToImpact()) {
                 tickVehicleContact(a, dt);
             } else if (!a.vehicleReturning || !returnAfterVehicle(a, dt, heroX, heroY, heroZ)) {
                 if (a.kind == Kind.RIVAL) tickRival(a, dt, heroX, heroY, heroZ, heroTargetable, heroDamage);
-                else if (a.livingHuman()) tickHuman(a, dt, heroX, heroY, heroZ);
+                else if (a.mobilityTrip != null) {
+                    if (!a.inResidentTransport()) senseDanger(a, dt);
+                } else if (a.livingHuman()) tickHuman(a, dt, heroX, heroY, heroZ);
                 else if (a.kind == Kind.HUMAN) react(a, dt, heroX, heroY, heroZ);
             }
             float normalSpeed = a.kind == Kind.RIVAL ? 1.52f : 1.12f;
@@ -2110,6 +2224,8 @@ final class NpcSystem {
         for (Actor a : actors) {
             if (a.id < 0 || !a.streamedResident) continue;
             if (!a.reactingToImpact() && distance2(heroX, heroZ, a.x, a.z) > STREET_REMOVE * STREET_REMOVE) {
+                if (a.mobilityTrip != null && a.mobilityTrip.withPlayer()) { count++; continue; }
+                if (mobility != null) mobility.remove(a);
                 interruptDailyWork(a, false);
                 stopConversationMotion(a);
                 if (a.street != null) a.street.actor = -1;
@@ -2154,6 +2270,8 @@ final class NpcSystem {
             Actor resident = find(plazaResidents[i]);
             if (resident != null) {
                 if (!resident.reactingToImpact() && distance2(heroX, heroZ, resident.x, resident.z) > STREET_REMOVE * STREET_REMOVE) {
+                    if (resident.mobilityTrip != null && resident.mobilityTrip.withPlayer()) continue;
+                    if (mobility != null) mobility.remove(resident);
                     interruptDailyWork(resident, false);
                     stopConversationMotion(resident);
                     resident.id = plazaResidents[i] = -1;
@@ -2276,6 +2394,7 @@ final class NpcSystem {
                 float heading = bearing(dx, dz);
                 turn(a, heading, 1.95f * dt);
                 float cruise = (.98f + (a.appearance & 3) * .065f) * activity.pace;
+                if (a.residentJogger() && a.street != null && a.street.heightLinks == 0) cruise = 2.62f;
                 if (a.activityLeft > 0f && a.chosenActivity == NpcAgency.Action.HURRY) cruise += .28f;
                 float speed = Math.min(cruise, .23f + distance * 1.55f);
                 if (!advance(a, dt, speed, distance, a.street == null ? a.heading : heading, heroX, heroY, heroZ)) {
@@ -3280,7 +3399,7 @@ final class NpcSystem {
                 && distance2(x, z, heroX, heroZ) <= distance2(a.x, a.z, heroX, heroZ)) return false;
         if (a.kind == Kind.RIVAL && !withinLeash(a, x, z) &&
                 distance2(x, z, a.homeX, a.homeZ) >= distance2(a.x, a.z, a.homeX, a.homeZ)) return false;
-        boolean dailyRoute = onDailyRoute(a);
+        boolean dailyRoute = onDailyRoute(a) || a.mobilityTrip != null;
         boolean offStreet = isGuiding(a) || a.returnFromGuide != null || dailyRoute;
         if (a.street != null && !a.vehicleReturning && !offStreet && !a.street.contains(x, z)) return false;
         float y = offStreet ? environment.bodyFloor(x, z, a.y + .18f, RADIUS) : environment.floor(x, z);
@@ -3300,7 +3419,7 @@ final class NpcSystem {
     private boolean occupied(Actor ignored, float x, float y, float z, float radius) {
         float gap = radius + RADIUS;
         for (Actor other : actors) {
-            if (other == ignored || other.id < 0 || other.replacedByImpact || other.storyOnMark
+            if (other == ignored || other.id < 0 || other.replacedByImpact || other.storyOnMark || other.inResidentTransport()
                     || (other.kind != Kind.RIVAL && other.state == State.DOWN)
                     || Math.abs(other.y - y) >= 1.45f) continue;
             if (distance2(x, z, other.x, other.z) < gap * gap) return true;

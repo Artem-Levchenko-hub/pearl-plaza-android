@@ -137,6 +137,7 @@ final class RideSystem {
         float backPhase,backBlend;
         float kickTravel,kickBlend;
         boolean straightAssist,courier,placed=true;
+        private boolean residentDriver;
         private int cell=-1;
         private Vehicle previousInCell,nextInCell;
 
@@ -216,6 +217,7 @@ final class RideSystem {
     private int driftingCount;
     private final Map<Integer,Vehicle> byId=new HashMap<>();
     final float[] pose=new float[32];
+    private final float[] passengerExit=new float[3];
     private final World.Contact contact=new World.Contact();
     private final World.Footprint chassis=new World.Footprint();
     private float probeX,probeZ,probeHeading;
@@ -229,6 +231,9 @@ final class RideSystem {
     PedestrianContacts pedestrianContacts;
     ImpactListener impactListener;
     private WaterDrop waterDrop;
+    private WaterSystem residentWater;
+    private Runner frontPassenger,residentPedestrian;
+    private Vehicle residentMoving;
 
     interface ImpactListener {
         /** A committed substep. The vehicle already holds the new pose. */
@@ -253,6 +258,7 @@ final class RideSystem {
     }
 
     private static final float EXIT_SPEED=.40f;
+    private static final float FRONT_SEAT_X=.37f, FRONT_SEAT_Z=-.12f, DOOR_CLEARANCE=.48f;
     private static final float WALKER_RADIUS=.28f, MAX_WALKER_PUSH=.32f;
     private static final float MOTION_SAMPLE=.12f, PARK_CLEARANCE=.025f;
     private static final float REBOUND_THRESHOLD=3f, REBOUND_RESTITUTION=.28f, REBOUND_DRAG=7.8f;
@@ -268,6 +274,7 @@ final class RideSystem {
     private static final int LEGACY_VEHICLES=3, SAVE_VERSION=-41, SAVE_HEADER=2, SAVE_FIELDS=5;
     private static final float[] EXIT_ACROSS={-1,1,-1,1,0,0};
     private static final float[] EXIT_ALONG={0,0,.32f,.32f,1,-1};
+    private static final float[] PASSENGER_EXITS={FRONT_SEAT_Z,.48f,-.70f};
 
     RideSystem(World w){this(w,new World.VehicleSpawn[0]);}
 
@@ -329,7 +336,7 @@ final class RideSystem {
     }
 
     private boolean overlapsParked(float x,float z,float radius,float floor){
-        return overlapsVehicles(x,z,radius,floor,active);
+        return overlapsVehicles(x,z,radius,floor,residentMoving==null?active:residentMoving);
     }
 
     boolean overlapsVehicles(float x,float z,float radius,float floor){
@@ -352,9 +359,10 @@ final class RideSystem {
 
     boolean vehicleSolidAt(float x,float z,float radius,float height){
         int count=collect(x,z,3+radius,neighbors);
+        Vehicle ignored=residentMoving==null?active:residentMoving;
         for(int i=0;i<count;i++){
             Vehicle v=neighbors[i];
-            if(v==active||v.model.height==0||!v.coversHeight(height,0))continue;
+            if(v==ignored||v.model.height==0||!v.coversHeight(height,0))continue;
             if(v.gap2(x,z)<radius*radius)return true;
         }
         return false;
@@ -428,7 +436,7 @@ final class RideSystem {
         int count=collect(r.x,r.z,4.3f,neighbors);
         for(int i=0;i<count;i++){
             Vehicle v=neighbors[i];
-            if(v.courier||indoors&&v.kind!=Kind.BICYCLE||Math.abs(v.y-r.y)>.42f)continue;
+            if(v.courier||v.residentDriver||indoors&&v.kind!=Kind.BICYCLE||Math.abs(v.y-r.y)>.42f)continue;
             float gap=v.gap2(r.x,r.z);
             if((gap<best||gap==best&&closest!=null&&v.id<closest.id)&&clearLine(r.x,r.z,v.x,v.z,r.y,.12f)){
                 closest=v;best=gap;
@@ -444,7 +452,7 @@ final class RideSystem {
         int count=collect(x,z,radius,neighbors);
         for(int i=0;i<count;i++){
             Vehicle v=neighbors[i];
-            if(v.kind!=Kind.BICYCLE||v==active||v.courier||v.drifting()||Math.abs(v.y-floor)>.22f)continue;
+            if(v.kind!=Kind.BICYCLE||v==active||v.courier||v.residentDriver||v.drifting()||Math.abs(v.y-floor)>.22f)continue;
             float dx=v.x-x,dz=v.z-z,distance=dx*dx+dz*dz;
             if(distance<best&&clearLine(x,z,v.x,v.z,floor,.12f)){
                 closest=v;best=distance;
@@ -456,7 +464,126 @@ final class RideSystem {
 
     Vehicle availableCourierRide(int id){
         Vehicle v=byId.get(id);
-        return v!=null&&v!=active&&v.placed&&!v.courier&&!v.drifting()?v:null;
+        return v!=null&&v!=active&&v.placed&&!v.courier&&!v.residentDriver&&!v.drifting()?v:null;
+    }
+
+    void setResidentWater(WaterSystem water){residentWater=water;}
+
+    boolean residentRideAvailable(Vehicle v){
+        return v!=null&&byId.get(v.id)==v&&v!=active&&v.placed&&!v.courier&&!v.residentDriver
+                &&!v.drifting()&&Math.abs(v.speed)<=.02f;
+    }
+
+    Vehicle reserveResidentRide(Vehicle v){
+        if(!residentRideAvailable(v)||!npcDriveFits(v,v.x,v.z,v.heading,v.ground,null))return null;
+        v.stop();
+        v.residentDriver=true;
+        return v;
+    }
+
+    boolean residentDriving(Vehicle v){
+        return v!=null&&v.fleet==this&&v.residentDriver;
+    }
+
+    void releaseResidentRide(Vehicle v){
+        if(!residentDriving(v))return;
+        v.stop();
+        v.residentDriver=false;
+        if(v==active&&frontPassenger!=null)exitResidentPassenger(frontPassenger);
+    }
+
+    boolean residentPassenger(){return active!=null&&frontPassenger!=null;}
+
+    static float residentDoorX(Vehicle v,boolean passenger){
+        return pointX(v,doorSide(v,passenger),v.kind==Kind.CAR?FRONT_SEAT_Z:0f);
+    }
+
+    static float residentDoorZ(Vehicle v,boolean passenger){
+        return pointZ(v,doorSide(v,passenger),v.kind==Kind.CAR?FRONT_SEAT_Z:0f);
+    }
+
+    private static float doorSide(Vehicle v,boolean passenger){
+        return Math.copySign(v.model.width*.5f+DOOR_CLEARANCE,passenger?1f:-1f);
+    }
+
+    private static float pointX(Vehicle v,float across,float along){
+        return v.x+(float)Math.cos(v.heading)*across-(float)Math.sin(v.heading)*along;
+    }
+
+    private static float pointZ(Vehicle v,float across,float along){
+        return v.z+(float)Math.sin(v.heading)*across+(float)Math.cos(v.heading)*along;
+    }
+
+    boolean residentDoorClear(Vehicle v,boolean passenger){
+        return v!=null&&v.placed&&residentDoorFits(v,v.x,v.z,v.heading,v.y,passenger,
+                v.kind==Kind.CAR?FRONT_SEAT_Z:0f,null);
+    }
+
+    boolean residentBoardable(Vehicle v,Runner r){
+        if(active!=null||r==null||r.fallen||!r.grounded||r.climb.active()||r.tip>.12f||!finite(r.y)
+                ||!residentDriving(v)||!v.placed||v.kind!=Kind.CAR||v.groundSpeed()>EXIT_SPEED||v.drifting()
+                ||Math.abs(v.y-r.y)>.42f||v.gap2(r.x,r.z)>1.55f*1.55f)return false;
+        float dx=r.x-v.x,dz=r.z-v.z,c=(float)Math.cos(v.heading),s=(float)Math.sin(v.heading);
+        float across=c*dx+s*dz,along=c*dz-s*dx;
+        float x=residentDoorX(v,true),z=residentDoorZ(v,true);
+        return across>=v.model.width*.5f&&Math.abs(along-FRONT_SEAT_Z)<=1.05f
+                &&Math.abs(world.floorNear(x,z,v.y)-r.y)<=.20f&&residentDoorClear(v,true)
+                &&residentWalkLine(v,r.x,r.z,x,z,r.y);
+    }
+
+    boolean boardResidentPassenger(Vehicle v,Runner r){
+        if(!residentBoardable(v,r))return false;
+        active=v;
+        frontPassenger=r;
+        follow(r);
+        return true;
+    }
+
+    boolean exitResidentPassenger(Runner r){
+        if(!residentPassenger()||r!=frontPassenger||active.groundSpeed()>EXIT_SPEED||active.drifting())return false;
+        Vehicle v=active;
+        if(!npcPassengerExitFits(v,v.x,v.z,v.heading,v.y,passengerExit))return false;
+        active=null;
+        frontPassenger=null;
+        r.x=passengerExit[0];r.y=passengerExit[1];r.z=passengerExit[2];r.heading=v.heading;
+        r.vx=r.vy=r.vz=r.speed=r.turnRate=0f;
+        r.grounded=true;
+        return true;
+    }
+
+    /** Tests the exact live passenger egress against an uncommitted car pose. */
+    boolean npcPassengerExitFits(Vehicle v,float x,float z,float heading,float y,float[] exit){
+        if(v==null||v.kind!=Kind.CAR||exit!=null&&exit.length<3)return false;
+        for(float along:PASSENGER_EXITS){
+            if(residentDoorFits(v,x,z,heading,y,true,along,exit))return true;
+        }
+        return false;
+    }
+
+    boolean npcDriverExitFits(Vehicle v,float x,float z,float heading,float y){
+        return v!=null&&residentDoorFits(v,x,z,heading,y,false,v.kind==Kind.CAR?FRONT_SEAT_Z:0f,null);
+    }
+
+    private boolean residentDoorFits(Vehicle v,float x,float z,float heading,float y,boolean passenger,float along,float[] exit){
+        if(v.fleet!=this||!finite(x)||!finite(z)||!finite(heading)||!finite(y))return false;
+        float side=doorSide(v,passenger),c=(float)Math.cos(heading),s=(float)Math.sin(heading);
+        float fromX=x-s*along,fromZ=z+c*along,doorX=fromX+c*side,doorZ=fromZ+s*side;
+        float floor=world.floorNear(doorX,doorZ,y);
+        if(!(Math.abs(floor-y)<=.17f)||!world.walkable(doorX,doorZ,floor)
+                ||!residentWalkLine(v,fromX,fromZ,doorX,doorZ,floor))return false;
+        if(exit!=null){exit[0]=doorX;exit[1]=floor;exit[2]=doorZ;}
+        return true;
+    }
+
+    private boolean residentWalkLine(Vehicle v,float x,float z,float tx,float tz,float floor){
+        int samples=Math.max(1,(int)Math.ceil(Math.hypot(tx-x,tz-z)/.16f));
+        for(int i=1;i<=samples;i++){
+            float t=(float)i/samples,px=x+(tx-x)*t,pz=z+(tz-z)*t;
+            if(residentWet(px,pz,floor)
+                    ||world.contactHeight(px,pz,WALKER_RADIUS,floor+.17f,floor,floor+Runner.STANDING_HEIGHT,contact)
+                    ||overlapsVehicles(px,pz,WALKER_RADIUS,floor,v))return false;
+        }
+        return true;
     }
 
     boolean moveCourierBike(Vehicle bike,float x,float z,float heading,float dt){
@@ -500,6 +627,7 @@ final class RideSystem {
     }
 
     boolean interact(Runner r){
+        if(residentPassenger())return exitResidentPassenger(r);
         if(active==null){
             active=nearby(r);
             if(active==null)return false;
@@ -587,11 +715,22 @@ final class RideSystem {
         return fitsAt(v,x,z,heading,v.ground);
     }
 
+    boolean npcDriveFits(Vehicle v,float x,float z,float heading,GroundSample from,GroundSample out){
+        if(v==null||v.fleet!=this||from==null||!finite(x)||!finite(z)||!finite(heading)
+                ||!fitsAt(v,x,z,heading,from,null,true))return false;
+        if(out!=null)out.copyFrom(candidateGround);
+        return true;
+    }
+
     private boolean fitsAt(Vehicle v,float x,float z,float heading,GroundSample from){
         return fitsAt(v,x,z,heading,from,null);
     }
 
     private boolean fitsAt(Vehicle v,float x,float z,float heading,GroundSample from,WaterSystem shore){
+        return fitsAt(v,x,z,heading,from,shore,v.residentDriver||v==active&&frontPassenger!=null);
+    }
+
+    private boolean fitsAt(Vehicle v,float x,float z,float heading,GroundSample from,WaterSystem shore,boolean resident){
         impactContact=false;impactVehicle=null;
         Model model=v.model;
         boolean car=v.kind==Kind.CAR;
@@ -600,6 +739,10 @@ final class RideSystem {
         candidateGround.sample(world,model,x,z,s,c,from.front()+rise,from.rear()+rise);
         if(!candidateGround.reachable(from,rise,drop))return false;
         float y=candidateGround.level();
+        if(resident&&residentWet(x,z,y))return false;
+        Runner walker=v==residentMoving?residentPedestrian:null;
+        if(walker!=null&&Math.abs(walker.y-y)<.84f
+                &&v.gap2(walker.x,walker.z,x,z,heading)<WALKER_RADIUS*WALKER_RADIUS)return false;
         int count=collect(x,z,model.length*.5f+3,neighbors);
         for(int i=0;i<count;i++){
             Vehicle other=neighbors[i];
@@ -627,6 +770,7 @@ final class RideSystem {
                 float px=x-s*along+c*across,pz=z+c*along+s*across;
                 float side=columns==1?.5f:Math.max(0,Math.min(1,.5f+across/(2*model.track)));
                 float sole=candidateGround.floorAt(axle,side);
+                if(resident&&residentWet(px,pz,sole))return false;
                 boolean indoorBlock=v.kind!=Kind.BICYCLE&&world.blocksVehicle(px,pz,radius,footprint);
                 if(indoorBlock&&footprint==null)return false;
                 boolean contactHere;
@@ -647,6 +791,10 @@ final class RideSystem {
             }
         }
         return true;
+    }
+
+    private boolean residentWet(float x,float z,float y){
+        return residentWater!=null&&y<=residentWater.level()+.12f&&residentWater.vehicleOverWater(x,z);
     }
 
     private boolean parkedContact(Model model,float x,float z,float s,float c,Vehicle other){
@@ -709,7 +857,7 @@ final class RideSystem {
         int count=driftingCount;
         for(int i=0;i<count;i++){
             Vehicle v=drifting[i];
-            if(v==active||v.courier||!v.placed||!v.drifting())continue;
+            if(v==active||v.courier||v.residentDriver||!v.placed||!v.drifting())continue;
             float fromX=v.x,fromY=v.y,fromZ=v.z,fromHeading=v.heading;
             advanceRebound(v,false,dt,null);
             notifyMoved(v,fromX,fromY,fromZ,fromHeading,dt);
@@ -717,7 +865,7 @@ final class RideSystem {
         int keep=0;
         for(int i=0;i<driftingCount;i++){
             Vehicle v=drifting[i];
-            if(v!=active&&!v.courier&&v.placed&&v.drifting())drifting[keep++]=v;
+            if(v!=active&&!v.courier&&!v.residentDriver&&v.placed&&v.drifting())drifting[keep++]=v;
             else v.queued=false;
         }
         Arrays.fill(drifting,keep,driftingCount,null);
@@ -732,10 +880,32 @@ final class RideSystem {
         stepUnoccupied(dt);
         Vehicle v=active;
         if(v==null)return;
+        if(residentPassenger()){
+            if(!v.residentDriver&&v.drifting())drive(v,frontPassenger,0f,0f,true,dt,null);
+            else follow(frontPassenger);
+            return;
+        }
         if(waterDrop!=null){
             advanceWaterDrop(r,v,water,dt);
             return;
         }
+        drive(v,r,steering,longitudinal,brake,dt,water);
+    }
+
+    void stepResidentRide(Vehicle v,float steering,float longitudinal,boolean brake,float dt,Runner pedestrian){
+        if(!residentDriving(v)||!v.placed||!(dt>0f)||!finite(dt)||!finite(steering)||!finite(longitudinal))return;
+        residentMoving=v;
+        residentPedestrian=active==null?pedestrian:null;
+        try{
+            drive(v,v==active?frontPassenger:null,Math.max(-1f,Math.min(1f,steering)),longitudinal,brake,
+                    Math.min(dt,.10f),null);
+        }finally{
+            residentPedestrian=null;
+            residentMoving=null;
+        }
+    }
+
+    private void drive(Vehicle v,Runner r,float steering,float longitudinal,boolean brake,float dt,WaterSystem water){
         float fromX=v.x,fromY=v.y,fromZ=v.z,fromHeading=v.heading;
         float fromSpin=v.spin;
         if(pedestrianContacts!=null&&v.kind==Kind.CAR)beforePedestrianContact.copyFrom(v.ground);
@@ -870,7 +1040,7 @@ final class RideSystem {
             v.setGround(beforePedestrianContact);
             v.stop();
         }
-        follow(r);
+        if(r!=null)follow(r);
         notifyMoved(v,fromX,fromY,fromZ,fromHeading,dt);
     }
 
@@ -886,7 +1056,7 @@ final class RideSystem {
     }
 
     private float inverseMass(Vehicle v){
-        return 1/(v.model.mass+(v==active?RIDER_MASS:0));
+        return 1/(v.model.mass+(v==active?RIDER_MASS:0)+(v.residentDriver?RIDER_MASS:0));
     }
 
     private boolean resolveRideImpact(Vehicle v,float vx,float vz,float yaw){
@@ -918,7 +1088,7 @@ final class RideSystem {
         v.speed=v.slip=0;
         v.reboundX=vx*scale;v.reboundZ=vz*scale;
         v.reboundYaw=Math.max(-MAX_IMPACT_SPIN,Math.min(MAX_IMPACT_SPIN,yaw));
-        if(v!=active&&!v.queued&&v.drifting()){
+        if(v!=active&&!v.residentDriver&&!v.queued&&v.drifting()){
             v.queued=true;
             drifting[driftingCount++]=v;
         }
@@ -992,7 +1162,7 @@ final class RideSystem {
                 if(turn==0)v.reboundX=v.reboundZ=0;
             }
         }
-        float drag=brake?14f:v==active?REBOUND_DRAG:PARKED_DRAG;
+        float drag=brake?14f:v==active||v.residentDriver?REBOUND_DRAG:PARKED_DRAG;
         float grip=(float)Math.exp(-drag*dt);
         v.reboundX*=grip;v.reboundZ*=grip;v.reboundYaw*=grip;
         v.pitch*=grip;v.lean*=grip;
@@ -1199,14 +1369,20 @@ final class RideSystem {
     private void follow(Runner r){
         Vehicle v=active;
         float s=(float)Math.sin(v.heading),c=(float)Math.cos(v.heading);
-        r.x=v.x;r.z=v.z;r.y=v.y;r.heading=v.heading;
+        if(r==frontPassenger){
+            r.x=pointX(v,FRONT_SEAT_X,FRONT_SEAT_Z);
+            r.z=pointZ(v,FRONT_SEAT_X,FRONT_SEAT_Z);
+        }else{
+            r.x=v.x;r.z=v.z;
+        }
+        r.y=v.y;r.heading=v.heading;
         r.vx=s*v.speed+v.reboundX;r.vz=-c*v.speed+v.reboundZ;r.vy=0;r.speed=v.groundSpeed();
         r.tip=r.stepOffset=r.compression=r.stride=r.runBlend=0;r.grounded=true;
     }
     float[] snapshot(){
         float[] state=new float[SAVE_HEADER+vehicles.length*SAVE_FIELDS];
         state[0]=SAVE_VERSION;
-        state[1]=active==null?-1:active.id;
+        state[1]=active==null||residentPassenger()?-1:active.id;
         for(int i=0;i<vehicles.length;i++){
             Vehicle v=vehicles[i];int at=SAVE_HEADER+i*SAVE_FIELDS;
             state[at]=v.id;
@@ -1251,7 +1427,8 @@ final class RideSystem {
         }
 
         waterDrop=null;
-        for(Vehicle v:vehicles)v.placed=false;
+        frontPassenger=null;
+        for(Vehicle v:vehicles){v.placed=false;v.residentDriver=false;}
         if(seat!=null&&!restoreParking(seat,parking.get(seat.id),RESTORE_NUDGE))seat=null;
         // Saved rides have priority over the defaults of newly introduced map vehicles.
         for(Vehicle v:vehicles){
@@ -1363,21 +1540,32 @@ final class RideSystem {
                 !overlapsParked(x,z,.28f,floor);
     }
     float[] riderPose(){
+        writeRiderPose(active,pose,residentPassenger());
+        return pose;
+    }
+
+    void residentRiderPose(Vehicle v,float[] out){
+        writeRiderPose(v,out,false);
+    }
+
+    private void writeRiderPose(Vehicle v,float[] pose,boolean passenger){
         Arrays.fill(pose,0);
-        Vehicle v=active;
+        if(v==null)return;
         if(v.kind==Kind.BICYCLE){
             BikeRig.pose(v,world,pose);
-            return pose;
+            return;
         }
         if(v.kind==Kind.SCOOTER){
             scooterPose(v,world,pose);
-            return pose;
+            return;
         }
         if(v.kind==Kind.MOTORCYCLE){
             MotorcycleRig.pose(v,world,pose);
-            return pose;
+            return;
         }
-        pose[8]=-.37f;pose[9]=-.32f+v.model.seatHeight;pose[10]=-.12f;
+        pose[8]=passenger?0f:-FRONT_SEAT_X;
+        pose[9]=-.32f+v.model.seatHeight;
+        pose[10]=passenger?0f:FRONT_SEAT_Z;
         pose[12]=.02f+v.grade+v.pitch;
         pose[14]=v.lean+v.crossfall;pose[28]=(v.lean+v.crossfall)*.48f;
         for(int i=0;i<2;i++){
@@ -1385,13 +1573,12 @@ final class RideSystem {
             int leg=i*4,arm=16+i*4;
             pose[leg]=pose[8]+side*.115f;
             pose[leg+1]=.34f+v.model.seatHeight*.33f;
-            pose[leg+2]=-.58f;
+            pose[leg+2]=-.58f-(passenger?FRONT_SEAT_Z:0f);
             float steerReach=side*(float)Math.sin(v.steer);
-            pose[arm]=.65f-.22f*steerReach;
-            pose[arm+1]=1.48f+v.model.seatHeight+.18f*steerReach;
-            pose[arm+2]=side*-.14f;
+            pose[arm]=passenger?.16f:.65f-.22f*steerReach;
+            pose[arm+1]=passenger?.96f:1.48f+v.model.seatHeight+.18f*steerReach;
+            pose[arm+2]=side*(passenger?-.07f:-.14f);
         }
-        return pose;
     }
 
     static void scooterPose(Vehicle v,World world,float[] pose){

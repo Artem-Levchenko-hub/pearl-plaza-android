@@ -104,6 +104,7 @@ final class Scene implements GLSurfaceView.Renderer {
     private final HeroCombat combat=new HeroCombat();
     private final HeroMelee melee=new HeroMelee();
     private final NpcSystem npcs;
+    private final NpcMobility mobility;
     NpcSystem.GuideView npcGuidance(){return npcs.guidance();}
     private final HeroCombat.FantasyContact fantasyContact;
     private final HeroCombat.BladeOcclusion bladeOcclusion;
@@ -115,7 +116,7 @@ final class Scene implements GLSurfaceView.Renderer {
     volatile String rideNotice;
     volatile String actionLabel,territoryStatus;
     volatile float paintProgress;
-    volatile boolean inWater,paddling,attackAvailable,markRiding;
+    volatile boolean inWater,paddling,attackAvailable,markRiding,npcPassenger;
     volatile float markGoalX=Float.NaN,markGoalZ=Float.NaN;
     volatile float swimStamina=1f;
     private boolean interactHeld,guardHeld,guardedAttackQueued,combatCancelRequested;
@@ -172,6 +173,7 @@ final class Scene implements GLSurfaceView.Renderer {
         web=new WebSwing(c,w);
         motorcycles=new GrishaMotorcycles(w);
         water=new WaterSystem(w,w.waterData,rides::overlapsVehicles);
+        rides.setResidentWater(water);
         dryBirthdayCheckpoint=water.snapshot();
         climbObstruction=(x,z,radius)->rides.overlapsParked(x,z,radius)||water.blocksFenceClimb(x,z,radius);
         NpcSystem.Environment npcGround=new NpcSystem.Environment(){
@@ -195,12 +197,14 @@ final class Scene implements GLSurfaceView.Renderer {
             }
         };
         npcs=new NpcSystem(npcGround,rides);
+        mobility=new NpcMobility(w,rides,water,npcs,new NpcDriveNavigation(w,water,c));
+        npcs.setMobility(mobility);
         rides.pedestrianContacts=npcs::drivenCarSweep;
         audio=new GameAudio(c);impactAudio=new ImpactAudio(audio::impact);
         rides.impactListener=new RideSystem.ImpactListener(){
             @Override public void moved(RideSystem.Vehicle ride,float fromX,float fromY,float fromZ,
                                         float fromHeading,float dt){
-                if(ride!=rides.active||ride.kind!=RideSystem.Kind.CAR||rides.droppingIntoWater()){
+                if(ride.kind!=RideSystem.Kind.CAR||rides.droppingIntoWater()||ride!=rides.active&&!rides.residentDriving(ride)){
                     npcs.vehicleSweep(fromX,fromY,fromZ,fromHeading,ride.x,ride.y,ride.z,ride.heading,
                             ride.model.width*.5f,ride.model.length*.5f,dt);
                 }
@@ -837,6 +841,15 @@ final class Scene implements GLSurfaceView.Renderer {
         if(speakingGirl!=null&&speaker==LiveCutscene.Speaker.GIRL)speakingGirl.storyCheer=.67f;
         npcs.updateResidentClock(day.minuteOfDay());
         npcs.step(dt,runner.x,runner.y,runner.z,npcOnFoot&&live==null,runner.fallen?0f:runner.speed,runner.phase,runner.grounded,rivalDamage);
+        synchronized(rides){
+            mobility.step(runner,dt,timed==null&&vitals.alive());
+            if(vehicle!=rides.active){
+                vehicle=rides.active;
+                changeRide(vehicle);
+                skeleton.afterRide();
+                npcOnFoot=vehicle==null&&!mounted&&!water.ownsRunner()&&vitals.alive();
+            }
+        }
         int painting=scenario&&npcOnFoot&&!runner.climb.active()&&runner.speed<.22f&&Math.hypot(sx,sy)<.09f
                 ?couriers.paintingAt(runner):-1;
         if(painting<0)paintAction=false;
@@ -857,9 +870,16 @@ final class Scene implements GLSurfaceView.Renderer {
                     climb.railX(),climb.railY(),climb.railZ(),climb.landingY());
         }else fencePose.clearHands();
         encounters.update(dt,runner,live==null&&npcOnFoot&&vitals.alive(),scenario);
-        voiceListener=timed==null&&voiceDetectionEnabled&&npcOnFoot&&vitals.alive()?encounters.listenerName(runner):null;
+        npcPassenger=rides.residentPassenger();
+        NpcSystem.Actor driver=npcPassenger?npcs.driveListener():null;
+        voiceListener=timed!=null||!voiceDetectionEnabled||!vitals.alive()?null:
+                driver!=null?NpcDialogue.Actor.forIndex(driver.dialoguePersona).displayName():
+                npcOnFoot?encounters.listenerName(runner):null;
         voiceNearby=voiceListener!=null;
-        if(voiceNearby&&utterance!=null)encounters.hearPlayer(runner,utterance);
+        if(voiceNearby&&utterance!=null){
+            if(npcPassenger)encounters.hearDriveCancellation(runner,utterance);
+            else encounters.hearPlayer(runner,utterance);
+        }
         encounters.updateAutonomy(dt,runner,timed==null&&live==null&&npcOnFoot&&vitals.alive(),day.minuteOfDay());
         lookHold=Math.max(0,lookHold-dt);noticeTime=Math.max(0,noticeTime-dt);
         if(noticeTime==0)rideNotice=null;
@@ -1842,6 +1862,7 @@ final class Scene implements GLSurfaceView.Renderer {
     }
 
     private void resetBirthdayView(float viewYaw,float viewPitch,float distance){
+        mobility.reset();
         release();
         web.release();webAvailable=false;lastWebHeld=false;markWebAssist=0f;
         roofHay.reset();hayEffectAge=-1f;webCameraBlend=webGripBlend=0f;
@@ -1877,6 +1898,8 @@ final class Scene implements GLSurfaceView.Renderer {
 
     private String interactionLabel(RideSystem.Vehicle vehicle,RideSystem.Vehicle nearby){
         if(birthday.stage()==BirthdayScenario.Stage.CANAL_POUR||chalkCircle.trapped()||roofHay.active())return null;
+        String mobilityAction=mobility.interactionLabel(runner);
+        if(mobilityAction!=null)return mobilityAction;
         if(windowBreakAvailable())return "Выбить стекло";
         if(sideEncounterOnFoot()){
             String roofAction=roofHay.action(runner);
@@ -2082,6 +2105,11 @@ final class Scene implements GLSurfaceView.Renderer {
 
     private void interactInWorld(){
         if(chalkCircle.trapped()||roofHay.active())return;
+        if(mobility.interact(runner)){
+            cancelFight();
+            rideNotice=null;noticeTime=0f;
+            return;
+        }
         if(windowBreakAvailable()){
             cancelFight();
             breakFoodCourtPane(windowAhead(0f,0f,false,false));

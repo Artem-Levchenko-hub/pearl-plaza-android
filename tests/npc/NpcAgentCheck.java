@@ -173,6 +173,82 @@ public final class NpcAgentCheck {
                 "an ordinary direction question cannot authorize escort even when the destination is walkable");
     }
 
+    private static void driveUsesAnExplicitCarRequest() throws Exception {
+        BirthdayScenario.Stage stage = BirthdayScenario.Stage.VLAD;
+        for (String phrase : new String[]{"Довези меня до Плазы", "Можешь подвезти меня к Плазе?",
+                "Не мог бы ты отвезти меня к Плазе?", "До Плазы меня довезёшь?",
+                "А ты можешь довезти меня до «Плазы»?"}) {
+            NpcNavigation.Destination destination = NpcAgent.driveDestination(phrase, stage);
+            check(NpcAgent.asksForDrive(phrase) && destination != null && destination.label.equals("Жемчужная Плаза"),
+                    "a direct vehicle request uses the district dictionary: " + phrase);
+            check(!NpcNavigation.asksForGuide(phrase), "a car request stays separate from walking escort: " + phrase);
+        }
+        for (String phrase : new String[]{"Как мне доехать до Плазы?", "Проводи меня до Плазы", "Не довози меня до Плазы",
+                "Как сказать «довези меня до Плазы»?", "Он сказал: довези меня до Плазы", "Можешь довезти стол до Плазы?"}) {
+            check(!NpcAgent.asksForDrive(phrase), "no passenger trip follows a direction, quotation or refusal: " + phrase);
+        }
+        check(NpcAgent.asksForDrive("Довези меня до неизвестного места")
+                && NpcAgent.driveDestination("Довези меня до неизвестного места", stage) == null,
+                "an explicitly unknown place stays unavailable");
+        check(NpcAgent.driveDestination("Довези меня на лодке до канала", stage) == null,
+                "asking for a boat cannot start a passenger car trip");
+        check(NpcAgent.driveDestination("Довези меня до Кремля через Плазу", stage) == null,
+                "a familiar waypoint cannot take the place of an unknown destination");
+        check(NpcAgent.asksToEndDrive("Стоп, высади меня") && NpcAgent.asksToEndDrive("Не надо меня везти")
+                && !NpcAgent.asksToEndDrive("Не останавливайся") && !NpcAgent.asksToEndDrive("Он сказал «отмени поездку»"),
+                "only a direct stop or withdrawal cancels a trip");
+
+        AtomicReference<JSONObject> sent = new AtomicReference<>();
+        NpcAgent.Story story = NpcAgent.Story.fromBirthday(stage, false);
+        NpcMemory.Snapshot memory = new NpcMemory().recall(NpcDialogue.Actor.MIRA);
+        NpcAgent.Context ready = new NpcAgent.Context("Довези меня до Плазы", story, 0, false, false,
+                NpcAgent.Action.TALK, memory, EasterEggCheckpoint.FISHERMAN, NpcAgent.Mood.CALM, "Гуляю.", 2, false,
+                "", false, "Жемчужная Плаза", true);
+        NpcAgent.Plan trip = request(ready, sent, plan("drive_to", "none", "Пойдём к машине. Ты сядешь пассажиром."));
+        JSONObject payload = turn(sent.get());
+        check(trip != null && trip.action == NpcAgent.Action.DRIVE_TO && trip.gesture == NpcAgent.Gesture.NONE
+                && payload.getString("drive_request").equals("Жемчужная Плаза") && payload.getBoolean("drive_ready")
+                && payload.getString("drive_transport").equals("car") && payload.isNull("available_hint"),
+                "only the verified car trip is offered and the player is told to board as a passenger");
+        check(request(ready, sent, plan("guide", "none", "Пойдём пешком.")) == null,
+                "a passenger request cannot be downgraded into a walk by the provider");
+        check(request(ready, sent, plan("drive_to", "none", "Мы уже доехали.")) == null
+                && request(ready, sent, plan("drive_to", "none", "Поедем туда на лодке.")) == null,
+                "the provider cannot invent a vehicle, boarding or arrival");
+
+        NpcAgent.Context unavailable = new NpcAgent.Context("Довези меня до Плазы", story, 0, false, false,
+                NpcAgent.Action.TALK, memory, null, NpcAgent.Mood.CALM, "Гуляю.", 2, false,
+                "", false, "Жемчужная Плаза", false);
+        check(request(unavailable, sent, plan("talk", "none", "Сейчас не смогу довезти.")) != null
+                && request(unavailable, sent, plan("drive_to", "none", "Пойдём к машине.")) == null
+                && request(unavailable, sent, plan("talk", "none", "Садись в машину, я тебя отвезу.")) == null,
+                "an unavailable car trip permits a spoken refusal and forbids false invitation");
+    }
+
+    private static void unavailableCarRequestStaysUnpairedWithAWalk() throws Exception {
+        Floor map = new Floor();
+        NpcSystem npcs = new NpcSystem(map);
+        npcs.spawn(NpcSystem.Kind.HUMAN, 2f, 0f, 0f, 0);
+        AtomicReference<JSONObject> sent = new AtomicReference<>();
+        AtomicInteger calls = new AtomicInteger();
+        NpcDialogue dialogue = scripted(calls, request -> {
+            sent.set(turn(request));
+            return plan("talk", "none", "Сейчас не смогу довезти.");
+        });
+        BirthdayScenario.Stage stage = BirthdayScenario.Stage.VLAD;
+        try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear, new EasterEggProgress(),
+                new NpcMemory(), () -> NpcAgent.Story.fromBirthday(stage, false), () -> stage)) {
+            encounters.setRemoteEnabled(true, true);
+            check(ask(encounters, 0f, 0f, "Довези меня до Плазы").endsWith("Сейчас не смогу довезти."),
+                    "the unavailable car receives the provider's own refusal");
+            JSONObject payload = sent.get();
+            check(calls.get() == 1 && payload.getString("drive_request").equals("Жемчужная Плаза")
+                    && !payload.getBoolean("drive_ready") && payload.getString("escort_request").isEmpty()
+                    && payload.isNull("drive_transport") && npcs.guidance() == null,
+                    "a known place without a car offers neither a vehicle nor a replacement walk");
+        }
+    }
+
     private static NpcAgent.Context context(String phrase, NpcAgent.Mood mood, boolean hesitated, boolean jumpPossible,
                                             EasterEggCheckpoint hint) {
         return new NpcAgent.Context(phrase, new NpcAgent.Story(""), 0, false, hesitated, NpcAgent.Action.TALK,
@@ -656,6 +732,8 @@ public final class NpcAgentCheck {
         impossibleSecondaryEffectsLeaveTheSpokenLine();
         jumpSpeechFollowsEnginePermission();
         escortUsesAResolvedDestination();
+        driveUsesAnExplicitCarRequest();
+        unavailableCarRequestStaysUnpairedWithAWalk();
         remembersAConversationAfterWalkingAway();
         savedMemoryIsBoundedAndPrivateToOneResident();
         providerFailureIsAStatusAndDoesNotBecomeMemory();
