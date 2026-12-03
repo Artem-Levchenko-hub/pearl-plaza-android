@@ -3,6 +3,8 @@ package ru.pearl.walk;
 /** A mounted courier follows a circuit or uses a nearby district bicycle. */
 final class CourierCyclist {
     private static final float DETECT_RANGE = 8.5f;
+    private static final float PATROL_DETECT_RANGE = 12f;
+    private static final float DISMOUNT_RANGE = 7.2f;
     private static final float LUNGE_SECONDS = .38f;
     private static final float FRONT_REACH = .85f;
 
@@ -82,7 +84,9 @@ final class CourierCyclist {
 
         impactCooldown = Math.max(0f, impactCooldown - dt);
         float distance = (float) Math.hypot(hero.x - bicycle.x, hero.z - bicycle.z);
-        boolean seesHero = targetable && distance < DETECT_RANGE && Math.abs(hero.y - bicycle.y) < .44f &&
+        float range = patrol == null ? DETECT_RANGE : PATROL_DETECT_RANGE;
+        boolean seesHero = targetable && actor.insideCourierTerritory(hero.x, hero.z)
+                && distance < range && Math.abs(hero.y - bicycle.y) < .44f &&
                 ground.lineClear(bicycle.x, bicycle.y + .92f, bicycle.z, hero.x, hero.y + .84f, hero.z);
         warning = seesHero ? Math.min(LUNGE_SECONDS, warning + dt) : 0f;
         boolean charging = seesHero && warning >= LUNGE_SECONDS;
@@ -130,12 +134,22 @@ final class CourierCyclist {
         float previousSpeed = bicycle.speed;
         boolean moved = rides.moveCourierBike(bicycle, patrolPose.x, patrolPose.z, patrolPose.heading, dt, hero);
         if (moved) patrolTime = next >= patrol.duration ? next - patrol.duration : next;
+        blockedFor = moved ? 0f : blockedFor + dt;
         bicycle.lean = moved ? patrolPose.lean : bicycle.lean * Math.max(0f, 1f - dt * 5f);
         follow(actor);
-        if (charging && Math.max(previousSpeed, bicycle.speed) > .45f && reachesHero(hero)) {
+        if (!charging) return;
+        if (Math.max(previousSpeed, bicycle.speed) > .45f && reachesHero(hero)) {
             damage.hit(14, bicycle.x, bicycle.z);
             dismount(actor, hero, true, true);
+            return;
         }
+
+        // A patrol that catches sight of Denis beside the road can park and pursue on foot.
+        float dx = hero.x - bicycle.x, dz = hero.z - bicycle.z;
+        float s = (float) Math.sin(bicycle.heading), c = (float) Math.cos(bicycle.heading);
+        boolean inLaneAhead = s * dx - c * dz > 0f && Math.abs(c * dx + s * dz) < bicycle.model.width * .5f + .73f;
+        if (dx * dx + dz * dz <= DISMOUNT_RANGE * DISMOUNT_RANGE && (!inLaneAhead || blockedFor > .28f))
+            dismount(actor, hero, true, false);
     }
 
     private boolean reachesHero(Runner hero) {
@@ -155,7 +169,9 @@ final class CourierCyclist {
 
     private void dismount(NpcSystem.Actor actor, Runner hero, boolean pursue, boolean forced) {
         float sin = (float) Math.sin(bicycle.heading), cos = (float) Math.cos(bicycle.heading);
-        float side = (hero.x - bicycle.x) * cos + (hero.z - bicycle.z) * sin < 0f ? 1f : -1f;
+        float toHeroX = hero.x - bicycle.x, toHeroZ = hero.z - bicycle.z;
+        float toward = toHeroX * cos + toHeroZ * sin < 0f ? -1f : 1f;
+        float side = pursue && toHeroX * toHeroX + toHeroZ * toHeroZ > 2.35f * 2.35f ? toward : -toward;
         float alongHero = (hero.x - bicycle.x) * -sin + (hero.z - bicycle.z) * cos < 0f ? -.72f : .72f;
         for (int i = 0; i < 6; i++) {
             float clearance = bicycle.model.width * .5f + .46f;
@@ -164,7 +180,8 @@ final class CourierCyclist {
             float x = bicycle.x + cos * offset - sin * along;
             float z = bicycle.z + sin * offset + cos * along;
             float y = world.floorNear(x, z, bicycle.y);
-            if (Math.abs(y - bicycle.y) > .17f || !world.walkable(x, z, y) ||
+            if (!actor.insideCourierTerritory(x, z) || Math.hypot(x - hero.x, z - hero.z) < Runner.RADIUS + NpcSystem.RADIUS
+                    || Math.abs(y - bicycle.y) > .17f || !world.walkable(x, z, y) ||
                     world.solidAt(x, z, NpcSystem.RADIUS, y + .35f) ||
                     rides.overlapsParked(x, z, NpcSystem.RADIUS)) continue;
             if (!ground.lineClear(bicycle.x, bicycle.y + .65f, bicycle.z, x, y + .65f, z)) continue;

@@ -762,6 +762,7 @@ final class Scene implements GLSurfaceView.Renderer {
                         else if(live==null&&onGround&&runner.grounded&&!runner.fallen&&vitals.alive()){
                             float contact=npcs.playerSweep(startX,startY,startZ,runner.x,runner.y,runner.z,step);
                             if(contact>0f)runner.bodyBump(contact);
+                            npcs.blockCourierWalker(runner,startX,startZ);
                         }
                     }
                     skeleton.update(world,runner,step);

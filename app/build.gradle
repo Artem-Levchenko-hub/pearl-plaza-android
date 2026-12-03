@@ -101,11 +101,39 @@ def packSpeechModel = tasks.register('packSpeechModel', Sync) {
     }
 }
 
+// The public demo can opt in to packaging a shared test key from a local file.
+def plazaPublicTestKey = providers.gradleProperty('plazaPublicTestKeyFile')
+        .map { rootProject.file(it) }.getOrNull()
+def plazaPublicTestAssets = layout.buildDirectory.dir('generated/plazaPublicTestAssets')
+def packPlazaPublicTestKey = tasks.register('packPlazaPublicTestKey') {
+    inputs.property('includePublicTestKey', plazaPublicTestKey != null)
+    if (plazaPublicTestKey != null) {
+        inputs.file(plazaPublicTestKey).withPathSensitivity(PathSensitivity.NONE)
+    }
+    outputs.dir(plazaPublicTestAssets)
+    doLast {
+        def directory = plazaPublicTestAssets.get().asFile.toPath()
+        def asset = directory.resolve('npc-public-test-key')
+        if (plazaPublicTestKey == null) {
+            java.nio.file.Files.deleteIfExists(asset)
+            return
+        }
+
+        def token = plazaPublicTestKey.length() <= 1024 ? plazaPublicTestKey.getText('US-ASCII').trim() : ''
+        if (token.length() > 512 || !(token ==~ /sk-aitunnel-[!-~]+/)) {
+            throw new GradleException('plazaPublicTestKeyFile must contain one valid AITunnel key')
+        }
+        java.nio.file.Files.createDirectories(directory)
+        java.nio.file.Files.write(asset, token.getBytes(java.nio.charset.StandardCharsets.US_ASCII))
+    }
+}
+
 android {
     namespace 'ru.pearl.walk'
     compileSdk 36
     sourceSets.main.assets.srcDir(packedDir)
     sourceSets.main.assets.srcDir(speechAssets)
+    sourceSets.main.assets.srcDir(plazaPublicTestAssets)
     androidResources.ignoreAssetsPatterns.addAll(meshNames)
     androidResources.noCompress.add('m4a')
     packaging {
@@ -115,8 +143,8 @@ android {
         applicationId 'ru.pearl.walk'
         minSdk 23
         targetSdk 35
-        versionCode 60
-        versionName '0.7.40-courier-patrols'
+        versionCode 61
+        versionName '0.7.41-territory-defense'
         ndk {
             abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
         }
@@ -126,4 +154,4 @@ dependencies {
     implementation 'com.alphacephei:vosk-android:0.3.75@aar'
     implementation 'net.java.dev.jna:jna:5.18.1@aar'
 }
-tasks.named('preBuild').configure { dependsOn(packGameMeshes, packSpeechModel) }
+tasks.named('preBuild').configure { dependsOn(packGameMeshes, packSpeechModel, packPlazaPublicTestKey) }

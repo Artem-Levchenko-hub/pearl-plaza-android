@@ -26,7 +26,7 @@ final class TerritorySystem {
             this.z = z;
             this.paintX = paintX;
             this.paintZ = paintZ;
-            for (int i = 1; i <= GUARDS; i++) guardCounts[i] = name + "  ·  Соперники " + i;
+            for (int i = 1; i <= GUARDS; i++) guardCounts[i] = name + "  ·  Охрана у вывески " + i;
         }
     }
 

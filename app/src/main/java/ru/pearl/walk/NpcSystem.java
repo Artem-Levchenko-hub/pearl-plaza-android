@@ -35,7 +35,7 @@ final class NpcSystem {
             {-54.0f, 452.6f, .3f}, {-45.5f, 438.2f, 2.2f},
             {-64.4f, 420.5f, -1.4f}, {-45.2f, 466.0f, 2.6f}
     };
-    static final int MAX_COURIERS = TerritorySystem.GUARDS;
+    static final int MAX_COURIERS = TerritorySystem.GUARDS + CourierTerritories.PATROLLERS;
     static final int MAX_STORY = 8;
     static final int GRISHA_APPEARANCE = 6;
     static final int ARTEM_APPEARANCE = 7;
@@ -117,7 +117,8 @@ final class NpcSystem {
         Cue cue = Cue.NONE;
         int cueRevision;
         float cueAge;
-        private int dangerId, visibleDangers, lastHeard, detourSide, contactsLeft, random;
+        private int dangerId, lastHeard, detourSide, contactsLeft, random;
+        private long visibleDangers;
         private float dangerX, dangerY, dangerZ, dangerMissing, escapeX, escapeZ;
         private boolean shortStep, protectedGoal, sheltered;
         private float alarm, faceHeading, responseSpeed;
@@ -138,6 +139,9 @@ final class NpcSystem {
         private float jumpAge, jumpFloor, jumpVelocity;
         private HeightMove heightMove;
         private float descentRecovery;
+        private TerritorySystem.Site courierTerritory;
+        private float[] courierPath;
+        private int patrolStart, patrolNext, patrolDirection;
 
         boolean livingHuman() { return id >= 0 && kind == Kind.HUMAN && health > 0; }
 
@@ -176,6 +180,11 @@ final class NpcSystem {
         boolean defeated() { return kind == Kind.RIVAL && contactsLeft == 0; }
 
         boolean canRide() { return kind == Kind.RIVAL && !defeated() && state != State.STAGGER && !reactingToImpact(); }
+
+        boolean insideCourierTerritory(float x, float z) {
+            return courierTerritory == null || distance2(courierTerritory.x, courierTerritory.z, x, z)
+                    < TerritorySystem.ACTIVE_RANGE * TerritorySystem.ACTIVE_RANGE;
+        }
 
         boolean reactingToImpact() { return vehicleDuration > 0f; }
 
@@ -393,6 +402,8 @@ final class NpcSystem {
             nextResident = (persona + 1) % MAX_HUMANS;
         }
         slot.street = null;
+        slot.courierTerritory = null;
+        slot.courierPath = null;
         slot.appearance = appearance;
         slot.x = slot.homeX = slot.goalX = x;
         slot.z = slot.homeZ = slot.goalZ = z;
@@ -446,6 +457,19 @@ final class NpcSystem {
 
     void clearRivals() {
         for (Actor actor : actors) if (actor.kind == Kind.RIVAL) actor.id = -1;
+    }
+
+    void removeRival(int id) {
+        Actor actor = find(id);
+        if (actor != null && actor.kind == Kind.RIVAL) actor.id = -1;
+    }
+
+    void assignCourier(int id, TerritorySystem.Site territory, float[] path, int start) {
+        Actor actor = find(id);
+        actor.courierTerritory = territory;
+        actor.courierPath = path;
+        actor.patrolStart = start;
+        resetPatrol(actor);
     }
 
     Actor actorAt(int slot) {
@@ -526,6 +550,11 @@ final class NpcSystem {
         a.heading = heading;
         a.speed = a.swing = a.running = 0f;
         if (a.reactingToImpact()) a.vehicleFloor = y;
+        if (a.courierTerritory != null) {
+            // An assigned rider regroups where it parked after covering its route.
+            a.homeX = x;
+            a.homeZ = z;
+        }
         if (pursue && a.canRide()) {
             a.targetId = HERO_TARGET;
             a.goalX = heroX;
@@ -815,6 +844,46 @@ final class NpcSystem {
             response = Math.max(response, .16f + .84f * strength);
         }
         return response;
+    }
+
+    void blockCourierWalker(Runner hero, float fromX, float fromZ) {
+        float dx = hero.x - fromX, dz = hero.z - fromZ;
+        float travel2 = dx * dx + dz * dz;
+        if (travel2 < .000001f) return;
+        float radius = Runner.RADIUS + RADIUS;
+        float first = 1f;
+        Actor blocker = null;
+        for (Actor actor : actors) {
+            if (actor.courierTerritory == null || actor.onBicycle || !uprightRival(actor)
+                    || actor.state == State.STAGGER || Math.abs(hero.y - actor.y) > .44f) continue;
+            float x = fromX - actor.x, z = fromZ - actor.z;
+            float along = x * dx + z * dz;
+            if (along >= 0) continue;
+            float separation = x * x + z * z - radius * radius;
+            float discriminant = along * along - travel2 * separation;
+            if (discriminant < 0f) continue;
+            float contact = Math.max(0f, (-along - (float) Math.sqrt(discriminant)) / travel2);
+            if (contact >= first) continue;
+            first = contact;
+            blocker = actor;
+        }
+        if (blocker == null) return;
+        hero.x = fromX + first * dx;
+        hero.z = fromZ + first * dz;
+        float nx = hero.x - blocker.x, nz = hero.z - blocker.z;
+        float length = (float) Math.hypot(nx, nz);
+        if (length < .001f) {
+            hero.vx = hero.vz = 0f;
+        } else {
+            nx /= length;
+            nz /= length;
+            float inward = Math.min(0f, hero.vx * nx + hero.vz * nz);
+            hero.vx -= inward * nx;
+            hero.vz -= inward * nz;
+        }
+        hero.speed = (float) Math.hypot(hero.vx, hero.vz);
+        float floor = environment.bodyFloor(hero.x, hero.z, hero.y + .18f, 0f);
+        if (finite(floor)) hero.y = floor;
     }
 
     private void bodyContact(Actor a, float x, float y, float z, float heading, float halfWidth,
@@ -1421,7 +1490,7 @@ final class NpcSystem {
             float d = distance2(a.x, a.z, other.x, other.z);
             if (d >= SURVIVOR_SIGHT * SURVIVOR_SIGHT ||
                     !environment.lineClear(a.x, a.y + 1.22f, a.z, other.x, other.y + 1.2f, other.z)) continue;
-            a.visibleDangers |= 1 << slot;
+            a.visibleDangers |= 1L << slot;
             if (d < nearest) {
                 danger = other;
                 nearest = d;
@@ -1576,7 +1645,7 @@ final class NpcSystem {
         float squared = dx * dx + dz * dz;
         if (squared < .0001f) return true;
         for (int slot = 0; slot < CAPACITY; slot++) {
-            if ((a.visibleDangers & (1 << slot)) == 0) continue;
+            if ((a.visibleDangers & (1L << slot)) == 0) continue;
             Actor danger = actors[slot];
             if (!uprightRival(danger)) continue;
             float t = clampUnit(((danger.x - a.x) * dx + (danger.z - a.z) * dz) / squared);
@@ -1590,7 +1659,7 @@ final class NpcSystem {
     private boolean occluded(Actor a, float x, float y, float z) {
         if (environment.lineClear(a.dangerX, a.dangerY + 1.2f, a.dangerZ, x, y + 1.18f, z)) return false;
         for (int slot = 0; slot < CAPACITY; slot++) {
-            if ((a.visibleDangers & (1 << slot)) == 0) continue;
+            if ((a.visibleDangers & (1L << slot)) == 0) continue;
             Actor danger = actors[slot];
             if (danger.id != a.dangerId && uprightRival(danger) &&
                     environment.lineClear(danger.x, danger.y + 1.20f, danger.z, x, y + 1.18f, z)) return false;
@@ -1715,6 +1784,9 @@ final class NpcSystem {
         float glance = 0f;
 
         switch (a.state) {
+            case LURK:
+                if (a.courierPath != null) walkCourierPatrol(a, dt, heroX, heroY, heroZ);
+                break;
             case ALERT:
                 a.speed = 0f;
                 turn(a, bearing(a.goalX - a.x, a.goalZ - a.z), 5.2f * dt);
@@ -1770,6 +1842,26 @@ final class NpcSystem {
         a.lookYaw = approach(a.lookYaw, glance, dt * 2.9f);
     }
 
+    private void walkCourierPatrol(Actor a, float dt, float heroX, float heroY, float heroZ) {
+        float[] path = a.courierPath;
+        int next = a.patrolNext;
+        if (distance2(a.x, a.z, path[next], path[next + 1]) < .46f * .46f) {
+            if (next == 0 || next == path.length - 2) a.patrolDirection = -a.patrolDirection;
+            next += a.patrolDirection;
+            a.patrolNext = next;
+        }
+        a.goalX = path[next];
+        a.goalZ = path[next + 1];
+        follow(a, dt, .86f * a.pace, .20f, heroX, heroY, heroZ);
+        if (a.stalled > 2.5f) goHome(a);
+    }
+
+    private static void resetPatrol(Actor a) {
+        if (a.courierPath == null) return;
+        a.patrolDirection = a.patrolStart == 0 ? 2 : -2;
+        a.patrolNext = a.patrolStart + a.patrolDirection;
+    }
+
     private static boolean engaged(Actor a) {
         return a.state == State.CHASE || a.state == State.ALERT || a.state == State.SEARCH;
     }
@@ -1785,7 +1877,7 @@ final class NpcSystem {
             target = HERO_TARGET;
             best = targetScore(a, target, hx, hz);
         }
-        if (survival) {
+        if (survival && a.courierTerritory == null) {
             for (Actor candidate : actors) {
                 if (!candidate.livingHuman() || candidate.reactingToImpact() || !sameAttackLevel(a, candidate.y)) continue;
                 float damagePenalty = .80f * (SURVIVOR_HEALTH - candidate.health) / SURVIVOR_HEALTH;
@@ -1955,7 +2047,7 @@ final class NpcSystem {
         a.dangerMissing = 0f;
         for (int slot = 0; slot < CAPACITY; slot++) {
             if (actors[slot] == attacker) {
-                a.visibleDangers |= 1 << slot;
+                a.visibleDangers |= 1L << slot;
                 break;
             }
         }
@@ -2051,11 +2143,13 @@ final class NpcSystem {
     }
 
     private static boolean withinLeash(Actor a, float x, float z) {
-        return distance2(a.homeX, a.homeZ, x, z) < LEASH_RADIUS * LEASH_RADIUS;
+        float radius = a.courierPath == null ? LEASH_RADIUS : 46f;
+        return a.insideCourierTerritory(x, z) && distance2(a.homeX, a.homeZ, x, z) < radius * radius;
     }
 
     private static void goHome(Actor a) {
         a.targetId = NO_TARGET;
+        resetPatrol(a);
         setDestination(a, a.homeX, a.homeZ, State.RETURN);
     }
 

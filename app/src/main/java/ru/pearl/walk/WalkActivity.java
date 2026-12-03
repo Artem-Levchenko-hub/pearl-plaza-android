@@ -456,7 +456,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         SharedPreferences prefs=getPreferences(MODE_PRIVATE);
         boolean online=prefs.getBoolean("npcAgentSpeech",false);
         String voiceMode=voiceEnabled?"Микрофон рядом · автоматически":"Микрофон рядом · выключен";
-        String[] options={item,mode,online?"DeepSeek · ключ сохранён":"DeepSeek · подключить ключ",voiceMode,"Графика","Обновления игры"};
+        String[] options={item,mode,online?"DeepSeek · подключён":"DeepSeek · настройки",voiceMode,"Графика","Обновления игры"};
         if(scene.birthday.hasTamedMark()){
             options=Arrays.copyOf(options,options.length+1);
             options[options.length-1]=SERYOGA_NOTE_TITLE;
@@ -614,17 +614,35 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private void showNpcSettings(){
         AlertDialog from=panel;
         keyWork.execute(()->{
-            boolean saved=scene.npcKeys.hasKey();
+            NpcKeyStore.Source source=scene.npcKeys.source();
             runOnUiThread(()->{
                 if(!active||isFinishing()||isDestroyed()||panel!=null&&panel!=from)return;
-                if(!saved){showNpcKeyEntry();return;}
+                if(source==NpcKeyStore.Source.NONE){showNpcKeyEntry();return;}
+                AlertDialog.Builder settings=new AlertDialog.Builder(this).setTitle("DeepSeek V4 Flash");
+                if(source==NpcKeyStore.Source.PERSONAL_UNAVAILABLE){
+                    openPanel(settings.setMessage("Не удалось прочитать сохранённый ключ.")
+                        .setPositiveButton("Заменить ключ",(d,id)->showNpcKeyEntry())
+                        .setNegativeButton("Удалить ключ",(d,id)->deleteNpcKey())
+                        .setNeutralButton("К игре",null).create());
+                    return;
+                }
+
                 boolean connected=getPreferences(MODE_PRIVATE).getBoolean("npcAgentSpeech",false);
-                openPanel(new AlertDialog.Builder(this).setTitle("DeepSeek V4 Flash")
-                    .setMessage(connected?"Подключён через AITunnel. Игра использует сохранённый ключ."
-                            :"Ключ сохранён. Можно подключить DeepSeek одним нажатием.")
-                    .setPositiveButton(connected?"К игре":"Подключить",(d,id)->{if(!connected)setNpcRemote(true);})
-                    .setNeutralButton("Заменить ключ",(d,id)->showNpcKeyEntry())
-                    .setNegativeButton("Удалить ключ",(d,id)->deleteNpcKey()).create());
+                if(source==NpcKeyStore.Source.PERSONAL){
+                    settings.setMessage(connected?"Подключён через AITunnel. Игра использует личный ключ."
+                            :"Личный ключ сохранён. Можно подключить DeepSeek одним нажатием.")
+                        .setNeutralButton("Заменить ключ",(d,id)->showNpcKeyEntry())
+                        .setNegativeButton("Удалить ключ",(d,id)->deleteNpcKey());
+                }else{
+                    boolean repair=source==NpcKeyStore.Source.PUBLIC_TEST_WITH_UNAVAILABLE_PERSONAL;
+                    String status=connected?"Подключён общий тестовый доступ через AITunnel."
+                            :"Общий тестовый доступ выключен.";
+                    if(repair)status+=" Сохранённый личный ключ недоступен.";
+                    settings.setMessage(status+"\n\nDeepSeek получает вымышленное имя, игровые сведения и текст нескольких реплик. Микрофон распознаёт речь на устройстве.")
+                        .setNeutralButton(repair?"Заменить свой ключ":"Ввести свой ключ",(d,id)->showNpcKeyEntry())
+                        .setNegativeButton(connected?"Отключить":"К игре",(d,id)->{if(connected)setNpcRemote(false);});
+                }
+                openPanel(settings.setPositiveButton(connected?"К игре":"Подключить",(d,id)->{if(!connected)setNpcRemote(true);}).create());
             });
         });
     }

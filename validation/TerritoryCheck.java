@@ -12,6 +12,8 @@ public final class TerritoryCheck {
         bakedSites();
         legacyTerritoriesKeepTheirProgress();
         travellingCourierCanBlockAndDismount();
+        patrolChallengesPlayerBesideRoute();
+        guardBlocksWalking();
         bicycleThenFoot();
         warnWithoutTrapping();
     }
@@ -99,29 +101,53 @@ public final class TerritoryCheck {
             hero.z = site.z + 14f;
             hero.y = ground.floor(hero.x, hero.z);
             couriers.update(.02f, hero, true, false, (damage, x, z) -> { });
-            int onFoot = 0, mounted = 0;
+            int guards = 0, walkers = 0, mounted = 0;
+            int sectors = 0;
             EnumSet<RideSystem.Kind> kinds = EnumSet.noneOf(RideSystem.Kind.class);
             RideSystem.Vehicle[] group = new RideSystem.Vehicle[4];
+            NpcSystem.Actor[] foot = new NpcSystem.Actor[6];
+            NpcSystem.Actor defender = null;
             for (int slot = 0; slot < NpcSystem.CAPACITY; slot++) {
                 NpcSystem.Actor rival = npcs.actorAt(slot);
                 if (rival == null) continue;
                 RideSystem.Vehicle ride = couriers.bicycleFor(rival);
-                if (ride == null) onFoot++;
-                else {
+                float dx = rival.x - site.x, dz = rival.z - site.z;
+                if (ride == null && dx * dx + dz * dz < 14f * 14f) {
+                    guards++;
+                    defender = rival;
+                } else if (ride == null) {
+                    check(walkers < foot.length, "foot-patrol budget exhausted");
+                    foot[walkers++] = rival;
+                    sectors |= 1 << ((dx > 0 ? 1 : 0) + (dz > 0 ? 2 : 0));
+                } else {
                     check(mounted < group.length, "courier budget exhausted");
                     group[mounted++] = ride;
                     kinds.add(ride.kind);
                 }
             }
-            check(onFoot == 2 && mounted == 4 && kinds.equals(EnumSet.of(RideSystem.Kind.BICYCLE,
-                    RideSystem.Kind.SCOOTER, RideSystem.Kind.MOTORCYCLE)), "six guards on foot and in mixed traffic at " + site.name);
+            check(guards == 6, "six guards must be physically near the repaint sign at " + site.name + ", found " + guards);
+            check(walkers == 6 && sectors == 15, "foot patrols cover four parts of " + site.name);
+            check(mounted == 4 && kinds.equals(EnumSet.of(RideSystem.Kind.BICYCLE,
+                    RideSystem.Kind.SCOOTER, RideSystem.Kind.MOTORCYCLE)), "four independent mounted patrols at " + site.name);
             float[] travelled = new float[group.length], x = new float[group.length], z = new float[group.length];
+            float[] distanceOnFoot = new float[foot.length], footX = new float[foot.length], footZ = new float[foot.length];
             for (int frame = 0; frame < 1200; frame++) {
                 for (int rider = 0; rider < group.length; rider++) {
                     x[rider] = group[rider].x;
                     z[rider] = group[rider].z;
                 }
                 couriers.update(.05f, hero, true, false, (damage, hitX, hitZ) -> { });
+                for (int walker = 0; walker < foot.length; walker++) {
+                    footX[walker] = foot[walker].x;
+                    footZ[walker] = foot[walker].z;
+                }
+                npcs.step(.05f, hero.x, hero.y, hero.z, false, 0f, 0f, true, (damage, hitX, hitZ) -> { });
+                for (int walker = 0; walker < foot.length; walker++) {
+                    NpcSystem.Actor actor = foot[walker];
+                    check(TerritorySystem.nearest(actor.x, actor.z, TerritorySystem.ACTIVE_RANGE) == i,
+                            "a foot patrol crossed the zone border at " + site.name);
+                    distanceOnFoot[walker] += (float) Math.hypot(actor.x - footX[walker], actor.z - footZ[walker]);
+                }
                 for (int rider = 0; rider < group.length; rider++) {
                     RideSystem.Vehicle ride = group[rider];
                     check(ride.courier && TerritorySystem.nearest(ride.x, ride.z, TerritorySystem.ACTIVE_RANGE) == i,
@@ -132,10 +158,80 @@ public final class TerritoryCheck {
                 }
             }
             for (float metres : travelled) check(metres > 100f, "a courier stalled on the route at " + site.name + " at " + metres + " m");
+            for (int walker = 0; walker < foot.length; walker++) {
+                NpcSystem.Actor actor = foot[walker];
+                check(distanceOnFoot[walker] > 14f, "foot patrol stalled at " + site.name + " near " + actor.x + ", " + actor.z);
+            }
+            defeat(npcs, foot[0], hero);
+            couriers.update(.05f, hero, true, false, (amount, hitX, hitZ) -> { });
+            check(couriers.progress.remaining(i) == 6, "a patrol defeat doesn't count at a repaint point");
+            defeat(npcs, defender, hero);
+            couriers.update(.05f, hero, true, false, (amount, hitX, hitZ) -> { });
+            check(couriers.progress.remaining(i) == 5, "a defeated defender counts at the repaint point");
         }
         couriers.update(.02f, hero, false, false, (damage, x, z) -> { });
         for (int i = 0; i < NpcSystem.CAPACITY; i++) check(npcs.actorAt(i) == null, "disabling the mode releases guards");
-        System.out.println("All three sites have two foot guards and four working patrol riders confined to their own zones");
+        System.out.println("All three repaint points have six guards and ten moving patrols across their own zones");
+    }
+
+    private static void defeat(NpcSystem npcs, NpcSystem.Actor actor, Runner hero) {
+        check(npcs.applyContact(actor.id, actor.x - 1f, actor.z), "first contact hits the courier");
+        for (int frame = 0; frame < 15; frame++) npcs.step(.05f, hero.x, hero.y, hero.z, false);
+        check(npcs.applyContact(actor.id, actor.x - 1f, actor.z), "second contact hits the courier");
+    }
+
+    private static void patrolChallengesPlayerBesideRoute() throws Exception {
+        World world = RideCheck.fixture("");
+        GrishaMotorcycles.Circuit route = new GrishaMotorcycles.Circuit(3.5f, 1.1f, new float[][] {
+                {-48f,498f}, {-48f,520f}, {-62f,520f}, {-62f,498f}
+        });
+        GrishaMotorcycles.RoadPose pose = new GrishaMotorcycles.RoadPose();
+        route.place(2f, pose);
+        RideSystem rides = new RideSystem(world, new World.VehicleSpawn[]{
+                new World.VehicleSpawn(7001, "motorcycle", 0, pose.x, pose.z, pose.heading)
+        });
+        NpcSystem.Environment ground = ground(world, rides);
+        NpcSystem npcs = new NpcSystem(ground);
+        RideSystem.Vehicle bike = rides.availableCourierRide(7001);
+        float sideX = (float) Math.cos(pose.heading), sideZ = (float) Math.sin(pose.heading);
+        NpcSystem.Actor courier = npcs.find(npcs.spawn(NpcSystem.Kind.RIVAL,
+                pose.x - 1.1f * sideX, pose.z - 1.1f * sideZ, pose.heading, 0));
+        CourierCyclist patrol = new CourierCyclist(world, rides, npcs, ground);
+        check(courier != null && patrol.mountPatrol(courier, bike, route), "courier starts on the road");
+        Runner hero = new Runner(world);
+        hero.x = bike.x - 4.9f * sideX;
+        hero.z = bike.z - 4.9f * sideZ;
+        hero.y = ground.floor(hero.x, hero.z);
+        int[] hits = {0};
+        NpcSystem.HeroDamage damage = (amount, x, z) -> hits[0]++;
+        for (int frame = 0; frame < 240 && hits[0] == 0; frame++) {
+            patrol.step(.025f, hero, true, damage);
+            npcs.step(.025f, hero.x, hero.y, hero.z, true, 0f, 0f, true, damage);
+        }
+        check(!bike.courier && hits[0] == 1, "a patrol dismounts and attacks a player standing beside the road");
+    }
+
+    private static void guardBlocksWalking() throws Exception {
+        World world = RideCheck.fixture("");
+        RideSystem rides = new RideSystem(world);
+        NpcSystem npcs = new NpcSystem(ground(world, rides));
+        TerritorySystem.Site site = TerritorySystem.site(0);
+        int id = npcs.spawn(NpcSystem.Kind.RIVAL, site.x, site.z, 0f, 0);
+        check(id >= 0, "clear guard position");
+        npcs.assignCourier(id, site, null, 0);
+        Runner hero = new Runner(world);
+        hero.x = site.x + .6f;
+        hero.z = site.z;
+        hero.y = world.floor(hero.x, hero.z);
+        hero.vx = 1.1f;
+        npcs.blockCourierWalker(hero, site.x - .8f, site.z);
+        check(Math.abs(hero.x - (site.x - NpcSystem.RADIUS - Runner.RADIUS)) < .01f && Math.abs(hero.vx) < .01f,
+                "a guard blocks a pass through its body at walking speed");
+        float blockedX = hero.x;
+        hero.x = site.x - 1f;
+        hero.vx = -1f;
+        npcs.blockCourierWalker(hero, blockedX, site.z);
+        check(hero.x < blockedX && hero.vx == -1f, "Denis can back away from the guard");
     }
 
     private static void travellingCourierCanBlockAndDismount() throws Exception {

@@ -3,12 +3,14 @@ package ru.pearl.walk;
 import java.util.ArrayList;
 import java.util.Arrays;
 
-/** Streams each team's road patrol and foot guards around its own territory. */
+/** Streams the defenders at each repaint point and the patrols around their territory. */
 final class CourierTerritories {
-    private static final float[] GUARD_X = { -3.1f, 2.8f, 4.4f, -4.4f, -3.1f, 2.8f };
-    private static final float[] GUARD_Z = { -2.7f, -4.3f, 3.3f, 3.8f, -2.7f, -4.3f };
+    private static final float[] GUARD_X = { -3.1f, 2.8f, 4.4f, -4.4f, -2.4f, 4.5f };
+    private static final float[] GUARD_Z = { -2.7f, -4.3f, 3.3f, 3.8f, 5.8f, -.6f };
     private static final float[] SEARCH = { 0f, 1.6f, 3.2f, 5.5f, 8.1f };
+    private static final float GUARD_RADIUS = 12f;
     private static final int PATROL_ID = 0x480000;
+    static final int PATROLLERS = 10;
     private static final RideSystem.Model[] PATROL_VEHICLES = { RideSystem.Model.BICYCLE, RideSystem.Model.SCOOTER,
             RideSystem.Model.MOTORCYCLE, RideSystem.Model.SPORT_MOTORCYCLE };
 
@@ -34,6 +36,32 @@ final class CourierTerritories {
         }
     };
 
+    // Foot patrols use the sidewalk and courtyard space on different sides of the district.
+    private static final float[][][] FOOT_PATHS = {
+        {
+            {-113f,470.84f, -89f,470.58f},
+            {-48.09f,456.77f, -48.23f,470.15f, -50.21f,477.29f},
+            {-13.5f,472.12f, 9f,473.41f},
+            {-81.83f,557.08f, -80.30f,553.98f, -69.47f,531.93f},
+            {-50.89f,533.50f, -50.68f,555.17f, -50.65f,558.46f},
+            {-31.65f,532.45f, -19.36f,556.05f, -17.40f,559.82f}
+        }, {
+            {-365.71f,516.69f, -397.30f,515.84f},
+            {-335.52f,495.13f, -335.11f,488.88f, -332.73f,479.26f, -336.96f,471.78f},
+            {-320.35f,517.98f, -314.98f,518.16f, -291.97f,518.88f, -290.49f,518.93f},
+            {-292.06f,522.95f, -292.60f,548.49f},
+            {-295.57f,575.51f, -331.13f,574.11f},
+            {-366.68f,572.71f, -402.24f,571.30f}
+        }, {
+            {460f,422f, 460f,447f},
+            {443f,476f, 462f,476f},
+            {460.8f,492f, 460.8f,530f},
+            {508.5f,426f, 508.5f,453f},
+            {537.3f,452f, 537.3f,479f},
+            {528.5f,499f, 528.5f,530f}
+        }
+    };
+
     final TerritorySystem progress = new TerritorySystem();
     private final World world;
     private final NpcSystem npcs;
@@ -41,6 +69,7 @@ final class CourierTerritories {
     private final NpcSystem.Environment ground;
     private final CourierCyclist[] patrol = new CourierCyclist[PATROL_VEHICLES.length];
     private final int[] guards = new int[TerritorySystem.GUARDS];
+    private final int[] patrollers = new int[PATROLLERS];
     private int active = -1;
     private float spawnDelay;
 
@@ -50,6 +79,8 @@ final class CourierTerritories {
         this.rides = rides;
         this.ground = ground;
         for (int i = 0; i < patrol.length; i++) patrol[i] = new CourierCyclist(world, rides, npcs, ground);
+        Arrays.fill(guards, -1);
+        Arrays.fill(patrollers, -1);
     }
 
     private static int rideId(int site, int rider) {
@@ -79,55 +110,98 @@ final class CourierTerritories {
         }
         int next = enabled ? TerritorySystem.nearest(hero.x, hero.z, TerritorySystem.ACTIVE_RANGE) : -1;
         if (next != active) {
-            for (CourierCyclist rider : patrol) rider.release();
-            npcs.clearRivals();
-            Arrays.fill(guards, -1);
+            clearPatrols();
+            clearActors(guards);
             active = next;
             spawnDelay = 0f;
         }
         if (active < 0) return;
+        TerritorySystem.Stage stage = progress.stage(active);
+        if (stage == TerritorySystem.Stage.CAPTURED) {
+            clearPatrols();
+            clearActors(guards);
+            return;
+        }
         spawnDelay -= dt;
-        if (spawnDelay <= 0f && progress.stage(active) == TerritorySystem.Stage.GUARDED) {
+        if (spawnDelay <= 0f) {
             spawnDelay = .45f;
             TerritorySystem.Site site = TerritorySystem.site(active);
-            for (int i = 0; i < guards.length; i++) {
-                if (guards[i] >= 0 || progress.isDefeated(active, i)) continue;
-                int mounted = i < patrol.length ? spawnPatrol(i, hero) : -1;
-                guards[i] = mounted >= 0 ? mounted : spawn(i, site, hero);
+            if (stage == TerritorySystem.Stage.GUARDED) for (int i = 0; i < guards.length; i++) {
+                if (guards[i] < 0 && !progress.isDefeated(active, i)) guards[i] = spawnGuard(i, site, hero);
+            }
+            for (int i = 0; i < patrollers.length; i++) {
+                if (patrollers[i] >= 0) continue;
+                int mounted = i < patrol.length ? spawnMountedPatrol(i, site, hero) : -1;
+                patrollers[i] = mounted >= 0 ? mounted : spawnFootPatrol(i, site, hero);
             }
         }
         for (CourierCyclist rider : patrol) rider.step(dt, hero, targetable, damage);
     }
 
-    private int spawnPatrol(int guard, Runner hero) {
-        RideSystem.Vehicle ride = rides.availableCourierRide(rideId(active, guard));
+    private void clearPatrols() {
+        for (CourierCyclist rider : patrol) rider.release();
+        clearActors(patrollers);
+    }
+
+    private void clearActors(int[] roster) {
+        for (int i = 0; i < roster.length; i++) if (roster[i] >= 0) {
+            npcs.removeRival(roster[i]);
+            roster[i] = -1;
+        }
+    }
+
+    private int spawnMountedPatrol(int member, TerritorySystem.Site site, Runner hero) {
+        RideSystem.Vehicle ride = rides.availableCourierRide(rideId(active, member));
+        GrishaMotorcycles.Circuit circuit = PATROLS[active][member / 2];
         if (ride == null || TerritorySystem.nearest(ride.x, ride.z, TerritorySystem.ACTIVE_RANGE) != active
                 || !rides.fits(ride, ride.x, ride.z, ride.heading)
+                || !Double.isFinite(circuit.phaseAt(ride.x, ride.z, ride.heading))
                 || Math.hypot(hero.x - ride.x, hero.z - ride.z) < 2.2f) return -1;
         float c = (float) Math.cos(ride.heading), s = (float) Math.sin(ride.heading);
         float clearance = ride.model.width * .5f + .45f;
         for (int side = 1; side >= -1; side -= 2) {
             int id = npcs.spawn(NpcSystem.Kind.RIVAL, ride.x + side * c * clearance, ride.z + side * s * clearance,
-                    ride.heading, appearance(guard));
+                    ride.heading, appearance(member));
             if (id < 0) continue;
-            patrol[guard].mountPatrol(npcs.find(id), ride, PATROLS[active][guard / 2]);
+            npcs.assignCourier(id, site, null, 0);
+            if (patrol[member].mountPatrol(npcs.find(id), ride, circuit)) return id;
+            npcs.removeRival(id);
+        }
+        return -1;
+    }
+
+    private int spawnFootPatrol(int member, TerritorySystem.Site site, Runner hero) {
+        float[][] paths = FOOT_PATHS[active];
+        float[] path = paths[Math.floorMod(member - patrol.length, paths.length)];
+        int last = path.length - 2;
+        int start = member < patrol.length ? last : 0;
+        for (int attempt = 0; attempt < 2; attempt++, start = last - start) {
+            float x = path[start], z = path[start + 1];
+            if (Math.hypot(hero.x - x, hero.z - z) < 2.2f) continue;
+            int next = start == 0 ? 2 : last - 2;
+            float heading = (float) Math.atan2(path[next] - x, z - path[next + 1]);
+            int id = npcs.spawn(NpcSystem.Kind.RIVAL, x, z, heading, appearance(member));
+            if (id < 0) continue;
+            npcs.assignCourier(id, site, path, start);
             return id;
         }
         return -1;
     }
 
-    private int spawn(int guard, TerritorySystem.Site site, Runner hero) {
+    private int spawnGuard(int guard, TerritorySystem.Site site, Runner hero) {
         for (float radius : SEARCH) {
             int headings = radius == 0f ? 1 : 8;
             for (int i = 0; i < headings; i++) {
                 double angle = i * (Math.PI / 4) + guard;
                 float x = site.x + GUARD_X[guard] + radius * (float) Math.cos(angle);
                 float z = site.z + GUARD_Z[guard] + radius * (float) Math.sin(angle);
-                if (Math.hypot(hero.x - x, hero.z - z) < 1.7f || world.interiorAt(x, z) ||
+                if (Math.hypot(site.x - x, site.z - z) > GUARD_RADIUS || Math.hypot(hero.x - x, hero.z - z) < 1.7f || world.interiorAt(x, z) ||
                         rides.overlapsParked(x, z, NpcSystem.RADIUS)) continue;
-                float towardSign = (float) Math.atan2(site.x - x, z - site.z);
-                int id = npcs.spawn(NpcSystem.Kind.RIVAL, x, z, towardSign, appearance(guard));
-                if (id >= 0) return id;
+                float outward = (float) Math.atan2(x - site.x, site.z - z);
+                int id = npcs.spawn(NpcSystem.Kind.RIVAL, x, z, outward, appearance(guard));
+                if (id < 0) continue;
+                npcs.assignCourier(id, site, null, 0);
+                return id;
             }
         }
         return -1;
