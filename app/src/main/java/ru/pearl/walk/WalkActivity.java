@@ -49,7 +49,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private GLSurfaceView surface;
     private NpcVoiceInput voiceInput;
     private NpcSpokenOutput npcOutput;
-    private NpcEncounters.Speech lastNpcSpeech;
+    private NpcEncounters.Speech playingNpcSpeech;
+    private boolean restartNpcSpeech;
     private boolean voiceEnabled,voicePermissionPrompted,lastVoiceNearby;
     private long nextVoiceCheck;
     private Scene scene;
@@ -172,7 +173,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             @Override public void surfaceDestroyed(SurfaceHolder holder){
                 hasSurface=false;hintedFps=-1;
                 birthdayAudio.stop();denisVoice.pause();motorcycleAmbience.pause();hallMusic.stop();hallDoorAudio.pause();
-                stopVoice();resetInteraction();nextFrame();
+                stopVoice();stopNpcSpeech();resetInteraction();nextFrame();
             }
         });
         // Only the GL buffer is scaled. Input and the map use the entire window.
@@ -517,7 +518,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     private boolean canOpenVoice(){
-        return voiceEnabled&&canTalkToNpc()&&!npcOutput.isSpeaking();
+        return voiceEnabled&&canTalkToNpc()&&!npcOutput.isSpeaking()
+                &&!restartNpcSpeech&&!scene.encounters.hasSpokenReply();
     }
 
     private void showNpcMessage(){
@@ -545,19 +547,30 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             stopNpcSpeech();
             return;
         }
-        NpcEncounters.Speech speech=scene.encounters.speech();
-        if(speech==lastNpcSpeech)return;
-        lastNpcSpeech=speech;
-        if(speech==null)return;
-        stopNpcSpeech();
-        if(speech.spoken){
-            voiceInput.setListening(false);
-            npcOutput.play(speech.line,speech.actor.ordinal());
+        if(playingNpcSpeech!=null&&playingNpcSpeech.cancelled){
+            npcOutput.stop();
+            playingNpcSpeech=null;
+            restartNpcSpeech=false;
         }
+        if(npcOutput.isSpeaking())return;
+        NpcEncounters.Speech next=restartNpcSpeech?playingNpcSpeech:scene.encounters.pollSpokenReply();
+        restartNpcSpeech=false;
+        playingNpcSpeech=next;
+        if(next==null)return;
+        voiceInput.setListening(false);
+        npcOutput.play(next.line,next.actor.ordinal());
     }
 
     private void stopNpcSpeech(){
-        if(npcOutput!=null&&npcOutput.isSpeaking())npcOutput.stop();
+        if(npcOutput!=null&&npcOutput.isSpeaking()){
+            npcOutput.stop();
+            restartNpcSpeech=playingNpcSpeech!=null&&!playingNpcSpeech.cancelled;
+        }
+    }
+
+    private NpcEncounters.Speech npcCaption(){
+        if(npcOutput.isSpeaking()&&playingNpcSpeech!=null&&!playingNpcSpeech.cancelled)return playingNpcSpeech;
+        return scene.encounters.speech();
     }
 
     private boolean hasVoicePermission(){
@@ -1201,7 +1214,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 drawFightButton(c,attackX(),attack,attackId>=0);
                 if(!scene.hallGrabbed)drawFightButton(c,guardX(),"Блок",guardId>=0);
             }
-            NpcEncounters.Speech speech=scene.encounters.speech();
+            NpcEncounters.Speech speech=((WalkActivity)getContext()).npcCaption();
             if(speech!=null)drawSpeech(c,speech.caption,w,h,d);
             if(scene.mountedPocketHintAvailable())drawActionButton(c,Scene.ASK_SERYOGA,pocketHintY(),pocketHintId>=0);
             if(scene.webAvailable)drawActionButton(c,"Паутина",webY(),webId>=0);

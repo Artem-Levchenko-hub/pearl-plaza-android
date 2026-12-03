@@ -35,3 +35,8 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Дополнительный встроенный синтез для произвольных реплик
+ru_tts v6.3.3, Igor Poretsky и соавторы, MIT.
+https://github.com/poretsky/ru_tts/tree/2848d2892097320ed37fc963b439b15803f47f0c
+Полный текст лицензии приложен в ru_tts-LICENSE.txt.

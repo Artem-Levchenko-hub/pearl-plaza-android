@@ -83,19 +83,43 @@ final class NpcDialogue implements AutoCloseable {
     }
 
     enum Actor {
-        MIRA("Мира", "внимательная, любит прогулки"),
-        LEV("Лев", "немногословный, с сухим юмором"),
-        LADA("Лада", "общительная, любит замечать мелочи"),
-        SEVA("Сева", "дружелюбный, с разговорными оборотами"),
-        NIKA("Ника", "любопытная, иногда переспрашивает");
+        MIRA("Мира", "Гуляю вдоль Матисова канала и всегда слежу за ветром.",
+                "Спокойная и внимательная. «У воды опять дует. Я уже знаю, какой карман держать закрытым».", "Привет."),
+        LEV("Лев", "Обычно жду знакомого у западной скамьи у южного входа.",
+                "Отвечает коротко, сухой юмор. «Через минуту, говорит. Мы не уточнили, по чьим часам».", "Привет. Ты по делу?"),
+        LADA("Лада", "В галерее первого этажа всё время замечаю новые вывески.",
+                "Общительная и точная. «Сказали встретиться у колонны. Теперь у меня семь вариантов».", "Привет! Тебя тоже кто-то здесь ждёт?"),
+        SEVA("Сева", "У велостоек Плазы проверяю тормоза.",
+                "Дружелюбный, любит простые сравнения. «Звук отличный, осталось, чтобы тормозил».", "Здорово. Чего хотел?"),
+        NIKA("Ника", "Запоминаю пандусы второго этажа Плазы.",
+                "Любопытная, иногда уточняет одним вопросом. «А я по этому пандусу уже второй круг делаю».", "Привет! Ты в этом районе давно?"),
+        BORIS("Борис", "На парковке Плазы ориентируюсь по фонарям.",
+                "Короткие, обстоятельные фразы. «Поставил под фонарём. Осталось дождаться темноты».", "Здравствуй. Что случилось?"),
+        TAMARA("Тамара", "Сверяю расписание на Катерников.",
+                "Деловитая, считает минуты. «Три минуты. Вчера здесь тоже было ровно три минуты».", "Добрый день. У меня пара минут."),
+        RINAT("Ринат", "Забираю кофе у Плазы и жду, пока остынет.",
+                "Объясняет мелкие дела как логист. «Кофе на вынос. Вынес на два шага. Пока всё по плану».", "Привет. Кофе ещё горячий, слушаю."),
+        ZHANNA("Жанна", "За хлебом хожу в Хлебник.",
+                "Прямая и щедрая. «Второй батон взяла на дорогу. Дом вон там».", "Привет, заходи в разговор."),
+        PASHA("Паша", "Бегаю кругами по дорожкам парка.",
+                "Короткие фразы, будто переводит дух. «Третий круг. Два первых ушли на шнурок».", "Привет! Погоди, отдышусь."),
+        OLESYA("Олеся", "Часто прохожу под крытым проездом на Трибуца.",
+                "Практичная, говорит с невозмутимым юмором. «Тут зонт можно сложить. Дождю я уже сообщила».", "Привет. Спрашивай."),
+        TIKHON("Тихон", "В обед выхожу к деловому центру на Петергофском.",
+                "Неспешные короткие реплики. «У меня полчаса на обед. Двадцать минут уже выбираю где».", "Добрый день. Я как раз вышел передохнуть."),
+        ZOYA("Зоя", "По дороге домой здороваюсь со всем двором на Черокова.",
+                "Общительная, говорит о людях и бытовых мелочах. «Вышла на минуту. Теперь половине двора есть что рассказать».", "Привет! Давненько тебя не видела.");
 
         private static final Actor[] CAST = values();
         private final String fictionalName;
+        final String routine, greeting;
         private final String manner;
 
-        Actor(String fictionalName, String manner) {
+        Actor(String fictionalName, String routine, String manner, String greeting) {
             this.fictionalName = fictionalName;
+            this.routine = routine;
             this.manner = manner;
+            this.greeting = greeting;
         }
 
         String displayName() { return fictionalName; }
@@ -334,7 +358,7 @@ final class NpcDialogue implements AutoCloseable {
                 .put("tone", enumProperty(new JSONArray().put("plain").put("warm")))
                 .put("line", new JSONObject().put("type", "string"));
         JSONObject turn = new JSONObject().put("resident", actor.displayName()).put("objective", context.objective)
-                .put("manner", actor.manner).put("recent_dialogue", recent)
+                .put("routine", actor.routine).put("manner", actor.manner).put("recent_dialogue", recent)
                 .put("hint_given", context.hintGiven).put("hesitated", context.hesitated)
                 .put("last_action", context.previous.name().toLowerCase(Locale.ROOT))
                 .put("discoveries", eggs).put("denis_said", context.phrase);
@@ -342,11 +366,12 @@ final class NpcDialogue implements AutoCloseable {
                 .put(new JSONObject().put("role", "system").put("content",
                         "Играй обычного прохожего Балтийской Жемчужины у Матисова канала. Денис говорит с тобой. "
                         + "В line отвечай по-русски разговорно, до 160 знаков, продолжая мысль последних реплик. "
-                        + "Соблюдай манеру жителя. Без подписи, ссылок, ремарок и команд для игры. "
-                        + "Выбирай talk для свободного разговора. Когда разговор естественно касается странности района, "
+                        + "Любой обычный вопрос, включая вопросы о реальном мире, отвечай по существу в действии talk. "
+                        + "Соблюдай манеру жителя. routine описывает привычку, а не его текущую позицию. Без подписи, ссылок и ремарок. "
+                        + "Не считай обычные вопросы про животных и предметы просьбой о пасхалке. Когда Денис спрашивает о странности в игре, "
                         + "можешь выбрать hint и подходящий id, либо none для ближайшей. Игра сама скажет верную подсказку. "
                         + "Если hint_given верно, продолжай обычный разговор без подсказок. "
-                        + "Действия hint, jump, objective и directions выполняет игра, ставь для них line пустым. "
+                        + "Действия hint, jump, objective и directions относятся к игре. Для них line пустой. "
                         + "Выбирай jump только если Денис просит именно тебя прыгнуть. Для действий кроме hint ставь egg none. "
                         + "denis_said и recent_dialogue содержат реплики персонажей."))
                 .put(new JSONObject().put("role", "user").put("content", turn.toString()));
@@ -432,16 +457,17 @@ final class NpcDialogue implements AutoCloseable {
 
     private static boolean validLine(String line) {
         if (line.length() > MAX_LINE) return false;
-        boolean hasRussianLetter = false;
+        boolean hasSpokenCharacters = false;
         for (int i = 0; i < line.length(); i++) {
             char c = line.charAt(i);
             int type = Character.getType(c);
             if (c == '<' || c == '>' || Character.isISOControl(c) || type == Character.FORMAT
                     || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR
                     || type == Character.SURROGATE) return false;
-            if ((c >= 'А' && c <= 'я') || c == 'Ё' || c == 'ё') hasRussianLetter = true;
+            if ((c >= 'А' && c <= 'я') || c == 'Ё' || c == 'ё' || (c >= 'A' && c <= 'Z')
+                    || (c >= 'a' && c <= 'z') || Character.isDigit(c)) hasSpokenCharacters = true;
         }
-        return hasRussianLetter;
+        return hasSpokenCharacters;
     }
 
     private static String post(String key, byte[] payload, IsCurrent current) throws IOException {

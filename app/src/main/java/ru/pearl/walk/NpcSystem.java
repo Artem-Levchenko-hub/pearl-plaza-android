@@ -98,7 +98,7 @@ final class NpcSystem {
     private static final float[] DETOUR_RANGES = {1.40f, .68f};
 
     static final class Actor {
-        int id = -1, appearance;
+        int id = -1, appearance, dialoguePersona;
         Kind kind;
         State state;
         float x, y, z, heading, speed;
@@ -356,13 +356,14 @@ final class NpcSystem {
     /** Returns a stable ID, or -1 if the location or kind cannot be spawned. Heading zero faces -Z. */
     int spawn(Kind kind, float x, float z, float heading, int appearance) {
         if (kind == null || !finite(x) || !finite(z) || !finite(heading) || nextId < 0) return -1;
-        int count = 0;
+        int count = 0, occupiedPersonas = 0;
         Actor slot = null;
         for (Actor actor : actors) {
             if (actor.id < 0) {
                 if (slot == null) slot = actor;
             } else if (actor.kind == kind) {
                 count++;
+                if (kind == Kind.HUMAN) occupiedPersonas |= 1 << actor.dialoguePersona;
             }
         }
         int limit = kind == Kind.STORY ? MAX_STORY : kind == Kind.HUMAN ? MAX_HUMANS : MAX_COURIERS;
@@ -372,6 +373,12 @@ final class NpcSystem {
 
         slot.id = nextId++;
         slot.kind = kind;
+        int persona = appearance % MAX_HUMANS;
+        if (persona < 0) persona += MAX_HUMANS;
+        if (kind == Kind.HUMAN) {
+            while ((occupiedPersonas & (1 << persona)) != 0) persona = (persona + 1) % MAX_HUMANS;
+        }
+        slot.dialoguePersona = persona;
         slot.street = null;
         slot.appearance = appearance;
         slot.x = slot.homeX = slot.goalX = x;

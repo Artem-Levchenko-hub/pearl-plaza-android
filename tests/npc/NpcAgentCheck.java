@@ -28,6 +28,12 @@ public final class NpcAgentCheck {
     }
 
     private static String ask(NpcEncounters encounters, float x, float z, String question) {
+        String caption = askWithoutPlayback(encounters, x, z, question);
+        encounters.pollSpokenReply();
+        return caption;
+    }
+
+    private static String askWithoutPlayback(NpcEncounters encounters, float x, float z, String question) {
         check(encounters.hearPlayer(x, 0f, z, question), "accept: " + question);
         tick(encounters, x, z, 5);
         NpcEncounters.Speech speech = encounters.speech();
@@ -109,7 +115,10 @@ public final class NpcAgentCheck {
         do {
             tick(encounters, 0f, 0f, 1);
             NpcEncounters.Speech speech = encounters.speech();
-            if (speech != null && speech.caption.contains(expected)) return speech.caption;
+            if (speech != null && speech.caption.contains(expected)) {
+                encounters.pollSpokenReply();
+                return speech.caption;
+            }
             Thread.sleep(8);
         } while (System.nanoTime() < until);
         throw new AssertionError("missing approved online reply " + expected);
@@ -179,9 +188,69 @@ public final class NpcAgentCheck {
             clock.addAndGet(TimeUnit.SECONDS.toNanos(4));
             check(!remote(encounters, "Расскажи мне что-нибудь ещё", "Расскажи подробнее").contains("Decathlon"),
                     "freeform text cannot carry a second clue");
-            check(NpcDialogue.parsePlan(envelope("{\"action\":\"talk\",\"egg\":\"none\",\"tone\":\"warm\",\"line\":\"Decathlon\"}")) == null,
-                    "provider text cannot bypass the game-owned replies");
+            check(NpcDialogue.parsePlan(envelope("{\"action\":\"talk\",\"egg\":\"none\",\"tone\":\"warm\",\"line\":\"Привет\",\"extra\":\"Decathlon\"}")) == null,
+                    "unexpected fields cannot bypass the response schema");
         }
+    }
+
+    private static void acceptedRepliesSurviveTransientCaptions() throws Exception {
+        Floor map = new Floor();
+        NpcSystem npcs = new NpcSystem(map);
+        npcs.spawn(NpcSystem.Kind.HUMAN, 2f, 0f, 0f, 0);
+        try (NpcEncounters encounters = new NpcEncounters(npcs, new NpcDialogue(() -> null, (key, body) -> null),
+                map::lineClear)) {
+            askWithoutPlayback(encounters, 0f, 0f, "Привет");
+            tick(encounters, 0f, 0f, 24);
+            askWithoutPlayback(encounters, 0f, 0f, "Кто ты?");
+            tick(encounters, 0f, 0f, 140);
+            check(encounters.speech() == null, "transient display has gone");
+            NpcEncounters.Speech first = encounters.pollSpokenReply();
+            NpcEncounters.Speech second = encounters.pollSpokenReply();
+            check(first != null && first.line.equals("Привет.") && second != null && second.line.startsWith("Я Мира."),
+                    "each accepted reply is delivered once in conversation order");
+            check(encounters.pollSpokenReply() == null, "no duplicate playback after captions expire");
+        }
+    }
+
+    private static void eachLiveResidentHasABiography() throws Exception {
+        Floor map = new Floor();
+        NpcSystem npcs = new NpcSystem(map);
+        Set<String> names = new HashSet<>();
+        Set<String> routines = new HashSet<>();
+        check(NpcDialogue.Actor.values().length == 13 && NpcSystem.MAX_HUMANS == 13, "thirteen resident profiles");
+        for (int i = 0; i < NpcSystem.MAX_HUMANS; i++) {
+            NpcSystem.Actor actor = npcs.find(npcs.spawn(NpcSystem.Kind.HUMAN, i * 3f, 0f, 0f, 0));
+            check(actor != null, "same-model resident " + i + " can spawn");
+            NpcDialogue.Actor character = NpcDialogue.Actor.forIndex(actor.dialoguePersona);
+            check(names.add(character.displayName()) && routines.add(character.routine), "identity is unique even with the same model");
+        }
+    }
+
+    private static void anOrdinaryQuestionCanMentionAnEasterEggTopic() throws Exception {
+        Floor map = new Floor();
+        NpcSystem npcs = new NpcSystem(map);
+        npcs.spawn(NpcSystem.Kind.HUMAN, 2f, 0f, 0f, 5);
+        AtomicReference<JSONObject> sent = new AtomicReference<>();
+        NpcDialogue dialogue = new NpcDialogue(() -> "test-transport", (ignored, bytes) -> {
+            try {
+                JSONObject body = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+                sent.set(new JSONObject(body.getJSONArray("messages").getJSONObject(1).getString("content")));
+                return envelope("{\"action\":\"talk\",\"egg\":\"none\",\"tone\":\"plain\","
+                        + "\"line\":\"Слоны живут в Азии и Африке. Они и правда большие.\"}");
+            } catch (Exception failure) {
+                throw new java.io.IOException(failure);
+            }
+        });
+        try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, map::lineClear)) {
+            encounters.setRemoteEnabled(true, true);
+            check(remote(encounters, "Где живут слоны?", "Слоны живут в Азии").startsWith("Борис"),
+                    "an ordinary real-world question reaches the model and the factual line is preserved");
+            JSONObject request = sent.get();
+            check(request.getString("resident").equals("Борис") && request.getString("routine").contains("фонар")
+                    && request.getString("manner").contains("Короткие"), "the model sees the resident's personal context");
+        }
+        check(NpcDialogue.parsePlan(envelope("{\"action\":\"talk\",\"egg\":\"none\",\"tone\":\"plain\",\"line\":\"56.\"}")) != null,
+                "a numeric answer is accepted for speech");
     }
 
     public static void main(String[] args) throws Exception {
@@ -189,6 +258,9 @@ public final class NpcAgentCheck {
         allDiscoveriesHaveLocalHints();
         onlyTheAddressedActorJumps();
         onlinePlansHaveContextAndCannotAddClues();
+        acceptedRepliesSurviveTransientCaptions();
+        eachLiveResidentHasABiography();
+        anOrdinaryQuestionCanMentionAnEasterEggTopic();
         check(NpcAgent.local(new NpcAgent.Context("Я здесь впервые, что интересного у вас посмотреть?", "", 0,
                 false, false, NpcAgent.Action.TALK)).action == NpcAgent.Action.HINT,
                 "a natural question about the district can uncover a clue without saying 'Easter egg'");

@@ -2,6 +2,7 @@ package ru.pearl.walk;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
@@ -17,21 +18,26 @@ final class NpcEncounters implements AutoCloseable {
         final NpcDialogue.Actor actor;
         final NpcDialogue.Emotion emotion;
         final boolean spoken;
+        private final NpcSystem.Actor speaker;
+        private final int speakerId;
+        volatile boolean cancelled;
 
         Speech(NpcDialogue.Actor actor, NpcDialogue.Reply reply) {
             this(actor, reply.line, reply.emotion);
         }
 
         Speech(NpcDialogue.Actor actor, String line, NpcDialogue.Emotion emotion) {
-            this(actor, line, emotion, false);
+            this(actor, line, emotion, null);
         }
 
-        Speech(NpcDialogue.Actor actor, String line, NpcDialogue.Emotion emotion, boolean spoken) {
+        Speech(NpcDialogue.Actor actor, String line, NpcDialogue.Emotion emotion, NpcSystem.Actor speaker) {
             caption = actor.displayName() + "  ·  " + line;
             this.line = line;
             this.actor = actor;
             this.emotion = emotion;
-            this.spoken = spoken;
+            this.speaker = speaker;
+            speakerId = speaker == null ? -1 : speaker.id;
+            spoken = speaker != null;
         }
     }
 
@@ -87,6 +93,7 @@ final class NpcEncounters implements AutoCloseable {
     private final EasterEggProgress discoveries;
     private final Supplier<String> objective;
     private final AtomicReference<Remote> pending = new AtomicReference<>();
+    private final ArrayBlockingQueue<Speech> spokenReplies = new ArrayBlockingQueue<>(4);
     private final int[] actorIds = new int[NpcSystem.CAPACITY];
     private final int[] spokenRevisions = new int[NpcSystem.CAPACITY];
     private final float[] greetingIn = new float[NpcSystem.CAPACITY];
@@ -96,6 +103,7 @@ final class NpcEncounters implements AutoCloseable {
     private float voiceCooldown;
     private volatile int epoch;
     private volatile Speech speech;
+    private volatile Speech playingReply;
     private volatile boolean closed, onlineConversation;
     private int serial, currentActorId = -1, currentCue;
     private boolean territoryMode;
@@ -119,6 +127,18 @@ final class NpcEncounters implements AutoCloseable {
 
     Speech speech() { return speech; }
 
+    boolean hasSpokenReply() { return !spokenReplies.isEmpty(); }
+
+    /** The activity takes each completed turn once, independently of caption timing. */
+    Speech pollSpokenReply() {
+        Speech next;
+        do {
+            next = spokenReplies.poll();
+        } while (next != null && next.cancelled);
+        playingReply = next;
+        return next;
+    }
+
     /** Uses the same simulation thread as update; the UI can retain a snapshot of the result. */
     boolean hasVoiceListener(Runner hero) {
         return hero != null && hasVoiceListener(hero.x, hero.y, hero.z);
@@ -138,7 +158,7 @@ final class NpcEncounters implements AutoCloseable {
     }
 
     boolean hearPlayer(float x, float y, float z, String finalPhrase) {
-        if (closed || voiceTurn != null || voiceCooldown > 0f) return false;
+        if (closed || voiceTurn != null || voiceCooldown > 0f || spokenReplies.remainingCapacity() == 0) return false;
         String phrase = NpcAgent.clean(finalPhrase);
         if (phrase.isEmpty()) return false;
         if (conversation != null && !sameConversation(x, y, z)) endConversation();
@@ -157,7 +177,7 @@ final class NpcEncounters implements AutoCloseable {
         VoiceTurn turn = new VoiceTurn(context, epoch);
         voiceTurn = turn;
         if (onlineConversation && NpcAgent.needsInterpretation(turn.local) && dialogue.requestPlan(context,
-                NpcDialogue.Actor.forIndex(actor.appearance), turn.ticket, plan -> turn.result = plan == null ? turn.local : plan)) {
+                NpcDialogue.Actor.forIndex(actor.dialoguePersona), turn.ticket, plan -> turn.result = plan == null ? turn.local : plan)) {
             turn.wait = PLAN_WAIT_SECONDS;
             if (remaining == 0f || currentEvent == null || priority(currentEvent) == 1) beginVoice(actor, "Дай сообразить.", false);
         } else turn.result = turn.local;
@@ -208,6 +228,8 @@ final class NpcEncounters implements AutoCloseable {
         speech = null;
         epoch++;
         pending.set(null);
+        spokenReplies.clear();
+        if (playingReply != null) playingReply.cancelled = true;
         dialogue.close();
     }
 
@@ -217,6 +239,7 @@ final class NpcEncounters implements AutoCloseable {
 
     void update(float dt, float heroX, float heroY, float heroZ, float heroSpeed, boolean onFoot, boolean territoryMode) {
         if (closed || !(dt > 0f) || Float.isInfinite(dt)) return;
+        updateSpokenReplies(heroX, heroY, heroZ, onFoot);
         voiceCooldown = Math.max(0f, voiceCooldown - dt);
         if (voiceTurn != null) voiceTurn.wait -= dt;
         if (conversation != null) {
@@ -306,6 +329,22 @@ final class NpcEncounters implements AutoCloseable {
         begin(actor, event);
     }
 
+    private void updateSpokenReplies(float x, float y, float z, boolean onFoot) {
+        Speech playing = playingReply;
+        if (playing != null && !playing.cancelled && !canListenTo(playing, x, y, z, onFoot))
+            playing.cancelled = true;
+        for (Speech reply : spokenReplies) {
+            if (canListenTo(reply, x, y, z, onFoot)) continue;
+            reply.cancelled = true;
+            spokenReplies.remove(reply);
+        }
+    }
+
+    private boolean canListenTo(Speech reply, float x, float y, float z, boolean onFoot) {
+        return onFoot && reply.speaker.id == reply.speakerId && reply.speaker.readyToTalk()
+                && canHear(reply.speaker, x, y, z);
+    }
+
     private boolean showVoice(float x, float y, float z) {
         VoiceTurn turn = voiceTurn;
         if (turn == null) return false;
@@ -337,7 +376,7 @@ final class NpcEncounters implements AutoCloseable {
                 }
                 break;
             default:
-                line = NpcAgent.reply(plan, NpcDialogue.Actor.forIndex(actor.appearance), turn.context.objective);
+                line = NpcAgent.reply(plan, NpcDialogue.Actor.forIndex(actor.dialoguePersona), turn.context.objective);
                 break;
         }
         if (conversation.recent.size() == REMEMBERED_TURNS) conversation.recent.removeFirst();
@@ -364,7 +403,10 @@ final class NpcEncounters implements AutoCloseable {
         currentActorId = actor.id;
         currentCue = actor.cueRevision;
         remaining = Math.min(12f, 1.7f + line.length() * .064f);
-        speech = new Speech(NpcDialogue.Actor.forIndex(actor.appearance), line, NpcDialogue.Emotion.CALM, spoken);
+        Speech next = new Speech(NpcDialogue.Actor.forIndex(actor.dialoguePersona), line, NpcDialogue.Emotion.CALM,
+                spoken ? actor : null);
+        speech = next;
+        if (next.spoken) spokenReplies.add(next);
     }
 
     private void cancelTurn() {
@@ -403,7 +445,7 @@ final class NpcEncounters implements AutoCloseable {
 
     private synchronized void publish(Remote remote) {
         if (!closed && remote.epoch == epoch) {
-            speech = new Speech(NpcDialogue.Actor.forIndex(currentActor.appearance), remote.reply);
+            speech = new Speech(NpcDialogue.Actor.forIndex(currentActor.dialoguePersona), remote.reply);
         }
     }
 
@@ -425,7 +467,7 @@ final class NpcEncounters implements AutoCloseable {
         currentCue = actor.cueRevision;
         currentEvent = event;
         remaining = 3.65f;
-        NpcDialogue.Actor character = NpcDialogue.Actor.forIndex(actor.appearance);
+        NpcDialogue.Actor character = NpcDialogue.Actor.forIndex(actor.dialoguePersona);
         currentTicket = new NpcDialogue.Ticket();
         NpcDialogue.Reply local = onlineConversation ? NpcDialogue.fallback(event)
                 : dialogue.request(event, character, currentTicket,

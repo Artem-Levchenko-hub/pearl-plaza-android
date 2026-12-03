@@ -3,6 +3,7 @@ package ru.pearl.walk;
 import android.content.Context;
 import android.content.res.AssetFileDescriptor;
 import android.media.AudioAttributes;
+import android.media.MediaDataSource;
 import android.media.MediaPlayer;
 import android.os.Handler;
 import android.os.Looper;
@@ -19,6 +20,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
 /** Plays nearby dialogue on the main thread and reports queued as well as audible speech. */
@@ -26,8 +29,8 @@ final class NpcSpokenOutput implements AutoCloseable {
     private static final AudioAttributes SPEECH = new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
     private static final long START_TIMEOUT_MS = 3_000;
-    private static final float[] RATE = {.97f, .96f, 1f, 1.02f, .99f};
-    private static final float[] PITCH = {1.03f, .96f, 1f, .98f, 1.05f};
+    private static final float[] RATE = {.97f, .96f, 1f, 1.02f, .99f, .94f, 1.04f, .98f, .95f, 1.10f, 1.03f, .90f, .98f};
+    private static final float[] PITCH = {1.03f, .96f, 1f, .98f, 1.05f, .92f, 1.02f, 1.01f, .97f, 1.04f, .99f, .91f, 1.03f};
     private static final Pattern SPEAKER_PREFIX = Pattern.compile(
             "^(?:[^·\\r\\n]{1,40}  ·  |(?:Денис|Игрок)\\s*:\\s*)",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
@@ -35,11 +38,13 @@ final class NpcSpokenOutput implements AutoCloseable {
 
     private enum EngineState { NEW, INITIALIZING, READY, UNAVAILABLE }
     private enum Gender { FEMININE, MASCULINE, UNKNOWN }
+    private enum Backend { CLIP, SYSTEM, BUNDLED }
 
     private static final class Line {
         final String text, id;
         final int voiceIndex;
         boolean synthesizing;
+        Backend backend = Backend.CLIP;
 
         Line(String text, long number, int index) {
             this.text = text;
@@ -53,7 +58,8 @@ final class NpcSpokenOutput implements AutoCloseable {
 
     private final Context context;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Runnable timeout = this::stop;
+    private final ExecutorService synthesis = Executors.newSingleThreadExecutor(task -> new Thread(task, "npc-voice"));
+    private final Runnable timeout = this::tryNextBackend;
     private final UtteranceProgressListener progress = new UtteranceProgressListener() {
         @Override public void onStart(String id) {
             main.post(() -> {
@@ -63,8 +69,9 @@ final class NpcSpokenOutput implements AutoCloseable {
 
         @Override public void onDone(String id) { synthesisEnded(id); }
         @SuppressWarnings("deprecation")
-        @Override public void onError(String id) { synthesisEnded(id); }
-        @Override public void onStop(String id, boolean interrupted) { synthesisEnded(id); }
+        @Override public void onError(String id) { synthesisFailed(id); }
+        @Override public void onError(String id, int error) { synthesisFailed(id); }
+        @Override public void onStop(String id, boolean interrupted) { synthesisFailed(id); }
     };
     private EngineState engineState = EngineState.NEW;
     private TextToSpeech engine;
@@ -96,7 +103,11 @@ final class NpcSpokenOutput implements AutoCloseable {
     void stop() {
         boolean stopEngine = current != null && current.synthesizing;
         clearLine();
-        if (stopEngine && engine != null) {
+        if (stopEngine) stopEngineUtterance();
+    }
+
+    private void stopEngineUtterance() {
+        if (engine != null) {
             try {
                 engine.stop();
             } catch (RuntimeException disconnected) {
@@ -110,6 +121,7 @@ final class NpcSpokenOutput implements AutoCloseable {
         if (closed) return;
         closed = true;
         stop();
+        synthesis.shutdownNow();
         main.removeCallbacksAndMessages(null);
         shutdownEngine();
     }
@@ -119,23 +131,7 @@ final class NpcSpokenOutput implements AutoCloseable {
             clip = new MediaPlayer();
             clip.setAudioAttributes(SPEECH);
             clip.setDataSource(asset.getFileDescriptor(), asset.getStartOffset(), asset.getLength());
-            clip.setOnPreparedListener(player -> {
-                if (clip != player || current != request) return;
-                try {
-                    player.start();
-                    playbackStarted(request);
-                } catch (RuntimeException unavailable) {
-                    clipFailed(player, request);
-                }
-            });
-            clip.setOnCompletionListener(player -> {
-                if (clip == player && current == request) clearLine();
-            });
-            clip.setOnErrorListener((player, what, extra) -> {
-                clipFailed(player, request);
-                return true;
-            });
-            clip.prepareAsync();
+            prepareClip(request);
             return true;
         } catch (IOException | RuntimeException unavailable) {
             releaseClip();
@@ -143,10 +139,33 @@ final class NpcSpokenOutput implements AutoCloseable {
         }
     }
 
-    private void clipFailed(MediaPlayer player, Line request) {
-        if (clip != player || current != request) return;
+    private void prepareClip(Line request) {
+        clip.setOnPreparedListener(player -> {
+            if (clip != player || current != request) return;
+            try {
+                player.start();
+                playbackStarted(request);
+            } catch (RuntimeException unavailable) {
+                tryNextBackend();
+            }
+        });
+        clip.setOnCompletionListener(player -> {
+            if (clip == player && current == request) clearLine();
+        });
+        clip.setOnErrorListener((player, what, extra) -> {
+            if (clip == player && current == request) tryNextBackend();
+            return true;
+        });
+        clip.prepareAsync();
+    }
+
+    private void tryNextBackend() {
+        Line request = current;
+        if (request == null) return;
         releaseClip();
-        synthesize(request);
+        if (request.backend == Backend.CLIP) synthesize(request);
+        else if (request.backend == Backend.SYSTEM) bundled(request);
+        else clearLine();
     }
 
     private void releaseClip() {
@@ -156,6 +175,8 @@ final class NpcSpokenOutput implements AutoCloseable {
     }
 
     private void synthesize(Line request) {
+        request.backend = Backend.SYSTEM;
+        startupDeadline();
         if (engineState == EngineState.NEW) {
             engineState = EngineState.INITIALIZING;
             try {
@@ -182,7 +203,58 @@ final class NpcSpokenOutput implements AutoCloseable {
                 // The caption remains available if the engine stops responding.
             }
         }
-        clearLine();
+        bundled(request);
+    }
+
+    private void bundled(Line request) {
+        boolean stopEngine = request.synthesizing;
+        request.synthesizing = false;
+        request.backend = Backend.BUNDLED;
+        if (stopEngine) stopEngineUtterance();
+        // The bounded native render runs off-thread. Time the media startup once the WAV is ready.
+        main.removeCallbacks(timeout);
+        synthesis.execute(() -> {
+            byte[] wave;
+            try {
+                wave = NpcRussianVoice.synthesize(request.text, request.voiceIndex);
+            } catch (LinkageError | RuntimeException unavailable) {
+                wave = null;
+            }
+            byte[] rendered = wave;
+            main.post(() -> playBundled(request, rendered));
+        });
+    }
+
+    private void playBundled(Line request, byte[] wave) {
+        if (request != current) return;
+        if (wave == null) {
+            clearLine();
+            return;
+        }
+        try {
+            startupDeadline();
+            clip = new MediaPlayer();
+            clip.setAudioAttributes(SPEECH);
+            clip.setDataSource(new MediaDataSource() {
+                @Override public int readAt(long position, byte[] buffer, int offset, int size) {
+                    if (size == 0) return 0;
+                    if (position < 0 || position >= wave.length) return -1;
+                    int count = Math.min(size, wave.length - (int) position);
+                    System.arraycopy(wave, (int) position, buffer, offset, count);
+                    return count;
+                }
+                @Override public long getSize() { return wave.length; }
+                @Override public void close() {}
+            });
+            prepareClip(request);
+        } catch (RuntimeException unavailable) {
+            clearLine();
+        }
+    }
+
+    private void startupDeadline() {
+        main.removeCallbacks(timeout);
+        main.postDelayed(timeout, START_TIMEOUT_MS);
     }
 
     private void onInitialized(int status) {
@@ -203,7 +275,7 @@ final class NpcSpokenOutput implements AutoCloseable {
             }
         }
         if (engineState == EngineState.UNAVAILABLE) shutdownEngine();
-        if (current != null && clip == null) synthesize(current);
+        if (current != null && current.backend == Backend.SYSTEM && !current.synthesizing) synthesize(current);
     }
 
     private boolean currentSynthesis(String id) {
@@ -216,9 +288,16 @@ final class NpcSpokenOutput implements AutoCloseable {
         });
     }
 
+    private void synthesisFailed(String id) {
+        main.post(() -> {
+            if (currentSynthesis(id)) bundled(current);
+        });
+    }
+
     private void playbackStarted(Line request) {
         main.removeCallbacks(timeout);
-        main.postDelayed(timeout, Math.min(30_000L, 5_000L + request.text.length() * 150L));
+        long budget = clip == null ? 12_000L + request.text.length() * 420L : 4_000L + clip.getDuration();
+        main.postDelayed(timeout, budget);
     }
 
     private void clearLine() {

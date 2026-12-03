@@ -21,6 +21,10 @@ final class NpcAgent {
             + "(?:попробуй|сумеешь|сможешь|можешь) (?:оторваться от земли|подскочить))(?: |$)");
     private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Cf}]");
     private static final Pattern PUNCTUATION = Pattern.compile("[^\\p{L}\\p{N}]+");
+    private static final Pattern CLUE_LOCATION = Pattern.compile("плаз|матисов|коновалов|школ\\p{L}* 547|decathlon|декатлон|фудкорт|"
+            + "трет(?:ий|ьем) этаж|задн\\p{L}* вход|окно отдела полиции");
+    private static final Pattern CLUE_ACTION = Pattern.compile("встань в круг|войти в круг|выбей стекло|"
+            + "прыг\\p{L}* в стог|дослушай запись");
 
     static final class Plan {
         final Action action;
@@ -119,21 +123,26 @@ final class NpcAgent {
     private static Plan plain(Action action) { return new Plan(action, null, Tone.PLAIN); }
 
     static boolean needsInterpretation(Plan local) {
-        return local.action != Action.JUMP && local.action != Action.GOODBYE && local.action != Action.HINT;
+        return local.action != Action.JUMP && local.action != Action.GOODBYE;
     }
 
     static String reply(Plan plan, NpcDialogue.Actor character, String objective) {
         String normalized = words(plan.line);
         if (!normalized.isEmpty() && plan.action != Action.OBJECTIVE && plan.action != Action.DIRECTIONS
-                && !normalized.contains("пасхал") && namedEgg(normalized) == null) return plan.line;
+                && !spoilsClue(normalized)) return plan.line;
         return reply(plan.action, plan.tone, character, objective);
+    }
+
+    private static boolean spoilsClue(String normalized) {
+        return CLUE_ACTION.matcher(normalized).find()
+                || (namedEgg(normalized) != null && CLUE_LOCATION.matcher(normalized).find());
     }
 
     static String reply(Action action, Tone tone, NpcDialogue.Actor character, String objective) {
         boolean warm = tone == Tone.WARM;
         switch (action) {
-            case GREET: return warm ? "Привет, Денис. Как дела?" : "Привет.";
-            case INTRODUCE: return "Я " + character.displayName() + ". Часто бываю у Плазы.";
+            case GREET: return warm ? "Привет, Денис. Как дела?" : character.greeting;
+            case INTRODUCE: return "Я " + character.displayName() + ". " + character.routine;
             case DIRECTIONS: return "Мы в Балтийской Жемчужине. Торговый центр стоит у Матисова канала.";
             case OBJECTIVE: return objective.isEmpty() ? "Загляни в задания Дениса." : objective;
             case HELP: return warm ? "Я рядом. Скажи, чем помочь." : "Слушаю. Чем помочь?";
