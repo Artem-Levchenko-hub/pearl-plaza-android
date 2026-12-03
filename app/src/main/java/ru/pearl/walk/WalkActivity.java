@@ -17,6 +17,9 @@ import android.os.Bundle;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.text.InputType;
+import android.text.Layout;
+import android.text.StaticLayout;
+import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.*;
 import android.widget.Button;
@@ -445,9 +448,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         String item=scene.inventory.hasItem()?(scene.inventory.isEquipped()?"Рукопашный бой · убрать клинки":"Приливные клинки · экипировать")
                 :"Пусто · клинки в центральной галерее";
         String mode=scene.territoryMode()?"Захват территорий · включён":"Захват территорий · выключен";
-        boolean online=getPreferences(MODE_PRIVATE).getBoolean("npcRemote",false);
+        SharedPreferences prefs=getPreferences(MODE_PRIVATE);
+        boolean online=prefs.getBoolean("npcRemote",false)&&prefs.getBoolean("npcAgentSpeech",false);
         String voiceMode=voiceEnabled?"Голос рядом · автоматически":"Голос рядом · выключен";
-        String[] options={item,mode,online?"Реплики AITunnel · включены":"Реплики AITunnel · выключены",voiceMode,"Графика","Обновления игры"};
+        String[] options={item,mode,online?"Диалоги AITunnel · включены":"Диалоги AITunnel · выключены",voiceMode,"Графика","Обновления игры"};
         if(scene.birthday.hasTamedMark()){
             options=Arrays.copyOf(options,options.length+1);
             options[options.length-1]=SERYOGA_NOTE_TITLE;
@@ -543,8 +547,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     private void setNpcRemote(boolean enabled){
-        getPreferences(MODE_PRIVATE).edit().putBoolean("npcRemote",enabled).apply();
-        scene.encounters.setRemoteEnabled(active&&enabled);
+        getPreferences(MODE_PRIVATE).edit().putBoolean("npcRemote",enabled)
+                .putBoolean("npcAgentSpeech",enabled).apply();
+        scene.encounters.setRemoteEnabled(active&&enabled,enabled);
     }
 
     private void showNpcSettings(){
@@ -553,9 +558,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         input.setSingleLine(true);
         input.setSaveEnabled(false);
         input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Реплики DeepSeek через AITunnel")
-            .setMessage("По умолчанию персонажи говорят офлайн. AITunnel получает игровое событие и вымышленное имя при включении.\n\n"
-                    + "Оставьте поле пустым, чтобы включить реплики с сохранённым ключом.")
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Диалоги DeepSeek через AITunnel")
+            .setMessage("Подсказки и действия доступны офлайн. При включении онлайн-диалогов AITunnel получает вымышленное имя, игровые сведения и распознанный текст реплик, которым нужно толкование. Распознавание аудио происходит на устройстве.\n\n"
+                    + "Оставь поле пустым, чтобы включить диалоги с сохранённым ключом.")
             .setView(input)
             .setPositiveButton("Сохранить и включить",null)
             .setNeutralButton("Удалить ключ",(d,id)->{
@@ -840,7 +845,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         updates.onResume();
         scene.resetPresentationTime();surface.onResume();active=true;nextVoiceCheck=0;resetInteraction();
         displayManager.registerDisplayListener(this,null);
-        scene.encounters.setRemoteEnabled(getPreferences(MODE_PRIVATE).getBoolean("npcRemote",false));
+        SharedPreferences prefs=getPreferences(MODE_PRIVATE);
+        scene.encounters.setRemoteEnabled(prefs.getBoolean("npcRemote",false),prefs.getBoolean("npcAgentSpeech",false));
         if(Build.VERSION.SDK_INT>=29)stopThermal=ThermalApi29.start(this);
         refreshDisplay();applyProfile();nextFrame();
     }
@@ -1017,6 +1023,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         final Scene scene;
         NpcVoiceInput.Status voiceStatus=NpcVoiceInput.Status.IDLE;
         final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint speechPaint=new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private StaticLayout speechLayout;
+        private String lastSpeech;
+        private int speechWidth;
         final Typeface bold=Typeface.create("sans-serif-medium",Typeface.NORMAL);
         final Typeface plain=Typeface.create("sans-serif",Typeface.NORMAL);
         final Path arrow=new Path();
@@ -1291,22 +1301,24 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             label(c,"Вернуться на старт",x,y+5*d,14*d,0xfff9f5e8,true,true);
         }
         private void drawSpeech(Canvas c,String caption,float w,float h,float d){
-            float maxWidth=Math.min(420*d,w*.58f),center=w*.50f;
-            paint.setTypeface(plain);paint.setTextSize(13*d);
-            int first=paint.breakText(caption,true,maxWidth,null);
-            if(first==0)return;
-            int split=first==caption.length()?first:caption.lastIndexOf(' ',first);
-            if(split<=0)split=first;
-            String line=caption.substring(0,split);
-            String next=caption.substring(split).trim();
-            int nextWidth=paint.breakText(next,true,maxWidth,null);
-            if(nextWidth<next.length())next=next.substring(0,Math.max(0,nextWidth-1))+"…";
-            float second=next.isEmpty()?0:17*d;
-            float width=Math.max(paint.measureText(line),paint.measureText(next))/2+12*d;
-            float y=h-56*d;
-            fill(0xcf252f2f);c.drawRoundRect(center-width,y-19*d-second,center+width,y+5*d,8*d,8*d,paint);
-            label(c,line,center,y-second,13*d,0xfff9f4e6,false,true);
-            if(!next.isEmpty())label(c,next,center,y,13*d,0xfff9f4e6,false,true);
+            int limit=Math.max(1,Math.round(Math.min(420*d,w*.62f)));
+            if(!caption.equals(lastSpeech)||speechWidth!=limit){
+                speechPaint.setTypeface(plain);
+                speechPaint.setTextSize(13*d);
+                speechPaint.setColor(0xfff9f4e6);
+                int width=Math.max(1,Math.min(limit,(int)Math.ceil(speechPaint.measureText(caption))));
+                speechLayout=StaticLayout.Builder.obtain(caption,0,caption.length(),speechPaint,width)
+                        .setAlignment(Layout.Alignment.ALIGN_CENTER).setIncludePad(false).build();
+                lastSpeech=caption;
+                speechWidth=limit;
+            }
+            float left=(w-speechLayout.getWidth())*.5f,bottom=h-54*d,top=bottom-speechLayout.getHeight();
+            fill(0xcf252f2f);
+            c.drawRoundRect(left-12*d,top-7*d,w-left+12*d,bottom+7*d,8*d,8*d,paint);
+            c.save();
+            c.translate(left,top);
+            speechLayout.draw(c);
+            c.restore();
         }
         void move(float x,float y){
             float dx=(x-baseX)/stickRadius,dy=(y-baseY)/stickRadius;

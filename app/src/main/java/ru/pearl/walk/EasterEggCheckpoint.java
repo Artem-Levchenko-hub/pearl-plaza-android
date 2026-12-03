@@ -1,25 +1,49 @@
 package ru.pearl.walk;
 
-/** Debug starts beside optional encounters, with the player still on dry ground. */
+/** Verified starts and local hints for optional encounters. */
 enum EasterEggCheckpoint {
-    CLINIC("Поликлиника", -89.90f, 0f, -246.50f, ClinicConversation.CENTER_X, ClinicConversation.CENTER_Z),
-    HAT_SHOP("Папахи · Плаза, 3-й этаж", -48.32f, HatShop.Y, 419.20f, HatShop.VENDOR_X, HatShop.VENDOR_Z),
-    BOAT("Лодка у Плазы", -49.0787f, -3.65f, 347.17f, -48.77f, 338.10f),
-    ELEPHANT("Слон · школа №547", 421.35f, 0f, 160.40f, SchoolElephant.X, SchoolElephant.Z),
-    CHALK_CIRCLE("Меловой круг · Decathlon", 57.32f, .10f, -237.56f, ChalkCircle.X, ChalkCircle.Z),
-    FISHERMAN("Рыбак у канала", -40.90f, CanalFisherman.Y, 349.55f, CanalFisherman.X, CanalFisherman.Z),
-    POLICE_WINDOW("Отдел полиции · окно", -204.75f, 0f, PoliceWindow.Z, PoliceWindow.X, PoliceWindow.Z),
+    CLINIC("Поликлиника", -89.90f, 0f, -246.50f, ClinicConversation.CENTER_X, ClinicConversation.CENTER_Z,
+            "У поликлиники задержись рядом с медсестрой и прислушайся к её разговору с мужчиной.",
+            "поликлиник", "медсестр"),
+    HAT_SHOP("Папахи · Плаза, 3-й этаж", -48.32f, HatShop.Y, 419.20f, HatShop.VENDOR_X, HatShop.VENDOR_Z,
+            "На третьем этаже Плазы найди стойку с шапками и поговори с продавщицей.",
+            "папах", "шапк", "головной убор"),
+    BOAT("Лодка у Плазы", -49.0787f, -3.65f, 347.17f, -48.77f, 338.10f,
+            "Спустись к каналу у Плазы. Садись в лодку с попутчицей и немного проплыви.",
+            "лодк", "попутчиц", "гребл"),
+    ELEPHANT("Слон · школа №547", 421.35f, 0f, 160.40f, SchoolElephant.X, SchoolElephant.Z,
+            "У школы №547 загляни во двор и подойди к слону.",
+            "слон", "547"),
+    CHALK_CIRCLE("Меловой круг · Decathlon", 57.32f, .10f, -237.56f, ChalkCircle.X, ChalkCircle.Z,
+            "Около Decathlon найди меловой круг. Встань в него и попробуй из него выйти.",
+            "мелов", "декатлон", "decathlon"),
+    FISHERMAN("Рыбак у канала", -40.90f, CanalFisherman.Y, 349.55f, CanalFisherman.X, CanalFisherman.Z,
+            "Спустись на причал Матисова канала у Плазы и поговори с рыбаком.",
+            "рыбак", "рыболов", "удочк"),
+    POLICE_WINDOW("Отдел полиции · окно", -204.75f, 0f, PoliceWindow.Z, PoliceWindow.X, PoliceWindow.Z,
+            "Обойди отдел полиции с востока, подойди к окну и дослушай запись.",
+            "окно полиции", "полици", "полицейск"),
     ROOF_HAY("Прыжок веры · Коновалова", TraversalCheckpoint.ROOF_HAY.x, TraversalCheckpoint.ROOF_HAY.y,
-            TraversalCheckpoint.ROOF_HAY.z, RoofHaySite.ENTRY_X, RoofHaySite.DOOR_Z),
+            TraversalCheckpoint.ROOF_HAY.z, RoofHaySite.ENTRY_X, RoofHaySite.DOOR_Z,
+            "На Коновалова поднимись через подъезд на крышу и прыгни с края в стог сена.",
+            "прыжок веры", "стог", "сено", "коновалов", "крыш"),
     PLAZA_WEB("Прыжок с Плазы · паутина", TraversalCheckpoint.FOOD_COURT.x, TraversalCheckpoint.FOOD_COURT.y,
-            TraversalCheckpoint.FOOD_COURT.z, TraversalCheckpoint.FOOD_COURT.x, FoodCourtGlass.MASK_Z);
+            TraversalCheckpoint.FOOD_COURT.z, TraversalCheckpoint.FOOD_COURT.x, FoodCourtGlass.MASK_Z,
+            "На фудкорте третьего этажа Плазы выбей стекло и прыгни через проём.",
+            "прыжок с плазы", "паутин", "фудкорт", "стекло фудкорта");
 
-    final String label;
+    final String label, hint;
+    final String[] aliases;
+    final EasterEggProgress.Egg egg;
     final float x, y, z;
     private final float heading;
 
-    EasterEggCheckpoint(String label, float x, float y, float z, float focusX, float focusZ) {
+    EasterEggCheckpoint(String label, float x, float y, float z, float focusX, float focusZ,
+                        String hint, String... aliases) {
         this.label = label;
+        this.hint = hint;
+        this.aliases = aliases;
+        egg = EasterEggProgress.Egg.valueOf(name());
         this.x = x;
         this.y = y;
         this.z = z;

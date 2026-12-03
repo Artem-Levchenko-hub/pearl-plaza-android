@@ -206,11 +206,11 @@ final class NpcVehicleCheck {
         require(Math.abs(walker.x - x) > .60f, "the street NPC resumed its original itinerary");
     }
 
-    private static void storyMovementResumes() {
+    private static void storyMovementResumes() throws Exception {
         Fixture f = new Fixture();
         NpcSystem.Actor mark = f.place(NpcSystem.Kind.STORY, 0f, 0f);
         mark.storyDog = true;
-        Runner runner = new Runner();
+        Runner runner = new Runner(new World(new android.content.Context()));
         runner.x = 24f;
         runner.z = 18f;
         f.fast();

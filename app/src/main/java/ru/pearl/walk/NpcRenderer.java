@@ -759,6 +759,35 @@ final class NpcRenderer {
         pose[28] = width;
         pose[29] = height;
         rotation(30, gesturing ? a.lookYaw + .13f * rock : a.lookYaw);
+        float jumpTime = a.conversationPoseTime();
+        if (Float.isFinite(jumpTime)) conversationJumpPose(jumpTime);
+    }
+
+    private void conversationJumpPose(float time) {
+        float load = time < 0f ? easeJump(1f + time) : 1f - easeJump(time / .22f);
+        float air = time > 0f && time < 1f ? (float) Math.sin(PI * time) : 0f;
+        float catchFloor = time > 1f ? (float) Math.sin(PI * (time - 1f)) : 0f;
+        float flex = load + .56f * catchFloor;
+        float drop = .16f * flex + .041f * air;
+        pose[5] += drop;
+        offsetRotation(6, -.29f * flex + .084f * air);
+        float vertical = HIP - ANKLE - pose[5] - .074f * air * air;
+        solveLimb(8, .035f * flex + .057f * air, vertical, HIP - KNEE, KNEE - ANKLE, 1f);
+        solveLimb(12, -.030f * flex + .027f * air, vertical, HIP - KNEE, KNEE - ANKLE, 1f);
+        float reach = -.46f * load + .94f * air + .27f * catchFloor;
+        offsetRotation(16, .90f * reach);
+        offsetRotation(18, .92f * reach + .26f * air + .16f * catchFloor);
+        offsetRotation(20, reach);
+        offsetRotation(22, reach + .31f * air + .19f * catchFloor);
+    }
+
+    private void offsetRotation(int at, float angle) {
+        rotation(at, (float) Math.atan2(pose[at + 1], pose[at]) + angle);
+    }
+
+    private static float easeJump(float t) {
+        t = unit(t);
+        return t * t * (3f - 2f * t);
     }
 
     private void setBicyclePose(RideSystem.Vehicle bicycle, World world, Style style) {

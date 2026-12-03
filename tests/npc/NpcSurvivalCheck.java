@@ -246,17 +246,16 @@ final class NpcSurvivalCheck {
             map.wall = false;
             String privateMarker = "МЕТКА_ТОЛЬКО_В_ТЕСТЕ";
             check(encounters.hearPlayer(0f, 0f, 0f, "Привет " + privateMarker)
-                    && !encounters.hearPlayer(0f, 0f, 0f, "Повтор"), "one locally classified utterance populates a bounded queue");
+                    && !encounters.hearPlayer(0f, 0f, 0f, "Повтор"), "a pending turn rejects a duplicate utterance");
             List<String> captions = new ArrayList<>();
             for (int frame = 0; frame < 100; frame++) {
                 encounters.update(STEP, 0f, 0f, 0f, 0f, true, false);
                 NpcEncounters.Speech line = encounters.speech();
                 if (line != null && !captions.contains(line.caption)) captions.add(line.caption);
             }
-            check(captions.size() == 2 && captions.get(0).startsWith("Мира") && captions.get(1).startsWith("Лев")
-                    && captions.get(0).endsWith("Привет.") && captions.get(1).endsWith("Здравствуй.")
+            check(captions.size() == 1 && captions.get(0).startsWith("Мира") && captions.get(0).endsWith("Привет.")
                     && !captions.toString().contains(privateMarker) && clockReads.get() == idleReads && requests.get() == 0,
-                    "nearer and farther listeners answer with different local lines and no network requests");
+                    "only the addressed NPC gives the local reply even with ambient online replies enabled");
         }
     }
 

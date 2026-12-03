@@ -236,7 +236,8 @@ final class Scene implements GLSurfaceView.Renderer {
         streetMelee=this::streetPunch;
         couriers=new CourierTerritories(w,npcs,rides,npcGround);
         npcKeys=new NpcKeyStore(c);
-        encounters=new NpcEncounters(npcs,new NpcDialogue(npcKeys),this::npcLineClear);
+        encounters=new NpcEncounters(npcs,new NpcDialogue(npcKeys),this::npcLineClear,
+                easterEggs,()->birthday.stage().objective);
         clinic=new ClinicConversation(npcs);
         elephant=new SchoolElephant(world);
         chalkCircle=new ChalkCircle(world);

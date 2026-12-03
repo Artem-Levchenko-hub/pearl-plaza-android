@@ -9,6 +9,7 @@ final class NpcSystem {
     enum Kind { HUMAN, RIVAL, STORY }
     enum State { PAUSE, TURN, WALK, STARTLED, RETREAT, HOLD, LURK, ALERT, CHASE, SEARCH, RETURN, WINDUP, RECOVERY, STAGGER, FALL, DOWN }
     enum Cue { NONE, BUMP, STARTLE, RETREAT, FLEE, WARN, SHELTER, RECOVER }
+    private enum ConversationJump { NONE, PREPARE, FLIGHT, LANDING }
 
     interface Environment {
         float floor(float x, float z);
@@ -77,6 +78,11 @@ final class NpcSystem {
     private static final float SURVIVOR_SIGHT = 7.5f;
     private static final float CLEAR_DELAY = 2.6f;
     private static final float STARTLE_SECONDS = .24f;
+    private static final float CONVERSATION_RANGE = 5f, CONVERSATION_LINGER = .24f;
+    private static final float JUMP_PREPARATION = .16f, JUMP_RECOVERY = .22f;
+    private static final float JUMP_SPEED = 3.15f, JUMP_GRAVITY = 10f;
+    private static final float JUMP_HEIGHT = .5f * JUMP_SPEED * JUMP_SPEED / JUMP_GRAVITY;
+    private static final float JUMP_FLIGHT = 2f * JUMP_SPEED / JUMP_GRAVITY;
     private static final float[] ESCAPE_ANGLES = {0f, .62f, -.62f, 1.13f, -1.13f, 1.57f, -1.57f};
     private static final float[] ESCAPE_RANGES = {4.2f, 2.4f, 1.12f};
     private static final float[] BACKSTEP_RANGES = {1.12f, .67f};
@@ -115,12 +121,25 @@ final class NpcSystem {
         private float blockedX, blockedZ;
         private StreetRoute street;
         private int streetTarget, streetDirection;
+        private float conversationTime, conversationX, conversationZ;
+        private ConversationJump conversationJump = ConversationJump.NONE;
+        private float jumpAge, jumpFloor, jumpVelocity;
 
         boolean livingHuman() { return id >= 0 && kind == Kind.HUMAN && health > 0; }
 
         boolean readyToTalk() {
             return livingHuman() && !reactingToImpact() && dangerId < 0
                     && state != State.STARTLED && state != State.RETREAT && state != State.HOLD;
+        }
+
+        /** -1 to 0 loads the jump, 0 to 1 is flight, and 1 to 2 is the landing pose. */
+        float conversationPoseTime() {
+            switch (conversationJump) {
+                case PREPARE: return -1f + jumpAge / JUMP_PREPARATION;
+                case FLIGHT: return clampUnit(jumpAge / JUMP_FLIGHT);
+                case LANDING: return 1f + jumpAge / JUMP_RECOVERY;
+                default: return Float.NaN;
+            }
         }
 
         int health() { return health; }
@@ -284,6 +303,7 @@ final class NpcSystem {
         slot.fallExtent = 1f;
         slot.vehicleDuration = 0f;
         slot.vehicleReturning = false;
+        stopConversationMotion(slot);
         slot.startle = slot.guard = slot.dangerMissing = slot.attackPose = 0f;
         slot.storyDance = slot.storyCrouch = slot.storyCheer = slot.storyGrapple = 0f;
         slot.storySpectator = -1;
@@ -398,6 +418,64 @@ final class NpcSystem {
             a.unseen = a.senseIn = 0f;
             alert(a);
         }
+    }
+
+    /** Renew this while a local conversation is usable. The original patrol resumes when it expires. */
+    void focusConversation(Actor actor, float heroX, float heroZ) {
+        if (actor == null || !canConverseMotion(actor) || find(actor.id) != actor ||
+                !finite(heroX) || !finite(heroZ) ||
+                distance2(actor.x, actor.z, heroX, heroZ) > CONVERSATION_RANGE * CONVERSATION_RANGE) return;
+        actor.conversationX = heroX;
+        actor.conversationZ = heroZ;
+        actor.conversationTime = CONVERSATION_LINGER;
+        actor.speed = 0f;
+    }
+
+    /** Start one stationary jump after the dialogue accepts the request on the simulation thread. */
+    boolean jumpForConversation(Actor actor) {
+        if (actor == null || !canConverseMotion(actor) || actor.conversationTime <= 0f ||
+                actor.conversationJump != ConversationJump.NONE || find(actor.id) != actor || actor.speed > .22f)
+            return false;
+        float floor = openJumpFloor(actor);
+        if (!finite(floor)) return false;
+        actor.jumpFloor = floor;
+        actor.jumpAge = 0f;
+        actor.conversationJump = ConversationJump.PREPARE;
+        return true;
+    }
+
+    private static boolean canConverseMotion(Actor actor) {
+        return actor.readyToTalk() && !actor.onBicycle && !actor.storyOnMark && !actor.storyAsleep &&
+                !actor.vehicleReturning && actor.fall == 0f && actor.kneel == 0f &&
+                (actor.ragdoll == null || !actor.ragdoll.active());
+    }
+
+    private float openJumpFloor(Actor actor) {
+        // The usual periodic scan would otherwise leave a short window for a newly arrived threat.
+        actor.senseIn = 0f;
+        senseDanger(actor, 0f);
+        if (!canConverseMotion(actor)) return Float.NaN;
+        float x = actor.x, z = actor.z;
+        float floor = environment.bodyFloor(x, z, actor.y + .04f, RADIUS);
+        if (!finite(floor) || Math.abs(actor.y - floor) > .025f || !canOccupy(x, z, RADIUS, floor) ||
+                occupied(actor, x, floor, z, RADIUS)) return Float.NaN;
+        for (int sample = 0; sample <= 4; sample++) {
+            if (!jumpVolumeClear(actor, floor + JUMP_HEIGHT * sample / 4f)) return Float.NaN;
+        }
+        return floor;
+    }
+
+    private boolean jumpVolumeClear(Actor actor, float sole) {
+        float x = actor.x, z = actor.z;
+        return environment.bodyClear(x, sole + .33f, z, .29f) &&
+                environment.bodyClear(x, sole + 1.04f, z, .43f) &&
+                environment.bodyClear(x, sole + 1.69f, z, .22f);
+    }
+
+    private static void stopConversationMotion(Actor actor) {
+        actor.conversationTime = 0f;
+        actor.conversationJump = ConversationJump.NONE;
+        actor.jumpAge = actor.jumpVelocity = 0f;
     }
 
     /** A close encounter with the player is secondary to a survivor's own danger response. */
@@ -669,15 +747,19 @@ final class NpcSystem {
     }
 
     private void beginImpact(Actor a, float nx, float nz, float tangent, float strength, boolean player) {
+        boolean jumping = a.conversationJump == ConversationJump.FLIGHT;
+        float support = jumping ? a.jumpFloor : a.y;
+        float rise = jumping ? a.jumpVelocity : 0f;
+        stopConversationMotion(a);
         float side = Math.max(-8f, Math.min(8f, tangent)) * (.11f + .12f * strength);
         float push = player ? .32f + 3.52f * strength : .62f + 3.55f * strength;
         float scale = a.storyDog ? .72f : 1f;
         a.vehicleVX = (nx * push - nz * side) * scale;
         a.vehicleVZ = (nz * push + nx * side) * scale;
-        a.vehicleVY = (player ? 2.62f : 3.65f) * clampUnit((strength - .37f) / .63f) * scale;
+        a.vehicleVY = rise + (player ? 2.62f : 3.65f) * clampUnit((strength - .37f) / .63f) * scale;
         a.vehicleAge = 0f;
         a.vehicleDuration = .49f + .86f * strength;
-        a.vehicleFloor = a.y;
+        a.vehicleFloor = support;
         if (!a.vehicleReturning) {
             a.vehicleAnchorX = a.x;
             a.vehicleAnchorZ = a.z;
@@ -935,6 +1017,7 @@ final class NpcSystem {
             glance = scan * Math.max(-1.15f, Math.min(1.15f, offset));
         }
         a.lookYaw = approach(a.lookYaw, glance, 3.8f * dt);
+        if (tickConversationMotion(a, dt)) return;
 
         switch (a.state) {
             case STARTLED:
@@ -985,6 +1068,65 @@ final class NpcSystem {
             default:
                 break;
         }
+    }
+
+    private boolean tickConversationMotion(Actor a, float dt) {
+        if (a.conversationJump == ConversationJump.NONE && a.conversationTime <= 0f) return false;
+        boolean calm = canConverseMotion(a);
+        a.conversationTime = calm ? Math.max(0f, a.conversationTime - dt) : 0f;
+        boolean listening = a.conversationTime > 0f;
+        if (listening && distance2(a.x, a.z, a.conversationX, a.conversationZ) > .035f * .035f)
+            turn(a, bearing(a.conversationX - a.x, a.conversationZ - a.z), 5.1f * dt);
+
+        // Once in the air, preserve momentum even when a threat takes over the dialogue.
+        if (!calm && a.conversationJump != ConversationJump.FLIGHT) {
+            stopConversationMotion(a);
+            return false;
+        }
+        if (a.conversationJump == ConversationJump.PREPARE) {
+            a.jumpAge += dt;
+            a.speed = 0f;
+            if (a.jumpAge < JUMP_PREPARATION) return true;
+            float floor = openJumpFloor(a);
+            if (!finite(floor)) {
+                a.conversationJump = ConversationJump.NONE;
+                return canConverseMotion(a) && listening;
+            }
+            dt = a.jumpAge - JUMP_PREPARATION;
+            a.jumpAge = 0f;
+            a.y = a.jumpFloor = floor;
+            a.jumpVelocity = JUMP_SPEED;
+            a.conversationJump = ConversationJump.FLIGHT;
+            if (dt <= 0f) return true;
+        }
+        if (a.conversationJump == ConversationJump.FLIGHT) {
+            a.speed = 0f;
+            advanceConversationFlight(a, dt);
+            return true;
+        }
+        if (a.conversationJump == ConversationJump.LANDING) {
+            a.jumpAge += dt;
+            a.speed = 0f;
+            if (a.jumpAge < JUMP_RECOVERY) return true;
+            a.conversationJump = ConversationJump.NONE;
+        }
+        if (listening) a.speed = 0f;
+        return listening;
+    }
+
+    private void advanceConversationFlight(Actor a, float dt) {
+        a.jumpAge += dt;
+        float next = a.y + (a.jumpVelocity - .5f * JUMP_GRAVITY * dt) * dt;
+        if (next > a.y && !jumpVolumeClear(a, next)) {
+            a.jumpVelocity = 0f;
+            return;
+        }
+        a.jumpVelocity -= JUMP_GRAVITY * dt;
+        if (next <= a.jumpFloor) {
+            a.y = a.jumpFloor;
+            a.jumpAge = a.jumpVelocity = 0f;
+            a.conversationJump = ConversationJump.LANDING;
+        } else a.y = next;
     }
 
     private void senseDanger(Actor a, float dt) {
@@ -1512,6 +1654,8 @@ final class NpcSystem {
     private void hurtHuman(Actor a, Actor attacker) {
         a.health = Math.max(0, a.health - RIVAL_DAMAGE);
         if (a.health == 0) {
+            if (a.conversationJump == ConversationJump.FLIGHT) a.y = a.jumpFloor;
+            stopConversationMotion(a);
             setImpact(a, attacker.x, attacker.z);
             beginFall(a);
             return;
