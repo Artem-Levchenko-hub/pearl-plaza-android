@@ -26,7 +26,7 @@ final class NpcSystem {
         void hit(int amount, float attackerX, float attackerZ);
     }
 
-    static final int MAX_HUMANS = 12;
+    static final int MAX_HUMANS = 13;
     static final int STREET_APPEARANCE = 8, STREET_MODELS = 6;
     private static final int MAX_STREET = 8;
     private static final float STREET_NEAR = 12f, STREET_FAR = 60f, STREET_REMOVE = 80f;
@@ -83,6 +83,14 @@ final class NpcSystem {
     private static final float JUMP_SPEED = 3.15f, JUMP_GRAVITY = 10f;
     private static final float JUMP_HEIGHT = .5f * JUMP_SPEED * JUMP_SPEED / JUMP_GRAVITY;
     private static final float JUMP_FLIGHT = 2f * JUMP_SPEED / JUMP_GRAVITY;
+    private static final float MANTLE_REACH = 1.30f, DESCENT_LIMIT = 1.25f;
+    private static final float DESCENT_SPEED = 2.55f, DESCENT_LOAD = .14f, LINK_SAMPLE = 1f / 90f;
+    // The stone bench west of Pearl Plaza's south entrance. The return leg goes around the sign.
+    private static final float[] BENCH_WALK = {
+            -69.80f, 465.925f, -66.08f, 465.925f, -64.94f, 465.925f,
+            -63.74f, 465.925f, -62.45f, 465.925f, -62.45f, 469.25f,
+            -69.80f, 469.25f, -69.80f, 465.925f
+    };
     private static final float[] ESCAPE_ANGLES = {0f, .62f, -.62f, 1.13f, -1.13f, 1.57f, -1.57f};
     private static final float[] ESCAPE_RANGES = {4.2f, 2.4f, 1.12f};
     private static final float[] BACKSTEP_RANGES = {1.12f, .67f};
@@ -124,11 +132,13 @@ final class NpcSystem {
         private float conversationTime, conversationX, conversationZ;
         private ConversationJump conversationJump = ConversationJump.NONE;
         private float jumpAge, jumpFloor, jumpVelocity;
+        private HeightMove heightMove;
+        private float descentRecovery;
 
         boolean livingHuman() { return id >= 0 && kind == Kind.HUMAN && health > 0; }
 
         boolean readyToTalk() {
-            return livingHuman() && !reactingToImpact() && dangerId < 0
+            return livingHuman() && !reactingToImpact() && dangerId < 0 && heightMove == null && descentRecovery == 0f
                     && state != State.STARTLED && state != State.RETREAT && state != State.HOLD;
         }
 
@@ -140,6 +150,19 @@ final class NpcSystem {
                 case LANDING: return 1f + jumpAge / JUMP_RECOVERY;
                 default: return Float.NaN;
             }
+        }
+
+        float mantlePoseTime() {
+            return heightMove != null && !heightMove.drop ? heightMove.time / heightMove.duration : Float.NaN;
+        }
+
+        float descentPoseTime() {
+            if (heightMove != null && heightMove.drop) {
+                if (heightMove.time < heightMove.load) return -1f + heightMove.time / heightMove.load;
+                float elapsed = (heightMove.time - heightMove.load) / heightMove.airDuration;
+                return heightMove.poseStart + (1f - heightMove.poseStart) * elapsed;
+            }
+            return descentRecovery > 0f ? 2f - descentRecovery / JUMP_RECOVERY : Float.NaN;
         }
 
         int health() { return health; }
@@ -161,13 +184,24 @@ final class NpcSystem {
     /** A dry footway clipped to the space between buildings, roads and water. */
     private static final class StreetRoute {
         final float[] points;
-        final int appearance, seed;
+        final int appearance, seed, heightLinks;
         final float x, z;
         int actor = -1;
 
         StreetRoute(float[] points, int index) {
+            this(points, index, 0);
+        }
+
+        StreetRoute(float[] points, int index, int heightLinks) {
             this.points = points;
+            this.heightLinks = heightLinks;
             appearance = STREET_APPEARANCE + index % STREET_MODELS;
+            if (heightLinks != 0) {
+                seed = 0;
+                x = points[0];
+                z = points[1];
+                return;
+            }
             float longest = -1f;
             int edge = 0;
             for (int i = 0; i < points.length - 2; i += 2) {
@@ -183,6 +217,8 @@ final class NpcSystem {
             z = points[edge+1] + fraction * (points[edge+3] - points[edge+1]);
         }
 
+        boolean hasHeightLink(int target) { return (heightLinks & 1 << (target / 2)) != 0; }
+
         boolean contains(float x, float z) {
             for (int i = 0; i < points.length - 2; i += 2) {
                 float ax = points[i], az = points[i+1];
@@ -193,6 +229,61 @@ final class NpcSystem {
             }
             return false;
         }
+    }
+
+    /** A checked link between two supports. Only the downward link is ballistic. */
+    private static final class HeightMove {
+        final float startX, startY, startZ, endX, endY, endZ, duration, airDuration;
+        final float load, launchSpeed, poseStart;
+        final boolean drop, reachesDestination;
+        float time;
+        boolean backingOut;
+
+        HeightMove(Actor a, float endX, float endY, float endZ) {
+            this(a, endX, endY, endZ, endY < a.y, DESCENT_LOAD, DESCENT_SPEED, 0f, true);
+        }
+
+        HeightMove(Actor a, float endX, float endY, float endZ, boolean drop,
+                   float load, float launchSpeed, float poseStart, boolean reachesDestination) {
+            startX = a.x;
+            startY = a.y;
+            startZ = a.z;
+            this.endX = endX;
+            this.endY = endY;
+            this.endZ = endZ;
+            this.drop = drop;
+            this.load = load;
+            this.launchSpeed = launchSpeed;
+            this.poseStart = poseStart;
+            this.reachesDestination = reachesDestination;
+            airDuration = drop
+                    ? (launchSpeed + (float) Math.sqrt(launchSpeed * launchSpeed +
+                    2f * JUMP_GRAVITY * (startY - endY))) / JUMP_GRAVITY
+                    : 0f;
+            duration = drop ? load + airDuration : Math.max(1.20f, (endY - startY) * 1.65f);
+        }
+
+        float travel(float t) {
+            float progress = clampUnit(t / duration);
+            return drop ? clampUnit((t - load) / airDuration)
+                    : smooth(clampUnit((progress - .39f) / .49f));
+        }
+
+        float height(float t) {
+            if (t >= duration) return endY;
+            if (drop) {
+                float airTime = Math.max(0f, t - load);
+                return startY + (launchSpeed - .5f * JUMP_GRAVITY * airTime) * airTime;
+            }
+            float progress = t / duration;
+            float lift = smooth(clampUnit((progress - .09f) / .30f));
+            float settle = smooth(clampUnit((progress - .85f) / .15f));
+            return startY + (endY + .065f - startY) * lift - .065f * settle;
+        }
+
+        float x(float t) { return startX + (endX - startX) * travel(t); }
+        float z(float t) { return startZ + (endZ - startZ) * travel(t); }
+        float verticalSpeed() { return launchSpeed - JUMP_GRAVITY * (time - load); }
     }
 
     private final Environment environment;
@@ -206,6 +297,7 @@ final class NpcSystem {
     private float noiseX, noiseY, noiseZ, noiseRadius, noiseTime;
     private boolean previousHero, previousGrounded;
     private StreetRoute[] streets = new StreetRoute[0];
+    private StreetRoute benchRoute;
     private float streetRefresh;
 
     NpcSystem(Environment environment) {
@@ -257,6 +349,7 @@ final class NpcSystem {
             a.street = null;
         }
         streets = routes;
+        benchRoute = new StreetRoute(BENCH_WALK, 2, (1 << 2) | (1 << 4));
         streetRefresh = 0f;
     }
 
@@ -303,6 +396,8 @@ final class NpcSystem {
         slot.fallExtent = 1f;
         slot.vehicleDuration = 0f;
         slot.vehicleReturning = false;
+        slot.heightMove = null;
+        slot.descentRecovery = 0f;
         stopConversationMotion(slot);
         slot.startle = slot.guard = slot.dangerMissing = slot.attackPose = 0f;
         slot.storyDance = slot.storyCrouch = slot.storyCheer = slot.storyGrapple = 0f;
@@ -466,7 +561,10 @@ final class NpcSystem {
     }
 
     private boolean jumpVolumeClear(Actor actor, float sole) {
-        float x = actor.x, z = actor.z;
+        return bodyVolumeClear(actor.x, sole, actor.z);
+    }
+
+    private boolean bodyVolumeClear(float x, float sole, float z) {
         return environment.bodyClear(x, sole + .33f, z, .29f) &&
                 environment.bodyClear(x, sole + 1.04f, z, .43f) &&
                 environment.bodyClear(x, sole + 1.69f, z, .22f);
@@ -748,8 +846,16 @@ final class NpcSystem {
 
     private void beginImpact(Actor a, float nx, float nz, float tangent, float strength, boolean player) {
         boolean jumping = a.conversationJump == ConversationJump.FLIGHT;
+        HeightMove link = a.heightMove;
         float support = jumping ? a.jumpFloor : a.y;
         float rise = jumping ? a.jumpVelocity : 0f;
+        if (link != null) {
+            support = environment.bodyFloor(a.x, a.z, a.y + .04f, 0f);
+            if (!finite(support) || support > a.y + .04f) support = Math.min(link.startY, link.endY);
+            if (link.drop && link.time > link.load) rise = link.verticalSpeed();
+            a.heightMove = null;
+        }
+        a.descentRecovery = 0f;
         stopConversationMotion(a);
         float side = Math.max(-8f, Math.min(8f, tangent)) * (.11f + .12f * strength);
         float push = player ? .32f + 3.52f * strength : .62f + 3.55f * strength;
@@ -951,9 +1057,13 @@ final class NpcSystem {
             if (!a.reactingToImpact() && distance2(heroX, heroZ, a.x, a.z) > STREET_REMOVE * STREET_REMOVE) {
                 a.street.actor = a.id = -1;
                 a.street = null;
-            } else count++;
+            } else if (a.street != benchRoute) count++;
         }
         streetRefresh = count >= MAX_STREET ? .55f : .17f;
+        if (benchRoute.actor < 0) {
+            float distance = distance2(heroX, heroZ, benchRoute.x, benchRoute.z);
+            if (distance >= 8f * 8f && distance <= 42f * 42f) spawnStreet(benchRoute, 2, 1);
+        }
         if (count >= MAX_STREET) return;
         StreetRoute choice = null;
         float best = Float.POSITIVE_INFINITY;
@@ -972,6 +1082,10 @@ final class NpcSystem {
         if (choice == null) return;
         int direction = (nextId & 1) == 0 ? 1 : -1;
         int target = choice.seed + (direction > 0 ? 2 : 0);
+        spawnStreet(choice, target, direction);
+    }
+
+    private void spawnStreet(StreetRoute choice, int target, int direction) {
         float heading = bearing(choice.points[target] - choice.x, choice.points[target+1] - choice.z);
         int actorId = spawn(Kind.HUMAN, choice.x, choice.z, heading, choice.appearance);
         if (actorId < 0) return;
@@ -1007,6 +1121,7 @@ final class NpcSystem {
 
     private void tickHuman(Actor a, float dt, float heroX, float heroY, float heroZ) {
         senseDanger(a, dt);
+        a.descentRecovery = Math.max(0f, a.descentRecovery - dt);
         float alert = a.state == State.STARTLED || a.state == State.RETREAT || a.state == State.HOLD ? a.alarm : 0f;
         a.guard = approach(a.guard, a.sheltered ? alert * .56f : alert, (alert > a.guard ? 6f : 1.8f) * dt);
         a.startle = approach(a.startle, 0f, 4.9f * dt);
@@ -1017,7 +1132,15 @@ final class NpcSystem {
             glance = scan * Math.max(-1.15f, Math.min(1.15f, offset));
         }
         a.lookYaw = approach(a.lookYaw, glance, 3.8f * dt);
+        if (a.heightMove != null) {
+            tickHeightMove(a, dt, heroX, heroY, heroZ);
+            return;
+        }
         if (tickConversationMotion(a, dt)) return;
+        if (a.street != null && a.street.heightLinks != 0 && a.readyToTalk() && a.state != State.RETURN) {
+            followHeightRoute(a, dt, heroX, heroY, heroZ);
+            return;
+        }
 
         switch (a.state) {
             case STARTLED:
@@ -1067,6 +1190,125 @@ final class NpcSystem {
                 break;
             default:
                 break;
+        }
+    }
+
+    private void followHeightRoute(Actor a, float dt, float heroX, float heroY, float heroZ) {
+        if (a.state == State.PAUSE && (a.timer -= dt) > 0f) return;
+        int target = a.streetTarget;
+        boolean link = a.street.hasHeightLink(target);
+        int walkTo = link ? target - 2 : target;
+        float[] points = a.street.points;
+        float dx = points[walkTo] - a.x, dz = points[walkTo + 1] - a.z;
+        float distance = (float) Math.hypot(dx, dz);
+        if (distance <= GOAL_TOLERANCE) {
+            if (!link) {
+                advanceHeightRoute(a);
+                pause(a, .10f);
+            } else if (turn(a, bearing(points[target] - a.x, points[target + 1] - a.z), 2.8f * dt) <= .04f) {
+                a.heightMove = planHeightMove(a, points[target], points[target + 1], heroX, heroY, heroZ);
+                pause(a, a.heightMove == null ? .65f : 0f);
+            }
+            return;
+        }
+        float direction = bearing(dx, dz);
+        a.state = State.TURN;
+        if (turn(a, direction, 2.8f * dt) > .12f) {
+            a.speed = 0f;
+            return;
+        }
+        a.state = State.WALK;
+        if (!advance(a, dt, Math.min(1.25f, .25f + 1.6f * distance), distance, direction, heroX, heroY, heroZ))
+            pause(a, .40f);
+    }
+
+    private static void advanceHeightRoute(Actor a) {
+        a.streetTarget = a.streetTarget == a.street.points.length - 2 ? 2 : a.streetTarget + 2;
+    }
+
+    private HeightMove planHeightMove(Actor a, float x, float z, float heroX, float heroY, float heroZ) {
+        float y = environment.bodyFloor(x, z, a.y + MANTLE_REACH + .025f, 0f);
+        float rise = y - a.y;
+        if (!finite(y) || rise > MANTLE_REACH || rise < -DESCENT_LIMIT || Math.abs(rise) < .34f ||
+                !stableSupport(a.x, a.y, a.z) || !stableSupport(x, y, z)) return null;
+        HeightMove motion = new HeightMove(a, x, y, z);
+        return clearHeightMove(a, motion, heroX, heroY, heroZ) ? motion : null;
+    }
+
+    private boolean clearHeightMove(Actor a, HeightMove motion, float heroX, float heroY, float heroZ) {
+        if (!finite(motion.duration) || motion.duration <= 0f) return false;
+        float x = motion.endX, z = motion.endZ;
+        float distance = (float) Math.hypot(x - a.x, z - a.z);
+        if (distance > (motion.drop ? motion.airDuration * 2.8f : 1.35f)) return false;
+        int probes = (int) Math.ceil(motion.duration / LINK_SAMPLE);
+        for (int i = 0; i <= probes; i++) {
+            if (!heightMoveClear(a, motion, motion.duration * i / probes, heroX, heroY, heroZ)) return false;
+        }
+        return true;
+    }
+
+    /** Brake over a nearby clear support while keeping the existing vertical velocity. */
+    private HeightMove brakeDescent(Actor a, HeightMove motion, float heroX, float heroY, float heroZ) {
+        float forwardX = sine(a.heading), forwardZ = -cosine(a.heading);
+        float speed = motion.verticalSpeed(), pose = a.descentPoseTime();
+        for (int i = 0; i < 5; i++) {
+            float distance = i == 0 ? 0f : i < 3 ? .38f : .24f;
+            float sign = (i & 1) == 0 ? -1f : 1f;
+            float x = a.x + distance * sign * (i < 3 ? forwardZ : forwardX);
+            float z = a.z + distance * sign * (i < 3 ? -forwardX : forwardZ);
+            float y = environment.bodyFloor(x, z, a.y + .025f, 0f);
+            if (!finite(y) || y > a.y || a.y - y > DESCENT_LIMIT + .35f || !stableSupport(x, y, z)) continue;
+            boolean landedBelow = closeLevel(y, motion.endY) && motion.reachesDestination;
+            HeightMove landing = new HeightMove(a, x, y, z, true, 0f, speed, pose, landedBelow);
+            if (clearHeightMove(a, landing, heroX, heroY, heroZ)) return landing;
+        }
+        return null;
+    }
+
+    private boolean stableSupport(float x, float y, float z) {
+        float inset = .16f, ceiling = y + .025f;
+        return canOccupy(x, z, RADIUS, y) && closeLevel(environment.bodyFloor(x, z, ceiling, 0f), y)
+                && closeLevel(environment.bodyFloor(x - inset, z, ceiling, 0f), y)
+                && closeLevel(environment.bodyFloor(x + inset, z, ceiling, 0f), y)
+                && closeLevel(environment.bodyFloor(x, z - inset, ceiling, 0f), y)
+                && closeLevel(environment.bodyFloor(x, z + inset, ceiling, 0f), y);
+    }
+
+    private static boolean closeLevel(float actual, float desired) { return Math.abs(actual - desired) <= .035f; }
+
+    private boolean heightMoveClear(Actor a, HeightMove motion, float t, float heroX, float heroY, float heroZ) {
+        float x = motion.x(t), y = motion.height(t), z = motion.z(t);
+        return bodyVolumeClear(x, y, z) && !occupied(a, x, y, z, RADIUS)
+                && !(Math.abs(y - heroY) < 1.45f && distance2(x, z, heroX, heroZ) < .61f * .61f);
+    }
+
+    private void tickHeightMove(Actor a, float dt, float heroX, float heroY, float heroZ) {
+        HeightMove motion = a.heightMove;
+        int count = (int) Math.ceil(dt / LINK_SAMPLE);
+        float slice = dt / count;
+        for (int i = 0; i < count; i++) {
+            float next = motion.backingOut ? Math.max(0f, motion.time - slice)
+                    : Math.min(motion.duration, motion.time + slice);
+            if (!heightMoveClear(a, motion, next, heroX, heroY, heroZ)) {
+                if (motion.drop && (motion.time > motion.load || motion.load == 0f)) {
+                    HeightMove landing = brakeDescent(a, motion, heroX, heroY, heroZ);
+                    if (landing != null) a.heightMove = landing;
+                    return;
+                }
+                motion.backingOut = true;
+                return;
+            }
+            a.x = motion.x(next);
+            a.y = motion.height(next);
+            a.z = motion.z(next);
+            motion.time = next;
+            if (next == 0f || next == motion.duration) {
+                a.heightMove = null;
+                if (next > 0f && motion.reachesDestination) advanceHeightRoute(a);
+                if (a.readyToTalk()) pause(a, next > 0f ? .42f : .65f);
+                if (next > 0f && motion.drop) a.descentRecovery = JUMP_RECOVERY;
+                return;
+            }
         }
     }
 
@@ -1655,7 +1897,13 @@ final class NpcSystem {
         a.health = Math.max(0, a.health - RIVAL_DAMAGE);
         if (a.health == 0) {
             if (a.conversationJump == ConversationJump.FLIGHT) a.y = a.jumpFloor;
+            if (a.heightMove != null) {
+                float support = environment.bodyFloor(a.x, a.z, a.y + .04f, 0f);
+                if (finite(support) && support <= a.y + .04f) a.y = support;
+                a.heightMove = null;
+            }
             stopConversationMotion(a);
+            a.descentRecovery = 0f;
             setImpact(a, attacker.x, attacker.z);
             beginFall(a);
             return;

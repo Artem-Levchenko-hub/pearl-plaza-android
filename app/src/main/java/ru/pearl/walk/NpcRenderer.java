@@ -761,6 +761,33 @@ final class NpcRenderer {
         rotation(30, gesturing ? a.lookYaw + .13f * rock : a.lookYaw);
         float jumpTime = a.conversationPoseTime();
         if (Float.isFinite(jumpTime)) conversationJumpPose(jumpTime);
+        float mantleTime = a.mantlePoseTime();
+        if (Float.isFinite(mantleTime)) mantlePose(mantleTime);
+        float descentTime = a.descentPoseTime();
+        if (Float.isFinite(descentTime)) descentPose(descentTime);
+    }
+
+    private void mantlePose(float time) {
+        float brace = easeJump(time / .16f) * (1f - easeJump((time - .34f) / .31f));
+        float transfer = easeJump((time - .20f) / .27f) * (1f - easeJump((time - .65f) / .30f));
+        float settle = easeJump((time - .68f) / .16f) * (1f - easeJump((time - .84f) / .16f));
+        pose[5] += .20f * brace + .15f * transfer + .08f * settle;
+        offsetRotation(6, -.68f * brace - .36f * transfer - .15f * settle);
+        float vertical = HIP - ANKLE - pose[5];
+        solveLimb(8, .07f * brace + .27f * transfer, vertical - .09f * transfer, HIP - KNEE, KNEE - ANKLE, 1f);
+        solveLimb(12, -.07f * brace - .17f * transfer, vertical - .035f * transfer, HIP - KNEE, KNEE - ANKLE, 1f);
+        offsetRotation(16, .50f * brace + .15f * transfer);
+        offsetRotation(18, 1.02f * brace - .13f * transfer);
+        offsetRotation(20, .46f * brace - .12f * transfer);
+        offsetRotation(22, .96f * brace + .21f * transfer);
+    }
+
+    private void descentPose(float time) {
+        conversationJumpPose(time);
+        float air = time > 0f && time < 1f ? (float) Math.sin(PI * time) : 0f;
+        offsetRotation(6, -.16f * air);
+        offsetRotation(16, -.23f * air);
+        offsetRotation(22, .13f * air);
     }
 
     private void conversationJumpPose(float time) {

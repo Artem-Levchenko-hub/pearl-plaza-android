@@ -35,7 +35,7 @@ def run(json_jar=None):
         keystore.write_text("package ru.pearl.walk; final class NpcKeyStore { String load() { return null; } }",
                             encoding="utf-8")
         sources = [NPC / name for name in ("NpcSystem.java", "NpcRagdoll.java", "NpcEncounters.java", "NpcDialogue.java")]
-        suites = ("NpcAgentCheck", "NpcConversationMotionCheck", "NpcQualityCheck", "NpcSurvivalCheck", "NpcVehicleCheck")
+        suites = ("NpcAgentCheck", "NpcConversationMotionCheck", "NpcQualityCheck", "NpcSurvivalCheck", "NpcTraversalCheck", "NpcVehicleCheck")
         sources.extend((ROOT / "validation/android").rglob("*.java"))
         sources.append(keystore)
         sources.extend(ROOT / "tests" / "npc" / (suite + ".java") for suite in suites)
