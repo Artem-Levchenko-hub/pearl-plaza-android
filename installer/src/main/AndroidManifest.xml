@@ -1,0 +1,23 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <queries>
+        <package android:name="ru.pearl.walk" />
+    </queries>
+    <application
+        android:allowBackup="false"
+        android:icon="@drawable/icon"
+        android:label="Установщик Плазы"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity
+            android:name="ru.pearl.walk.InstallerActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <receiver android:name="ru.pearl.walk.UpdateInstallReceiver" android:exported="false" />
+    </application>
+</manifest>
