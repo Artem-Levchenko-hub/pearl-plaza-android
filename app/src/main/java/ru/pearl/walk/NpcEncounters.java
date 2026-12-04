@@ -602,8 +602,7 @@ final class NpcEncounters implements AutoCloseable {
         if (conversation == null) conversation = new Conversation(speaker);
         NpcMemory.Snapshot remembered = memory.recall(conversation.resident);
         NpcOuting activity = outings.kind();
-        String scene = activity == NpcOuting.COFFEE ? "Денис и ты стоите у своих стаканов в кофейне. Вы уже взяли кофе."
-                : "Ты только что вместе с Денисом закончил занятие: " + activity.request + ".";
+        String scene = activity.conversationScene();
         NpcAgent.Context context = new NpcAgent.Context("", story.get(), discoveries.mask(), true, false,
                 conversation.last, remembered, null, speaker.mood, scene, remembered.familiarity,
                 false, "", false, "", false, null, "", false, activity, false, true);

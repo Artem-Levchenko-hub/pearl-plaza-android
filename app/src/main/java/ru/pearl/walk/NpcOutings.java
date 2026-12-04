@@ -49,6 +49,7 @@ final class NpcOutings {
     }
 
     Plan prepare(NpcOuting kind, NpcSystem.Actor resident) {
+        if (phase == Phase.FINISHED) reset();
         if (companion != null || !npcs.readyForPassengerPickup(resident) || water.ownsRunner()) return null;
         if (kind == NpcOuting.HAY_LEAP && !companionLeap.ready()
                 || kind == NpcOuting.ELEPHANT && !elephant.present) return null;

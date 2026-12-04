@@ -584,7 +584,7 @@ final class NpcDialogue implements AutoCloseable {
 
     private static byte[] outingBody(NpcAgent.Context context, Actor actor, boolean rewrite) throws JSONException {
         String action = context.outingReady && !context.opening ? "join_outing" : "talk";
-        JSONObject situation = new JSONObject().put("resident", actor.displayName()).put("player", Runner.PLAYER_NAME)
+        JSONObject situation = new JSONObject().put("resident", actor.displayName()).put("your_companion", Runner.PLAYER_NAME)
                 .put("manner", actor.manner).put("routine", actor.routine)
                 .put("activity", context.outing.request).put("current_scene", context.activity)
                 .put("requested_action", action);
@@ -593,13 +593,16 @@ final class NpcDialogue implements AutoCloseable {
         } else {
             situation.put("denis_said", context.phrase);
         }
-        String instruction = "Ты местный житель района. Напиши одну живую короткую реплику по-русски от своего лица. "
+        String instruction = "Ты местный житель и говоришь прямо с Денисом Максимычем. denis_said — его слова. "
+                + "В совместном занятии двое: ты и твой собеседник Денис. Обращайся к нему на ты или вы. "
+                + "Напиши одну живую короткую реплику по-русски от своего лица. "
                 + "Верни только JSON с полями line и action. В action скопируй requested_action. "
-                + "Не добавляй ремарки, указания игроку по интерфейсу или разговор о заданиях. ";
+                + "Не приглашай третьего участника, не говори о Денисе в третьем лице. "
+                + "Не додумывай погоду, обстановку, мебель и события. Не добавляй ремарки, указания по интерфейсу или разговор о заданиях. ";
         if (context.opening) {
-            instruction += "Ты сам начинаешь обычный разговор после совместного занятия или за кофе. "
-                    + "Упомяни одну конкретную деталь из current_scene и задай открытый вопрос по теме. "
-                    + "Используй известное увлечение Дениса, если оно подходит. Не выдумывай его прошлое и не говори от его лица.";
+            instruction += "Ты первым начинаешь непринуждённый разговор, опираясь на current_scene. "
+                    + "Коротко выскажи своё впечатление и задай открытый вопрос, который подхватывает тему. "
+                    + "Используй известное увлечение собеседника, если оно подходит. Не выдумывай его прошлое и не говори от его лица.";
         } else if (context.outingReady) {
             instruction += "Согласись на предложенное совместное занятие и позови Дениса с собой. "
                     + "Прогулка ещё только начнётся. Не говори, будто вы уже на месте.";

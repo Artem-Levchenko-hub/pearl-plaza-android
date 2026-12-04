@@ -50,6 +50,22 @@ enum NpcOuting {
 
     static boolean asksToStop(String line) { return CANCELLATION.matcher(normalized(line)).find(); }
 
+    String conversationScene() {
+        switch (this) {
+            case HAY_LEAP: return "Вы вдвоём приземлились в стог у Коновалова. Можно поговорить об ощущениях в полёте.";
+            case COFFEE: return "Вы пьёте кофе у двух стоек в Плазе. Можно спросить о вкусах или любимом месте для встреч.";
+            case BENCH: return "Вы отдохнули на скамье у входа. Можно обсудить, где приятно делать паузу в районе.";
+            case STRETCH: return "Вы только что сделали разминку. Можно обсудить, какие упражнения помогают взбодриться.";
+            case JOG: return "Вы пробежались по району. Можно спросить, где собеседник любит бегать или как выбирает темп.";
+            case SWIM: return "Вы вместе поплавали и вернулись на берег канала. Можно поговорить о плавании.";
+            case DANCE: return "Вы вместе потанцевали на площади. Можно спросить, под какую музыку потанцевать в следующий раз.";
+            case ELEPHANT: return "Вы только что побывали у слона во дворе школы. Слон спросил, как настроение.";
+            case WINDOW: return "Вы дослушали запись у светящегося окна. Можно спросить, какая музыка обычно поднимает настроение.";
+            case WALK: return "Вы дошли до набережной Матисова канала. Можно обсудить любимые маршруты для прогулки.";
+            default: throw new AssertionError(this);
+        }
+    }
+
     private static String normalized(String line) {
         return NpcAgent.clean(line).toLowerCase(Locale.ROOT).replace('ё', 'е').replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
     }
