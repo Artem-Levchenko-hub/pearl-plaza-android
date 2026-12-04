@@ -31,7 +31,8 @@ public final class AndroidReleaseCheck {
         AndroidRelease update = selectRelease();
         downloadAndVerify(update);
         verifyRawArtifact();
-        System.out.println("Android release lookup, HTTPS redirects, exact transfer, SHA-256 and atomic cache publication passed.");
+        verifyRawParts();
+        System.out.println("Android release lookup, HTTPS redirects, one-file and multipart transfers, SHA-256 and atomic cache publication passed.");
     }
 
     private static void verifyRawArtifact() throws Exception {
@@ -58,6 +59,48 @@ public final class AndroidReleaseCheck {
             require(chosen.matches(local), "Pin the integrity of the raw update the same way as an attachment");
         } finally {
             Files.deleteIfExists(local.toPath());
+            Files.delete(directory);
+        }
+    }
+
+    private static void verifyRawParts() throws Exception {
+        String commit = "6270e07a0ee98a1f4a21cecfd16e0fd560c2b6c0";
+        String file = "Pearl-Plaza-0.7.58-Android.apk";
+        String base = "https://raw.githubusercontent.com/Artem-Levchenko-hub/pearl-plaza-android/" + commit + "/" + file;
+        URI first = URI.create(base + ".part01"), second = URI.create(base + ".part02");
+        String marker = "<!-- pearl-android-parts " + commit + " " + APK.length + " " + HASH + " " + file + " 12 -->";
+        JSONArray releases = new JSONArray()
+                .put(release(78).put("body", marker))
+                .put(release(79).put("body", marker + "\n" + marker))
+                .put(release(80).put("body", marker.replace(" 12 -->", " -->")))
+                .put(release(81).put("body", marker.replace(" 12 -->", " 104857601 -->")))
+                .put(release(82).put("body", marker.replace(" 12 -->", " " + APK.length + " -->")))
+                .put(release(83).put("body", marker + "\n" + marker.replace("-parts ", "-apk ").replace(" 12 -->", " -->")));
+        AndroidRelease chosen = AndroidRelease.query(77, new Wire().body(API, 200, bytes(releases.toString())));
+        require(chosen != null && chosen.versionCode == 78 && chosen.size == APK.length,
+                "Only a unique, bounded multipart declaration should be accepted");
+        byte[] start = Arrays.copyOfRange(APK, 0, 12), end = Arrays.copyOfRange(APK, 12, APK.length);
+        Path directory = Files.createTempDirectory("plaza-parts-check");
+        Path destination = directory.resolve(file);
+        try {
+            long[] transferred = {0L};
+            Wire good = new Wire().body(first, 200, start, "12").body(second, 200, end, Integer.toString(end.length));
+            chosen.downloadTo(destination.toFile(), good, bytes -> {
+                require(bytes > transferred[0] && bytes <= APK.length, "Progress must continue across part boundaries");
+                transferred[0] = bytes;
+            });
+            require(good.remaining() == 0 && transferred[0] == APK.length && chosen.matches(destination.toFile()),
+                    "The parts must produce the exact expected APK in order");
+            for (byte[] badEnd : new byte[][] { Arrays.copyOf(end, end.length - 1), new byte[end.length] }) {
+                expectFailure(() -> chosen.downloadTo(destination.toFile(), new Wire().body(first, 200, start)
+                        .body(second, 200, badEnd)));
+                unchanged(directory, destination, APK);
+            }
+            expectFailure(() -> chosen.downloadTo(destination.toFile(), new Wire().body(first, 200, start)
+                    .redirect(second, ASSET.toString())));
+            unchanged(directory, destination, APK);
+        } finally {
+            Files.deleteIfExists(destination);
             Files.delete(directory);
         }
     }

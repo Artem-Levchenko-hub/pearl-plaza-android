@@ -12,6 +12,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.util.Log;
 import android.widget.Toast;
 
 import java.io.File;
@@ -106,6 +107,7 @@ final class GameUpdates {
                 }
                 finishCheck(release, false);
             } catch (IOException | PackageManager.NameNotFoundException | SecurityException e) {
+                if (!closed) Log.w("PearlUpdate", "Could not prepare Android update", e);
                 finishCheck(null, true);
             }
         });
