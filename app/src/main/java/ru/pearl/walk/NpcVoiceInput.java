@@ -17,6 +17,7 @@ import com.k2fsa.sherpa.onnx.OnlineStream;
 import com.k2fsa.sherpa.onnx.Vad;
 
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
@@ -38,6 +39,7 @@ final class NpcVoiceInput implements AutoCloseable {
     private static final int SAMPLE_RATE = RussianSpeech.SAMPLE_RATE;
     private static final int BLOCK_SAMPLES = SAMPLE_RATE / 25;
     private static final int BLOCKS_PER_SECOND = SAMPLE_RATE / BLOCK_SAMPLES;
+    private static final int SPEECH_PREROLL_BLOCKS = BLOCKS_PER_SECOND / 2 + 1;
     private static final int MAX_QUEUED_BLOCKS = BLOCKS_PER_SECOND * 24;
     private static final int MAX_PHRASE_CHARS = 160;
     private static final long DEVICE_RETRY_DELAY_MS = 400;
@@ -303,8 +305,10 @@ final class NpcVoiceInput implements AutoCloseable {
             throws IOException, InterruptedException {
         Vad detector = preparedModel.newSegmenter();
         OnlineStream held = null;
+        ArrayDeque<float[]> preRoll = new ArrayDeque<>(SPEECH_PREROLL_BLOCKS);
         String overlappingPlayback = "";
         boolean playerSpeaking = false;
+        boolean streamedSegment = false;
         try {
             if (session.holdToTalk) held = preparedModel.start();
             while (current == session) {
@@ -329,7 +333,15 @@ final class NpcVoiceInput implements AutoCloseable {
                     Arrays.fill(block.samples, (short) 0);
                     detector.acceptWaveform(signal);
                     if (held != null) {
-                        preparedModel.accept(held, signal);
+                        if (detector.isSpeechDetected()) {
+                            while (!preRoll.isEmpty()) preparedModel.accept(held, preRoll.removeFirst());
+                            preparedModel.accept(held, signal);
+                            streamedSegment = true;
+                        } else {
+                            // Keep the start of the next word while the VAD decides if speech has begun.
+                            if (preRoll.size() == SPEECH_PREROLL_BLOCKS) preRoll.removeFirst();
+                            preRoll.addLast(signal);
+                        }
                     } else if (!playerSpeaking && overlappingPlayback.isEmpty()
                             && detector.isSpeechDetected()) {
                         playerSpeaking = true;
@@ -339,7 +351,9 @@ final class NpcVoiceInput implements AutoCloseable {
 
                 while (!detector.empty() && current == session) {
                     if (held != null) {
+                        if (!streamedSegment) preparedModel.accept(held, detector.front().getSamples());
                         playerSpeaking = true;
+                        streamedSegment = false;
                         detector.pop();
                         continue;
                     }
