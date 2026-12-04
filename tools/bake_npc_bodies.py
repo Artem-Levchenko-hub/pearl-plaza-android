@@ -262,8 +262,10 @@ class BodyFit:
             forearm_length = np.linalg.norm(w-e)
             game_s = np.array([sign*(abs(s[0])+.015), SHOULDER, .001])
             # Slight abduction keeps cuffs out of the torso at rest.
-            game_e = np.array([sign*(max(.185,abs(s[0])+.025)), ELBOW, .006])
-            game_w = np.array([sign*(max(.190,abs(s[0])+.027)), ELBOW-np.clip(forearm_length,.228,.248), -.010])
+            game_e = np.array([sign*max(.193, abs(s[0])+.033), ELBOW, .006])
+            # A little space at the hip leaves room for the fingers and the trouser fabric.
+            game_w = np.array([sign*max(.215, abs(s[0])+.052),
+                               ELBOW-np.clip(forearm_length,.228,.248), -.010])
             game_mid = game_w + (0., -.072, -.010)
             front = np.array([0.,0.,-1.])
             transforms = (rebind(met, s, e, game_s, game_e, width, front),
