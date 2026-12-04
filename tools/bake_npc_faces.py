@@ -33,7 +33,7 @@ CAST = (
 SIDE_LEAD = {'bob02': 1, 'ponytail01': 1, 'long01': 1}
 ATLAS_SIZE = 2048
 PAD = 7
-SKIN, EYE, HAIR = 7, 8, 9
+SKIN, EYE, HAIR, BROW = 7, 8, 9, 10
 
 
 def read_obj(path):
@@ -126,6 +126,10 @@ class Atlas:
         if key[0] == 'iris':
             pixels = ImageEnhance.Color(pixels).enhance(.50)
             pixels = ImageEnhance.Brightness(pixels).enhance(.92)
+        if key[0] == 'brow':
+            strands = pixels.getchannel('A')
+            pixels = Image.new('RGBA', pixels.size, (95, 73, 61) if key[2] else (63, 43, 34))
+            pixels.putalpha(strands)
         if bump:
             lum = pixels.convert('L')
             local = np.asarray(lum, dtype=float) - np.asarray(lum.filter(ImageFilter.GaussianBlur(2)), dtype=float)
@@ -224,6 +228,11 @@ def bake_face(args, base, uv, joints, head, proxy, sphere, atlas, profile, index
     key = 'hair', hair
     atlas.tile(key, texture(path), [uvs[t] for f in faces for _, t in f], (310, 316))
     sections.append(Section(local(fitted), uvs, faces, key, HAIR))
+    brows = 'eyebrow001' if index % 2 == 0 else 'eyebrow004'
+    path, uvs, faces = proxy[brows]
+    key = 'brow', brows, hair == 'bob02'
+    atlas.tile(key, texture(path), [uvs[t] for f in faces for _, t in f], (156, 105))
+    sections.append(Section(local(follow(path / (brows + '.mhclo'), body)), uvs, faces, key, BROW))
     return sections, float(local(body[joints['joint-mouth']])[..., 1].mean()), skin_tone
 
 
@@ -273,6 +282,10 @@ def main():
     proxies = {}
     for name in {p[3] for p in CAST}:
         directory = args.pack / 'hair' / name
+        _, chart, mesh = read_obj(directory / (name + '.obj'))
+        proxies[name] = directory, chart, faces_of(mesh)
+    for name in ('eyebrow001', 'eyebrow004'):
+        directory = args.pack / 'eyebrows' / name
         _, chart, mesh = read_obj(directory / (name + '.obj'))
         proxies[name] = directory, chart, faces_of(mesh)
     with tempfile.TemporaryDirectory(prefix='forma-eye-') as work:

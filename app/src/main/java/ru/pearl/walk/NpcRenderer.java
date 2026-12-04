@@ -450,7 +450,10 @@ final class NpcRenderer {
         }
         glActiveTexture(GL_TEXTURE0 + PORTRAIT_UNIT);
         glBindTexture(GL_TEXTURE_2D, faceTexture);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDrawElements(GL_TRIANGLES, faceCounts[face], GL_UNSIGNED_SHORT, faceStarts[face]);
+        glDisable(GL_BLEND);
         glBindTexture(GL_TEXTURE_2D, restoreTexture);
         bindMesh(array, handles);
         glUniform1f(faceModeUniform, 0f);
@@ -2275,6 +2278,11 @@ final class NpcRenderer {
             "  vec3 halfway=sum*inversesqrt(max(dot(sum,sum),.0001));\n" +
             "  if(kind>1.5&&kind<2.5){gl_FragColor=glassColor(n,view,halfway);return;}\n" +
             "  vec4 skin=texture2D(uPortrait,vPortraitUvKind.xy);\n" +
+            "  if(kind>5.5){\n" +
+            "    float strands=skin.a;if(strands<.025)discard;\n" +
+            "    float light=.73+.27*smoothstep(-.35,.90,dot(n,sun));\n" +
+            "    gl_FragColor=vec4(skin.rgb*light*vPortraitLighting,.76*strands);return;\n" +
+            "  }\n" +
             "  if(kind>4.5){\n" +
             "    if(skin.a<.42)discard;\n" +
             "    n=faceforward(n,-view,n);\n" +
