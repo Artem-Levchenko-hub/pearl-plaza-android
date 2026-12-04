@@ -36,7 +36,7 @@ import java.util.concurrent.Executors;
 
 
 public final class WalkActivity extends Activity implements Choreographer.FrameCallback,DisplayManager.DisplayListener {
-    private static final int VOICE_PERMISSION=41;
+    private static final int VOICE_PERMISSION=41,MICROPHONE_CHECK_PERMISSION=42;
     private static final long VOICE_CHECK_NANOS=200_000_000L;
     private static final String BIRTHDAY_PROGRESS="birthdayProgress";
     private static final String EASTER_EGGS="completedEasterEggs";
@@ -51,7 +51,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private NpcSpokenOutput npcOutput;
     private NpcEncounters.Speech playingNpcSpeech;
     private boolean restartNpcSpeech,playerSpeaking;
-    private boolean voiceEnabled,voicePermissionPrompted,lastVoiceNearby;
+    private boolean voiceEnabled,voicePermissionPrompted,lastVoiceNearby,voiceTranscriptEnabled;
+    private MicrophoneCheck microphoneCheck;
+    private TextView voiceTranscript;
+    private final Runnable expireVoiceTranscript=this::clearVoiceTranscript;
     private long nextVoiceCheck;
     private Scene scene;
     private BirthdayStageAudio birthdayAudio;
@@ -87,7 +90,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         super.onCreate(state);immersive();
         displayManager=(DisplayManager)getSystemService(DISPLAY_SERVICE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        updateStatus=createUpdateStatus();
+        updateStatus=createHudBanner(11,236,1);
         updates=new GameUpdates(this,this::openPanel,this::showUpdateStatus);
         updates.start();
         try{scene=new Scene(this,new World(this));}catch(Exception e){throw new IllegalStateException(e);}
@@ -123,6 +126,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         int captured=saved.getInt("territoryProgress",0);
         scene.couriers.progress.restore(state==null?captured:state.getInt("territoryProgress",captured));
         voiceEnabled=saved.getBoolean("voiceEnabled",true);
+        voiceTranscriptEnabled=saved.getBoolean("voiceTranscript",false);
         scene.voiceDetectionEnabled=true;
         float savedHour=saved.getFloat("dayHour",DayCycle.DEFAULT_HOUR);
         scene.day.setHour(state==null?savedHour:state.getFloat("dayHour",savedHour));
@@ -152,6 +156,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         voiceInput=new NpcVoiceInput(this,new NpcVoiceInput.Listener(){
             @Override public void onStatus(NpcVoiceInput.Status status){
                 controls.voiceStatus=status;
+                if(checkingMicrophone())microphoneCheck.showStatus(status);
                 if(status!=NpcVoiceInput.Status.LISTENING)finishPlayerSpeech();
                 controls.invalidate();
             }
@@ -162,6 +167,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 if(canOpenVoice()&&hasVoicePermission())scene.queueVoicePhrase(text);
             }
             @Override public void onSpeechEnded(){finishPlayerSpeech();}
+            @Override public void onTranscript(String recognized,String phrase){
+                if(checkingMicrophone())microphoneCheck.transcript.setText(recognized);
+                else if(voiceTranscriptEnabled&&canOpenVoice()&&hasVoicePermission())showVoiceTranscript(recognized,phrase);
+            }
         });
         root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
             if(profile.resize(r-l,b-t)){
@@ -188,18 +197,26 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 FrameLayout.LayoutParams.WRAP_CONTENT,FrameLayout.LayoutParams.WRAP_CONTENT,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
         updatePosition.topMargin=Math.round(3*getResources().getDisplayMetrics().density);
         root.addView(updateStatus,updatePosition);
+        voiceTranscript=createHudBanner(13,420,4);
+        FrameLayout.LayoutParams transcriptPosition=new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,FrameLayout.LayoutParams.WRAP_CONTENT,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
+        float density=getResources().getDisplayMetrics().density;
+        transcriptPosition.topMargin=Math.round(59*density);
+        transcriptPosition.leftMargin=transcriptPosition.rightMargin=Math.round(14*density);
+        root.addView(voiceTranscript,transcriptPosition);
         setContentView(root);
     }
 
-    private TextView createUpdateStatus(){
+    private TextView createHudBanner(int textSize,int widthDp,int lines){
         float density=getResources().getDisplayMetrics().density;
         TextView view=new TextView(this);
         view.setTextColor(0xfffff3df);
-        view.setTextSize(11);
+        view.setTextSize(textSize);
         view.setIncludeFontPadding(false);
-        view.setSingleLine(true);
+        if(lines==1)view.setSingleLine(true);
+        else view.setMaxLines(lines);
         view.setEllipsize(TextUtils.TruncateAt.END);
-        view.setMaxWidth(Math.round(236*density));
+        view.setMaxWidth(Math.round(widthDp*density));
         int horizontal=Math.round(9*density),vertical=Math.round(2*density);
         view.setPadding(horizontal,vertical,horizontal,vertical);
         GradientDrawable background=new GradientDrawable();
@@ -502,11 +519,63 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     private void showVoiceSettings(){
+        String[] choices={"Автоматически слушать рядом с NPC","Показывать расшифровку в игре"};
+        boolean[] selected={voiceEnabled,voiceTranscriptEnabled};
         openPanel(new AlertDialog.Builder(this).setTitle("Микрофон рядом")
-                .setMessage("Распознавание работает на устройстве, когда рядом есть собеседник. Ввести реплику можно кнопкой «Поговорить».")
-                .setPositiveButton("Включить",(dialog,id)->setVoiceEnabled(true))
-                .setNegativeButton("Выключить",(dialog,id)->setVoiceEnabled(false))
-                .setNeutralButton("К игре",null).create());
+                .setMultiChoiceItems(choices,selected,(dialog,item,enabled)->{
+                    if(item==0)setVoiceEnabled(enabled);
+                    else{
+                        voiceTranscriptEnabled=enabled;
+                        getPreferences(MODE_PRIVATE).edit().putBoolean("voiceTranscript",enabled).apply();
+                        if(!enabled)clearVoiceTranscript();
+                    }
+                }).setNeutralButton("Проверить микрофон",(dialog,id)->showMicrophoneCheck())
+                .setPositiveButton("Готово",null).create());
+    }
+
+    private boolean checkingMicrophone(){
+        return microphoneCheck!=null&&panel==microphoneCheck.dialog&&microphoneCheck.dialog.isShowing();
+    }
+
+    private void showMicrophoneCheck(){
+        MicrophoneCheck check=new MicrophoneCheck(this);
+        microphoneCheck=check;
+        openPanel(check.dialog,()->{
+            microphoneCheck=null;
+            stopVoice();
+        });
+        check.dialog.getWindow().getDecorView().getViewTreeObserver().addOnWindowFocusChangeListener(focused->{
+            if(!checkingMicrophone()||microphoneCheck!=check)return;
+            if(focused)updateMicrophoneCheck();
+            else stopVoice();
+        });
+        if(hasVoicePermission())updateMicrophoneCheck();
+        else{
+            check.showStatus(NpcVoiceInput.Status.PERMISSION_REQUIRED);
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},MICROPHONE_CHECK_PERMISSION);
+        }
+    }
+
+    private void updateMicrophoneCheck(){
+        if(checkingMicrophone()&&active&&hasVoicePermission()
+                &&microphoneCheck.dialog.getWindow().getDecorView().hasWindowFocus())voiceInput.setListening(true);
+    }
+
+    private void showVoiceTranscript(String recognized,String phrase){
+        String outgoing=NpcAgent.clean(phrase);
+        String detail=recognized.equals(outgoing)?"":outgoing.isEmpty()?"\nРеплика не передана":
+                "\nВ диалог · "+outgoing;
+        voiceTranscript.setText("Распознано · "+recognized+detail);
+        voiceTranscript.setVisibility(View.VISIBLE);
+        voiceTranscript.removeCallbacks(expireVoiceTranscript);
+        voiceTranscript.postDelayed(expireVoiceTranscript,9500L);
+    }
+
+    private void clearVoiceTranscript(){
+        if(voiceTranscript==null)return;
+        voiceTranscript.removeCallbacks(expireVoiceTranscript);
+        voiceTranscript.setText(null);
+        voiceTranscript.setVisibility(View.GONE);
     }
 
     private void setVoiceEnabled(boolean enabled){
@@ -615,6 +684,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     private void stopVoice(){
+        clearVoiceTranscript();
         if(voiceInput==null)return;
         voiceInput.setListening(false);
         voiceInput.setNpcPlayback(null);
@@ -640,6 +710,13 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
 
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] grants){
         super.onRequestPermissionsResult(code,permissions,grants);
+        if(code==MICROPHONE_CHECK_PERMISSION){
+            if(checkingMicrophone()){
+                if(hasVoicePermission())updateMicrophoneCheck();
+                else microphoneCheck.showStatus(NpcVoiceInput.Status.PERMISSION_REQUIRED);
+            }
+            return;
+        }
         if(code!=VOICE_PERMISSION)return;
         if(grants.length==0||grants[0]!=PackageManager.PERMISSION_GRANTED)setVoiceEnabled(false);
         nextVoiceCheck=0;
@@ -946,7 +1023,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             immersive();
         }else if(controls!=null){
             denisVoice.pause();motorcycleAmbience.pause();
-            stopVoice();stopNpcSpeech();
+            if(!checkingMicrophone())stopVoice();
+            stopNpcSpeech();
             mouseDrag.reset();
             controls.reset();
         }
@@ -994,6 +1072,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         });
         if(Build.VERSION.SDK_INT>=29)stopThermal=ThermalApi29.start(this);
         refreshDisplay();applyProfile();nextFrame();
+        updateMicrophoneCheck();
     }
     @Override protected void onPause(){
         birthdayAudio.stop();
@@ -1017,6 +1096,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         if(hallMusic!=null)hallMusic.stop();
         if(hallDoorAudio!=null)hallDoorAudio.release();
         if(updates!=null)updates.close();
+        clearVoiceTranscript();
         if(voiceInput!=null)voiceInput.close();
         if(npcOutput!=null)npcOutput.close();
         if(scene!=null){scene.audio.release();scene.encounters.close();}

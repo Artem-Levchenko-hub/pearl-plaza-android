@@ -36,6 +36,7 @@ final class NpcVoiceInput implements AutoCloseable {
         void onSpeechStarted();
         void onPhrase(String text);
         void onSpeechEnded();
+        default void onTranscript(String recognized, String phrase) {}
     }
 
     private static final int SAMPLE_RATE = 16_000;
@@ -178,7 +179,7 @@ final class NpcVoiceInput implements AutoCloseable {
         });
     }
 
-    private void postPhrase(Session session, String phrase, boolean alreadySpeaking) {
+    private void postPhrase(Session session, String recognized, String phrase, boolean alreadySpeaking) {
         if (current != session) return;
         main.post(() -> {
             if (current != session || !hasPermission()) return;
@@ -186,6 +187,7 @@ final class NpcVoiceInput implements AutoCloseable {
                 if (!alreadySpeaking) listener.onSpeechStarted();
                 listener.onPhrase(phrase);
             }
+            if (!recognized.isEmpty()) listener.onTranscript(recognized, phrase);
             if (alreadySpeaking || !phrase.isEmpty()) listener.onSpeechEnded();
         });
     }
@@ -265,7 +267,7 @@ final class NpcVoiceInput implements AutoCloseable {
                         recognizer.reset();
                     }
                     String phrase = NpcVoiceEcho.playerWords(transcript, overlappingPlayback);
-                    postPhrase(session, phrase, playerSpeaking);
+                    postPhrase(session, transcript, phrase, playerSpeaking);
                     playerSpeaking = false;
                     overlappingPlayback = "";
                     blocks = 0;
