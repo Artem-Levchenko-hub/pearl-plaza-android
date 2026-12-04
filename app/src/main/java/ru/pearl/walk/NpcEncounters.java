@@ -349,18 +349,16 @@ final class NpcEncounters implements AutoCloseable {
         conversation.destinationTime = conversation.awaitingDestination == NpcAgent.Action.TALK ? 0f : 14f;
         boolean jumpPossible = NpcAgent.permitsJump(phrase, conversation.last) && npcs.canJumpForConversation(actor);
         if (!actor.readyToTalk()) return false;
-        // The game owns movement. A validated destination reserves the ride before requesting dialogue.
-        boolean driveStarted = location.driveReady && npcs.startDriveTo(actor, destination, x, y, z);
         boolean escortStarted = location.route != null && npcs.startGuide(actor, destination, location.route, x, z);
-        if (driveStarted || escortStarted) conversation.lastPlace = location.topic;
+        if (escortStarted) conversation.lastPlace = location.topic;
         NpcMemory.Snapshot remembered = memory.recall(conversation.resident);
         NpcAgent.Context context = new NpcAgent.Context(phrase, story.get(), discovered, conversation.hinted,
                 conversation.hesitated, conversation.last, remembered, conversation.hint, mood,
                 activity, remembered.familiarity, jumpPossible, escort ? place : "", escortStarted,
-                drive ? place : "", driveStarted, location.topic);
+                drive ? place : "", location.driveReady, location.topic);
         VoiceTurn turn = new VoiceTurn(context, epoch);
         if (!dialogue.requestPlan(context, conversation.resident, turn.ticket, turn::complete)) {
-            if (driveStarted || escortStarted) return true;
+            if (escortStarted) return true;
             showVoiceStatus(turn.ticket.failure == null ? "Реплика пока не отправлена. Попробуйте чуть позже." : turn.ticket.failure);
             return false;
         }
@@ -735,7 +733,7 @@ final class NpcEncounters implements AutoCloseable {
         NpcAgent.Plan plan = turn.completed && turn.epoch == epoch ? turn.result : null;
         cancelTurn();
         if (plan == null) {
-            if (!turn.context.driveReady && !turn.context.escortReady)
+            if (!turn.context.escortReady)
                 showVoiceStatus(turn.ticket.failure == null ? "DeepSeek не ответил. Попробуйте ещё раз." : turn.ticket.failure);
             return true;
         }
@@ -744,8 +742,13 @@ final class NpcEncounters implements AutoCloseable {
             showVoiceStatus("Задание изменилось. Спросите ещё раз.");
             return true;
         }
-        if (plan.action == NpcAgent.Action.DRIVE_TO && npcs.driveListener() != actor
-                || plan.action == NpcAgent.Action.GUIDE && npcs.guideListener() != actor) return true;
+        NpcPlaceTopic topic = turn.context.mapPlace;
+        if (plan.action == NpcAgent.Action.DRIVE_TO
+                && !npcs.startDriveTo(actor, topic == null ? null : topic.destination, x, y, z)) {
+            showVoiceStatus("Поездка сейчас недоступна.");
+            return true;
+        }
+        if (plan.action == NpcAgent.Action.GUIDE && npcs.guideListener() != actor) return true;
         boolean jump = plan.action == NpcAgent.Action.JUMP && conversation.hesitated;
         boolean hesitate = plan.action == NpcAgent.Action.JUMP && !conversation.hesitated;
         if (hesitate) conversation.hesitated = true;
@@ -759,7 +762,6 @@ final class NpcEncounters implements AutoCloseable {
         memory.remember(resident, turn.context.phrase, plan, goodMeeting ? 1 : 0);
         conversation.bonded |= goodMeeting;
         conversation.last = plan.action;
-        NpcPlaceTopic topic = turn.context.mapPlace;
         if (topic != null) conversation.lastPlace = topic;
         if (plan.action == NpcAgent.Action.GOODBYE) endConversation();
         float pointX = turn.context.story.targetX, pointZ = turn.context.story.targetZ;

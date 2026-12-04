@@ -634,8 +634,8 @@ final class NpcDialogue implements AutoCloseable {
                 && context.mapPlace.destination == null;
         if (!context.driveRequest.isEmpty()) {
             if (context.driveReady) {
-                return speech + "Выбери drive_to. Машина уже выбрана, ты ведёшь к ней. Коротко подтверди поездку до drive_request. "
-                        + "Ты будешь водителем, Денис пассажиром. Посадка и прибытие ещё впереди.";
+                return speech + "Машина и маршрут доступны. Выбери drive_to, чтобы начать поездку до drive_request. "
+                        + "Коротко позови Дениса пойти к машине. Ты будешь водителем, Денис пассажиром.";
             }
             return speech + (unknownPlace
                     ? "Выбери clarify. Спроси, куда отвезти. Попроси уточнить название или адрес одной фразой."
