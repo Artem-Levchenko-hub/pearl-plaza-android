@@ -210,20 +210,25 @@ public final class NpcAgentCheck {
         JSONObject payload = turn(sent.get());
         check(trip != null && trip.action == NpcAgent.Action.DRIVE_TO && trip.gesture == NpcAgent.Gesture.NONE
                 && payload.getString("drive_request").equals("Жемчужная Плаза") && payload.getBoolean("drive_ready")
-                && payload.getString("drive_transport").equals("car") && payload.isNull("available_hint"),
+                && payload.getBoolean("has_driver_license") && payload.getString("drive_transport").equals("car")
+                && payload.isNull("available_hint"),
                 "only the verified car trip is offered and the player is told to board as a passenger");
         check(request(ready, sent, plan("guide", "none", "Пойдём пешком.")) == null,
                 "a passenger request cannot be downgraded into a walk by the provider");
         check(request(ready, sent, plan("drive_to", "none", "Мы уже доехали.")) == null
                 && request(ready, sent, plan("drive_to", "none", "Поедем туда на лодке.")) == null,
                 "the provider cannot invent a vehicle, boarding or arrival");
+        check(request(ready, sent, plan("drive_to", "none", "Я сейчас пешком, извини.")) == null
+                && request(ready, sent, plan("drive_to", "none", "Дойдём пешком до машины, потом я подвезу.")) != null,
+                "a resident on foot can walk to the car and cannot refuse by inventing a restriction");
 
         NpcAgent.Context unavailable = new NpcAgent.Context("Довези меня до Плазы", story, 0, false, false,
                 NpcAgent.Action.TALK, memory, null, NpcAgent.Mood.CALM, "Гуляю.", 2, false,
                 "", false, "Жемчужная Плаза", false);
         check(request(unavailable, sent, plan("talk", "none", "Сейчас не смогу довезти.")) != null
                 && request(unavailable, sent, plan("drive_to", "none", "Пойдём к машине.")) == null
-                && request(unavailable, sent, plan("talk", "none", "Садись в машину, я тебя отвезу.")) == null,
+                && request(unavailable, sent, plan("talk", "none", "Садись в машину, я тебя отвезу.")) == null
+                && request(unavailable, sent, plan("talk", "none", "У меня нет прав.")) == null,
                 "an unavailable car trip permits a spoken refusal and forbids false invitation");
     }
 

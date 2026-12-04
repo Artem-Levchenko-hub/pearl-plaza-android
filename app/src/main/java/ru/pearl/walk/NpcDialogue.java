@@ -37,6 +37,7 @@ final class NpcDialogue implements AutoCloseable {
     private static final String ENDPOINT = "https://api.aitunnel.ru/v1/chat/completions";
     private static final String MODEL = "deepseek-v4-flash";
     private static final String CONVERSATION_MODEL = "deepseek-v4.1-flash-1017";
+    private static final String DRIVER_FACT = "У каждого местного жителя есть водительские права, и каждый может вести любую свободную машину. ";
     private static final int MAX_LINE = 160;
     // Keep the complete answer within the bundled Russian voice's per-utterance limit.
     private static final int MAX_CONVERSATION_LINE = 240;
@@ -557,6 +558,7 @@ final class NpcDialogue implements AutoCloseable {
                 .put("jump_requested", context.jumpRequested).put("jump_possible", context.jumpPossible).put("hesitated", context.hesitated)
                 .put("escort_request", context.escortRequest).put("escort_ready", context.escortReady)
                 .put("drive_request", context.driveRequest).put("drive_ready", context.driveReady)
+                .put("has_driver_license", true)
                 .put("drive_transport", context.driveReady ? "car" : JSONObject.NULL)
                 .put("gathering_request", context.gatheringRequest).put("gathering_ready", context.gatheringReady)
                 .put("district_place", districtPlace(context.mapPlace))
@@ -566,7 +568,7 @@ final class NpcDialogue implements AutoCloseable {
         if (context.storyQuestion()) {
             turn.put("objective", context.story.objective).put("birthday", birthdayData(context.story));
         }
-        String instructions = context.directRequest() ? directInstructions(context) : conversationInstructions();
+        String instructions = DRIVER_FACT + (context.directRequest() ? directInstructions(context) : conversationInstructions());
         instructions += " Верни JSON с произносимой репликой в line и, когда нужны, полями action, gesture, remember, egg и hint. "
                 + "Действие и жест указывай из allowed_actions и allowed_gestures. "
                 + "Для обычного ответа достаточно {\"line\":\"твой ответ\"}.";
@@ -637,13 +639,14 @@ final class NpcDialogue implements AutoCloseable {
                     : "Выбери talk. Скажи, что сейчас встречу у gathering_request устроить не получится.");
         }
         if (!context.driveRequest.isEmpty()) {
+            String ride = speech + "Пеший житель может дойти до свободной машины. Не ссылайся на отсутствие прав или своей машины. ";
             if (context.driveReady) {
-                return speech + "Машина и маршрут доступны. Выбери drive_to, чтобы начать поездку до drive_request. "
-                        + "Коротко позови Дениса пойти к машине. Ты будешь водителем, Денис пассажиром.";
+                return ride + "Свободная машина и маршрут найдены. Выбери drive_to, чтобы начать поездку до drive_request. "
+                        + "Коротко позови Дениса к найденной машине. Ты будешь водителем, Денис пассажиром.";
             }
-            return speech + (unknownPlace
+            return ride + (unknownPlace
                     ? "Выбери clarify. Спроси, куда отвезти. Попроси уточнить название или адрес одной фразой."
-                    : "Выбери talk. Скажи, что сейчас не можешь отвезти к drive_request. Причину не угадывай.");
+                    : "Выбери talk. Скажи, что сейчас не удалось найти доступную поездку до drive_request. Причину не угадывай.");
         }
         if (!context.escortRequest.isEmpty()) {
             if (context.escortReady) {

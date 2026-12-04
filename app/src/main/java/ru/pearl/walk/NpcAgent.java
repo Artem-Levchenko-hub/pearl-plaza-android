@@ -101,6 +101,9 @@ final class NpcAgent {
             + "садись (?:в машину|ко мне)|сядь (?:в машину|пассажиром))(?: |$)");
     private static final Pattern PLAYER_DRIVER = Pattern.compile("(?:^| )(?:садись за руль|сяд(?:ь|ешь) за руль|"
             + "ты (?:повезешь|отвезешь|довезешь))(?: |$)");
+    private static final Pattern DRIVE_EXCUSE = Pattern.compile("(?:^| )(?:я (?:(?:сейчас|сегодня|пока|только) ){0,2}пешком|"
+            + "(?:у меня )?нет (?:водительских )?прав|я без прав|не умею водить|не вожу машину|"
+            + "у меня нет (?:своей |личной )?машины)(?: |$)");
     private static final Pattern ESCORT_DIRECTIONS = Pattern.compile("(?:^| )(?:направо|налево|напрямик|"
             + "сверн(?:ем|и|ешь|ете)|через (?:двор\\p{L}*|мост\\p{L}*|арк\\p{L}*|плазу|переход\\p{L}*|парк\\p{L}*)|"
             + "(?:идем|пойдем) (?:прямо(?! сейчас)|вдоль))(?: |$)");
@@ -306,7 +309,7 @@ final class NpcAgent {
             if (directRequest() && switchesToStory(spoken)
                     || jumpRequested && COMPLETED_JUMP.matcher(spoken).find()
                     || !escortRequest.isEmpty() && COMPLETED_ESCORT.matcher(spoken).find()) return null;
-            if (!driveRequest.isEmpty() && (COMPLETED_DRIVE.matcher(spoken).find()
+            if (!driveRequest.isEmpty() && (COMPLETED_DRIVE.matcher(spoken).find() || DRIVE_EXCUSE.matcher(spoken).find()
                     || (plan.action == Action.DRIVE_TO ? OTHER_TRANSPORT.matcher(spoken).find()
                             || PLAYER_DRIVER.matcher(spoken).find()
                             : DRIVE_PROMISE.matcher(spoken).find()))) return null;

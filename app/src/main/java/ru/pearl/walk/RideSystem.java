@@ -287,7 +287,7 @@ final class RideSystem {
     private static final int LEGACY_VEHICLES=3, SAVE_VERSION=-41, SAVE_HEADER=2, SAVE_FIELDS=5;
     private static final float[] EXIT_ACROSS={-1,1,-1,1,0,0};
     private static final float[] EXIT_ALONG={0,0,.32f,.32f,1,-1};
-    private static final float[] PASSENGER_EXITS={FRONT_SEAT_Z,.48f,-.70f};
+    private static final float[] CAR_EXITS={FRONT_SEAT_Z,.48f,-.70f,.74f,-.96f};
 
     RideSystem(World w){this(w,new World.VehicleSpawn[0]);}
 
@@ -558,9 +558,10 @@ final class RideSystem {
                 ||Math.abs(v.y-r.y)>.42f||v.gap2(r.x,r.z)>1.55f*1.55f)return false;
         float dx=r.x-v.x,dz=r.z-v.z,c=(float)Math.cos(v.heading),s=(float)Math.sin(v.heading);
         float across=c*dx+s*dz,along=c*dz-s*dx;
-        float x=residentDoorX(v,true),z=residentDoorZ(v,true);
-        return across>=v.model.width*.5f&&Math.abs(along-FRONT_SEAT_Z)<=1.05f
-                &&Math.abs(world.floorNear(x,z,v.y)-r.y)<=.20f&&residentDoorClear(v,true)
+        boolean rightSide=across>=0f;
+        float x=residentDoorX(v,rightSide),z=residentDoorZ(v,rightSide);
+        return Math.abs(across)>=v.model.width*.5f&&Math.abs(along-FRONT_SEAT_Z)<=1.05f
+                &&Math.abs(world.floorNear(x,z,v.y)-r.y)<=.20f&&residentDoorClear(v,rightSide)
                 &&residentWalkLine(v,r.x,r.z,x,z,r.y);
     }
 
@@ -587,14 +588,33 @@ final class RideSystem {
     /** Tests the exact live passenger egress against an uncommitted car pose. */
     boolean npcPassengerExitFits(Vehicle v,float x,float z,float heading,float y,float[] exit){
         if(v==null||v.kind!=Kind.CAR||exit!=null&&exit.length<3)return false;
-        for(float along:PASSENGER_EXITS){
-            if(residentDoorFits(v,x,z,heading,y,true,along,exit))return true;
+        for(int option=0;option<CAR_EXITS.length*2;option++){
+            if(residentExitFits(v,x,z,heading,y,true,option,exit))return true;
         }
         return false;
     }
 
     boolean npcDriverExitFits(Vehicle v,float x,float z,float heading,float y){
-        return v!=null&&residentDoorFits(v,x,z,heading,y,false,v.kind==Kind.CAR?FRONT_SEAT_Z:0f,null);
+        if(v==null)return false;
+        for(int option=0;option<residentDriverExitCount(v);option++){
+            if(residentExitFits(v,x,z,heading,y,false,option,null))return true;
+        }
+        return false;
+    }
+
+    static int residentDriverExitCount(Vehicle v){
+        return v.kind==Kind.CAR?CAR_EXITS.length*2:1;
+    }
+
+    boolean residentDriverExit(Vehicle v,int option,float[] exit){
+        return residentExitFits(v,v.x,v.z,v.heading,v.y,false,option,exit);
+    }
+
+    private boolean residentExitFits(Vehicle v,float x,float z,float heading,float y,
+                                     boolean passenger,int option,float[] exit){
+        if(v.kind!=Kind.CAR)return residentDoorFits(v,x,z,heading,y,false,0f,exit);
+        boolean rightSide=option<CAR_EXITS.length?passenger:!passenger;
+        return residentDoorFits(v,x,z,heading,y,rightSide,CAR_EXITS[option%CAR_EXITS.length],exit);
     }
 
     private boolean residentDoorFits(Vehicle v,float x,float z,float heading,float y,boolean passenger,float along,float[] exit){

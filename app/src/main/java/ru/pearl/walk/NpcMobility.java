@@ -1,12 +1,12 @@
 package ru.pearl.walk;
 
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.EnumSet;
 
 /** Coordinates a resident's walk to a shared vehicle or shore, its use and a safe exit. */
 final class NpcMobility {
     private static final float VEHICLE_SEARCH = 25f, SHORE_SEARCH = 26f, BOARD_SEARCH = 38f;
-    private static final float PASSENGER_PICKUP_SEARCH = 85f;
     private static final float BOARD_DISTANCE = 1.22f, FOOT_ARRIVAL = .14f;
     private static final float MAX_BOARD_WAIT = 32f, MIN_DRIVE_BUDGET = 420f;
     private static final float MOVEMENT_STEP = 1f / 60f;
@@ -54,8 +54,9 @@ final class NpcMobility {
             this.entry = entry;
             this.exit = exit;
             this.board = board;
+            float firstLeg = approach.length < 2 ? 0f : distance(startX, startZ, approach[0], approach[1]);
             walkBudget = destination == null ? 75f
-                    : Math.max(75f, 25f + pathLength(approach, 0, 0f, Float.POSITIVE_INFINITY) / .82f);
+                    : Math.max(75f, 25f + pathLength(approach, 0, firstLeg, Float.POSITIVE_INFINITY) / .82f);
             driveBudget = destination == null ? MIN_DRIVE_BUDGET
                     : Math.max(MIN_DRIVE_BUDGET, 30f + pathLength(road, 0, 0f, Float.POSITIVE_INFINITY) / 3.4f);
         }
@@ -83,6 +84,7 @@ final class NpcMobility {
     private final NpcSystem npcs;
     private final NpcDriveNavigation roads;
     private final RideSystem.Vehicle[] nearby;
+    private final float[] driverExit = new float[3];
     private final Trip[] running = new Trip[NpcSystem.MAX_HUMANS];
     private Trip passengerTrip, prepared;
     private volatile NpcSystem.GuideView guidance;
@@ -118,7 +120,7 @@ final class NpcMobility {
             boolean indoors = world.interiorAt(actor.x, actor.z);
             for (int i = 0; i < count && choices.size() < 4; i++) {
                 RideSystem.Vehicle vehicle = nearby[i];
-                if (indoors && vehicle.kind != RideSystem.Kind.BICYCLE || !availableDoor(actor, vehicle, false)) continue;
+                if (indoors && vehicle.kind != RideSystem.Kind.BICYCLE || !availableDoor(actor, vehicle)) continue;
                 NpcAgency.Action action;
                 switch (vehicle.kind) {
                     case CAR: action = NpcAgency.Action.DRIVE_CAR; break;
@@ -170,7 +172,7 @@ final class NpcMobility {
                 && distance(actor.x, actor.z, prepared.startX, prepared.startZ) < .54f
                 && distance(prepared.vehicle.x, prepared.vehicle.z, prepared.parkingX, prepared.parkingZ) < .20f
                 && Math.abs(angle(prepared.vehicle.heading - prepared.parkingHeading)) < .09f
-                && availableDoor(actor, prepared.vehicle, true);
+                && availableDoor(actor, prepared.vehicle);
     }
 
     NpcSystem.Actor driver() { return passengerTrip == null ? null : passengerTrip.actor; }
@@ -268,23 +270,22 @@ final class NpcMobility {
     }
 
     private Trip planRoad(NpcSystem.Actor actor, RideSystem.Kind kind, NpcNavigation.Destination destination) {
-        boolean pickup = destination != null;
-        if (roads == null || !pickup && kind != RideSystem.Kind.BICYCLE && world.interiorAt(actor.x, actor.z)) return null;
-        float radius = pickup ? PASSENGER_PICKUP_SEARCH : VEHICLE_SEARCH;
-        int limit = pickup ? 12 : 7;
-        int count = rides.collect(actor.x, actor.z, radius, nearby);
-        for (int attempt = 0; attempt < limit && count > 0; attempt++) {
-            int nearest = -1;
-            float best = radius;
-            for (int i = 0; i < count; i++) {
-                RideSystem.Vehicle v = nearby[i];
-                if (v == null || v.kind != kind || !availableDoor(actor, v, destination != null)) continue;
-                float gap = distance(actor.x, actor.z, v.x, v.z);
-                if (gap < best) { nearest = i; best = gap; }
+        if (roads == null || destination == null && kind != RideSystem.Kind.BICYCLE && world.interiorAt(actor.x, actor.z))
+            return null;
+        int count;
+        if (destination != null) {
+            count = 0;
+            for (RideSystem.Vehicle vehicle : rides.vehicles) {
+                if (vehicle.kind == RideSystem.Kind.CAR && rides.residentRideAvailable(vehicle)) nearby[count++] = vehicle;
             }
-            if (nearest < 0) return null;
-            RideSystem.Vehicle v = nearby[nearest];
-            nearby[nearest] = nearby[--count];
+        } else count = rides.collect(actor.x, actor.z, VEHICLE_SEARCH, nearby);
+        Arrays.sort(nearby, 0, count, Comparator.comparingDouble(v -> {
+            float dx = v.x - actor.x, dz = v.z - actor.z;
+            return dx * dx + dz * dz;
+        }));
+        for (int index = 0; index < count; index++) {
+            RideSystem.Vehicle v = nearby[index];
+            if (v.kind != kind || !availableDoor(actor, v)) continue;
             float[] approach = walkToDoor(actor, v);
             if (approach == null) continue;
             float[] path = destination == null ? roads.cruise(rides, v, actor.id)
@@ -297,15 +298,29 @@ final class NpcMobility {
         return null;
     }
 
-    private boolean availableDoor(NpcSystem.Actor actor, RideSystem.Vehicle v, boolean twoSeats) {
-        return rides.residentRideAvailable(v) && Math.abs(actor.y - v.y) < .66f
-                && rides.residentDoorClear(v, false) && (!twoSeats || rides.residentDoorClear(v, true));
+    private boolean availableDoor(NpcSystem.Actor actor, RideSystem.Vehicle v) {
+        if (!rides.residentRideAvailable(v)) return false;
+        if (v.kind == RideSystem.Kind.CAR)
+            return rides.residentDoorClear(v, false) || rides.residentDoorClear(v, true);
+        return Math.abs(actor.y - v.y) < .66f && rides.residentDoorClear(v, false);
     }
 
     private float[] walkToDoor(NpcSystem.Actor actor, RideSystem.Vehicle vehicle) {
-        float x = RideSystem.residentDoorX(vehicle, false), z = RideSystem.residentDoorZ(vehicle, false);
+        float[] approach = walkToDoor(actor, vehicle, false);
+        return approach == null && vehicle.kind == RideSystem.Kind.CAR ? walkToDoor(actor, vehicle, true) : approach;
+    }
+
+    private float[] walkToDoor(NpcSystem.Actor actor, RideSystem.Vehicle vehicle, boolean rightSide) {
+        if (!rides.residentDoorClear(vehicle, rightSide)) return null;
+        float x = RideSystem.residentDoorX(vehicle, rightSide), z = RideSystem.residentDoorZ(vehicle, rightSide);
         float y = world.floorNear(x, z, vehicle.y);
         return npcs.mobilityStandingClear(actor, x, y, z) ? npcs.mobilityPath(actor, x, y, z) : null;
+    }
+
+    private boolean reachedDoor(Trip trip, boolean rightSide) {
+        RideSystem.Vehicle v = trip.vehicle;
+        return rides.residentDoorClear(v, rightSide) && distance(trip.actor.x, trip.actor.z,
+                RideSystem.residentDoorX(v, rightSide), RideSystem.residentDoorZ(v, rightSide)) <= .44f;
     }
 
     private float[] shortCyclePath(RideSystem.Vehicle v) {
@@ -424,12 +439,11 @@ final class NpcMobility {
         if (trip.next < trip.approach.length) return;
         trip.actor.speed = 0f;
         if (trip.entry != null) startWater(trip);
-        else if (!rides.residentDoorClear(trip.vehicle, false) || distance(trip.actor.x, trip.actor.z,
-                RideSystem.residentDoorX(trip.vehicle, false), RideSystem.residentDoorZ(trip.vehicle, false)) > .44f)
+        else if (!reachedDoor(trip, false) && !(trip.vehicle.kind == RideSystem.Kind.CAR && reachedDoor(trip, true)))
             finish(trip, true, false);
         else if (trip.withPlayer()) {
             changePhase(trip, Phase.WAIT_PASSENGER);
-            describe(trip, "ждёт у машины. Подойди к правой передней двери");
+            describe(trip, "ждёт у машины. Подойди к доступной двери");
         } else startBoarding(trip);
     }
 
@@ -550,18 +564,19 @@ final class NpcMobility {
 
     private void disembark(Trip trip, Runner hero) {
         RideSystem.Vehicle v = trip.vehicle;
-        float x = RideSystem.residentDoorX(v, false), z = RideSystem.residentDoorZ(v, false);
-        float y = world.floorNear(x, z, v.y);
-        boolean driverExit = rides.residentDoorClear(v, false) && npcs.mobilityStandingClear(trip.actor, x, y, z)
-                && distance(hero.x, hero.z, x, z) >= .60f;
-        if (!driverExit || trip.withPlayer() && rides.residentPassenger() && !rides.exitResidentPassenger(hero)) {
-            if (trip.phaseAge > 1.3f && trip.parkingChanges < 2) pullOver(trip);
-            return;
+        if (!trip.withPlayer() || !rides.residentPassenger() || rides.exitResidentPassenger(hero)) {
+            for (int option = 0; option < RideSystem.residentDriverExitCount(v); option++) {
+                if (!rides.residentDriverExit(v, option, driverExit)) continue;
+                float x = driverExit[0], y = driverExit[1], z = driverExit[2];
+                if (distance(hero.x, hero.z, x, z) < .60f || !npcs.mobilityStandingClear(trip.actor, x, y, z)) continue;
+                trip.actor.x = x;
+                trip.actor.y = y;
+                trip.actor.z = z;
+                finish(trip, true, true);
+                return;
+            }
         }
-        trip.actor.x = x;
-        trip.actor.y = y;
-        trip.actor.z = z;
-        finish(trip, true, true);
+        if (trip.phaseAge > 1.3f && trip.parkingChanges < 2) pullOver(trip);
     }
 
     private void pullOver(Trip trip) {
@@ -688,8 +703,9 @@ final class NpcMobility {
 
     private void describe(Trip trip, String caption) {
         boolean pickup = trip.actor.mobilityTrip == trip && (trip.phase == Phase.WALK || trip.phase == Phase.WAIT_PASSENGER);
-        float markerX = pickup ? RideSystem.residentDoorX(trip.vehicle, true) : trip.destination.x;
-        float markerZ = pickup ? RideSystem.residentDoorZ(trip.vehicle, true) : trip.destination.z;
+        boolean rightSide = pickup && rides.residentDoorClear(trip.vehicle, true);
+        float markerX = pickup ? RideSystem.residentDoorX(trip.vehicle, rightSide) : trip.destination.x;
+        float markerZ = pickup ? RideSystem.residentDoorZ(trip.vehicle, rightSide) : trip.destination.z;
         guidance = new NpcSystem.GuideView(trip.destination,
                 NpcDialogue.Actor.forIndex(trip.actor.dialoguePersona).displayName()
                         + " · " + caption + " · " + trip.destination.label, markerX, markerZ);

@@ -128,10 +128,8 @@ final class RideNpcCheck {
         require(!rides.residentBoardable(car, r), "ordinary parked car is a player ride, not a resident passenger offer");
         require(rides.reserveResidentRide(car) == car, "car reserves for the resident driver");
         atDoor(w, r, car, false);
-        require(!rides.boardResidentPassenger(car, r), "passenger boards on the right side");
-        atDoor(w, r, car, true);
         require(rides.residentBoardable(car, r) && rides.boardResidentPassenger(car, r) && rides.active == car
-                && rides.residentPassenger() && rides.residentDriving(car), "right side boards the existing resident car");
+                && rides.residentPassenger() && rides.residentDriving(car), "a clear left door boards the existing resident car");
         float originalZ = car.z, originalHeading = car.heading;
         for (int i = 0; i < 90; i++) rides.step(r, 1f, 1f, false, DT);
         require(car.z == originalZ && car.heading == originalHeading && car.speed == 0f, "passenger input cannot steer or accelerate");
@@ -163,7 +161,7 @@ final class RideNpcCheck {
                 && !rides.overlapsVehicles(r.x, r.z, .28f, r.y), "safe exit leaves the car with its resident driver");
     }
 
-    private static void blockedDoorDoesNotTransferControls() throws Exception {
+    private static void oneClearDoorIsEnough() throws Exception {
         World w = RideCheck.fixture(RideCheck.box(1.45f, 110f, .12f, 5.5f));
         RideSystem rides = new RideSystem(w);
         RideSystem.Vehicle car = rides.vehicles[2];
@@ -172,21 +170,36 @@ final class RideNpcCheck {
         require(rides.reserveResidentRide(car) == car && rides.residentDoorClear(car, false) && !rides.residentDoorClear(car, true),
                 "right doorway beside wall is blocked, left driver doorway is clear");
         float[] exit = new float[3];
-        require(!rides.npcPassengerExitFits(car, car.x, car.z, car.heading, car.y, exit)
-                && rides.npcDriverExitFits(car, car.x, car.z, car.heading, car.y)
-                && rides.npcPassengerExitFits(car, car.x, 118f, car.heading, w.floor(car.x, 118f), exit)
-                && exit[0] > car.model.width * .5f && car.z == 110f,
-                "navigation tests the live doorway without moving the car");
+        require(rides.npcPassengerExitFits(car, car.x, car.z, car.heading, car.y, exit)
+                && exit[0] < -car.model.width * .5f && car.z == 110f,
+                "navigation finds the clear side without moving the car");
         atDoor(w, r, car, true);
-        require(!rides.boardResidentPassenger(car, r), "cannot board through an obstructed passenger door");
+        require(!rides.boardResidentPassenger(car, r), "cannot board through an obstructed door");
+        atDoor(w, r, car, false);
+        require(rides.boardResidentPassenger(car, r) && rides.exitResidentPassenger(r) && r.x < 0f,
+                "a passenger can enter and leave from the clear side");
+
+        position(w, car, 0f, 110f, (float)Math.PI);
+        require(!rides.residentDoorClear(car, false) && rides.residentDoorClear(car, true)
+                && rides.npcDriverExitFits(car, car.x, car.z, car.heading, car.y),
+                "a driver can exit on the other side when the driver door is blocked");
+    }
+
+    private static void blockedDoorsDoNotTransferControls() throws Exception {
+        World w = RideCheck.fixture(RideCheck.box(1.45f, 110f, .12f, 5.5f)
+                + "," + RideCheck.box(-1.45f, 110f, .12f, 5.5f));
+        RideSystem rides = new RideSystem(w);
+        RideSystem.Vehicle car = rides.vehicles[2];
+        Runner r = new Runner(w);
         position(w, car, 0f, 118f, 0f);
+        require(rides.reserveResidentRide(car) == car, "resident reserves the car outside the narrow dropoff");
         atDoor(w, r, car, true);
         require(rides.boardResidentPassenger(car, r), "same car can be boarded in the open");
         position(w, car, 0f, 110f, 0f);
         rides.step(r, 0f, 0f, true, DT);
         rides.releaseResidentRide(car);
         require(rides.residentPassenger() && !rides.residentDriving(car) && !rides.exitResidentPassenger(r),
-                "a blocked dropoff stays seated when the resident owner leaves");
+                "a dropoff with both sides blocked stays seated when the resident driver leaves");
         for (int i = 0; i < 45; i++) rides.step(r, 1f, 1f, false, DT);
         require(car.x == 0f && car.z == 110f && car.speed == 0f, "abandoned occupied car remains unavailable to passenger controls");
         position(w, car, 0f, 118f, 0f);
@@ -211,7 +224,8 @@ final class RideNpcCheck {
         everyRideUsesSteeringAndBrake();
         carSweepsAndStopsAtAnObstacle();
         passengerFollowsTheRightSeatAndSavesOnFoot();
-        blockedDoorDoesNotTransferControls();
+        oneClearDoorIsEnough();
+        blockedDoorsDoNotTransferControls();
         navigationProbeCanReuseItsOwnGround();
         System.out.println("Resident ride ownership, four vehicle dynamics, swept collisions, right passenger seat, safe exit and save passed.");
     }
