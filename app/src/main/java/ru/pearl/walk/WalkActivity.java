@@ -1367,7 +1367,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         @Override protected void onDraw(Canvas c){
             float d=density,w=getWidth(),h=getHeight();
             if(!scene.ready){
-                c.drawColor(0xff253b40);label(c,"Жемчужная Плаза",w/2,h/2,24*d,0xfff3eee2,true,true);
+                c.drawColor(0xff253b40);label(c,getContext().getString(R.string.game_title),w/2,h/2,24*d,0xfff3eee2,true,true);
                 label(c,"Загружаем квартал…",w/2,h/2+27*d,13*d,0xffd1d9d2,false,true);return;
             }
             LiveCutscene live=scene.liveCutscene;
