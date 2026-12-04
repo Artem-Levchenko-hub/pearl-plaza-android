@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Жемчужный переполох 0.7.57</title>
+<style>
+:root { color-scheme: light dark; }
+body { max-width: 32rem; margin: 3rem auto; padding: 0 1.25rem; font: 1rem system-ui, sans-serif; }
+button { padding: .8rem 1.2rem; font: inherit; cursor: pointer; }
+progress { width: 100%; margin-top: 1rem; }
+</style>
+<h1>Жемчужный переполох 0.7.57</h1>
+<p>Android · 280 МБ</p>
+<button id="saveAPK" type="button">Скачать APK</button>
+<progress id="progress" value="0" max="100" hidden></progress>
+<p id="status" role="status"></p>
+<script>
+const pkg = {"url": "https://raw.githubusercontent.com/Artem-Levchenko-hub/pearl-plaza-android/e95707aa86970728f1c7300ee7e36f48f31074c5", "sha256": "b176cd9d13d0e7e9296d8dc623e62cbcc81553bc60bb8b8505d2ca6375d76dbc", "name": "Pearl-Plaza-0.7.57-Android.apk", "size": 279988442, "source": "d55eb68da91916078c12c992deaa18aef41b067c", "parts": [{"name": "Pearl-Plaza-0.7.57-Android.apk.part01", "bytes": 75497472, "sha256": "ed65646de746d19d7d499eedfc3343f688d24b0e8b172c90be84d97cbb423529"}, {"name": "Pearl-Plaza-0.7.57-Android.apk.part02", "bytes": 75497472, "sha256": "6b8b63304c2cdfaf38ade999b738de6d0884ff832b28fd7847603b220eb88d04"}, {"name": "Pearl-Plaza-0.7.57-Android.apk.part03", "bytes": 75497472, "sha256": "e7784e5639e7bb8837e539d8a7b89ab04e7af64216862f4d39e013c2171a6593"}, {"name": "Pearl-Plaza-0.7.57-Android.apk.part04", "bytes": 53496026, "sha256": "f6d2303e680eef1adab34d4c82d8ea24397d040a906ddf33e90e231323800c94"}]};
+const button = document.getElementById('saveAPK');
+const status = document.getElementById('status');
+const progress = document.getElementById('progress');
+
+async function hash(bytes) {
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    return Array.from(digest, value => value.toString(16).padStart(2, '0')).join('');
+}
+
+button.addEventListener('click', async () => {
+    button.disabled = true;
+    progress.hidden = false;
+    progress.value = 0;
+    status.textContent = 'Загружаю APK из GitHub…';
+    try {
+        const apk = new Uint8Array(pkg.size);
+        let offset = 0;
+        for (const part of pkg.parts) {
+            const response = await fetch(pkg.url + '/' + part.name);
+            if (!response.ok) throw new Error('GitHub ответил ' + response.status);
+            const data = new Uint8Array(await response.arrayBuffer());
+            if (data.length !== part.bytes || await hash(data) !== part.sha256) {
+                throw new Error('Часть ' + part.name + ' не прошла проверку');
+            }
+            apk.set(data, offset);
+            offset += data.length;
+            progress.value = 100 * offset / pkg.size;
+        }
+        status.textContent = 'Проверяю APK…';
+        if (offset !== pkg.size || await hash(apk) !== pkg.sha256) {
+            throw new Error('SHA-256 APK не совпадает');
+        }
+        const url = URL.createObjectURL(new Blob([apk], {type: 'application/vnd.android.package-archive'}));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = pkg.name;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        status.textContent = 'APK проверен и передан браузеру для сохранения.';
+    } catch (error) {
+        status.textContent = 'Загрузка прервана. ' + (error.message || error);
+    } finally {
+        button.disabled = false;
+    }
+});
+</script>
