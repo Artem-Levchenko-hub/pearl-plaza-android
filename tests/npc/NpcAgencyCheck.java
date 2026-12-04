@@ -276,8 +276,8 @@ public final class NpcAgencyCheck {
     }
 
     private static boolean isActivity(byte[] body) {
-        return new JSONObject(new String(body, StandardCharsets.UTF_8)).getJSONObject("response_format")
-                .getJSONObject("json_schema").getString("name").equals("npc_activities");
+        JSONObject format = new JSONObject(new String(body, StandardCharsets.UTF_8)).optJSONObject("response_format");
+        return format != null && format.getJSONObject("json_schema").getString("name").equals("npc_activities");
     }
 
     private static void awaitTransport(CountDownLatch latch) throws IOException {

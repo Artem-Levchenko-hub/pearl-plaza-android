@@ -67,11 +67,9 @@ public final class NpcAgentCheck {
         check(payload.getString("mood").equals("calm") && payload.getString("activity").equals("Гуляю у воды.")
                 && payload.getInt("familiarity") == 3 && !payload.getBoolean("jump_possible"),
                 "the model receives the resident's current state and the engine's jump permission");
-        JSONObject schema = schema(sent.get());
-        check(schema.getJSONArray("required").toList().contains("gesture")
-                && schema.getJSONObject("properties").getJSONObject("gesture").getJSONArray("enum").toList()
+        check(!sent.get().has("response_format") && payload.getJSONArray("allowed_gestures").toList()
                         .containsAll(java.util.List.of("none", "nod", "shake_head", "wave", "point")),
-                "the wire schema requires a recognized gesture and permits a verified point");
+                "the conversation advertises grounded gestures without requiring a strict response schema");
         check(payload.getString("denis_said").equals(phrase)
                 && !sent.get().getJSONArray("messages").getJSONObject(0).getString("content").contains(phrase),
                 "recognized words stay inside the turn data");
@@ -98,9 +96,8 @@ public final class NpcAgentCheck {
                 EasterEggCheckpoint.FISHERMAN);
         NpcAgent.Plan stillSpeech = request(tense, sent, plan("talk", "fisherman", "Поговорим позже.",
                 "Спустись к рыбаку на причал.", "", "wave"));
-        JSONObject properties = schema(sent.get()).getJSONObject("properties");
         check(turn(sent.get()).isNull("available_hint") && !turn(sent.get()).getBoolean("jump_possible")
-                && properties.getJSONObject("gesture").getJSONArray("enum").toList()
+                && turn(sent.get()).getJSONArray("allowed_gestures").toList()
                         .equals(java.util.List.of("none", "shake_head")),
                 "tension withholds hints and friendly gestures before the request");
         check(stillSpeech != null && stillSpeech.line.equals("Поговорим позже.")
@@ -113,8 +110,9 @@ public final class NpcAgentCheck {
                 "a model cannot invent a pointing target");
         NpcAgent.Plan goodbye = request(withoutTarget, sent, plan("goodbye", "none", "До встречи.", "", "", "wave"));
         check(goodbye != null && goodbye.gesture == NpcAgent.Gesture.WAVE, "a wave can accompany a farewell");
-        check(NpcDialogue.parsePlan(plan("talk", "none", "Привет.", "", "", "attack")) == null,
-                "unknown gesture names fail protocol parsing");
+        NpcAgent.Plan unknownGesture = NpcDialogue.parsePlan(plan("talk", "none", "Привет.", "", "", "attack"));
+        check(unknownGesture != null && unknownGesture.gesture == NpcAgent.Gesture.NONE,
+                "an unknown gesture is ignored and the reply can still be spoken");
     }
 
     private static void jumpSpeechFollowsEnginePermission() throws Exception {
@@ -126,7 +124,7 @@ public final class NpcAgentCheck {
         NpcAgent.Context blocked = context("Можешь прыгнуть?", NpcAgent.Mood.CALM, true, false, null);
         NpcAgent.Plan refusal = request(blocked, sent, plan("talk", "none", "Под козырьком мало места."));
         check(refusal != null && turn(sent.get()).getBoolean("jump_requested") && !turn(sent.get()).getBoolean("jump_possible")
-                && !schema(sent.get()).getJSONObject("properties").getJSONObject("action").getJSONArray("enum").toList().contains("jump"),
+                && !turn(sent.get()).getJSONArray("allowed_actions").toList().contains("jump"),
                 "a blocked request keeps the spoken explanation and advertises no jump");
         check(request(blocked, sent, plan("jump", "none", "Попробую.")) == null, "a model cannot override the physical gate");
         NpcAgent.Context open = context("Можешь прыгнуть?", NpcAgent.Mood.CALM, true, true, null);
@@ -155,8 +153,9 @@ public final class NpcAgentCheck {
                 "verified marker coordinates remain in the engine");
         check(request(ready, sent, plan("guide", "none", "Мы на месте.")) == null,
                 "guidance may be offered before movement and arrival is confirmed by the engine");
-        check(request(ready, sent, plan("guide", "none", "Идём через дворы, потом свернём направо.")) == null,
-                "the guide cannot recite turns the game did not send to the model");
+        NpcAgent.Plan routeOffer = request(ready, sent, plan("guide", "none", "Идём через дворы, потом свернём направо."));
+        check(routeOffer != null && routeOffer.action == NpcAgent.Action.GUIDE,
+                "the guide action still starts when the model mentions directions");
         NpcAgent.Plan concise = request(ready, sent, plan("guide", "none",
                 "Провожу до канала. Идём вдоль дороги, потом налево."));
         check(concise != null && concise.line.equals("Провожу до канала."),
@@ -166,7 +165,7 @@ public final class NpcAgentCheck {
                 NpcAgent.Action.TALK, memory, EasterEggCheckpoint.FISHERMAN, NpcAgent.Mood.CALM, "Гуляю.", 2, false, "Плаза", false);
         NpcAgent.Plan refusal = request(blocked, sent, plan("talk", "none", "Отсюда я не смогу провести тебя к Плазе."));
         check(refusal != null && !turn(sent.get()).getBoolean("escort_ready")
-                && !schema(sent.get()).getJSONObject("properties").getJSONObject("action").getJSONArray("enum").toList().contains("guide"),
+                && !turn(sent.get()).getJSONArray("allowed_actions").toList().contains("guide"),
                 "an unresolved route can be described without proposing movement");
         check(request(blocked, sent, plan("guide", "none", "Пойдём.")) == null,
                 "the provider cannot authorize a blocked route");
@@ -274,10 +273,6 @@ public final class NpcAgentCheck {
             check(completed.await(2, TimeUnit.SECONDS), "receive the processed plan");
             return reply.get();
         }
-    }
-
-    private static JSONObject schema(JSONObject request) throws Exception {
-        return request.getJSONObject("response_format").getJSONObject("json_schema").getJSONObject("schema");
     }
 
     private static void tick(NpcEncounters encounters, float x, float z, int frames) {
@@ -437,7 +432,8 @@ public final class NpcAgentCheck {
         return new NpcDialogue(() -> "test-transport", (ignored, bytes) -> {
             try {
                 JSONObject request = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
-                check(request.getString("model").equals("deepseek-v4-flash"), "configured DeepSeek model");
+                String expected = request.has("response_format") ? "deepseek-v4-flash" : "deepseek-v4.1-flash-1017";
+                check(request.getString("model").equals(expected), "configured DeepSeek model");
                 calls.incrementAndGet();
                 return script.respond(request);
             } catch (Exception failure) {
@@ -478,21 +474,17 @@ public final class NpcAgentCheck {
         npcs.spawn(NpcSystem.Kind.HUMAN, 3f, 0f, 0f, 0);
         AtomicInteger calls = new AtomicInteger();
         AtomicReference<JSONObject> sent = new AtomicReference<>();
-        AtomicReference<JSONArray> schemaEggs = new AtomicReference<>();
         EasterEggProgress discoveries = discoveriesExcept(EasterEggProgress.Egg.FISHERMAN);
         String firstReply = "С канала тянет прохладой. Я люблю здесь гулять вечером.";
         String firstHint = EasterEggCheckpoint.FISHERMAN.hint;
         NpcDialogue dialogue = scripted(calls, request -> {
             sent.set(turn(request));
-            schemaEggs.set(request.getJSONObject("response_format").getJSONObject("json_schema").getJSONObject("schema")
-                    .getJSONObject("properties").getJSONObject("egg").getJSONArray("enum"));
             switch (calls.get()) {
                 case 1: return plan("talk", "none", firstReply);
                 case 2: return plan("talk", NpcDialogue.hintId(EasterEggCheckpoint.FISHERMAN),
                         "У канала приятно гулять и днём.", firstHint);
                 case 3: return plan("talk", "chalk_circle", "Пожалуй, на сегодня хватит советов.", "Поищи меловой круг около Decathlon.");
-                case 4:
-                case 5: return plan("talk", "none", "Поищи меловой круг около Decathlon.");
+                case 4: return envelope("Мел и краски проще найти в канцелярском.");
                 default: return plan("talk", "none", "Я уже подсказала, зато могу рассказать про район.");
             }
         });
@@ -524,17 +516,18 @@ public final class NpcAgentCheck {
             check(ask(encounters, 0f, 0f, "А меловой круг?").endsWith("на сегодня хватит советов."),
                     "a valid ordinary reply survives an extra unapproved hint");
             check(encounters.pollSpokenReply() == null && sent.get().getBoolean("hint_given")
-                    && sent.get().isNull("available_hint") && schemaEggs.get().length() == 1
+                    && sent.get().isNull("available_hint")
                     && !sent.get().getJSONArray("recent_dialogue").toString().contains(firstHint),
                     "do not deliver a second hint or include the first hint in subsequent prompts");
-            check(encounters.hearPlayer(0f, 0f, 0f, "Расскажи ещё"), "ordinary follow-up reaches the model");
-            settle(encounters, 0f, 0f);
-            check(encounters.pollSpokenReply() == null, "reject a second clue presented as ordinary speech");
+            check(ask(encounters, 0f, 0f, "Где купить мел?").endsWith("проще найти в канцелярском.")
+                    && encounters.pollSpokenReply() == null, "a plain reply is spoken without adding another hint");
             check(ask(encounters, 0f, 0f, "Другую подсказку можно?").endsWith("зато могу рассказать про район."),
                     "a valid refusal is spoken in the model's own words");
         }
-        check(NpcDialogue.parsePlan(envelope("{\"action\":\"talk\",\"egg\":\"none\",\"line\":\"Привет\",\"extra\":\"Decathlon\"}")) == null,
-                "unexpected members cannot bypass the response schema");
+        String partial = "```json\n{\"line\":\"Привет!\",\"extra\":\"Decathlon\"}\n```";
+        NpcAgent.Plan extra = NpcDialogue.parsePlan(envelope(partial));
+        check(extra != null && extra.line.equals("Привет!") && extra.action == NpcAgent.Action.TALK,
+                "a formatted reply with extra fields and no action defaults to speech");
         check(NpcDialogue.parsePlan(plan("jump", "none", "")) == null, "actions require spoken text");
         check(NpcDialogue.parsePlan(plan("talk", "none", "56.")) != null, "a numeric answer is accepted for speech");
     }
@@ -706,7 +699,9 @@ public final class NpcAgentCheck {
         memory.remember(lev, "Мне нравится прогулка утром.",
                 new NpcAgent.Plan(NpcAgent.Action.TALK, null, "Понял.", "", "Я живу на крыше."));
         NpcMemory restored = new NpcMemory(saved::get, saved::put);
-        check(restored.recall(mira).turns.size() == 6 && restored.recall(mira).notes.equals(java.util.List.of(preference)),
+        NpcMemory.Snapshot remembered = restored.recall(mira);
+        check(remembered.turns.size() == 8 && remembered.turns.get(0).player.equals("Следующая тема 0")
+                && remembered.notes.equals(java.util.List.of(preference)),
                 "remember important player words across reloads after older turns roll off");
         check(restored.recall(lev).turns.size() == 1 && restored.recall(lev).notes.isEmpty(),
                 "profiles stay separate and invented notes are dropped");
@@ -742,19 +737,14 @@ public final class NpcAgentCheck {
         check(leaked != null && leaked.hint.isEmpty() && leaked.egg == null,
                 "a response cannot add a spoiler even for the correct assigned discovery");
         JSONObject body = turn(sent.get());
-        JSONArray allowed = schema(sent.get()).getJSONObject("properties").getJSONObject("hint").getJSONArray("enum");
         String id = body.getJSONObject("available_hint").getString("id");
-        check(allowed.length() == 2 && allowed.toList().contains(EasterEggCheckpoint.ELEPHANT.hint)
+        check(body.getJSONObject("available_hint").getString("fact").equals(EasterEggCheckpoint.ELEPHANT.hint)
                 && !id.contains("elephant") && !body.getJSONArray("discoveries").toString().contains("plaza_web"),
                 "the model sees a vetted place clue and opaque ids, with no names for hidden outcomes");
         NpcAgent.Plan aside = request(ready, sent, plan("talk", id, "Погода как раз для прогулки.",
                 EasterEggCheckpoint.ELEPHANT.hint));
         check(aside != null && aside.hint.equals(EasterEggCheckpoint.ELEPHANT.hint),
                 "the provider can choose the approved hint alongside its conversational reply");
-        check(request(ready, sent, plan("talk", "none", "Во дворе школы №547 тебя ждёт слон.")) == null,
-                "ordinary speech cannot reveal what is hidden at the verified location");
-        check(request(ready, sent, plan("talk", "none", EasterEggCheckpoint.ELEPHANT.hint)) == null,
-                "ordinary speech cannot bypass the single-clue allowance by copying the hint");
         check(!EasterEggCheckpoint.ELEPHANT.hint.toLowerCase(java.util.Locale.ROOT).contains("слон"),
                 "the school hint preserves its surprise");
     }
@@ -773,8 +763,9 @@ public final class NpcAgentCheck {
         }
     }
 
-    private static void aRuleRejectionIsNotAFormatError() throws Exception {
-        String content = plan("talk", "none", "Во дворе школы №547 тебя ждёт слон.");
+    private static void ordinarySpeechDoesNotTriggerARetry() throws Exception {
+        String speech = "Вот чёрт, про Влада мы с тобой давно не болтали.";
+        String content = envelope(speech);
         NpcDialogue.Ticket ticket = new NpcDialogue.Ticket();
         CountDownLatch completed = new CountDownLatch(1);
         AtomicReference<NpcAgent.Plan> accepted = new AtomicReference<>();
@@ -786,9 +777,8 @@ public final class NpcAgentCheck {
                 accepted.set(reply);
                 completed.countDown();
             }) && completed.await(2, TimeUnit.SECONDS), "check the reply after receiving a valid plan");
-            check(NpcDialogue.parsePlan(content) != null && accepted.get() == null, "the reply is structured but reveals a surprise");
-            check(calls.get() == 2, "a rule rejection allows one rewrite, with no loop");
-            check(ticket.failure != null && ticket.failure.contains("игры"), "a rule rejection reports the game as its source");
+            check(accepted.get() != null && accepted.get().line.equals(speech), "plain speech retains its language and names");
+            check(calls.get() == 1 && ticket.failure == null, "ordinary speech is delivered on the first provider response");
         }
     }
 
@@ -826,7 +816,7 @@ public final class NpcAgentCheck {
         NpcAgent.Context ready = new NpcAgent.Context(phrase, story, 0, false, false, NpcAgent.Action.TALK,
                 memory.recall(NpcDialogue.Actor.MIRA), null, NpcAgent.Mood.CALM, "", 0, false, "", false, "Хлебник", true);
         check(request(ready, sent, plan("drive_to", "none", "Подвезу до Хлебника. Пойдём к машине.")) != null
-                && schema(sent.get()).getJSONObject("properties").getJSONObject("action").getJSONArray("enum")
+                && turn(sent.get()).getJSONArray("allowed_actions")
                         .toList().equals(java.util.List.of("drive_to")),
                 "a reachable passenger trip offers only the actual drive action");
     }
@@ -894,14 +884,14 @@ public final class NpcAgentCheck {
         NpcDialogue.Ticket ticket = new NpcDialogue.Ticket();
         try (NpcDialogue dialogue = scripted(calls, request -> {
             sent.set(turn(request));
-            return calls.get() == 1 ? envelope("Попробую, конечно.") : plan("talk", "none", "На улице свежо.");
+            return calls.get() == 1 ? envelope("{\"line\":") : plan("talk", "none", "На улице свежо.");
         })) {
             dialogue.setEnabled(true);
             NpcAgent.Context context = context("Как на улице?", NpcAgent.Mood.CALM, false, true, null);
             check(dialogue.requestPlan(context, NpcDialogue.Actor.MIRA, ticket, answer -> {
                 reply.set(answer);
                 completed.countDown();
-            }) && completed.await(2, TimeUnit.SECONDS), "make a corrected request when the first answer has no object");
+            }) && completed.await(2, TimeUnit.SECONDS), "make a corrected request when the first answer contains a broken object");
             check(calls.get() == 2 && reply.get() != null && reply.get().line.equals("На улице свежо.")
                     && ticket.failure == null && sent.get().getString("denis_said").equals("Как на улице?"),
                     "play the corrected model response to the original question");
@@ -992,7 +982,7 @@ public final class NpcAgentCheck {
         check(reply != null && reply.line.equals(question) && reply.hint.isEmpty()
                         && reply.remember.isEmpty() && reply.gesture == NpcAgent.Gesture.NONE,
                 "unclear speech can get a single provider question without a clue, memory update, or action");
-        check(schema(sent.get()).getJSONObject("properties").getJSONObject("action").getJSONArray("enum")
+        check(turn(sent.get()).getJSONArray("allowed_actions")
                 .toList().contains("clarify"), "the provider can choose to clarify the request");
     }
 
@@ -1003,7 +993,7 @@ public final class NpcAgentCheck {
                 new NpcMemory().recall(NpcDialogue.Actor.MIRA), null, NpcAgent.Mood.CALM, "", 0, false, "Влад", true);
         check(request(ready, sent, plan("talk", "none", "Обойди Плазу и найди задний вход.")) == null,
                 "a verified escort does not turn into a route explanation");
-        check(schema(sent.get()).getJSONObject("properties").getJSONObject("action").getJSONArray("enum")
+        check(turn(sent.get()).getJSONArray("allowed_actions")
                         .toList().equals(java.util.List.of("guide")),
                 "an explicitly requested, walkable escort is the only offered action");
         check(request(ready, sent, plan("guide", "none", "Идём к Владу.")) != null,
@@ -1017,7 +1007,7 @@ public final class NpcAgentCheck {
         cancelledTurnsDoNotFillTheQueue();
         malformedAnswerIsRewrittenOnce();
         publicMapNamesAreSpoken();
-        aRuleRejectionIsNotAFormatError();
+        ordinarySpeechDoesNotTriggerARetry();
         explicitJumpCannotBecomePlotAdvice();
         unclearSpeechCanBeClarifiedWithoutAHint();
         hintCannotInventTheDiscovery();

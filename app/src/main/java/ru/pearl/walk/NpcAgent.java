@@ -105,10 +105,6 @@ final class NpcAgent {
             + "сверн(?:ем|и|ешь|ете)|через (?:двор\\p{L}*|мост\\p{L}*|арк\\p{L}*|плазу|переход\\p{L}*|парк\\p{L}*)|"
             + "(?:идем|пойдем) (?:прямо(?! сейчас)|вдоль))(?: |$)");
     private static final Pattern SENTENCE_END = Pattern.compile("[.!?…](?=\\s|$)");
-    private static final Pattern CLUE_LOCATION = Pattern.compile("плаз|матисов|коновалов|школ\\p{L}* 547|decathlon|декатлон|фудкорт|"
-            + "трет(?:ий|ьем) этаж|задн\\p{L}* вход|окно отдела полиции");
-    private static final Pattern CLUE_ACTION = Pattern.compile("встань в круг|войти в круг|выбей стекло|"
-            + "прыг\\p{L}* в стог|дослушай запись");
     private static final Pattern STORY_PERSON = Pattern.compile("(?:^| )(марк|гриш|серег|артем|влад|ермунганд)"
             + "(?:ос)?(?:а|у|е|ы|и|ом|ем|ой|ей)?(?= |$)");
     private static final Pattern STORY_PROGRESS = Pattern.compile("(?:^| )(?:по (?:сюжету|заданию)|"
@@ -307,12 +303,12 @@ final class NpcAgent {
             String line = plan.action == Action.GUIDE ? guideConfirmation(plan.line) : plan.line;
             if (line.isEmpty()) return null;
             String spoken = words(line);
-            if (spoilsClue(spoken) || !storyQuestion() && (STORY_PROGRESS.matcher(spoken).find() || introducesStoryPerson(spoken))
+            if (directRequest() && switchesToStory(spoken)
                     || jumpRequested && COMPLETED_JUMP.matcher(spoken).find()
                     || !escortRequest.isEmpty() && COMPLETED_ESCORT.matcher(spoken).find()) return null;
             if (!driveRequest.isEmpty() && (COMPLETED_DRIVE.matcher(spoken).find()
                     || (plan.action == Action.DRIVE_TO ? OTHER_TRANSPORT.matcher(spoken).find()
-                            || PLAYER_DRIVER.matcher(spoken).find() || ESCORT_DIRECTIONS.matcher(spoken).find()
+                            || PLAYER_DRIVER.matcher(spoken).find()
                             : DRIVE_PROMISE.matcher(spoken).find()))) return null;
             String verifiedHint = clueFor(plan, discovered);
             return new Plan(plan.action, verifiedHint.isEmpty() ? null : plan.egg, line, verifiedHint,
@@ -340,11 +336,12 @@ final class NpcAgent {
             return mapPlace != null ? mapPlace.destination != null : storyQuestion() && Float.isFinite(story.targetX);
         }
 
-        private boolean introducesStoryPerson(String line) {
-            String request = words(phrase + " " + driveRequest + " " + escortRequest);
-            Matcher name = STORY_PERSON.matcher(line);
-            while (name.find()) {
-                if (!request.contains(name.group(1))) return true;
+        private boolean switchesToStory(String line) {
+            if (STORY_PROGRESS.matcher(line).find()) return true;
+            String request = words(phrase + " " + driveRequest + " " + escortRequest + " " + gatheringRequest);
+            Matcher person = STORY_PERSON.matcher(line);
+            while (person.find()) {
+                if (!request.contains(person.group(1))) return true;
             }
             return false;
         }
@@ -364,7 +361,7 @@ final class NpcAgent {
     static String guideConfirmation(String line) {
         Matcher end = SENTENCE_END.matcher(line);
         String confirmation = end.find() ? line.substring(0, end.end()) : line;
-        return ESCORT_DIRECTIONS.matcher(words(confirmation)).find() ? "" : confirmation;
+        return ESCORT_DIRECTIONS.matcher(words(confirmation)).find() ? line : confirmation;
     }
 
     static boolean asksForDrive(String phrase) {
@@ -490,23 +487,6 @@ final class NpcAgent {
         String words = words(QUOTED_WORDS.matcher(clean(input)).replaceAll(" "));
         return !REPORTED_OR_PLAYFUL.matcher(words).find() && !NO_JUMP.matcher(words).find()
                 && (JUMP.matcher(words).find() || JUMP_PARAPHRASE.matcher(words).find() || acceptsJump(words, previous));
-    }
-
-    private static boolean spoilsClue(String normalized) {
-        for (EasterEggCheckpoint egg : EGGS) {
-            if (normalized.contains(words(egg.hint))) return true;
-        }
-        return CLUE_ACTION.matcher(normalized).find()
-                || (CLUE_LOCATION.matcher(normalized).find() && mentionsKnownClue(normalized));
-    }
-
-    private static boolean mentionsKnownClue(String words) {
-        for (EasterEggCheckpoint egg : EGGS) {
-            for (String term : egg.spoilerTerms) {
-                if (words.contains(term)) return true;
-            }
-        }
-        return false;
     }
 
     static boolean startsPlotTalk(String line) {

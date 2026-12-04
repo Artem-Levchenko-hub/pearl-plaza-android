@@ -13,6 +13,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 
+import com.k2fsa.sherpa.onnx.OnlineStream;
 import com.k2fsa.sherpa.onnx.Vad;
 
 import java.io.IOException;
@@ -34,7 +35,7 @@ final class NpcVoiceInput implements AutoCloseable {
         default void onTranscript(String recognized, String phrase) {}
     }
 
-    private static final int SAMPLE_RATE = GigaAmSpeech.SAMPLE_RATE;
+    private static final int SAMPLE_RATE = RussianSpeech.SAMPLE_RATE;
     private static final int BLOCK_SAMPLES = SAMPLE_RATE / 25;
     private static final int BLOCKS_PER_SECOND = SAMPLE_RATE / BLOCK_SAMPLES;
     private static final int MAX_QUEUED_BLOCKS = BLOCKS_PER_SECOND * 24;
@@ -70,7 +71,7 @@ final class NpcVoiceInput implements AutoCloseable {
     private boolean requested;
     private boolean deviceRetryUsed;
     private boolean closed;
-    private GigaAmSpeech preparedModel; // Owned by the decoder thread.
+    private RussianSpeech preparedModel; // Owned by the decoder thread.
 
     NpcVoiceInput(Context context, Listener listener) {
         this.context = context.getApplicationContext();
@@ -232,7 +233,7 @@ final class NpcVoiceInput implements AutoCloseable {
     private boolean prepareModel(Session session) throws IOException {
         if (current != session) return false;
         if (preparedModel == null) {
-            preparedModel = new GigaAmSpeech(context.getAssets());
+            preparedModel = new RussianSpeech(context.getAssets());
         }
         return current == session;
     }
@@ -301,15 +302,15 @@ final class NpcVoiceInput implements AutoCloseable {
     private void decode(Session session, ArrayBlockingQueue<AudioBlock> captured)
             throws IOException, InterruptedException {
         Vad detector = preparedModel.newSegmenter();
-        StringBuilder heldRecognized = new StringBuilder();
-        StringBuilder heldPhrase = new StringBuilder();
+        OnlineStream held = null;
         String overlappingPlayback = "";
         boolean playerSpeaking = false;
         try {
+            if (session.holdToTalk) held = preparedModel.start();
             while (current == session) {
                 boolean finished = session.captureFinished && captured.isEmpty();
                 if (finished) {
-                    if (!session.finishing) return;
+                    if (held == null || !session.finishing) return;
                     // Flush the final partial analysis window without taking any more microphone audio.
                     detector.acceptWaveform(new float[BLOCK_SAMPLES]);
                     detector.flush();
@@ -327,7 +328,9 @@ final class NpcVoiceInput implements AutoCloseable {
                     for (int i = 0; i < block.count; i++) signal[i] = block.samples[i] / 32768f;
                     Arrays.fill(block.samples, (short) 0);
                     detector.acceptWaveform(signal);
-                    if (!session.holdToTalk && !playerSpeaking && overlappingPlayback.isEmpty()
+                    if (held != null) {
+                        preparedModel.accept(held, signal);
+                    } else if (!playerSpeaking && overlappingPlayback.isEmpty()
                             && detector.isSpeechDetected()) {
                         playerSpeaking = true;
                         postSpeechStart(session);
@@ -335,33 +338,29 @@ final class NpcVoiceInput implements AutoCloseable {
                 }
 
                 while (!detector.empty() && current == session) {
+                    if (held != null) {
+                        playerSpeaking = true;
+                        detector.pop();
+                        continue;
+                    }
                     float[] speech = detector.front().getSamples();
                     detector.pop();
                     String recognized = limitPhrase(preparedModel.transcribe(speech));
                     String outgoing = NpcVoiceEcho.playerWords(recognized, overlappingPlayback);
-                    if (session.holdToTalk) {
-                        appendWords(heldRecognized, recognized);
-                        appendWords(heldPhrase, outgoing);
-                    } else {
-                        postPhrase(session, recognized, outgoing, playerSpeaking);
-                    }
+                    postPhrase(session, recognized, outgoing, playerSpeaking);
                     playerSpeaking = false;
                     overlappingPlayback = "";
                 }
                 if (finished) {
-                    completeHold(session, limitPhrase(heldRecognized.toString()), limitPhrase(heldPhrase.toString()), Status.IDLE);
+                    String recognized = playerSpeaking ? limitPhrase(preparedModel.finish(held)) : "";
+                    completeHold(session, recognized, NpcVoiceEcho.playerWords(recognized, overlappingPlayback), Status.IDLE);
                     return;
                 }
             }
         } finally {
+            if (held != null) held.release();
             detector.release();
         }
-    }
-
-    private static void appendWords(StringBuilder words, String phrase) {
-        if (phrase.isEmpty() || words.length() >= MAX_PHRASE_CHARS) return;
-        if (words.length() != 0) words.append(' ');
-        words.append(phrase);
     }
 
     private void readMicrophone(Session session, AudioRecord microphone, ArrayBlockingQueue<AudioBlock> captured) {

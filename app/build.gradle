@@ -60,11 +60,11 @@ def pinnedSpeechFile = { String taskName, String name, String url, String sha256
     [file: archive, task: fetch]
 }
 
-def speechModel = 'sherpa-onnx-nemo-ctc-punct-giga-am-v3-russian-2025-12-16'
+def speechModel = 'sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16'
 def asrReleases = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models'
 def russianModel = pinnedSpeechFile('fetchSpeechModel', "${speechModel}.tar.bz2",
         "${asrReleases}/${speechModel}.tar.bz2",
-        '20e41e160efa6f2460a7ef6554cdbbb9e8fffb2b92e6bc708e9406bd8b9256ea', 163_282_594L)
+        '6ba68a01ff3c5445aaf2d61e9b97b026f1149dcc9049d11af3f44f55176341d8', 24_110_855L)
 def voiceDetector = pinnedSpeechFile('fetchVoiceDetector', 'silero_vad.onnx', "${asrReleases}/silero_vad.onnx",
         '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6', 643_854L)
 def sherpaAar = 'sherpa-onnx-static-link-onnxruntime-1.12.28.aar'
@@ -77,7 +77,8 @@ def packSpeechModel = tasks.register('packSpeechModel', Sync) {
     into(speechAssets.map { it.dir('speech_recognition') })
     includeEmptyDirs = false
     from({ tarTree(resources.bzip2(russianModel.file)) }) {
-        include("${speechModel}/model.int8.onnx", "${speechModel}/tokens.txt", "${speechModel}/LICENSE")
+        include("${speechModel}/encoder.int8.onnx", "${speechModel}/decoder.onnx",
+                "${speechModel}/joiner.int8.onnx", "${speechModel}/tokens.txt")
         eachFile { path = name }
     }
     from(voiceDetector.file)
@@ -220,8 +221,8 @@ android {
         applicationId 'ru.pearl.walk'
         minSdk 23
         targetSdk 35
-        versionCode 78
-        versionName '0.7.58'
+        versionCode 79
+        versionName '0.7.59'
         ndk {
             abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
         }
