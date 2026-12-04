@@ -209,7 +209,7 @@ final class BirthdaySiteRenderer {
         dailyPhone = g.finish(24f);
     }
 
-    void drawDaily(Scene scene, NpcRenderer actors, float eyeX, float eyeZ, float[] lighting) {
+    void drawDaily(Scene scene, NpcRenderer actors, NpcOutingPose hero, float eyeX, float eyeZ, float[] lighting) {
         if (program == 0) return;
         boolean bound = false;
         for (int i = 0; i < dailyFixtures.length; i++) {
@@ -223,7 +223,8 @@ final class BirthdaySiteRenderer {
             else glUniformMatrix4fv(vp, 1, false, placed, 0);
             bound = true;
             fixture.draw();
-            if (site.kind == NpcDailySite.Kind.COFFEE && !actors.dailyCoffeeTaken) {
+            if (site.kind == NpcDailySite.Kind.COFFEE && !actors.dailyCoffeeTaken[i]
+                    && !(site == NpcDailySite.PLAZA_CAFE_GUEST && hero.cupVisible)) {
                 Matrix.translateM(placed, 0, .290f, 1.073f, -.475f);
                 glUniformMatrix4fv(vp, 1, false, placed, 0);
                 dailyCup.draw();
@@ -240,6 +241,14 @@ final class BirthdaySiteRenderer {
             else glUniformMatrix4fv(vp, 1, false, placed, 0);
             bound = true;
             prop.draw();
+        }
+        if (hero.cupVisible) {
+            siteTransform(scene, hero.cupX, hero.cupY, hero.cupZ, hero.cupHeading);
+            Matrix.rotateM(placed, 0, (float) Math.toDegrees(hero.cupTilt), 1f, 0f, 0f);
+            if (!bound) begin(placed, lighting);
+            else glUniformMatrix4fv(vp, 1, false, placed, 0);
+            dailyCup.draw();
+            bound = true;
         }
         if (bound) end();
     }

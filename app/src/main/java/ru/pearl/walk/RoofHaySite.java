@@ -18,15 +18,19 @@ final class RoofHaySite {
 
     final float hayFloor;
     final RoofHayLeap leap;
+    private final float launchZ;
     private final RoofHayLeap.Sample sample=new RoofHayLeap.Sample();
     private float age=-1f,startX,startZ,startHeading,turn,approachDistance,leadSide;
     private final boolean ready;
 
-    RoofHaySite(World world){
-        hayFloor=world.floor(HAY_X,HAY_Z);
-        leap=new RoofHayLeap(LAUNCH_X,EDGE_Y,LAUNCH_Z,HAY_X,hayFloor,HAY_Z);
+    RoofHaySite(World world){this(world,0f);}
+
+    RoofHaySite(World world,float lane){
+        launchZ=LAUNCH_Z+lane;
+        hayFloor=world.floor(HAY_X,HAY_Z+lane);
+        leap=new RoofHayLeap(LAUNCH_X,EDGE_Y,launchZ,HAY_X,hayFloor,HAY_Z+lane);
         ready=world.roofHayAvailable()&&world.walkable(ENTRY_X,DOOR_Z)
-                &&world.walkable(HAY_X,HAY_Z)&&world.walkable(ROOF_X,ROOF_Z,ROOF_Y);
+                &&world.walkable(HAY_X,HAY_Z+lane)&&world.walkable(ROOF_X,ROOF_Z+lane,ROOF_Y);
     }
 
     boolean active(){return age>=0f;}
@@ -59,7 +63,7 @@ final class RoofHaySite {
         startHeading=runner.heading;
         float difference=leap.heading-startHeading;
         turn=(float)Math.atan2(Math.sin(difference),Math.cos(difference));
-        approachDistance=(float)Math.hypot(PLANT_X-startX,LAUNCH_Z-startZ);
+        approachDistance=(float)Math.hypot(PLANT_X-startX,launchZ-startZ);
         leadSide=runner.leftSupport&&!runner.rightSupport?-1f:1f;
         leap.sample(0f,sample);
         runner.clearBufferedJump();
@@ -85,10 +89,10 @@ final class RoofHaySite {
             float crossingRate=cross*(2f*(3f-exitSlope)+3f*(exitSlope-2f)*cross)/crossingSeconds;
             float stepRate=6f*approach*(1f-approach)/PLANT_TIME;
             runner.x=mix(startX,PLANT_X,smooth(approach))-distance*crossing;
-            runner.z=mix(startZ,LAUNCH_Z,smooth(approach));
+            runner.z=mix(startZ,launchZ,smooth(approach));
             runner.y=mix(ROOF_Y,EDGE_Y,smooth(lift));
             runner.vx=(PLANT_X-startX)*stepRate-distance*crossingRate;
-            runner.vz=(LAUNCH_Z-startZ)*stepRate;
+            runner.vz=(launchZ-startZ)*stepRate;
             runner.vy=(EDGE_Y-ROOF_Y)*6f*lift*(1f-lift)/(RIM_TIME-PUSH_TIME);
             runner.heading=approachHeading();
             runner.grounded=age<=PUSH_TIME;
@@ -156,8 +160,8 @@ final class RoofHaySite {
         float width=.115f*side;
         float across=(float)Math.cos(startHeading), ahead=(float)Math.sin(startHeading);
         float footX=mix(startX+width*across,PLANT_X+(leading?-.175f:.155f),smooth(step));
-        float footZ=mix(startZ+width*ahead,LAUNCH_Z-width,smooth(step));
-        float dx=footX-mix(startX,PLANT_X,setup), dz=footZ-mix(startZ,LAUNCH_Z,setup);
+        float footZ=mix(startZ+width*ahead,launchZ-width,smooth(step));
+        float dx=footX-mix(startX,PLANT_X,setup), dz=footZ-mix(startZ,launchZ,setup);
         float yaw=approachHeading(), c=(float)Math.cos(yaw), s=(float)Math.sin(yaw);
         float release=leading?ease(age,.49f,.65f):ease(age,PUSH_TIME,.665f);
         float pitch=(leading?.04f:-.48f)*ease(age,.48f,.59f)*(1f-release);

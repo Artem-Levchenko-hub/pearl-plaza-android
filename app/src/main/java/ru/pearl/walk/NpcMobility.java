@@ -144,6 +144,14 @@ final class NpcMobility {
         if (trip == null || !begin(trip)) actor.mobilityCooldown = 8f;
     }
 
+    boolean startOutingSwim(NpcSystem.Actor actor, WaterSystem.ShoreTransition shore) {
+        Trip trip = new Trip(actor, null, null, new float[0], null, shore, shore, -1);
+        chooseSwimGoal(trip);
+        if (!begin(trip)) return false;
+        startWater(trip);
+        return actor.mobilityTrip == trip;
+    }
+
     boolean canOfferRide(NpcSystem.Actor actor, NpcNavigation.Destination dest, float x, float y, float z) {
         if (!passengerRequestAllowed(actor, x, y, z)) return false;
         if (!validPreparation(actor, dest)) prepared = planRoad(actor, RideSystem.Kind.CAR, dest);

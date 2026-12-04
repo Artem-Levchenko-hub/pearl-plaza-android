@@ -132,6 +132,8 @@ final class NpcSystem {
         float gesturePhase, gestureYaw, socialBrace, socialListen, speechEnergy;
         NpcDailyClip dailyClip = NpcDailyClip.NONE;
         float dailyClipTime;
+        boolean onOuting, outingHeld;
+        float outingDance, outingPitch, outingLift;
         NpcMobility.Trip mobilityTrip;
         RideSystem.Vehicle residentRide;
         RideSystem.Vehicle mountedMotorcycle;
@@ -378,7 +380,7 @@ final class NpcSystem {
         float[] points;
         final float startX, startZ;
         int next;
-        float blocked, recoverIn, arrivalTime;
+        float blocked, recoverIn, arrivalTime, pace = 1.32f;
         boolean waiting, arrived, obstructed;
 
         Guide(Actor actor, NpcNavigation.Destination destination, float[] points) {
@@ -627,6 +629,8 @@ final class NpcSystem {
         slot.dailyWork = null;
         slot.dailyClip = NpcDailyClip.NONE;
         slot.dailyClipTime = slot.dailyCooldown = 0f;
+        slot.onOuting = slot.outingHeld = false;
+        slot.outingDance = slot.outingPitch = slot.outingLift = 0f;
         slot.mobilityCooldown = 0f;
         slot.courierTerritory = null;
         slot.courierPath = null;
@@ -908,6 +912,37 @@ final class NpcSystem {
 
     Actor guideListener() { return activeGuide == null ? null : activeGuide.actor; }
 
+    boolean startOutingWalk(Actor actor, NpcNavigation.Destination target, float[] route,
+                            float heroX, float heroZ, boolean jogging) {
+        if (!startGuide(actor, target, route, heroX, heroZ)) return false;
+        actor.onOuting = true;
+        if (jogging) activeGuide.pace = 2.45f;
+        return true;
+    }
+
+    boolean outingWalking(Actor actor) { return isGuiding(actor); }
+
+    boolean outingArrived(Actor actor) { return isGuiding(actor) && activeGuide.arrived; }
+
+    void holdOuting(Actor actor) {
+        if (isGuiding(actor)) {
+            activeGuide = null;
+            guideView = null;
+        }
+        actor.returnFromGuide = null;
+        actor.outingHeld = true;
+        actor.speed = 0f;
+    }
+
+    void finishOuting(Actor actor) {
+        if (isGuiding(actor)) stopGuide();
+        actor.onOuting = actor.outingHeld = false;
+        actor.outingDance = actor.outingPitch = actor.outingLift = 0f;
+        actor.dailyClip = NpcDailyClip.NONE;
+        actor.dailyClipTime = 0f;
+        if (actor.readyToTalk() && actor.mood == NpcAgent.Mood.CALM) pause(actor, .8f);
+    }
+
     boolean canGatherResidents(Actor host, NpcNavigation.Destination destination) {
         if (host == null || destination == null || !canConverseMotion(host) || host.mood != NpcAgent.Mood.CALM) return false;
         for (int i = 0; i < MAX_HUMANS; i++) if (canJoinGathering(actors[i])) return true;
@@ -1043,7 +1078,7 @@ final class NpcSystem {
 
     boolean readyForMobility(Actor actor) {
         return readyForPassengerPickup(actor) && actor.dailyWork == null && actor.returnFromGuide == null
-                && !isGuiding(actor) && actor.mobilityCooldown <= 0f;
+                && !actor.onOuting && !isGuiding(actor) && actor.mobilityCooldown <= 0f;
     }
 
     boolean readyForPassengerPickup(Actor actor) {
@@ -1111,7 +1146,7 @@ final class NpcSystem {
     }
 
     boolean canActAroundPlayer(Actor actor, float x, float y, float z) {
-        return canConverseMotion(actor) && actor.mood == NpcAgent.Mood.CALM && !isGuiding(actor)
+        return canConverseMotion(actor) && actor.mood == NpcAgent.Mood.CALM && !actor.onOuting && !isGuiding(actor)
                 && actor.meetingWalk == null && actor.returnFromGuide == null && actor.dailyWork == null && actor.conversationJump == ConversationJump.NONE
                 && Math.abs(y - actor.y) <= CONVERSATION_LEVEL
                 && environment.lineClear(actor.x, actor.y + 1.24f, actor.z, x, y + 1.24f, z);
@@ -1611,7 +1646,7 @@ final class NpcSystem {
             a.speed = 0f;
             turn(a, bearing(heroX - a.x, heroZ - a.z), dt * 2.7f);
             guide.arrivalTime = closeToEnd ? guide.arrivalTime + dt : 0f;
-            if (guide.arrivalTime > 2.5f) stopGuide();
+            if (guide.arrivalTime > 2.5f && !a.onOuting) stopGuide();
             return true;
         }
         boolean wait = guidePaused || level > 1.25f || gap > (guide.waiting ? 3.65f * 3.65f : 4.65f * 4.65f);
@@ -1670,7 +1705,7 @@ final class NpcSystem {
             a.speed = 0f;
             return true;
         }
-        if (advance(a, dt, 1.32f, distance, direction, heroX, heroY, heroZ)) {
+        if (advance(a, dt, guide.pace, distance, direction, heroX, heroY, heroZ)) {
             guide.blocked = guide.recoverIn = 0f;
             showGuideProgress(guide, false, false);
         } else recoverGuidePassage(guide, dt, x, z, distance, heroX, heroY, heroZ);
@@ -2598,7 +2633,7 @@ final class NpcSystem {
         for (Actor a : actors) {
             if (a.id < 0 || !a.streamedResident) continue;
             if (!a.reactingToImpact() && distance2(heroX, heroZ, a.x, a.z) > STREET_REMOVE * STREET_REMOVE) {
-                if (isGuiding(a) || a.meetingWalk != null || a.mobilityTrip != null && a.mobilityTrip.withPlayer()) { count++; continue; }
+                if (a.onOuting || isGuiding(a) || a.meetingWalk != null || a.mobilityTrip != null && a.mobilityTrip.withPlayer()) { count++; continue; }
                 if (mobility != null) mobility.remove(a);
                 interruptDailyWork(a, false);
                 stopConversationMotion(a);
@@ -2644,7 +2679,8 @@ final class NpcSystem {
             Actor resident = find(plazaResidents[i]);
             if (resident != null) {
                 if (!resident.reactingToImpact() && distance2(heroX, heroZ, resident.x, resident.z) > STREET_REMOVE * STREET_REMOVE) {
-                    if (isGuiding(resident) || resident.meetingWalk != null || resident.mobilityTrip != null && resident.mobilityTrip.withPlayer()) continue;
+                    if (resident.onOuting || isGuiding(resident) || resident.meetingWalk != null
+                            || resident.mobilityTrip != null && resident.mobilityTrip.withPlayer()) continue;
                     if (mobility != null) mobility.remove(resident);
                     interruptDailyWork(resident, false);
                     stopConversationMotion(resident);
@@ -2719,6 +2755,7 @@ final class NpcSystem {
             return;
         }
         if (isGuiding(a) && tickGuide(a, dt, heroX, heroY, heroZ)) return;
+        if (a.outingHeld && a.mood == NpcAgent.Mood.CALM) return;
         if (tickMeetingWalk(a, dt, heroX, heroY, heroZ)) return;
         if (tickDailyWork(a, dt, heroX, heroY, heroZ)) return;
         if (tickConversationMotion(a, dt, heroX, heroY, heroZ)) return;
@@ -3775,7 +3812,7 @@ final class NpcSystem {
         if (a.kind == Kind.RIVAL && !withinLeash(a, x, z) &&
                 distance2(x, z, a.homeX, a.homeZ) >= distance2(a.x, a.z, a.homeX, a.homeZ)) return false;
         boolean dailyRoute = onDailyRoute(a) || a.mobilityTrip != null;
-        boolean offStreet = isGuiding(a) || a.returnFromGuide != null || dailyRoute;
+        boolean offStreet = isGuiding(a) || a.returnFromGuide != null || dailyRoute || a.outingHeld;
         if (a.street != null && !a.vehicleReturning && !offStreet && !a.street.contains(x, z)) return false;
         float y = offStreet ? environment.bodyFloor(x, z, a.y + .18f, RADIUS) : environment.floor(x, z);
         if (!validStep(x, z, a.y, y) || occupied(a, x, y, z, RADIUS)

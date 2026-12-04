@@ -60,6 +60,8 @@ final class Scene implements GLSurfaceView.Renderer {
     private final HaystackRenderer haystackRenderer=new HaystackRenderer();
     private final RoofHayDetailsRenderer roofDetailsRenderer=new RoofHayDetailsRenderer();
     private final RoofHaySite roofHay;
+    private final NpcOutings outings;
+    private final NpcOutingPose outingPose;
     private final GrishaMotorcycles motorcycles;
     private final GrishaMotorcycleRenderer motorcycleRenderer=new GrishaMotorcycleRenderer();
     private final float[] motorSound=new float[3];
@@ -105,7 +107,10 @@ final class Scene implements GLSurfaceView.Renderer {
     private final HeroMelee melee=new HeroMelee();
     private final NpcSystem npcs;
     private final NpcMobility mobility;
-    NpcSystem.GuideView npcGuidance(){return npcs.guidance();}
+    NpcSystem.GuideView npcGuidance(){
+        NpcSystem.GuideView shared=outings.guidance();
+        return shared==null?npcs.guidance():shared;
+    }
     private final HeroCombat.FantasyContact fantasyContact;
     private final HeroCombat.BladeOcclusion bladeOcclusion;
     private final HeroMelee.Contact streetMelee;
@@ -254,6 +259,9 @@ final class Scene implements GLSurfaceView.Renderer {
                 NpcPlaces.read(World.text(c,"npc-places.json")));
         clinic=new ClinicConversation(npcs);
         elephant=new SchoolElephant(world);
+        outings=new NpcOutings(w,npcs,mobility,water,elephant,policeWindow);
+        encounters.setOutings(outings);
+        outingPose=new NpcOutingPose(NpcDailyClips.read(c.getAssets().open(NpcDailyClips.ASSET)));
         chalkCircle=new ChalkCircle(world);
         map=new DistrictMap(c);
         try(InputStream in=c.getAssets().open("gait.bin")){skeleton=new GaitPose(in);}
@@ -716,6 +724,13 @@ final class Scene implements GLSurfaceView.Renderer {
                     sx=sy=dx=dz=0;
                 }
             }
+            if(outings.ownsPlayerPose()){
+                if(Math.hypot(sx,sy)>.35f||pressedJump)outings.stopByPlayer(outings.companion());
+                else{
+                    sx=sy=dx=dz=0f;
+                    attacks=0;
+                }
+            }
             vehicle=rides.active;
             mounted=birthday.mark.riding();
             boolean canSwing=knewWeb&&timed==null&&canSwingNow();
@@ -828,7 +843,10 @@ final class Scene implements GLSurfaceView.Renderer {
         birthday.update(dt,runner,storyOnFoot,live!=null&&live.atVlad()?live.dance():1f);
         policeWindow.update(runner,storyOnFoot&&timed==null&&!insideGrishaHall()
                 &&!runner.fallen&&!runner.climb.active()&&birthday.subtitle()==null);
-        if(policeWindow.pollCompleted())easterEggs.complete(EasterEggProgress.Egg.POLICE_WINDOW);
+        if(policeWindow.pollCompleted()){
+            easterEggs.complete(EasterEggProgress.Egg.POLICE_WINDOW);
+            outings.windowFinished();
+        }
         if(timed==null){
             if(waitForClinicPreviewStep){
                 EasterEggCheckpoint start=EasterEggCheckpoint.CLINIC;
@@ -881,6 +899,7 @@ final class Scene implements GLSurfaceView.Renderer {
                 npcOnFoot=vehicle==null&&!mounted&&!water.ownsRunner()&&vitals.alive();
             }
         }
+        outings.step(runner,dt,timed==null&&live==null&&vitals.alive()&&vehicle==null&&!mounted&&!insideGrishaHall());
         int painting=scenario&&npcOnFoot&&!runner.climb.active()&&runner.speed<.22f&&Math.hypot(sx,sy)<.09f
                 ?couriers.paintingAt(runner):-1;
         if(painting<0)paintAction=false;
@@ -911,6 +930,7 @@ final class Scene implements GLSurfaceView.Renderer {
         voiceNearby=listener!=null;
         if(utterance!=null&&(voiceNearby||utteranceListener>=0&&timed==null&&(npcOnFoot||driver!=null)))
             encounters.hearPlayer(runner,utterance,utteranceListener);
+        encounters.updateOutingConversation(runner,utterance==null&&!voiceInProgress&&timed==null&&live==null&&npcOnFoot);
         encounters.updateAutonomy(dt,runner,!voiceInProgress&&timed==null&&live==null&&npcOnFoot&&vitals.alive(),day.minuteOfDay());
         lookHold=Math.max(0,lookHold-dt);noticeTime=Math.max(0,noticeTime-dt);
         if(noticeTime==0)rideNotice=null;
@@ -1083,6 +1103,7 @@ final class Scene implements GLSurfaceView.Renderer {
                 :mounted?birthday.mark.pose(runner):vehicle==null?swimPose.uniforms:rides.riderPose();
         if(climbing)rig=fencePose.uniforms;
         if(diving)roofHay.applyPose(rig);
+        outingPose.apply(outings,runner,rig,fencePose.hands);
         updateWebGrip(rig,!diving&&!climbing&&!mounted&&!afloat&&vehicle==null&&live==null&&!carryingBucket
                 &&vitals.alive()&&!runner.fallen,dt);
         float tip=diving?0f:runner.tip, actorY=runner.y;
@@ -1132,7 +1153,7 @@ final class Scene implements GLSurfaceView.Renderer {
         rideRenderer.draw(this,eyeX,eyeY,eyeZ);
         if(!vertexArrays){glDisableVertexAttribArray(p);glDisableVertexAttribArray(uv);glDisableVertexAttribArray(col);}
         npcRenderer.draw(this,npcs,eyeX,eyeY,eyeZ,lighting);
-        birthdayProps.drawDaily(this,npcRenderer,eyeX,eyeZ,lighting);
+        birthdayProps.drawDaily(this,npcRenderer,outingPose,eyeX,eyeZ,lighting);
         markNote.draw(vp,lighting);
         if(ashtrayScene)drawSeryoga(live,eyeX,eyeY,eyeZ,0f);
         else if(seatedSeryoga){
@@ -1894,6 +1915,11 @@ final class Scene implements GLSurfaceView.Renderer {
     }
 
     private void resetBirthdayView(float viewYaw,float viewPitch,float distance){
+        resetBirthdayView(viewYaw,viewPitch,distance,false);
+    }
+
+    private void resetBirthdayView(float viewYaw,float viewPitch,float distance,boolean keepOuting){
+        if(!keepOuting)outings.reset();
         mobility.reset();
         release();
         web.release();webAvailable=false;lastWebHeld=false;markWebAssist=0f;
@@ -1924,7 +1950,7 @@ final class Scene implements GLSurfaceView.Renderer {
     private boolean canAttack(){
         BirthdayScenario.Stage stage=birthday.stage();
         return vitals.alive()&&rides.active==null&&!birthday.mark.riding()&&!water.ownsRunner()
-                &&runner.grounded&&!runner.fallen&&!runner.climb.active()&&!paintAction&&!roofHay.active()
+                &&runner.grounded&&!runner.fallen&&!runner.climb.active()&&!paintAction&&!roofHay.active()&&!outings.ownsPlayerPose()
                 &&stage!=BirthdayScenario.Stage.CANAL_DOUSE&&stage!=BirthdayScenario.Stage.CANAL_POUR;
     }
 
@@ -1932,6 +1958,10 @@ final class Scene implements GLSurfaceView.Renderer {
         if(birthday.stage()==BirthdayScenario.Stage.CANAL_POUR||chalkCircle.trapped()||roofHay.active())return null;
         String mobilityAction=mobility.interactionLabel(runner);
         if(mobilityAction!=null)return mobilityAction;
+        if(sideEncounterOnFoot()){
+            String shared=outings.action(runner);
+            if(shared!=null)return shared;
+        }
         if(windowBreakAvailable())return "Выбить стекло";
         if(sideEncounterOnFoot()){
             String roofAction=roofHay.action(runner);
@@ -2103,6 +2133,11 @@ final class Scene implements GLSurfaceView.Renderer {
     }
 
     private void beginHayLeap(){
+        if(!outings.startRoofLeap()){
+            rideNotice="Подожди, пока напарник подойдёт к краю";
+            noticeTime=1.5f;
+            return;
+        }
         cancelFight();
         web.release();
         roofHay.begin(runner);
@@ -2120,6 +2155,11 @@ final class Scene implements GLSurfaceView.Renderer {
             return true;
         }
         boolean upstairs=RoofHaySite.UP.equals(action);
+        if(upstairs&&!outings.canTakeRoofAccess()){
+            rideNotice="Подожди напарника у подъезда";
+            noticeTime=1.5f;
+            return true;
+        }
         Runner target=new Runner(world);
         target.x=upstairs?RoofHaySite.ROOF_X:RoofHaySite.ENTRY_X;
         target.z=upstairs?RoofHaySite.ROOF_Z:RoofHaySite.DOOR_Z;
@@ -2130,7 +2170,8 @@ final class Scene implements GLSurfaceView.Renderer {
             return true;
         }
         runner=target;
-        resetBirthdayView(target.heading,upstairs?.18f:.035f,3.85f);
+        resetBirthdayView(target.heading,upstairs?.18f:.035f,3.85f,true);
+        outings.useRoofAccess(target,upstairs);
         if(upstairs){rideNotice="Подойди к краю над стогом";noticeTime=4f;}
         return true;
     }
@@ -2140,6 +2181,10 @@ final class Scene implements GLSurfaceView.Renderer {
         if(mobility.interact(runner)){
             cancelFight();
             rideNotice=null;noticeTime=0f;
+            return;
+        }
+        if(sideEncounterOnFoot()&&outings.interact(runner)){
+            cancelFight();
             return;
         }
         if(windowBreakAvailable()){

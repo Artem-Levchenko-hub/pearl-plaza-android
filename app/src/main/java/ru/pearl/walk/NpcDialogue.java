@@ -524,6 +524,7 @@ final class NpcDialogue implements AutoCloseable {
     }
 
     private static byte[] planBody(NpcAgent.Context context, Actor actor, boolean rewrite) throws JSONException {
+        if (context.outing != null) return outingBody(context, actor, rewrite);
         Object availableHint = JSONObject.NULL;
         if (context.hint != null) {
             availableHint = new JSONObject().put("id", hintId(context.hint)).put("fact", context.hint.hint);
@@ -579,6 +580,37 @@ final class NpcDialogue implements AutoCloseable {
                 .put(new JSONObject().put("role", "system").put("content", instructions))
                 .put(new JSONObject().put("role", "user").put("content", turn.toString()));
         return request(messages, CONVERSATION_MODEL, rewrite ? 176 : 320).toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static byte[] outingBody(NpcAgent.Context context, Actor actor, boolean rewrite) throws JSONException {
+        String action = context.outingReady && !context.opening ? "join_outing" : "talk";
+        JSONObject situation = new JSONObject().put("resident", actor.displayName()).put("player", Runner.PLAYER_NAME)
+                .put("manner", actor.manner).put("routine", actor.routine)
+                .put("activity", context.outing.request).put("current_scene", context.activity)
+                .put("requested_action", action);
+        if (context.opening) {
+            situation.put("remembered_from_denis", new JSONArray(context.memory.notes));
+        } else {
+            situation.put("denis_said", context.phrase);
+        }
+        String instruction = "Ты местный житель района. Напиши одну живую короткую реплику по-русски от своего лица. "
+                + "Верни только JSON с полями line и action. В action скопируй requested_action. "
+                + "Не добавляй ремарки, указания игроку по интерфейсу или разговор о заданиях. ";
+        if (context.opening) {
+            instruction += "Ты сам начинаешь обычный разговор после совместного занятия или за кофе. "
+                    + "Упомяни одну конкретную деталь из current_scene и задай открытый вопрос по теме. "
+                    + "Используй известное увлечение Дениса, если оно подходит. Не выдумывай его прошлое и не говори от его лица.";
+        } else if (context.outingReady) {
+            instruction += "Согласись на предложенное совместное занятие и позови Дениса с собой. "
+                    + "Прогулка ещё только начнётся. Не говори, будто вы уже на месте.";
+        } else {
+            instruction += "Скажи по-человечески, что пока не получается присоединиться. Не придумывай причину.";
+        }
+        if (rewrite) instruction += " Проверь, что значение action точно совпадает с requested_action.";
+        JSONArray messages = new JSONArray()
+                .put(new JSONObject().put("role", "system").put("content", instruction))
+                .put(new JSONObject().put("role", "user").put("content", situation.toString()));
+        return request(messages, CONVERSATION_MODEL, 152).toString().getBytes(StandardCharsets.UTF_8);
     }
 
     private static String conversationInstructions() {

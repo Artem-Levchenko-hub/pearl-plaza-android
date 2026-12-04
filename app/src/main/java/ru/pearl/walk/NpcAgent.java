@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 
 /** Game facts and the permitted effects of a DeepSeek conversation turn. */
 final class NpcAgent {
-    enum Action { TALK, JUMP, GOODBYE, GUIDE, DRIVE_TO, GATHER, CLARIFY }
+    enum Action { TALK, JUMP, GOODBYE, GUIDE, DRIVE_TO, GATHER, CLARIFY, JOIN_OUTING }
 
     enum Gesture { NONE, NOD, SHAKE_HEAD, WAVE, POINT }
 
@@ -207,6 +207,8 @@ final class NpcAgent {
         final int familiarity;
         final boolean jumpPossible, escortReady, driveReady, gatheringReady;
         final String gatheringRequest;
+        final NpcOuting outing;
+        final boolean outingReady, opening;
 
         Context(String phrase, Story story, int discovered, boolean hintGiven, boolean hesitated, Action previous,
                 NpcMemory.Snapshot memory, EasterEggCheckpoint assignedHint) {
@@ -248,6 +250,16 @@ final class NpcAgent {
                 NpcMemory.Snapshot memory, EasterEggCheckpoint assignedHint,
                 Mood mood, String activity, int familiarity, boolean jumpPossible, String escortRequest, boolean escortReady,
                 String driveRequest, boolean driveReady, NpcPlaceTopic mapPlace, String gatheringRequest, boolean gatheringReady) {
+            this(phrase, story, discovered, hintGiven, hesitated, previous, memory, assignedHint, mood, activity,
+                    familiarity, jumpPossible, escortRequest, escortReady, driveRequest, driveReady, mapPlace,
+                    gatheringRequest, gatheringReady, null, false, false);
+        }
+
+        Context(String phrase, Story story, int discovered, boolean hintGiven, boolean hesitated, Action previous,
+                NpcMemory.Snapshot memory, EasterEggCheckpoint assignedHint,
+                Mood mood, String activity, int familiarity, boolean jumpPossible, String escortRequest, boolean escortReady,
+                String driveRequest, boolean driveReady, NpcPlaceTopic mapPlace, String gatheringRequest, boolean gatheringReady,
+                NpcOuting outing, boolean outingReady, boolean opening) {
             this.phrase = clean(phrase);
             this.story = story;
             this.mapPlace = mapPlace;
@@ -265,14 +277,19 @@ final class NpcAgent {
             this.escortReady = mood == Mood.CALM && !this.escortRequest.isEmpty() && escortReady;
             this.gatheringRequest = clean(gatheringRequest);
             this.gatheringReady = mood == Mood.CALM && !this.gatheringRequest.isEmpty() && gatheringReady;
-            jumpRequested = permitsJump(this.phrase, previous);
-            boolean travelRequested = !this.driveRequest.isEmpty() || !this.escortRequest.isEmpty() || !this.gatheringRequest.isEmpty();
+            this.outing = outing;
+            this.outingReady = mood == Mood.CALM && outing != null && outingReady;
+            this.opening = opening;
+            jumpRequested = outing == null && permitsJump(this.phrase, previous);
+            boolean travelRequested = outing != null || !this.driveRequest.isEmpty() || !this.escortRequest.isEmpty()
+                    || !this.gatheringRequest.isEmpty();
             this.jumpPossible = mood == Mood.CALM && !travelRequested && jumpRequested && jumpPossible;
             hint = mood == Mood.CALM && !travelRequested && !jumpRequested && mapPlace == null && !hintGiven && assignedHint != null
                     && (discovered & assignedHint.egg.bit) == 0 ? assignedHint : null;
         }
 
         boolean allows(Action action) {
+            if (outing != null) return action == (outingReady && !opening ? Action.JOIN_OUTING : Action.TALK);
             if (escortReady) return action == Action.GUIDE;
             if (driveReady) return action == Action.DRIVE_TO;
             if (gatheringReady) return action == Action.GATHER;
@@ -283,11 +300,12 @@ final class NpcAgent {
         }
 
         boolean directRequest() {
-            return !driveRequest.isEmpty() || !escortRequest.isEmpty() || !gatheringRequest.isEmpty() || jumpRequested;
+            return outing != null && !opening || !driveRequest.isEmpty() || !escortRequest.isEmpty()
+                    || !gatheringRequest.isEmpty() || jumpRequested;
         }
 
         boolean storyQuestion() {
-            if (directRequest()) return false;
+            if (directRequest() || opening) return false;
             String spoken = words(phrase);
             return STORY_PERSON.matcher(spoken).find() || STORY_PROGRESS.matcher(spoken).find()
                     || NEXT_STEP.matcher(ADDRESS.matcher(spoken).replaceFirst("")).matches();
@@ -306,7 +324,7 @@ final class NpcAgent {
             String line = plan.action == Action.GUIDE ? guideConfirmation(plan.line) : plan.line;
             if (line.isEmpty()) return null;
             String spoken = words(line);
-            if (directRequest() && switchesToStory(spoken)
+            if ((directRequest() || opening) && switchesToStory(spoken)
                     || jumpRequested && COMPLETED_JUMP.matcher(spoken).find()
                     || !escortRequest.isEmpty() && COMPLETED_ESCORT.matcher(spoken).find()) return null;
             if (!driveRequest.isEmpty() && (COMPLETED_DRIVE.matcher(spoken).find() || DRIVE_EXCUSE.matcher(spoken).find()
@@ -326,6 +344,7 @@ final class NpcAgent {
                 return !hesitated && gesture == Gesture.SHAKE_HEAD ? gesture : Gesture.NONE;
             }
             if (plan.action == Action.GUIDE || plan.action == Action.DRIVE_TO || plan.action == Action.GATHER
+                    || plan.action == Action.JOIN_OUTING
                     || plan.action == Action.CLARIFY) return Gesture.NONE;
             if (gesture == Gesture.POINT) {
                 boolean pointsAtClue = plan.egg != null || !plan.hint.isEmpty();

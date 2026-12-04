@@ -102,7 +102,7 @@ final class NpcRenderer {
     private final float[] dailyFrame = new float[NpcDailyClips.CHANNELS];
     final DailyPropPose[] dailyProps = new DailyPropPose[NpcSystem.MAX_HUMANS];
     int dailyPropCount;
-    boolean dailyCoffeeTaken;
+    final boolean[] dailyCoffeeTaken = new boolean[NpcDailySite.ALL.length];
     private NpcDailyClips dailyClips;
     private float dailyArmYaw, dailyGrip;
     private final float[] grips = new float[32];
@@ -371,7 +371,7 @@ final class NpcRenderer {
     /** lighting is DayCycle's [night, twilight, sunX, sunZ]. */
     void draw(Scene scene, NpcSystem npcs, float eyeX, float eyeY, float eyeZ, float[] lighting) {
         dailyPropCount = 0;
-        dailyCoffeeTaken = false;
+        java.util.Arrays.fill(dailyCoffeeTaken, false);
         if (program == 0) return;
         int lightingZone = -1, glassCount = 0;
         NpcSystem.Actor dog = null;
@@ -425,8 +425,14 @@ final class NpcRenderer {
                 uploadPose(scene, a, rival, style, seat, slot);
                 glUniform3fv(paletteUniform, 4, style.palette, 0);
                 if (dailyGrip > .5f) captureDailyProp(a);
-                dailyCoffeeTaken |= dailyClips != null && (a.dailyClip == NpcDailyClip.COFFEE_SIP
-                        || a.dailyClip == NpcDailyClip.COFFEE_PICKUP && dailyGrip > .5f);
+                if (dailyClips != null && dailyGrip > .5f
+                        && (a.dailyClip == NpcDailyClip.COFFEE_SIP || a.dailyClip == NpcDailyClip.COFFEE_PICKUP)) {
+                    for (int i = 0; i < NpcDailySite.ALL.length; i++) {
+                        NpcDailySite site = NpcDailySite.ALL[i];
+                        if (site.kind == NpcDailySite.Kind.COFFEE && Math.abs(a.x - site.x) < .45f
+                                && Math.abs(a.z - site.z) < .45f) dailyCoffeeTaken[i] = true;
+                    }
+                }
             }
             int first = grisha ? humanIndices + rivalIndices : rival ? humanIndices : 0;
             int count = grisha ? grishaIndices - grishaGlassIndices : rival ? rivalIndices : humanIndices;
@@ -828,10 +834,10 @@ final class NpcRenderer {
         float extension = Math.max(0f, a.attackPose);
         float impactRecoil = a.reactingToImpact() ? a.recoil : 0f;
         boolean story = a.kind == NpcSystem.Kind.STORY;
-        float dance = story ? a.storyDance * (1f - a.fall) : 0f;
+        float dance = (story ? a.storyDance : a.outingDance) * (1f - a.fall);
         float crouch = story ? a.storyCrouch * (1f - a.fall) : 0f;
         boolean gesturing = dance > 0f || crouch > 0f;
-        float beat = dance > 0f ? (float) Math.sin(a.elapsed * 3.2f * PI) : 0f;
+        float beat = dance > 0f ? (float) Math.sin((story ? a.elapsed : a.dailyClipTime) * 3.2f * PI) : 0f;
         float rock = dance * beat;
         float drop = swing * (.061f + (.011f + .016f * run) * bob) + .27f * a.kneel
                 + .09f * drawBack + .05f * extension;
@@ -900,6 +906,12 @@ final class NpcRenderer {
         pose[24] = a.impactX;
         pose[25] = a.impactZ;
         rotation(26, a.fall * NpcSystem.FALL_ANGLE);
+        if (a.outingPitch != 0f || a.outingLift != 0f) {
+            pose[1] += a.outingLift;
+            pose[24] = pose[4];
+            pose[25] = -pose[3];
+            rotation(26, -a.outingPitch);
+        }
         pose[28] = width;
         pose[29] = height;
         rotation(30, gesturing ? a.lookYaw + .13f * rock : a.lookYaw);

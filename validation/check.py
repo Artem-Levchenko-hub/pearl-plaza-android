@@ -18,7 +18,7 @@ sources.extend(root/'app/src/main/java/ru/pearl/walk'/name for name in (
     'WaterSystem.java','SwimPose.java','BoatDialogue.java',
     'ChaseCamera.java','HeroVitals.java','ImpactEffects.java','ImpactAudio.java',
     'NpcSystem.java','NpcRagdoll.java','NpcAgent.java','NpcAgency.java','NpcDialogue.java','NpcMemory.java','NpcResidents.java','NpcNavigation.java',
-    'NpcPlaces.java','NpcPlaceTopic.java',
+    'NpcPlaces.java','NpcPlaceTopic.java','NpcOuting.java',
     'NpcDailyClip.java','NpcDailySite.java',
     'NpcMobility.java','NpcDriveNavigation.java',
     'TerritorySystem.java','CourierCyclist.java','CourierTerritories.java','BirthdayScenario.java',

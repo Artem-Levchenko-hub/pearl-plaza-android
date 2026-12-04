@@ -19,6 +19,8 @@ final class PoliceWindow {
 
     Playback playback() { return playback; }
 
+    void rearm() { if (playback == null) playedHere = false; }
+
     void update(Runner runner, boolean listen) {
         Playback current = playback;
         if (current != null) {

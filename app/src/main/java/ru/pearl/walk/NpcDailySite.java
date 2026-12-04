@@ -10,7 +10,11 @@ final class NpcDailySite {
             (float) Math.PI);
     static final NpcDailySite SIGN = new NpcDailySite(Kind.SIGN, "Указатель у Плазы", -47.20f, 0f, 472.40f,
             (float) Math.PI);
-    static final NpcDailySite[] ALL = { COFFEE, BENCH, SIGN };
+    static final NpcDailySite PLAZA_CAFE = new NpcDailySite(Kind.COFFEE, "Кофейня на первом этаже Плазы",
+            -55.40f, 0f, 435.75f, (float) Math.PI / 2f);
+    static final NpcDailySite PLAZA_CAFE_GUEST = new NpcDailySite(Kind.COFFEE, PLAZA_CAFE.label,
+            PLAZA_CAFE.x, PLAZA_CAFE.y, PLAZA_CAFE.z + 1.36f, PLAZA_CAFE.heading);
+    static final NpcDailySite[] ALL = { COFFEE, BENCH, SIGN, PLAZA_CAFE, PLAZA_CAFE_GUEST };
 
     final Kind kind;
     final String label;
