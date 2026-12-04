@@ -17,6 +17,27 @@ MODELS = (
 COMPONENT = {5121: 'u1', 5123: '<u2', 5125: '<u4', 5126: '<f4'}
 SHAPE = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT4': 16}
 VERTEX = np.dtype([('pos','<f4',3), ('normal','i1',3), ('part','u1'), ('rgb','u1',3), ('kind','u1')])
+SKIN_COLORS = ((93, 77, 67), (104, 85, 63), (123, 100, 57),
+               (169, 138, 102), (169, 138, 102), (146, 129, 94))
+
+
+def smooth_garment_normals(vertices):
+    seams = {}
+    for i, vertex in enumerate(vertices):
+        if vertex['part'] == 11:
+            continue
+        key = (tuple(vertex['pos']), tuple(vertex['rgb']))
+        seams.setdefault(key, []).append(i)
+    for indices in seams.values():
+        if len(indices) < 2:
+            continue
+        normals = vertices['normal'][indices].astype(float)
+        directions = normals / np.linalg.norm(normals, axis=1, keepdims=True).clip(.000001)
+        for i, axis in zip(indices, directions):
+            average = directions[directions @ axis >= .5].sum(axis=0)
+            length = np.linalg.norm(average)
+            if length:
+                vertices['normal'][i] = np.rint(127 * average / length).clip(-127, 127)
 
 
 class Gltf:
@@ -83,7 +104,7 @@ def palette(linear_rgb):
     return np.rint(color * 255).clip(0, 255)
 
 
-def retarget(path, height):
+def retarget(path, height, skin=None):
     source = Gltf(path)
     doc = source.doc
     skin = doc['skins'][0]
@@ -140,11 +161,12 @@ def retarget(path, height):
         v['pos'] = np.round(pos, 6)
         v['normal'] = np.rint(normal * 127).clip(-127, 127)
         v['part'] = influence.argmax(axis=1)
-        v['rgb'], v['kind'] = rgb, 4
+        v['rgb'], v['kind'] = rgb, 2 if tuple(rgb) == skin else 4
         vertices.append(v)
         triangles.append(faces.astype(np.uint32) + offset)
         offset += len(v)
     all_vertices = np.concatenate(vertices)
+    smooth_garment_normals(all_vertices)
     unique, inverse = np.unique(all_vertices, return_inverse=True)
     all_faces = inverse[np.vstack(triangles)].reshape(-1, 3)
     va, vb, vc = unique['pos'][all_faces].transpose(1, 0, 2)
@@ -158,9 +180,9 @@ def retarget(path, height):
 def bake(folder, output):
     with output.open('wb') as stream:
         stream.write(struct.pack('>4sB', b'NPC1', len(MODELS)))
-        for identifier, height in MODELS:
+        for (identifier, height), skin in zip(MODELS, SKIN_COLORS):
             path = folder / f'{identifier}.glb'
-            verts, indices = retarget(path, height)
+            verts, indices = retarget(path, height, skin)
             stream.write(struct.pack('<II', len(verts), len(indices)))
             stream.write(verts.tobytes())
             stream.write(indices.tobytes())

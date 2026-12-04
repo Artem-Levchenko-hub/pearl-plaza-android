@@ -31,16 +31,19 @@ final class NpcRenderer {
     private static final float SERYOGA_SCALE = .159f, SERYOGA_SOLE = .009f;
     private static final String PEDESTRIANS = "pedestrians.bin";
     private static final float PEDESTRIAN_DETAIL_DISTANCE_SQUARED = 30f * 30f;
+    private static final float FACE_DETAIL_DISTANCE_SQUARED = 10f * 10f;
     private static final float STOCK_MOUTH_HEIGHT = 1.543f;
     // Lip seams in the same order as the baked pedestrian mesh bank.
     private static final float[] PEDESTRIAN_MOUTH_HEIGHTS = {1.580f, 1.547f, 1.592f, 1.559f, 1.575f, 1.548f};
     private static final float GLASS_DISTANCE_SQUARED = 100f;
     private static final int WHITE = 0xffffff;
+    private static final int[] SPECTATOR_FACES = {0, 2, 8, 4, 10};
     private static final Style PEDESTRIAN_STYLE = new Style(WHITE, WHITE, WHITE, WHITE, 1f, 1f);
     private static final Style[] SPECTATORS = {
             PEDESTRIAN_STYLE, new Style(WHITE, WHITE, WHITE, WHITE, .99f, 1.02f),
             PEDESTRIAN_STYLE, new Style(WHITE, WHITE, WHITE, WHITE, 1.07f, .98f),
-            new Style(WHITE, WHITE, WHITE, WHITE, .94f, .96f)
+            new Style(WHITE, WHITE, WHITE, WHITE, .94f, .96f),
+            new Style(WHITE, WHITE, WHITE, WHITE, 1.03f, .97f)
     };
     private static final Style GRISHA = new Style(0x202124, 0x353b46, 0xd3a991, 0x231e1d, 1f, 1f);
     private static final Style ARTEM = new Style(0x5d7d8a, 0x353b47, 0xc29c83, 0x403238, 1f, 1.19f);
@@ -97,6 +100,11 @@ final class NpcRenderer {
     private final int[] clinicBuffers = new int[2], clinicVao = new int[1];
     private final int[] seryogaBuffers = new int[2], seryogaVao = new int[1];
     private final int[] activityBuffers = new int[2], activityVao = new int[1];
+    private final int[] faceBuffers = new int[2], faceArrays = new int[NpcResidentFaces.COUNT];
+    private final int[] faceStarts = new int[NpcResidentFaces.COUNT], faceVertexOffsets = new int[NpcResidentFaces.COUNT];
+    private final int[] faceCounts = new int[NpcResidentFaces.COUNT];
+    private final float[] faceMouth = new float[NpcResidentFaces.COUNT];
+    private final float[] faceSkin = new float[3 * NpcResidentFaces.COUNT];
     private final float[] pose = new float[32];
     private final float[] socialPose = new float[4]; // head pitch, active arm yaw, jaw opening, lip height
     private final float[] dailyFrame = new float[NpcDailyClips.CHANNELS];
@@ -108,12 +116,14 @@ final class NpcRenderer {
     private final float[] grips = new float[32];
     private final NpcTravelPose travelPose = new NpcTravelPose();
     private final ResidentSwim[] swims = new ResidentSwim[NpcSystem.CAPACITY];
+    private final NpcWalkingPose[] walking = new NpcWalkingPose[NpcSystem.CAPACITY];
     private boolean residentPaddle, residentSwimmer;
     private final float[] hallExtra = new float[5];
     private final float[] ragdollPose = new float[NpcRagdoll.TRANSFORM_FLOATS];
     private final int[] glassSlots = new int[NpcSystem.CAPACITY];
     private int program, matrix, poseUniform, paletteUniform, lightingUniform, sunUniform, eyeUniform;
     private int socialPoseUniform, ragdollUniform, ragdollWeightUniform, markSeatUniform, wetnessUniform;
+    private int feetUniform, stepTurningUniform, faceModeUniform, faceSkinUniform;
     private int seryogaIndices, thimbleIndices, seryogaFaceUniform, seryogaGripUniform;
     private int storyPoseUniform, storyHeadLiftUniform, grishaEarUniform;
     private int artemClothUniform, artemWorldId = -1;
@@ -121,7 +131,7 @@ final class NpcRenderer {
     private LiveCutscene artemMotionClip;
     private int humanIndices, rivalIndices, grishaIndices, grishaGlassIndices, artemIndices;
     private int clinicNurseIndices;
-    private int portraitTexture, artemTexture, bodyTexture;
+    private int portraitTexture, artemTexture, bodyTexture, faceTexture;
     private int[] pedestrianStarts, pedestrianCounts;
     private int[] joggerStarts, joggerCounts;
     private int paddleFirst, paddleCount;
@@ -151,6 +161,8 @@ final class NpcRenderer {
         clinicNurseIndices = clinicBuffers[0] = clinicBuffers[1] = clinicVao[0] = 0;
         seryogaIndices = thimbleIndices = seryogaBuffers[0] = seryogaBuffers[1] = seryogaVao[0] = 0;
         paddleCount = activityBuffers[0] = activityBuffers[1] = activityVao[0] = 0;
+        faceTexture = faceBuffers[0] = faceBuffers[1] = 0;
+        java.util.Arrays.fill(faceArrays, 0);
         this.bodyTexture = bodyTexture;
         if (sleepingArtem == null) sleepingArtem = readSleepingArtem(scene);
         loadArtemMotion(scene);
@@ -181,6 +193,10 @@ final class NpcRenderer {
             matrix = glGetUniformLocation(program, "uVP");
             poseUniform = glGetUniformLocation(program, "uPose[0]");
             socialPoseUniform = glGetUniformLocation(program, "uSocialPose");
+            feetUniform = glGetUniformLocation(program, "uFeet");
+            stepTurningUniform = glGetUniformLocation(program, "uStepTurning");
+            faceModeUniform = glGetUniformLocation(program, "uFaceMode");
+            faceSkinUniform = glGetUniformLocation(program, "uResidentSkin");
             ragdollUniform = glGetUniformLocation(program, "uFallParts[0]");
             ragdollWeightUniform = glGetUniformLocation(program, "uFallWeight");
             wetnessUniform = glGetUniformLocation(program, "uResidentWetness");
@@ -208,6 +224,11 @@ final class NpcRenderer {
             glUseProgram(program);
             glUniform1i(glGetUniformLocation(program, "uPortrait"), PORTRAIT_UNIT);
             try {
+                loadResidentFaces(scene, useVao);
+            } catch (Exception modelFailure) {
+                Log.w("PearlWalk", "Detailed resident faces could not be loaded", modelFailure);
+            }
+            try {
                 loadSeryoga(scene, useVao);
             } catch (IOException skinFailure) {
                 Log.w("PearlWalk", "Seryoga’s miniature could not be loaded", skinFailure);
@@ -221,6 +242,38 @@ final class NpcRenderer {
             release();
             throw failure;
         }
+    }
+
+    private void loadResidentFaces(Scene scene, boolean useVao) throws Exception {
+        NpcResidentFaces bank = NpcResidentFaces.read(scene.context.getAssets().open(NpcResidentFaces.MESH));
+        try {
+            faceTexture = scene.texture(NpcResidentFaces.ATLAS, PORTRAIT_UNIT, false);
+        } finally {
+            glBindTexture(GL_TEXTURE_2D, bodyTexture);
+        }
+        glGenBuffers(2, faceBuffers, 0);
+        if (useVao) {
+            GLES30.glGenVertexArrays(faceArrays.length, faceArrays, 0);
+            GLES30.glBindVertexArray(faceArrays[0]);
+        }
+        bindBuffers(faceBuffers);
+        glBufferData(GL_ARRAY_BUFFER, bank.vertices.remaining(), bank.vertices, GL_STATIC_DRAW);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, bank.indices.remaining(), bank.indices, GL_STATIC_DRAW);
+        for (int i = 0; i < faceArrays.length; i++) {
+            faceStarts[i] = bank.indexBytes[i];
+            faceCounts[i] = bank.count[i];
+            faceVertexOffsets[i] = bank.vertexBytes[i];
+            faceMouth[i] = bank.mouth[i];
+            if (useVao) {
+                GLES30.glBindVertexArray(faceArrays[i]);
+                bindBuffers(faceBuffers);
+                attributes(faceVertexOffsets[i]);
+            }
+        }
+        System.arraycopy(bank.skin, 0, faceSkin, 0, faceSkin.length);
+        if (useVao) GLES30.glBindVertexArray(0);
+        else glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
     }
 
     private void loadArtemMotion(Scene scene) {
@@ -326,13 +379,18 @@ final class NpcRenderer {
         if (seryogaBuffers[0] != 0 || seryogaBuffers[1] != 0) glDeleteBuffers(2, seryogaBuffers, 0);
         if (activityVao[0] != 0) GLES30.glDeleteVertexArrays(1, activityVao, 0);
         if (activityBuffers[0] != 0 || activityBuffers[1] != 0) glDeleteBuffers(2, activityBuffers, 0);
+        if (faceArrays[0] != 0) GLES30.glDeleteVertexArrays(faceArrays.length, faceArrays, 0);
+        if (faceBuffers[0] != 0 || faceBuffers[1] != 0) glDeleteBuffers(2, faceBuffers, 0);
         if (program != 0) glDeleteProgram(program);
         if (portraitTexture != 0) glDeleteTextures(1, new int[]{portraitTexture}, 0);
         if (artemTexture != 0) glDeleteTextures(1, new int[]{artemTexture}, 0);
+        if (faceTexture != 0) glDeleteTextures(1, new int[]{faceTexture}, 0);
         program = buffers[0] = buffers[1] = vao[0] = portraitTexture = artemTexture = bodyTexture = 0;
         clinicNurseIndices = clinicBuffers[0] = clinicBuffers[1] = clinicVao[0] = 0;
         seryogaIndices = thimbleIndices = seryogaBuffers[0] = seryogaBuffers[1] = seryogaVao[0] = 0;
         paddleCount = activityBuffers[0] = activityBuffers[1] = activityVao[0] = 0;
+        faceTexture = faceBuffers[0] = faceBuffers[1] = 0;
+        java.util.Arrays.fill(faceArrays, 0);
     }
 
     private static void bindBuffers(int[] handles) {
@@ -341,12 +399,16 @@ final class NpcRenderer {
     }
 
     private static void attributes() {
+        attributes(0);
+    }
+
+    private static void attributes(int offset) {
         glEnableVertexAttribArray(0);
         glEnableVertexAttribArray(1);
         glEnableVertexAttribArray(2);
-        glVertexAttribPointer(0, 3, GL_FLOAT, false, STRIDE, 0);
-        glVertexAttribPointer(1, 4, GL_BYTE, true, STRIDE, 12);
-        glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, true, STRIDE, 16);
+        glVertexAttribPointer(0, 3, GL_FLOAT, false, STRIDE, offset);
+        glVertexAttribPointer(1, 4, GL_BYTE, true, STRIDE, offset + 12);
+        glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, true, STRIDE, offset + 16);
     }
 
     private static void bindMesh(int array, int[] handles) {
@@ -366,6 +428,37 @@ final class NpcRenderer {
             glBindBuffer(GL_ARRAY_BUFFER, 0);
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
         }
+    }
+
+    private static int faceProfile(NpcSystem.Actor actor, boolean nurse) {
+        if (actor.kind == NpcSystem.Kind.HUMAN) return actor.dialoguePersona;
+        if (actor.storySpectator >= 0)
+            return SPECTATOR_FACES[actor.storySpectator];
+        if (nurse) return NpcDialogue.Actor.TAMARA.ordinal();
+        if (actor.kind == NpcSystem.Kind.STORY)
+            return actor.appearance == BirthdayScenario.VLAD_APPEARANCE
+                    ? NpcDialogue.Actor.SEVA.ordinal() : NpcDialogue.Actor.LEV.ordinal();
+        return 1 + Math.floorMod(actor.appearance, 6) * 2;
+    }
+
+    private void drawResidentFace(int face, int array, int[] handles, int restoreTexture) {
+        glUniform1f(faceModeUniform, 2f);
+        if (faceArrays[face] != 0) GLES30.glBindVertexArray(faceArrays[face]);
+        else {
+            bindBuffers(faceBuffers);
+            attributes(faceVertexOffsets[face]);
+        }
+        glActiveTexture(GL_TEXTURE0 + PORTRAIT_UNIT);
+        glBindTexture(GL_TEXTURE_2D, faceTexture);
+        glDrawElements(GL_TRIANGLES, faceCounts[face], GL_UNSIGNED_SHORT, faceStarts[face]);
+        glBindTexture(GL_TEXTURE_2D, restoreTexture);
+        bindMesh(array, handles);
+        glUniform1f(faceModeUniform, 0f);
+    }
+
+    private void prepareResidentBody(int face) {
+        glUniform1f(faceModeUniform, 1f);
+        glUniform3fv(faceSkinUniform, 1, faceSkin, face * 3);
     }
 
     /** lighting is DayCycle's [night, twilight, sunX, sunZ]. */
@@ -408,6 +501,8 @@ final class NpcRenderer {
             int pedestrian = spectator ? VladCrowd.model(a.storySpectator)
                     : a.kind == NpcSystem.Kind.HUMAN ? a.pedestrianModel() : -1;
             float dx = a.x - eyeX, dz = a.z - eyeZ;
+            int face = faceTexture != 0 && !grisha && !artem && a.kind != NpcSystem.Kind.TRAFFIC
+                    && dx * dx + dz * dz <= FACE_DETAIL_DISTANCE_SQUARED ? faceProfile(a, nurse) : -1;
             boolean detailedPedestrian = pedestrian >= 0 && pedestrian < pedestrianCounts.length
                     && (spectator || dx * dx + dz * dz <= PEDESTRIAN_DETAIL_DISTANCE_SQUARED);
             Style[] styles = rival ? COURIERS : HUMANS;
@@ -469,7 +564,8 @@ final class NpcRenderer {
                 if (dailyArm) glUniform1f(seryogaGripUniform, dailyArmYaw);
                 if (social) {
                     if (socialPose[2] > 0f)
-                        socialPose[3] = detailedPedestrian ? PEDESTRIAN_MOUTH_HEIGHTS[pedestrian] : STOCK_MOUTH_HEIGHT;
+                        socialPose[3] = face >= 0 ? faceMouth[face]
+                                : detailedPedestrian ? PEDESTRIAN_MOUTH_HEIGHTS[pedestrian] : STOCK_MOUTH_HEIGHT;
                     glUniform4fv(socialPoseUniform, 1, socialPose, 0);
                 }
                 if (artemCloth) {
@@ -483,7 +579,11 @@ final class NpcRenderer {
                 if (seat > 0f) glUniform1f(markSeatUniform, seat);
                 if (isPasser) glUniform2f(seryogaFaceUniform, staging.headPitch, 0f);
                 else if (clinicSpeaker) glUniform2f(seryogaFaceUniform, scene.clinic.nod(), -scene.clinic.jaw());
+                if (face >= 0) prepareResidentBody(face);
                 glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
+                if (face >= 0)
+                    drawResidentFace(face, jogger ? activityVao[0] : vao[0], jogger ? activityBuffers : buffers,
+                            texture != 0 ? texture : bodyTexture);
                 if (paddle) {
                     if (!jogger) bindMesh(activityVao[0], activityBuffers);
                     glUniform2f(wetnessUniform, 0f, 0f);
@@ -497,6 +597,7 @@ final class NpcRenderer {
                     bindMesh(vao[0], buffers);
                 }
             } finally {
+                if (face >= 0) glUniform1f(faceModeUniform, 0f);
                 if (jogger || paddle) bindMesh(vao[0], buffers);
                 if (swimmer) glUniform2f(wetnessUniform, 0f, 0f);
                 if (dailyArm) glUniform1f(seryogaGripUniform, 0f);
@@ -541,6 +642,7 @@ final class NpcRenderer {
                 + .015f * (float) Math.sin(time * 2.22f);
 
         glUseProgram(program);
+        clearWalking();
         glUniformMatrix4fv(matrix, 1, false, scene.vp, 0);
         glUniform3f(sunUniform, lighting[2], .92f, lighting[3]);
         glUniform3f(eyeUniform, eyeX, eyeY, eyeZ);
@@ -606,8 +708,10 @@ final class NpcRenderer {
                    int model, float[] palette, float[] storyPose, float[] extra) {
         if (program == 0 || storyPose[28] <= 0f || storyPose[29] <= 0f) return;
         int first = 0, count = humanIndices, texture = 0, glasses = 0;
+        int face = -1;
         switch (model) {
             case 0:
+                face = NpcDialogue.Actor.SEVA.ordinal();
                 break;
             case 1:
                 first = humanIndices + rivalIndices;
@@ -626,6 +730,7 @@ final class NpcRenderer {
                 count = seryogaIndices;
                 break;
             case BirthdayStageData.VLAD_GUEST_MODEL:
+                face = SPECTATOR_FACES[VladCrowd.GUEST];
                 int pedestrian = VladCrowd.model(VladCrowd.GUEST);
                 if (pedestrianCounts[pedestrian] > 0) {
                     first = pedestrianStarts[pedestrian];
@@ -637,6 +742,8 @@ final class NpcRenderer {
                 return;
         }
         if (count == 0) return;
+        float dx = storyPose[0] - eyeX, dz = storyPose[2] - eyeZ;
+        if (faceTexture == 0 || dx * dx + dz * dz > FACE_DETAIL_DISTANCE_SQUARED) face = -1;
         int array = model == 3 ? seryogaVao[0] : vao[0];
         int[] handles = model == 3 ? seryogaBuffers : buffers;
         glUseProgram(program);
@@ -664,9 +771,12 @@ final class NpcRenderer {
                 glUniform2f(artemClothUniform, storyArtemMotion.left, storyArtemMotion.right);
             }
             if (fisherman) glUniform2f(seryogaFaceUniform, 0f, -CanalFisherman.mouth(live.seconds()));
+            if (face >= 0) prepareResidentBody(face);
             glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
+            if (face >= 0) drawResidentFace(face, array, handles, bodyTexture);
             if (glasses != 0) drawStoryGlasses(first + count, glasses);
         } finally {
+            if (face >= 0) glUniform1f(faceModeUniform, 0f);
             if (artemCloth) glUniform2f(artemClothUniform, 0f, 0f);
             if (fisherman) glUniform2f(seryogaFaceUniform, 0f, 0f);
             resetStoryPose();
@@ -676,6 +786,7 @@ final class NpcRenderer {
     }
 
     private void uploadStoryPose(int model, float[] storyPose, float[] extra) {
+        clearWalking();
         glUniform4fv(poseUniform, 8, storyPose, 0);
         glUniform1f(ragdollWeightUniform, 0f);
         glUniform4f(storyPoseUniform, extra[0], extra[1], extra[2], extra[3] - 1f);
@@ -714,6 +825,7 @@ final class NpcRenderer {
 
     private void uploadPose(Scene scene, NpcSystem.Actor actor, boolean rival, Style style, float markSeat, int slot) {
         residentPaddle = residentSwimmer = false;
+        clearWalking();
         setPose(actor, rival, style.height, style.width);
         NpcRagdoll ragdoll = actor.ragdoll;
         if (actor.inResidentTransport() && !actor.reactingToImpact() && (ragdoll == null || !ragdoll.active())
@@ -726,6 +838,8 @@ final class NpcRenderer {
         RideSystem.Vehicle bicycle = scene.couriers.bicycleFor(actor);
         if (bicycle != null) setCourierRidePose(bicycle, scene.world, style);
         if (markSeat > 0f) setMarkSeat(style, markSeat);
+        if (bicycle == null && markSeat <= 0f && !scene.insideGrishaHall()) settleSteps(scene, actor, style, slot);
+        else if (walking[slot] != null) walking[slot].clear();
         SeryogaStaging staging = scene.seryogaStaging;
         if (actor.id == staging.passerId && staging.armWeight > 0f && !actor.reactingToImpact())
             reachSeryogaCigarette(staging);
@@ -736,6 +850,32 @@ final class NpcRenderer {
             ragdoll.writeTransforms(ragdollPose);
             glUniform4fv(ragdollUniform, ragdollPose.length / 4, ragdollPose, 0);
         }
+    }
+
+    private void clearWalking() {
+        glUniform4f(feetUniform, 0f, 0f, 0f, 0f);
+        glUniform3f(stepTurningUniform, 0f, 0f, 0f);
+    }
+
+    private void settleSteps(Scene scene, NpcSystem.Actor actor, Style style, int slot) {
+        NpcWalkingPose step = walking[slot];
+        float dx = actor.x - scene.runner.x, dz = actor.z - scene.runner.z;
+        if (dx * dx + dz * dz > 18f * 18f || actor.speed <= .06f || actor.onBicycle || actor.outingPitch != 0f
+                || actor.storyDance > 0f || actor.outingDance > 0f || actor.storyCrouch > 0f
+                || actor.fall > 0f || actor.kneel > 0f || actor.reactingToImpact()
+                || actor.attackPose != 0f || actor.socialBrace > 0f
+                || actor.dailyClip != NpcDailyClip.NONE || Float.isFinite(actor.conversationPoseTime())
+                || Float.isFinite(actor.mantlePoseTime()) || Float.isFinite(actor.descentPoseTime())) {
+            if (step != null) step.clear();
+            return;
+        }
+        if (step == null) walking[slot] = step = new NpcWalkingPose();
+        step.sample(scene.world, actor, style.width, style.height, actor.running, actor.swing);
+        solveLimb(8, step.forward[0], HIP - pose[5] - step.height[0], HIP - KNEE, KNEE - ANKLE, 1f);
+        solveLimb(12, step.forward[1], HIP - pose[5] - step.height[1], HIP - KNEE, KNEE - ANKLE, 1f);
+        glUniform4f(feetUniform, step.pitch[0], step.pitch[1], step.shift[0], step.shift[1]);
+        float sway = .036f * actor.swing * (float) Math.sin(actor.phase * 2f * PI);
+        glUniform3f(stepTurningUniform, step.twist[0], step.twist[1], sway);
     }
 
     private boolean residentTravel(Scene scene, NpcSystem.Actor actor, Style style, int slot) {
@@ -1392,7 +1532,9 @@ final class NpcRenderer {
             int next = vertexCount(), offset = original * STRIDE;
             vertices.putFloat(source.getFloat(offset)).putFloat(source.getFloat(offset + 4))
                     .putFloat(source.getFloat(offset + 8));
-            vertices.put(source.array(), offset + 12, STRIDE - 12);
+            vertices.put(source.array(), offset + 12, STRIDE - 13);
+            byte material = source.get(offset + 19);
+            vertices.put(material == SKIN ? (byte) PAINT : material);
             return mapping[original] = next;
         }
 
@@ -1936,6 +2078,8 @@ final class NpcRenderer {
             "uniform vec4 uStoryPose;uniform float uStoryHeadLift;\n" +
             "uniform float uGrishaEarAngle,uMarkSeat;\n" +
             "uniform vec4 uFallParts[36];uniform float uFallWeight;\n" +
+            "uniform vec4 uFeet;uniform vec3 uStepTurning;\n" +
+            "uniform float uFaceMode;uniform vec3 uResidentSkin;\n" +
             "varying lowp vec3 vPaint;\n" +
             PORTRAIT_VARYINGS +
             "const float hip=" + HIP + ",knee=" + KNEE + ",ankle=" + ANKLE +
@@ -1971,7 +2115,16 @@ final class NpcRenderer {
             "    vec2 kneecap=loweredHip+rot(vec2(knee-hip,0.),legs.xy);\n" +
             "    if(section==1.){p.yz=loweredHip+rot(p.yz-vec2(hip,0.),legs.xy);n.yz=rot(n.yz,legs.xy);}\n" +
             "    else if(section==2.){p.yz=kneecap+rot(p.yz-vec2(knee,0.),legs.zw);n.yz=rot(n.yz,legs.zw);}\n" +
-            "    else p.yz+=kneecap+rot(vec2(ankle-knee,0.),legs.zw)-vec2(ankle,0.);\n" +
+            "    else{\n" +
+            "      bool left=part<=3.;float pitch=left?uFeet.x:uFeet.y,turn=left?uStepTurning.x:uStepTurning.y;\n" +
+            "      vec2 roll=vec2(cos(pitch),sin(pitch)),yaw=vec2(cos(turn),sin(turn));\n" +
+            "      vec2 joint=kneecap+rot(vec2(ankle-knee,0.),legs.zw);\n" +
+            "      p.yz=joint+rot(p.yz-vec2(ankle,0.),roll);n.yz=rot(n.yz,roll);\n" +
+            "      vec2 pivot=vec2(left?-.102:.102,joint.y);p.xz=pivot+rot(p.xz-pivot,yaw);\n" +
+            "      n.xz=rot(n.xz,yaw);\n" +
+            "    }\n" +
+            "    float sideShift=part<=3.?uFeet.z:uFeet.w;\n" +
+            "    p.x+=sideShift*(1.-smoothstep(ankle,hip,aPos.y));\n" +
             "  }else{\n" +
             "    if(part==11.||part==12.){\n" +
             "      if(part==12.&&uGrishaEarAngle!=0.){\n" +
@@ -2027,6 +2180,8 @@ final class NpcRenderer {
             "      }\n" +
             "    }\n" +
             "    p.yz=loweredHip+rot(p.yz-vec2(hip,0.),uPose[1].zw);n.yz=rot(n.yz,uPose[1].zw);\n" +
+            "    float sway=uStepTurning.z*smoothstep(hip,1.39,aPos.y);vec2 lean=vec2(cos(sway),sin(sway));\n" +
+            "    p.xy=vec2(0.,loweredHip.x)+rot(p.xy-vec2(0.,loweredHip.x),lean);n.xy=rot(n.xy,lean);\n" +
             "  }\n" +
             "  vec3 scale=uPose[7].xyx;p*=scale;n/=scale;\n" +
             "  if(uStoryPose.z!=0.){\n" +
@@ -2049,6 +2204,7 @@ final class NpcRenderer {
             "  float material=floor(aColor.a*255.+.5);vec3 color=aColor.rgb;\n" +
             "  if(material==0.)color*=uPalette[0];else if(material==1.)color*=uPalette[1];\n" +
             "  else if(material==2.)color*=uPalette[2];else if(material==3.)color*=uPalette[3];\n" +
+            "  if(uFaceMode==1.&&material==2.)color=uResidentSkin;\n" +
             "  float wet=part<11.?uResidentWetness.x:uResidentWetness.y*smoothstep(1.57,1.70,aPos.y);\n" +
             "  color*=1.-.23*wet;\n" +
             "  vec3 sun=normalize(uSun);\n" +
@@ -2060,13 +2216,14 @@ final class NpcRenderer {
             "  vPortraitSun=vec3(0.);vPortraitLighting=vec3(0.);\n" +
             "  if(material>=5.){\n" +
             "    vPortraitUvKind.z=material-4.;\n" +
-            "    if(material==5.){\n" +
+            "    if(material!=6.){\n" +
             "      vec3 bytes=floor(aColor.rgb*255.+.5);\n" +
             "      vec2 low=vec2(floor(bytes.b/16.),mod(bytes.b,16.));\n" +
             "      vPortraitUvKind.xy=(bytes.rg*16.+low)/4095.;\n" +
             "    }\n" +
             "    vPortraitNormal=n;vPortraitView=uEye-world;vPortraitSun=sun;vPortraitLighting=uLighting;\n" +
             "  }\n" +
+            "  if(uFaceMode==1.&&part==11.&&material!=0.)vPortraitUvKind.z=-2.;\n" +
             "  gl_Position=uVP*vec4(world,1.);\n" +
             "}\n";
     private static final String FRAGMENT =
@@ -2103,6 +2260,7 @@ final class NpcRenderer {
             "}\n" +
             "void main(){\n" +
             "  float kind=vPortraitUvKind.z;\n" +
+            "  if(kind< -1.)discard;\n" +
             "  if(kind<.5){\n" +
             "    vec3 paint=vPaint;\n" +
             "    if(kind<0.&&abs(vPortraitUvKind.y)<.024){\n" +
@@ -2115,18 +2273,31 @@ final class NpcRenderer {
             "  vec3 n=normalize(vPortraitNormal),view=normalize(vPortraitView);\n" +
             "  vec3 sun=normalize(vPortraitSun),sum=sun+view;\n" +
             "  vec3 halfway=sum*inversesqrt(max(dot(sum,sum),.0001));\n" +
-            "  if(kind>1.5){gl_FragColor=glassColor(n,view,halfway);return;}\n" +
+            "  if(kind>1.5&&kind<2.5){gl_FragColor=glassColor(n,view,halfway);return;}\n" +
             "  vec4 skin=texture2D(uPortrait,vPortraitUvKind.xy);\n" +
+            "  if(kind>4.5){\n" +
+            "    if(skin.a<.42)discard;\n" +
+            "    n=faceforward(n,-view,n);\n" +
+            "    float light=.72+.27*max(dot(n,sun),0.)+.10*max(n.y,0.);\n" +
+            "    float shine=.023*pow(max(dot(n,halfway),0.),21.);\n" +
+            "    gl_FragColor=vec4(clamp((skin.rgb*light+shine)*vPortraitLighting,0.,1.),1.);return;\n" +
+            "  }\n" +
+            "  if(kind>3.5){\n" +
+            "    float light=.69+.33*smoothstep(-.3,.9,dot(n,sun));\n" +
+            "    float shine=.071*pow(max(dot(n,halfway),0.),36.);\n" +
+            "    gl_FragColor=vec4(clamp((skin.rgb*light+shine)*vPortraitLighting,0.,1.),1.);return;\n" +
+            "  }\n" +
             "  float relief=1.-smoothstep(9.,64.,dot(vPortraitView,vPortraitView));\n" +
             "  if(relief>0.){\n" +
-            "    const float texel=1./1024.;\n" +
+            "    float texel=kind>2.5?1./2048.:1./1024.;\n" +
             "    float du=texture2D(uPortrait,vPortraitUvKind.xy+vec2(texel,0.)).a-skin.a;\n" +
             "    float dv=skin.a-texture2D(uPortrait,vPortraitUvKind.xy-vec2(0.,texel)).a;\n" +
             "    n=bumpNormal(n,clamp(vec2(du,dv)*2.1,-.069,.069)*relief);\n" +
             "  }\n" +
             "  float light=.64+.29*smoothstep(-.20,.88,dot(n,sun))+.07*max(n.y,0.);\n" +
             "  float glint=.034*pow(max(dot(n,halfway),0.),33.);\n" +
-            "  vec3 color=(skin.rgb*light+glint)*vPortraitLighting;\n" +
+            "  vec3 fill=kind>2.5?vec3(.051,.028,.018)*(1.-max(dot(n,sun),0.)):vec3(0.);\n" +
+            "  vec3 color=(skin.rgb*(light+fill)+glint)*vPortraitLighting;\n" +
             "  gl_FragColor=vec4(clamp(color,0.,1.),1.);\n" +
             "}\n";
 }
