@@ -1,0 +1,24 @@
+{
+  "url": "https://raw.githubusercontent.com/Artem-Levchenko-hub/pearl-plaza-android/edec5a05aa0a59a2a747e06c518411c3a01c3b47",
+  "sha256": "b0bce190945df25e497e684957f795601df9b9c30e959884187a6297b0227973",
+  "name": "Pearl-Plaza-0.7.60-Android.apk",
+  "size": 151093038,
+  "source": "c754a7b3edb5d219a0b85c7aff7b377cde27f827",
+  "parts": [
+    {
+      "name": "Pearl-Plaza-0.7.60-Android.apk.part01",
+      "bytes": 75497472,
+      "sha256": "5b7d4541002a137933dc94ed083c7558e5b56d2d49c1e334691cfc326af010cb"
+    },
+    {
+      "name": "Pearl-Plaza-0.7.60-Android.apk.part02",
+      "bytes": 75497472,
+      "sha256": "fd79c52f9b47e665c57caabf1888169d0538776e0af53971351a9ceef534c34d"
+    },
+    {
+      "name": "Pearl-Plaza-0.7.60-Android.apk.part03",
+      "bytes": 98094,
+      "sha256": "f45686c41f2bf97a2216cf041f61358f18c3190fc71b8e2d64c84c02c3ef7378"
+    }
+  ]
+}
