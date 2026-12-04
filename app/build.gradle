@@ -9,17 +9,6 @@ def packGameMeshes = tasks.register('packGameMeshes', Exec) {
     commandLine(new File(System.getProperty('java.home'), 'bin/java'), meshSource,
                 file('src/main/assets'), packedDir.get().asFile)
 }
-def speechModel = 'vosk-model-small-ru-0.22'
-def speechModelSha256 = '961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4'
-def speechModelSize = 46_236_750L
-def speechModelUrls = [
-    "https://alphacephei.com/vosk/models/${speechModel}.zip",
-    "https://huggingface.co/rhasspy/vosk-models/resolve/e7ac2109d134b5f2404ba95389b2fb51916d4cab/ru/${speechModel}.zip",
-    "https://github.com/BartekReterski/VoskModels/releases/download/v1/${speechModel}.zip"
-]
-def speechOffline = gradle.startParameter.offline
-def bundleMicModel = providers.gradleProperty('plazaBundleMicModel').map { it.toBoolean() }.getOrElse(false)
-def speechArchive = new File(gradle.gradleUserHomeDir, "caches/pearl-speech/${speechModelSha256}.zip")
 def speechAssets = layout.buildDirectory.dir('generated/speechAssets')
 def archiveSha256 = { File archive ->
     def digest = java.security.MessageDigest.getInstance('SHA-256')
@@ -31,75 +20,109 @@ def archiveSha256 = { File archive ->
     digest.digest().encodeHex().toString()
 }
 
-def fetchSpeechModel = tasks.register('fetchSpeechModel') {
-    inputs.property('sources', speechModelUrls)
-    inputs.property('sha256', speechModelSha256)
-    inputs.property('size', speechModelSize)
-    outputs.file(speechArchive)
-    doLast {
-        if (speechArchive.isFile() && speechArchive.length() == speechModelSize
-                && archiveSha256(speechArchive) == speechModelSha256) return
-        if (speechOffline) {
-            throw new GradleException("Missing verified offline speech model at ${speechArchive}")
-        }
-
-        java.nio.file.Files.createDirectories(speechArchive.parentFile.toPath())
-        def pending = java.nio.file.Files.createTempFile(
-                speechArchive.parentFile.toPath(), 'vosk-', '.zip')
-        try {
-            // Each source must supply the same unmodified publisher archive.
-            def failures = []
-            def verified = speechModelUrls.any { url ->
-                def source = URI.create(url)
-                def connection = (HttpURLConnection) source.toURL().openConnection()
-                try {
-                    connection.connectTimeout = 20_000
-                    connection.readTimeout = 120_000
-                    int code = connection.responseCode
-                    if (code != HttpURLConnection.HTTP_OK) {
-                        failures.add("${source.host}: HTTP ${code}")
-                        return false
-                    }
-                    connection.inputStream.withCloseable { input ->
-                        pending.toFile().withOutputStream { output -> input.transferTo(output) }
-                    }
-                    if (pending.toFile().length() != speechModelSize) {
-                        failures.add("${source.host}: size mismatch")
-                        return false
-                    }
-                    if (archiveSha256(pending.toFile()) != speechModelSha256) {
-                        failures.add("${source.host}: SHA-256 mismatch")
-                        return false
-                    }
-                    return true
-                } catch (IOException failure) {
-                    failures.add("${source.host}: ${failure.class.simpleName}")
-                    return false
-                } finally {
-                    connection.disconnect()
+def pinnedSpeechFile = { String taskName, String name, String url, String sha256, long size ->
+    def archive = new File(gradle.gradleUserHomeDir, "caches/pearl-speech/${sha256}/${name}")
+    def fetch = tasks.register(taskName) {
+        inputs.property('url', url)
+        inputs.property('sha256', sha256)
+        inputs.property('size', size)
+        outputs.file(archive)
+        doLast {
+            if (archive.isFile() && archive.length() == size && archiveSha256(archive) == sha256) return
+            if (gradle.startParameter.offline) {
+                throw new GradleException("Missing verified speech file at ${archive}")
+            }
+            def directory = archive.parentFile.toPath()
+            java.nio.file.Files.createDirectories(directory)
+            def pending = java.nio.file.Files.createTempFile(directory, 'speech-', '.download')
+            def connection = (HttpURLConnection) URI.create(url).toURL().openConnection()
+            try {
+                connection.connectTimeout = 20_000
+                connection.readTimeout = 120_000
+                if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                    throw new GradleException("Could not download ${name}: HTTP ${connection.responseCode}")
                 }
+                connection.inputStream.withCloseable { input ->
+                    pending.toFile().withOutputStream { output -> input.transferTo(output) }
+                }
+                if (pending.toFile().length() != size || archiveSha256(pending.toFile()) != sha256) {
+                    throw new GradleException("Could not verify ${name}")
+                }
+                java.nio.file.Files.move(pending, archive.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            } finally {
+                connection.disconnect()
+                java.nio.file.Files.deleteIfExists(pending)
             }
-            if (!verified) {
-                throw new GradleException("Could not obtain ${speechModel}: ${failures.join(' | ')}")
+        }
+    }
+    [file: archive, task: fetch]
+}
+
+def speechModel = 'sherpa-onnx-nemo-ctc-punct-giga-am-v3-russian-2025-12-16'
+def asrReleases = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models'
+def russianModel = pinnedSpeechFile('fetchSpeechModel', "${speechModel}.tar.bz2",
+        "${asrReleases}/${speechModel}.tar.bz2",
+        '20e41e160efa6f2460a7ef6554cdbbb9e8fffb2b92e6bc708e9406bd8b9256ea', 163_282_594L)
+def voiceDetector = pinnedSpeechFile('fetchVoiceDetector', 'silero_vad.onnx', "${asrReleases}/silero_vad.onnx",
+        '9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6', 643_854L)
+def sherpaAar = 'sherpa-onnx-static-link-onnxruntime-1.12.28.aar'
+def sherpa = pinnedSpeechFile('fetchSpeechRuntime', sherpaAar,
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.28/${sherpaAar}",
+        '66e9506f0d3d76f45c4b98bba6bc489995e9e08ef251bf3c310e45f1646c53c8', 29_301_768L)
+
+def packSpeechModel = tasks.register('packSpeechModel', Sync) {
+    dependsOn(russianModel.task, voiceDetector.task)
+    into(speechAssets.map { it.dir('speech_recognition') })
+    includeEmptyDirs = false
+    from({ tarTree(resources.bzip2(russianModel.file)) }) {
+        include("${speechModel}/model.int8.onnx", "${speechModel}/tokens.txt", "${speechModel}/LICENSE")
+        eachFile { path = name }
+    }
+    from(voiceDetector.file)
+}
+
+def speechX86 = layout.buildDirectory.dir('generated/speechX86')
+def isolateSpeechRuntimeX86 = tasks.register('isolateSpeechRuntimeX86') {
+    dependsOn(sherpa.task)
+    inputs.file(sherpa.file)
+    outputs.dir(speechX86)
+    doLast {
+        // Android resolves the x86 speech JNI against ORT's versioned 1.17 symbol.
+        // Give it a private SONAME so the NPC synthesizer can keep its ORT 1.20 library.
+        def original = 'libonnxruntime.so'
+        def privateName = 'libasr_runtime.so'
+        def marker = original + Character.toString((char) 0)
+        def replacement = privateName.getBytes(java.nio.charset.StandardCharsets.US_ASCII)
+        assert replacement.length == original.length()
+        def output = speechX86.get().dir('jni/x86').asFile
+        java.nio.file.Files.createDirectories(output.toPath())
+        new java.util.zip.ZipFile(sherpa.file).withCloseable { archive ->
+            [original, 'libsherpa-onnx-jni.so'].each { name ->
+                def entry = archive.getEntry("jni/x86/${name}")
+                byte[] elf = archive.getInputStream(entry).withCloseable { it.bytes }
+                def strings = new String(elf, java.nio.charset.StandardCharsets.ISO_8859_1)
+                int offset = strings.indexOf(marker)
+                if (offset < 0 || strings.indexOf(marker, offset + marker.length()) >= 0) {
+                    throw new GradleException("Unexpected ORT link name in ${name}")
+                }
+                System.arraycopy(replacement, 0, elf, offset, replacement.length)
+                new File(output, name == original ? privateName : name).bytes = elf
             }
-            java.nio.file.Files.move(pending, speechArchive.toPath(),
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE)
-        } finally {
-            java.nio.file.Files.deleteIfExists(pending)
         }
     }
 }
 
-def packSpeechModel = tasks.register('packSpeechModel', Sync) {
-    dependsOn(fetchSpeechModel)
-    into(speechAssets)
-    includeEmptyDirs = false
-    from(zipTree(speechArchive)) {
-        include("${speechModel}/am/**", "${speechModel}/conf/**",
-                "${speechModel}/graph/**", "${speechModel}/ivector/**")
-        into 'voice'
+def packSpeechRuntime = tasks.register('packSpeechRuntime', Zip) {
+    dependsOn(sherpa.task, isolateSpeechRuntimeX86)
+    archiveFileName = 'plaza-sherpa-onnx.aar'
+    destinationDirectory = layout.buildDirectory.dir('generated/speechRuntime')
+    from({ zipTree(sherpa.file) }) {
+        exclude('jni/x86/libonnxruntime.so', 'jni/x86/libsherpa-onnx-jni.so',
+                'jni/**/libsherpa-onnx-c-api.so', 'jni/**/libsherpa-onnx-cxx-api.so')
     }
+    from(speechX86)
 }
 
 def npcSpeechSha256 = '52427c7cba5cd0ae92634d93fd52ed7fb42935617bb3393f0d89a9d069210f42'
@@ -184,7 +207,7 @@ android {
     namespace 'ru.pearl.walk'
     compileSdk 36
     sourceSets.main.assets.srcDir(packedDir)
-    if (bundleMicModel) sourceSets.main.assets.srcDir(speechAssets)
+    sourceSets.main.assets.srcDir(speechAssets)
     sourceSets.main.assets.srcDir(npcSpeechAssets)
     sourceSets.main.assets.srcDir(plazaPublicTestAssets)
     androidResources.ignoreAssetsPatterns.addAll(meshNames)
@@ -197,19 +220,21 @@ android {
         applicationId 'ru.pearl.walk'
         minSdk 23
         targetSdk 35
-        versionCode 75
-        versionName '0.7.55-mic-check'
+        versionCode 76
+        versionName '0.7.56-gigaam-voice'
         ndk {
             abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
         }
     }
 }
 dependencies {
-    implementation 'com.alphacephei:vosk-android:0.3.75@aar'
-    implementation 'net.java.dev.jna:jna:5.18.1@aar'
+    implementation files(packSpeechRuntime.flatMap { it.archiveFile })
+    implementation('org.jetbrains.kotlin:kotlin-stdlib:2.1.20') {
+        exclude group: 'org.jetbrains', module: 'annotations'
+    }
     implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.20.0@aar'
 }
 tasks.named('preBuild').configure {
     dependsOn(packGameMeshes, packNpcSpeechModel, packPlazaPublicTestKey)
-    if (bundleMicModel) dependsOn(packSpeechModel)
+    dependsOn(packSpeechModel)
 }

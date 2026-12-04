@@ -221,11 +221,14 @@ final class NpcEncounters implements AutoCloseable {
         return hero != null && hasVoiceListener(hero.x, hero.y, hero.z);
     }
 
-    String listenerName(Runner hero) {
+    NpcSystem.Actor listener(Runner hero, int selected) {
         if (closed || hero == null) return null;
-        NpcSystem.Actor listener = conversation != null && sameConversation(hero.x, hero.y, hero.z)
+        if (selected >= 0) {
+            NpcSystem.Actor listener = npcs.find(selected);
+            return canHear(listener, hero.x, hero.y, hero.z) && listener.readyToTalk() ? listener : null;
+        }
+        return conversation != null && sameConversation(hero.x, hero.y, hero.z)
                 && conversation.actor.readyToTalk() ? conversation.actor : nearestListener(hero.x, hero.y, hero.z);
-        return listener == null ? null : NpcDialogue.Actor.forIndex(listener.dialoguePersona).displayName();
     }
 
     boolean hasVoiceListener(float x, float y, float z) {
@@ -238,7 +241,11 @@ final class NpcEncounters implements AutoCloseable {
 
     /** Accepts one final recognition result and keeps subsequent turns with its addressee. */
     boolean hearPlayer(Runner hero, String finalPhrase) {
-        return hero != null && hearPlayer(hero.x, hero.y, hero.z, finalPhrase);
+        return hearPlayer(hero, finalPhrase, -1);
+    }
+
+    boolean hearPlayer(Runner hero, String finalPhrase, int selected) {
+        return hero != null && hearPlayer(hero.x, hero.y, hero.z, finalPhrase, selected);
     }
 
     /** A microphone partial or submitted text takes the conversational floor. */
@@ -266,7 +273,13 @@ final class NpcEncounters implements AutoCloseable {
     }
 
     boolean hearPlayer(float x, float y, float z, String finalPhrase) {
+        return hearPlayer(x, y, z, finalPhrase, -1);
+    }
+
+    private boolean hearPlayer(float x, float y, float z, String finalPhrase, int selected) {
         if (closed) return false;
+        NpcSystem.Actor recipient = selected < 0 ? null : npcs.find(selected);
+        if (selected >= 0 && (!canHear(recipient, x, y, z) || !recipient.readyToTalk())) return false;
         String phrase = NpcAgent.clean(finalPhrase);
         if (phrase.isEmpty()) return false;
         NpcAgent.PlayerTone tone = NpcAgent.playerTone(phrase);
@@ -277,15 +290,16 @@ final class NpcEncounters implements AutoCloseable {
         boolean stopEscort = NpcNavigation.asksToEndGuide(phrase);
         boolean interruption = tone == NpcAgent.PlayerTone.THREAT || tone == NpcAgent.PlayerTone.SPACE || stopEscort || stopPendingDrive;
         if (!interruption && (voiceTurn != null || spokenReplies.remainingCapacity() < 2)) return false;
-        if (conversation != null && !sameConversation(x, y, z)) endConversation();
+        if (conversation != null && (!sameConversation(x, y, z)
+                || recipient != null && conversation.actor != recipient)) endConversation();
         NpcAgent.NamedAddress address = NpcAgent.namedListener(phrase);
         NpcDialogue.Actor addressed = address != null && passengerDriver == null ? address.resident : null;
-        if (addressed != null && conversation != null && conversation.resident != addressed) {
+        if (recipient == null && addressed != null && conversation != null && conversation.resident != addressed) {
             cancelRepliesFrom(conversation.actor);
             endConversation();
         }
         if (conversation == null) {
-            NpcSystem.Actor actor = nearestListener(x, y, z, addressed);
+            NpcSystem.Actor actor = recipient == null ? nearestListener(x, y, z, addressed) : recipient;
             if (actor == null) return false;
             conversation = new Conversation(actor);
         }

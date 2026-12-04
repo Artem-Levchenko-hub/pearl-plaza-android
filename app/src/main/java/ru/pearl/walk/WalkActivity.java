@@ -51,7 +51,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private NpcSpokenOutput npcOutput;
     private NpcEncounters.Speech playingNpcSpeech;
     private boolean restartNpcSpeech,playerSpeaking;
-    private boolean voiceEnabled,voicePermissionPrompted,lastVoiceNearby,voiceTranscriptEnabled;
+    private boolean voiceEnabled,voiceAutomatic,voicePermissionPrompted,lastVoiceNearby,voiceTranscriptEnabled;
+    private int heldVoiceListener=-1;
     private MicrophoneCheck microphoneCheck;
     private TextView voiceTranscript;
     private final Runnable expireVoiceTranscript=this::clearVoiceTranscript;
@@ -125,7 +126,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         scene.setTerritoryMode(saved.getBoolean("territoryMode",saved.getBoolean("apocalypse",true)));
         int captured=saved.getInt("territoryProgress",0);
         scene.couriers.progress.restore(state==null?captured:state.getInt("territoryProgress",captured));
-        voiceEnabled=saved.getBoolean("voiceEnabled",true);
+        voiceEnabled=saved.getBoolean("voiceInputEnabled",true);
+        voiceAutomatic=saved.getBoolean("voiceAutomatic",false);
         voiceTranscriptEnabled=saved.getBoolean("voiceTranscript",false);
         scene.voiceDetectionEnabled=true;
         float savedHour=saved.getFloat("dayHour",DayCycle.DEFAULT_HOUR);
@@ -157,19 +159,25 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             @Override public void onStatus(NpcVoiceInput.Status status){
                 controls.voiceStatus=status;
                 if(checkingMicrophone())microphoneCheck.showStatus(status);
-                if(status!=NpcVoiceInput.Status.LISTENING)finishPlayerSpeech();
+                if(status!=NpcVoiceInput.Status.LISTENING&&status!=NpcVoiceInput.Status.PROCESSING
+                        &&(status!=NpcVoiceInput.Status.LOADING||heldVoiceListener<0)){
+                    heldVoiceListener=-1;
+                    scene.heldVoiceListener=-1;
+                    controls.micId=-1;
+                    finishPlayerSpeech();
+                }
                 controls.invalidate();
             }
             @Override public void onSpeechStarted(){
                 if(canOpenVoice()&&hasVoicePermission())takeVoiceFloor();
             }
             @Override public void onPhrase(String text){
-                if(canOpenVoice()&&hasVoicePermission())scene.queueVoicePhrase(text);
+                if(canUseVoiceResult()&&hasVoicePermission())scene.queueVoicePhrase(text,heldVoiceListener);
             }
             @Override public void onSpeechEnded(){finishPlayerSpeech();}
             @Override public void onTranscript(String recognized,String phrase){
                 if(checkingMicrophone())microphoneCheck.transcript.setText(recognized);
-                else if(voiceTranscriptEnabled&&canOpenVoice()&&hasVoicePermission())showVoiceTranscript(recognized,phrase);
+                else if(voiceTranscriptEnabled&&canUseVoiceResult()&&hasVoicePermission())showVoiceTranscript(recognized,phrase);
             }
         });
         root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
@@ -477,7 +485,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         String mode=scene.territoryMode()?"Захват территорий · включён":"Захват территорий · выключен";
         SharedPreferences prefs=getPreferences(MODE_PRIVATE);
         boolean online=prefs.getBoolean("npcAgentSpeech",false);
-        String voiceMode=voiceEnabled?"Микрофон рядом · автоматически":"Микрофон рядом · выключен";
+        String voiceMode="Микрофон рядом · "+(!voiceEnabled?"выключен":voiceAutomatic?"автоматически":"по удержанию");
         String[] options={item,mode,online?"DeepSeek · подключён":"DeepSeek · настройки",voiceMode,"Графика","Обновления игры"};
         if(scene.birthday.hasTamedMark()){
             options=Arrays.copyOf(options,options.length+1);
@@ -519,12 +527,16 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     private void showVoiceSettings(){
-        String[] choices={"Автоматически слушать рядом с NPC","Показывать расшифровку в игре"};
-        boolean[] selected={voiceEnabled,voiceTranscriptEnabled};
+        String[] choices={"Микрофон в игре","Автоматически слушать рядом с NPC","Показывать расшифровку в игре"};
+        boolean[] selected={voiceEnabled,voiceAutomatic,voiceTranscriptEnabled};
         openPanel(new AlertDialog.Builder(this).setTitle("Микрофон рядом")
                 .setMultiChoiceItems(choices,selected,(dialog,item,enabled)->{
                     if(item==0)setVoiceEnabled(enabled);
-                    else{
+                    else if(item==1){
+                        voiceAutomatic=enabled;
+                        voicePermissionPrompted=false;
+                        getPreferences(MODE_PRIVATE).edit().putBoolean("voiceAutomatic",enabled).apply();
+                    }else{
                         voiceTranscriptEnabled=enabled;
                         getPreferences(MODE_PRIVATE).edit().putBoolean("voiceTranscript",enabled).apply();
                         if(!enabled)clearVoiceTranscript();
@@ -582,7 +594,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         voiceEnabled=enabled;
         voicePermissionPrompted=false;
         nextVoiceCheck=0;
-        getPreferences(MODE_PRIVATE).edit().putBoolean("voiceEnabled",enabled).apply();
+        getPreferences(MODE_PRIVATE).edit().putBoolean("voiceInputEnabled",enabled).apply();
         if(!enabled)stopVoice();
     }
 
@@ -594,6 +606,37 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
 
     private boolean canOpenVoice(){
         return voiceEnabled&&canTalkToNpc();
+    }
+
+    private boolean canUseVoiceResult(){
+        return voiceAutomatic?canOpenVoice():voiceEnabled&&heldVoiceListener>=0&&canPlayNpcSpeech();
+    }
+
+    private boolean showsHoldMicrophone(){return voiceEnabled&&!voiceAutomatic;}
+
+    private boolean beginHeldVoice(){
+        if(!showsHoldMicrophone()||!canTalkToNpc()||heldVoiceListener>=0||scene.voiceListenerId<0)return false;
+        if(!hasVoicePermission()){
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},VOICE_PERMISSION);
+            return false;
+        }
+        heldVoiceListener=scene.voiceListenerId;
+        scene.heldVoiceListener=heldVoiceListener;
+        clearVoiceTranscript();
+        takeVoiceFloor();
+        motorcycleAmbience.pause();
+        if(voiceInput.startHold())return true;
+        cancelHeldVoice();
+        return false;
+    }
+
+    private void endHeldVoice(){
+        if(canUseVoiceResult())voiceInput.finishHold();
+        else cancelHeldVoice();
+    }
+
+    private void cancelHeldVoice(){
+        if(heldVoiceListener>=0)stopVoice();
     }
 
     private void showNpcMessage(){
@@ -685,6 +728,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
 
     private void stopVoice(){
         clearVoiceTranscript();
+        heldVoiceListener=-1;
+        scene.heldVoiceListener=-1;
+        if(controls!=null)controls.micId=-1;
         if(voiceInput==null)return;
         voiceInput.setListening(false);
         voiceInput.setNpcPlayback(null);
@@ -693,6 +739,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     private void updateVoiceInput(){
+        if(!voiceAutomatic){
+            if(heldVoiceListener>=0&&(!canUseVoiceResult()||!hasVoicePermission()))cancelHeldVoice();
+            return;
+        }
         if(!canOpenVoice()){
             voiceInput.setListening(false);
             return;
@@ -718,7 +768,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             return;
         }
         if(code!=VOICE_PERMISSION)return;
-        if(grants.length==0||grants[0]!=PackageManager.PERMISSION_GRANTED)setVoiceEnabled(false);
+        if(voiceAutomatic&&(grants.length==0||grants[0]!=PackageManager.PERMISSION_GRANTED))setVoiceEnabled(false);
         nextVoiceCheck=0;
     }
 
@@ -1218,7 +1268,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             voiceInput.setNpcPlayback(npcOutput.playbackStarted()&&playingNpcSpeech!=null?playingNpcSpeech.line:null);
             if(window!=null&&storyAudio)denisVoice.pause();
             else denisVoice.update(spoken,boat,scene.boatSpeechOffset,window);
-            if(scene.liveCutscene!=null||pendingCutscene!=null||scene.insideGrishaHall())motorcycleAmbience.pause();
+            if(controls.micId>=0||scene.liveCutscene!=null||pendingCutscene!=null||scene.insideGrishaHall())motorcycleAmbience.pause();
             else motorcycleAmbience.update(scene.motorVolumeLeft,scene.motorVolumeRight,scene.motorPitch);
         }
         birthdayAudio.update(scene.liveCutscene);
@@ -1261,7 +1311,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         final float density;
         float baseX,baseY,kx,ky,lastX,lastY,stickRadius,jumpX,jumpY,jumpR;
         int moveId=-1,lookId=-1,jumpId=-1,attackId=-1,guardId=-1;
-        int interactId=-1,pocketHintId=-1,webId=-1;
+        int interactId=-1,pocketHintId=-1,webId=-1,micId=-1;
         int stickGeneration;
         int pinchId=-1;
         float previousSpan;
@@ -1274,7 +1324,8 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         }
         void rest(){kx=ky=0;baseX=stickRadius*1.62f;baseY=getHeight()-stickRadius*1.42f;}
         void reset(){
-            moveId=lookId=jumpId=attackId=guardId=pinchId=interactId=pocketHintId=webId=-1;
+            ((WalkActivity)getContext()).cancelHeldVoice();
+            moveId=lookId=jumpId=attackId=guardId=pinchId=interactId=pocketHintId=webId=micId=-1;
             previousSpan=0;rest();scene.release();
         }
         void syncRideInput(){
@@ -1336,7 +1387,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             scene.map.drawRadar(c,radarR+13*d,radarR+12*d,radarR,scene.hudX,scene.hudZ,scene.hudYaw,scene.hudHeading,scene.world.boundary,
                     scene.territoryMode()?scene.couriers.progress:null,birthday,scene.markGoalX,scene.markGoalZ,guide);
             drawHealth(c,health,radarR*2+22*d,d);
-            if(scene.voiceNearby)drawVoiceStatus(c,radarR*2+50*d,d);
+            if(scene.voiceNearby)drawVoiceStatus(c,voiceTop(),d);
+            if(((WalkActivity)getContext()).showsHoldMicrophone()
+                    &&(scene.voiceNearby||micId>=0||voiceStatus==NpcVoiceInput.Status.PROCESSING))drawHoldMicrophone(c,d);
             String territory=scene.territoryStatus;
             if(territory!=null){
                 paint.setTypeface(bold);paint.setTextSize(11*d);
@@ -1511,6 +1564,26 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             c.drawRoundRect(left+6*d,top+15*d,left+6*d+(width-12*d)*health/HeroVitals.MAX_HEALTH,
                     top+19*d,2*d,2*d,paint);
         }
+        float voiceTop(){return Math.min(40*density,getHeight()*.095f)*2+50*density;}
+        float microphoneTop(){return voiceTop()+31*density;}
+        float microphoneX(){return 37*density;}
+        private void drawHoldMicrophone(Canvas c,float d){
+            float x=microphoneX(),y=microphoneTop()+24*d;
+            boolean recording=micId>=0&&voiceStatus==NpcVoiceInput.Status.LISTENING;
+            boolean busy=voiceStatus==NpcVoiceInput.Status.PROCESSING||micId>=0;
+            fill(recording?0xf28a453b:busy?0xec615745:0xdc2f4540);
+            c.drawCircle(x,y,23*d,paint);
+            ring(c,x,y,23*d,0xa4f4edcf,1.2f*d);
+            fill(busy&&!recording?0xfff2cf93:0xfff9f5e8);
+            c.drawRoundRect(x-3.5f*d,y-10*d,x+3.5f*d,y+3*d,3.5f*d,3.5f*d,paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeWidth(1.6f*d);
+            c.drawArc(x-7*d,y-5*d,x+7*d,y+8*d,0,180,false,paint);
+            c.drawLine(x,y+8*d,x,y+12*d,paint);
+            c.drawLine(x-4*d,y+12*d,x+4*d,y+12*d,paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
         private void drawVoiceStatus(Canvas c,float y,float d){
             boolean listening=voiceStatus==NpcVoiceInput.Status.LISTENING;
             fill(0xd72f4540);
@@ -1588,8 +1661,16 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                     }
                     return true;
                 }
+                WalkActivity activity=(WalkActivity)getContext();
+                float micTop=microphoneTop();
+                if(activity.showsHoldMicrophone()&&scene.voiceNearby
+                        &&Math.abs(x-microphoneX())<=24*density&&y>=micTop&&y<=micTop+48*density){
+                    if(micId<0&&activity.beginHeldVoice())micId=id;
+                    invalidate();
+                    return true;
+                }
                 float radarR=Math.min(40*density,getHeight()*.095f);
-                float talkTop=radarR*2+50*density;
+                float talkTop=voiceTop();
                 if(action==MotionEvent.ACTION_DOWN&&scene.voiceNearby&&x>=13*density&&x<=109*density
                         &&y>=talkTop&&y<=talkTop+25*density){
                     reset();((WalkActivity)getContext()).showNpcMessage();return true;
@@ -1637,6 +1718,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                     }
                 }
             }else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_POINTER_UP){
+                if(id==micId){
+                    micId=-1;
+                    ((WalkActivity)getContext()).endHeldVoice();invalidate();
+                }
                 if(id==moveId){moveId=-1;rest();scene.stick(stickGeneration,0,0);}
                 if(id==lookId){
                     lookId=pinchId;pinchId=-1;int remaining=lookId<0?-1:e.findPointerIndex(lookId);

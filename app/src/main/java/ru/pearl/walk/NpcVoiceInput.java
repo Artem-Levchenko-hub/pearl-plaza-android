@@ -8,18 +8,13 @@ import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.NoiseSuppressor;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 
-import org.json.JSONException;
-import org.json.JSONObject;
-import org.vosk.LibVosk;
-import org.vosk.LogLevel;
-import org.vosk.Model;
-import org.vosk.Recognizer;
+import com.k2fsa.sherpa.onnx.Vad;
 
-import java.io.File;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -29,7 +24,7 @@ import java.util.concurrent.TimeUnit;
 
 /** Main-thread lifecycle for offline recognition while a nearby NPC can respond. */
 final class NpcVoiceInput implements AutoCloseable {
-    enum Status { IDLE, LOADING, LISTENING, PERMISSION_REQUIRED, UNAVAILABLE }
+    enum Status { IDLE, LOADING, LISTENING, PROCESSING, PERMISSION_REQUIRED, UNAVAILABLE }
 
     interface Listener {
         void onStatus(Status status);
@@ -39,7 +34,7 @@ final class NpcVoiceInput implements AutoCloseable {
         default void onTranscript(String recognized, String phrase) {}
     }
 
-    private static final int SAMPLE_RATE = 16_000;
+    private static final int SAMPLE_RATE = GigaAmSpeech.SAMPLE_RATE;
     private static final int BLOCK_SAMPLES = SAMPLE_RATE / 25;
     private static final int BLOCKS_PER_SECOND = SAMPLE_RATE / BLOCK_SAMPLES;
     private static final int MAX_QUEUED_BLOCKS = BLOCKS_PER_SECOND * 24;
@@ -75,6 +70,7 @@ final class NpcVoiceInput implements AutoCloseable {
     private boolean requested;
     private boolean deviceRetryUsed;
     private boolean closed;
+    private GigaAmSpeech preparedModel; // Owned by the decoder thread.
 
     NpcVoiceInput(Context context, Listener listener) {
         this.context = context.getApplicationContext();
@@ -85,24 +81,50 @@ final class NpcVoiceInput implements AutoCloseable {
 
     /** Call from the main thread with the combined foreground and proximity gate. */
     void setListening(boolean enabled) {
-        if (closed || requested == enabled) return;
-        requested = enabled;
-        if (!enabled) {
+        if (enabled) startListening(false);
+        else if (!closed && requested) {
+            requested = false;
             cancelSession();
             setStatus(Status.IDLE);
+        }
+    }
+
+    boolean startHold() {
+        if (closed || requested) return false;
+        startListening(true);
+        return true;
+    }
+
+    void finishHold() {
+        Session session = current;
+        if (session == null || !session.holdToTalk || session.finishing) return;
+        boolean started;
+        synchronized (microphoneStartGate) {
+            session.finishing = true;
+            started = session.started;
+        }
+        if (!started) {
+            setListening(false);
             return;
         }
+        stopAudio.execute(session::stopMicrophone);
+        setStatus(Status.PROCESSING);
+    }
+
+    private void startListening(boolean holdToTalk) {
+        if (closed || requested) return;
+        requested = true;
         if (!hasPermission()) {
             setStatus(Status.PERMISSION_REQUIRED);
             return;
         }
 
         deviceRetryUsed = false;
-        startSession();
+        startSession(holdToTalk);
     }
 
-    private void startSession() {
-        Session session = new Session();
+    private void startSession(boolean holdToTalk) {
+        Session session = new Session(holdToTalk);
         current = session;
         decoder.execute(() -> recognize(session));
         setStatus(Status.LOADING);
@@ -114,7 +136,10 @@ final class NpcVoiceInput implements AutoCloseable {
         listener = null;
         cancelSession();
         main.removeCallbacksAndMessages(null);
-        decoder.shutdownNow();
+        decoder.execute(() -> {
+            if (preparedModel != null) preparedModel.close();
+        });
+        decoder.shutdown();
         capture.shutdownNow();
         stopAudio.shutdown();
     }
@@ -147,7 +172,7 @@ final class NpcVoiceInput implements AutoCloseable {
             deviceRetryUsed = true;
             main.postAtTime(() -> {
                 if (current != session) return;
-                if (hasPermission()) startSession();
+                if (hasPermission()) startSession(false);
                 else setStatus(Status.PERMISSION_REQUIRED);
             }, session, SystemClock.uptimeMillis() + DEVICE_RETRY_DELAY_MS);
             setStatus(Status.LOADING);
@@ -168,7 +193,7 @@ final class NpcVoiceInput implements AutoCloseable {
     private void postStatus(Session session, Status next) {
         if (current != session) return;
         main.post(() -> {
-            if (current == session) setStatus(next);
+            if (current == session && !session.finishing) setStatus(next);
         });
     }
 
@@ -195,30 +220,44 @@ final class NpcVoiceInput implements AutoCloseable {
     private void recognize(Session session) {
         if (current != session) return;
         try {
-            File directory = NpcVoiceModel.install(context, () -> current == session);
-            if (current != session) return;
-            if (!hasPermission()) {
-                postStatus(session, Status.PERMISSION_REQUIRED);
-                return;
-            }
-
-            LibVosk.setLogLevel(LogLevel.WARNINGS);
-            try (Model model = new Model(directory.getPath())) {
-                if (current != session) return;
-                try (Recognizer recognizer = new Recognizer(model, SAMPLE_RATE)) {
-                    record(session, recognizer);
-                }
-            }
+            if (!session.holdToTalk && !prepareModel(session)) return;
+            record(session);
         } catch (SecurityException denied) {
-            postStatus(session, Status.PERMISSION_REQUIRED);
+            recognitionFailed(session, Status.PERMISSION_REQUIRED);
         } catch (IOException | RuntimeException | LinkageError failure) {
-            postStatus(session, hasPermission() ? Status.UNAVAILABLE : Status.PERMISSION_REQUIRED);
+            recognitionFailed(session, hasPermission() ? Status.UNAVAILABLE : Status.PERMISSION_REQUIRED);
         }
     }
 
+    private boolean prepareModel(Session session) throws IOException {
+        if (current != session) return false;
+        if (preparedModel == null) {
+            preparedModel = new GigaAmSpeech(context.getAssets());
+        }
+        return current == session;
+    }
+
+    private void recognitionFailed(Session session, Status failure) {
+        if (session.holdToTalk) completeHold(session, "", "", failure);
+        else postStatus(session, failure);
+    }
+
+    private void completeHold(Session session, String recognized, String phrase, Status next) {
+        main.post(() -> {
+            if (current != session) return;
+            current = null;
+            requested = false;
+            if (hasPermission()) {
+                if (!phrase.isEmpty()) listener.onPhrase(phrase);
+                if (!recognized.isEmpty()) listener.onTranscript(recognized, phrase);
+            }
+            setStatus(next);
+        });
+    }
+
     @SuppressLint("MissingPermission") // Permission is checked before construction and recording.
-    private void record(Session session, Recognizer recognizer) throws IOException {
-        if (current != session) return;
+    private void record(Session session) throws IOException {
+        if (current != session || session.finishing) return;
         if (!hasPermission()) throw new SecurityException();
         int minBytes = AudioRecord.getMinBufferSize(
                 SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
@@ -231,57 +270,25 @@ final class NpcVoiceInput implements AutoCloseable {
 
         ArrayBlockingQueue<AudioBlock> captured = new ArrayBlockingQueue<>(MAX_QUEUED_BLOCKS);
         AcousticEchoCanceler echoControl = null;
+        NoiseSuppressor noiseControl = null;
         boolean reading = false;
         try {
             if (microphone.getState() != AudioRecord.STATE_INITIALIZED) {
                 throw new IOException("Microphone did not initialize");
             }
             if (echoControlAvailable) echoControl = attachEchoControl(microphone.getAudioSessionId());
+            if (session.holdToTalk) noiseControl = attachNoiseControl(microphone.getAudioSessionId());
             if (!session.startMicrophone(microphone)) return;
             capture.execute(() -> readMicrophone(session, microphone, captured));
             reading = true;
             postStatus(session, Status.LISTENING);
 
-            String overlappingPlayback = "";
-            boolean playerSpeaking = false;
-            int blocks = 0;
-            while (current == session) {
-                AudioBlock block = captured.poll(250, TimeUnit.MILLISECONDS);
-                if (current != session) break;
-                if (block == null) continue;
-                if (block.count == AudioRecord.ERROR_DEAD_OBJECT) {
-                    onAudioDeviceLost(session);
-                    return;
-                }
-                if (block.count < 0) throw new IOException("Microphone read failed: " + block.count);
-                if (!block.heardDuring.isEmpty() && !playerSpeaking) overlappingPlayback = block.heardDuring;
-                boolean endpoint = recognizer.acceptWaveForm(block.samples, block.count);
-                Arrays.fill(block.samples, (short) 0);
-                if (endpoint) {
-                    String transcript;
-                    if (overlappingPlayback.isEmpty()) {
-                        transcript = finalPhrase(recognizer.getResult());
-                    } else {
-                        // Avoid final lattice rescoring on mixed speaker and microphone audio.
-                        transcript = phrase(recognizer.getPartialResult(), "partial");
-                        recognizer.reset();
-                    }
-                    String phrase = NpcVoiceEcho.playerWords(transcript, overlappingPlayback);
-                    postPhrase(session, transcript, phrase, playerSpeaking);
-                    playerSpeaking = false;
-                    overlappingPlayback = "";
-                    blocks = 0;
-                } else if (!playerSpeaking && ++blocks % 2 == 0) {
-                    String partial = phrase(recognizer.getPartialResult(), "partial");
-                    if (!NpcVoiceEcho.playerWords(partial, overlappingPlayback).isEmpty()) {
-                        playerSpeaking = true;
-                        postSpeechStart(session);
-                    }
-                }
-            }
+            // The hold can begin while the packaged model loads.
+            if (prepareModel(session)) decode(session, captured);
         } catch (InterruptedException stopped) {
             Thread.currentThread().interrupt();
         } finally {
+            if (noiseControl != null) noiseControl.release();
             if (echoControl != null) echoControl.release();
             if (reading) session.stopMicrophone();
             else session.releaseMicrophone(microphone);
@@ -291,13 +298,79 @@ final class NpcVoiceInput implements AutoCloseable {
         }
     }
 
+    private void decode(Session session, ArrayBlockingQueue<AudioBlock> captured)
+            throws IOException, InterruptedException {
+        Vad detector = preparedModel.newSegmenter();
+        StringBuilder heldRecognized = new StringBuilder();
+        StringBuilder heldPhrase = new StringBuilder();
+        String overlappingPlayback = "";
+        boolean playerSpeaking = false;
+        try {
+            while (current == session) {
+                boolean finished = session.captureFinished && captured.isEmpty();
+                if (finished) {
+                    if (!session.finishing) return;
+                    // Flush the final partial analysis window without taking any more microphone audio.
+                    detector.acceptWaveform(new float[BLOCK_SAMPLES]);
+                    detector.flush();
+                } else {
+                    AudioBlock block = captured.poll(250, TimeUnit.MILLISECONDS);
+                    if (current != session) return;
+                    if (block == null) continue;
+                    if (block.count == AudioRecord.ERROR_DEAD_OBJECT && !session.holdToTalk) {
+                        onAudioDeviceLost(session);
+                        return;
+                    }
+                    if (block.count < 0) throw new IOException("Microphone read failed: " + block.count);
+                    if (!block.heardDuring.isEmpty() && !playerSpeaking) overlappingPlayback = block.heardDuring;
+                    float[] signal = new float[block.count];
+                    for (int i = 0; i < block.count; i++) signal[i] = block.samples[i] / 32768f;
+                    Arrays.fill(block.samples, (short) 0);
+                    detector.acceptWaveform(signal);
+                    if (!session.holdToTalk && !playerSpeaking && overlappingPlayback.isEmpty()
+                            && detector.isSpeechDetected()) {
+                        playerSpeaking = true;
+                        postSpeechStart(session);
+                    }
+                }
+
+                while (!detector.empty() && current == session) {
+                    float[] speech = detector.front().getSamples();
+                    detector.pop();
+                    String recognized = limitPhrase(preparedModel.transcribe(speech));
+                    String outgoing = NpcVoiceEcho.playerWords(recognized, overlappingPlayback);
+                    if (session.holdToTalk) {
+                        appendWords(heldRecognized, recognized);
+                        appendWords(heldPhrase, outgoing);
+                    } else {
+                        postPhrase(session, recognized, outgoing, playerSpeaking);
+                    }
+                    playerSpeaking = false;
+                    overlappingPlayback = "";
+                }
+                if (finished) {
+                    completeHold(session, limitPhrase(heldRecognized.toString()), limitPhrase(heldPhrase.toString()), Status.IDLE);
+                    return;
+                }
+            }
+        } finally {
+            detector.release();
+        }
+    }
+
+    private static void appendWords(StringBuilder words, String phrase) {
+        if (phrase.isEmpty() || words.length() >= MAX_PHRASE_CHARS) return;
+        if (words.length() != 0) words.append(' ');
+        words.append(phrase);
+    }
+
     private void readMicrophone(Session session, AudioRecord microphone, ArrayBlockingQueue<AudioBlock> captured) {
         int silence = 0;
         try {
-            while (current == session) {
+            while (current == session && !session.finishing) {
                 short[] samples = new short[BLOCK_SAMPLES];
                 int count = microphone.read(samples, 0, samples.length, AudioRecord.READ_BLOCKING);
-                if (current != session) return;
+                if (current != session || session.finishing) return;
                 if (count < 0) {
                     reportReadFailure(captured, count);
                     return;
@@ -312,9 +385,10 @@ final class NpcVoiceInput implements AutoCloseable {
                 if (!captured.offer(new AudioBlock(samples, count, npcPlayback))) Arrays.fill(samples, (short) 0);
             }
         } catch (RuntimeException unavailable) {
-            if (current == session) reportReadFailure(captured, AudioRecord.ERROR_INVALID_OPERATION);
+            if (current == session && !session.finishing) reportReadFailure(captured, AudioRecord.ERROR_INVALID_OPERATION);
         } finally {
             session.releaseMicrophone(microphone);
+            session.captureFinished = true;
         }
     }
 
@@ -344,38 +418,50 @@ final class NpcVoiceInput implements AutoCloseable {
         }
     }
 
-    static String finalPhrase(String json) { return phrase(json, "text"); }
-
-    private static String phrase(String json, String field) {
-        if (json == null) return "";
+    private static NoiseSuppressor attachNoiseControl(int audioSessionId) {
+        if (!NoiseSuppressor.isAvailable()) return null;
+        NoiseSuppressor effect = null;
         try {
-            String phrase = new JSONObject(json).optString(field, "").trim();
-            if (phrase.length() <= MAX_PHRASE_CHARS) return phrase;
-            int end = MAX_PHRASE_CHARS;
-            if (Character.isHighSurrogate(phrase.charAt(end - 1))) end--;
-            return phrase.substring(0, end).trim();
-        } catch (JSONException malformed) {
-            return "";
+            effect = NoiseSuppressor.create(audioSessionId);
+            if (effect != null) effect.setEnabled(true);
+            return effect;
+        } catch (RuntimeException unsupported) {
+            if (effect != null) effect.release();
+            return null;
         }
     }
 
+    private static String limitPhrase(String phrase) {
+        if (phrase.length() <= MAX_PHRASE_CHARS) return phrase;
+        int end = MAX_PHRASE_CHARS;
+        if (Character.isHighSurrogate(phrase.charAt(end - 1))) end--;
+        return phrase.substring(0, end).trim();
+    }
+
     private final class Session {
+        final boolean holdToTalk;
+        volatile boolean finishing, captureFinished;
+        boolean started; // Protected by microphoneStartGate.
         private AudioRecord microphone;
+
+        Session(boolean holdToTalk) {
+            this.holdToTalk = holdToTalk;
+        }
 
         @SuppressLint("MissingPermission") // Recheck after model loading on the capture thread.
         synchronized boolean startMicrophone(AudioRecord input) throws IOException {
             if (current != this) return false;
             if (!hasPermission()) throw new SecurityException();
             synchronized (microphoneStartGate) {
-                if (current != this) return false;
+                if (current != this || finishing) return false;
                 microphone = input;
                 input.startRecording();
+                if (input.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+                    throw new IOException("Microphone did not start");
+                }
+                started = true;
             }
-            if (current != this) return false; // The capture finally block stops and releases input.
-            if (input.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
-                throw new IOException("Microphone did not start");
-            }
-            return true;
+            return current == this; // The capture finally block stops and releases a canceled input.
         }
 
         synchronized void stopMicrophone() {

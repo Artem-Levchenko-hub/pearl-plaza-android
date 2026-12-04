@@ -125,10 +125,12 @@ final class Scene implements GLSurfaceView.Renderer {
     volatile int rideInputGeneration;
     private boolean respawnRequested,paintAction;
     private String voicePhrase;
+    private int voicePhraseListener=-1;
     private boolean playerSpeaking;
     private long voiceFloorRequested,voiceFloorApplied;
     volatile boolean voiceDetectionEnabled,voiceNearby;
     volatile String voiceListener;
+    volatile int voiceListenerId=-1,heldVoiceListener=-1;
     private volatile boolean territoryMode=true;
     private float lookHold,noticeTime;
     final DistrictMap map;
@@ -342,10 +344,12 @@ final class Scene implements GLSurfaceView.Renderer {
         playerSpeaking=speaking;
     }
     synchronized boolean voiceFloorPending(){return voiceFloorRequested!=voiceFloorApplied;}
-    synchronized void queueVoicePhrase(String phrase){
-        if(voiceNearby){
+    synchronized void queueVoicePhrase(String phrase){queueVoicePhrase(phrase,-1);}
+    synchronized void queueVoicePhrase(String phrase,int listener){
+        if(voiceNearby||listener>=0){
             voiceFloorRequested++;
             voicePhrase=phrase;
+            voicePhraseListener=listener;
         }
     }
     synchronized void clearVoicePhrase(){voicePhrase=null;}
@@ -571,7 +575,7 @@ final class Scene implements GLSurfaceView.Renderer {
         long now;float dt,elapsed,cutsceneElapsed;
         int attacks,interactions;
         float sx,sy;boolean pressedJump,climbOnly,interact,holdAction,guard,guardedAttack,cancelCombat,brake,respawn;
-        String utterance;
+        String utterance;int utteranceListener;
         boolean holdWeb,voiceBegan,voiceInProgress;
         long floorRequest;
         synchronized(this){
@@ -600,7 +604,7 @@ final class Scene implements GLSurfaceView.Renderer {
             brake=driving&&desktopInput.braking();
             cancelCombat=combatCancelRequested;combatCancelRequested=false;
             respawn=respawnRequested;respawnRequested=false;
-            utterance=voicePhrase;voicePhrase=null;
+            utterance=voicePhrase;voicePhrase=null;utteranceListener=voicePhraseListener;voicePhraseListener=-1;
             floorRequest=voiceFloorRequested;voiceBegan=floorRequest!=voiceFloorApplied;
             voiceInProgress=playerSpeaking;
         }
@@ -863,6 +867,10 @@ final class Scene implements GLSurfaceView.Renderer {
         }
         if(speakingGirl!=null&&speaker==LiveCutscene.Speaker.GIRL)speakingGirl.storyCheer=.67f;
         npcs.updateResidentClock(day.minuteOfDay());
+        if(npcOnFoot&&live==null&&heldVoiceListener>=0){
+            NpcSystem.Actor listening=encounters.listener(runner,heldVoiceListener);
+            if(listening!=null)npcs.focusConversation(listening,runner.x,runner.z);
+        }
         npcs.step(dt,runner.x,runner.y,runner.z,npcOnFoot&&live==null,runner.fallen?0f:runner.speed,runner.phase,runner.grounded,rivalDamage);
         synchronized(rides){
             mobility.step(runner,dt,timed==null&&vitals.alive());
@@ -896,11 +904,13 @@ final class Scene implements GLSurfaceView.Renderer {
         NpcSystem.Actor driver=npcPassenger&&timed==null&&vitals.alive()?npcs.driveListener():null;
         encounters.setPassengerDriver(driver);
         encounters.update(dt,runner,live==null&&npcOnFoot&&vitals.alive(),scenario);
-        voiceListener=timed!=null||!voiceDetectionEnabled||!vitals.alive()?null:
-                driver!=null?NpcDialogue.Actor.forIndex(driver.dialoguePersona).displayName():
-                npcOnFoot?encounters.listenerName(runner):null;
-        voiceNearby=voiceListener!=null;
-        if(voiceNearby&&utterance!=null)encounters.hearPlayer(runner,utterance);
+        NpcSystem.Actor listener=timed!=null||!voiceDetectionEnabled||!vitals.alive()?null:
+                driver!=null?driver:npcOnFoot?encounters.listener(runner,heldVoiceListener):null;
+        voiceListenerId=listener==null?-1:listener.id;
+        voiceListener=listener==null?null:NpcDialogue.Actor.forIndex(listener.dialoguePersona).displayName();
+        voiceNearby=listener!=null;
+        if(utterance!=null&&(voiceNearby||utteranceListener>=0&&timed==null&&(npcOnFoot||driver!=null)))
+            encounters.hearPlayer(runner,utterance,utteranceListener);
         encounters.updateAutonomy(dt,runner,!voiceInProgress&&timed==null&&live==null&&npcOnFoot&&vitals.alive(),day.minuteOfDay());
         lookHold=Math.max(0,lookHold-dt);noticeTime=Math.max(0,noticeTime-dt);
         if(noticeTime==0)rideNotice=null;
@@ -1203,6 +1213,7 @@ final class Scene implements GLSurfaceView.Renderer {
         atEdge=false;
         territoryStatus=null;
         voiceListener=null;
+        voiceListenerId=heldVoiceListener=-1;
         voiceNearby=false;
         attackAvailable=true;
         hudX=runner.x;hudZ=runner.z;hudHeading=hudYaw=runner.heading;
