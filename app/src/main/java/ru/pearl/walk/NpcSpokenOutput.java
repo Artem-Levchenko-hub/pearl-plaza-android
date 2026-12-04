@@ -26,6 +26,7 @@ final class NpcSpokenOutput implements AutoCloseable {
     private static final AudioAttributes SPEECH = new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
     private static final long START_TIMEOUT_MS = 3_000;
+    private static final long NEURAL_TIME_LIMIT_MS = 4_000;
     private static final float[] RATE = {.97f, .96f, 1f, 1.02f, .99f, .94f, 1.04f, .98f, .95f, 1.10f, 1.03f, .90f, .98f};
     private static final float[] PITCH = {1.03f, .96f, 1f, .98f, 1.05f, .92f, 1.02f, 1.01f, .97f, 1.04f, .99f, .91f, 1.03f};
     private static final Pattern SPEAKER_PREFIX = Pattern.compile(
@@ -89,6 +90,7 @@ final class NpcSpokenOutput implements AutoCloseable {
     private final NpcNeuralVoice neuralVoice;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService synthesis = Executors.newSingleThreadExecutor(task -> new Thread(task, "npc-voice"));
+    private final ExecutorService localFallback = Executors.newSingleThreadExecutor(task -> new Thread(task, "npc-voice-fallback"));
     private final Runnable timeout = this::tryNextBackend;
     private final UtteranceProgressListener progress = new UtteranceProgressListener() {
         @Override public void onStart(String id) {
@@ -136,6 +138,7 @@ final class NpcSpokenOutput implements AutoCloseable {
 
     private void playNeural(Line request) {
         request.backend = Backend.NEURAL;
+        main.postDelayed(timeout, NEURAL_TIME_LIMIT_MS);
         synthesis.execute(() -> {
             if (current != request) return;
             byte[] wave = neuralVoice.synthesize(request.text, request.feminine(),
@@ -199,6 +202,7 @@ final class NpcSpokenOutput implements AutoCloseable {
         stop();
         synthesis.execute(neuralVoice::close);
         synthesis.shutdown();
+        localFallback.shutdownNow();
         main.removeCallbacksAndMessages(null);
         shutdownEngine();
     }
@@ -286,9 +290,9 @@ final class NpcSpokenOutput implements AutoCloseable {
         request.progress = -1f;
         request.backend = Backend.BUNDLED;
         if (stopEngine) stopEngineUtterance();
-        // The bounded native render runs off-thread. Time the media startup once the WAV is ready.
+        // The fallback can render while a slow neural inference is still finishing.
         main.removeCallbacks(timeout);
-        synthesis.execute(() -> {
+        localFallback.execute(() -> {
             if (current != request) return;
             byte[] wave;
             try {
