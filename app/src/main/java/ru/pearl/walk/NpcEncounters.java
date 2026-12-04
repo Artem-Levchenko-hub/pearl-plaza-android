@@ -233,10 +233,14 @@ final class NpcEncounters implements AutoCloseable {
         if (closed || hero == null) return null;
         if (selected >= 0) {
             NpcSystem.Actor listener = npcs.find(selected);
-            return canHear(listener, hero.x, hero.y, hero.z) && listener.readyToTalk() ? listener : null;
+            return canHear(listener, hero.x, hero.y, hero.z) && canSpeak(listener) ? listener : null;
         }
+        if (passengerDriver != null) return canSpeak(passengerDriver) ? passengerDriver : null;
+        NpcSystem.Actor companion = npcs.driveListener();
+        if (companion == null) companion = npcs.guideListener();
+        if (canHear(companion, hero.x, hero.y, hero.z) && canSpeak(companion)) return companion;
         return conversation != null && sameConversation(hero.x, hero.y, hero.z)
-                && conversation.actor.readyToTalk() ? conversation.actor : nearestListener(hero.x, hero.y, hero.z);
+                && canSpeak(conversation.actor) ? conversation.actor : nearestListener(hero.x, hero.y, hero.z);
     }
 
     boolean hasVoiceListener(float x, float y, float z) {
@@ -271,15 +275,6 @@ final class NpcEncounters implements AutoCloseable {
 
     void setPassengerDriver(NpcSystem.Actor driver) { passengerDriver = driver; }
 
-    private boolean stopActiveDrive(float x, float y, float z) {
-        NpcSystem.Actor driver = npcs.driveListener();
-        if (driver == null || Math.abs(driver.y - y) > 1.6f || distance2(driver.x, driver.z, x, z) > VOICE_RANGE * VOICE_RANGE
-                || !npcs.stopDriveFor(driver)) return false;
-        if (conversation != null && conversation.actor == driver) endConversation();
-        cancelRepliesFrom(driver);
-        return true;
-    }
-
     boolean hearPlayer(float x, float y, float z, String finalPhrase) {
         return hearPlayer(x, y, z, finalPhrase, -1);
     }
@@ -287,7 +282,7 @@ final class NpcEncounters implements AutoCloseable {
     private boolean hearPlayer(float x, float y, float z, String finalPhrase, int selected) {
         if (closed) return false;
         NpcSystem.Actor recipient = selected < 0 ? null : npcs.find(selected);
-        if (selected >= 0 && (!canHear(recipient, x, y, z) || !recipient.readyToTalk())) return false;
+        if (selected >= 0 && (!canHear(recipient, x, y, z) || !canSpeak(recipient))) return false;
         String phrase = NpcAgent.clean(finalPhrase);
         if (phrase.isEmpty()) return false;
         if (outings != null && NpcOuting.asksToStop(phrase)) {
@@ -300,11 +295,12 @@ final class NpcEncounters implements AutoCloseable {
         }
         NpcAgent.PlayerTone tone = NpcAgent.playerTone(phrase);
         boolean stopDrive = NpcAgent.asksToEndDrive(phrase);
-        if (stopDrive && stopActiveDrive(x, y, z)) return true;
         boolean stopPendingDrive = stopDrive && (voiceTurn != null && !voiceTurn.context.driveRequest.isEmpty()
-                || conversation != null && conversation.last == NpcAgent.Action.DRIVE_TO);
+                || conversation != null && (conversation.last == NpcAgent.Action.DRIVE_TO
+                    || conversation.awaitingDestination == NpcAgent.Action.DRIVE_TO));
         boolean stopEscort = NpcNavigation.asksToEndGuide(phrase);
-        boolean interruption = tone == NpcAgent.PlayerTone.THREAT || tone == NpcAgent.PlayerTone.SPACE || stopEscort || stopPendingDrive;
+        boolean interruption = tone == NpcAgent.PlayerTone.THREAT || tone == NpcAgent.PlayerTone.SPACE
+                || stopEscort || stopDrive;
         if (!interruption && (voiceTurn != null || spokenReplies.remainingCapacity() < 2)) return false;
         if (conversation != null && (!sameConversation(x, y, z)
                 || recipient != null && conversation.actor != recipient)) endConversation();
@@ -324,7 +320,12 @@ final class NpcEncounters implements AutoCloseable {
             }
         }
         NpcSystem.Actor actor = conversation.actor;
-        if (!actor.readyToTalk()) return false;
+        if (!canSpeak(actor)) return false;
+        if ((stopDrive && npcs.stopDriveFor(actor)) || (stopEscort && npcs.stopGuideFor(actor))) {
+            cancelRepliesFrom(actor);
+            endConversation();
+            return true;
+        }
         autonomy.cancelPending();
         if (interruption) {
             cancelTurn();
@@ -333,39 +334,41 @@ final class NpcEncounters implements AutoCloseable {
             conversation.awaitingDestination = NpcAgent.Action.TALK;
         }
         String activity = npcs.currentActivity(actor);
+        NpcNavigation.Destination travelDestination = npcs.travelDestination(actor);
+        boolean committed = travelDestination != null;
+        boolean mayStartTravel = !npcs.playerTravelling() && !interruption;
         if (outings != null && outings.companion() == actor) activity += ". Вы вместе выбрали " + outings.kind().request;
         if (conversation.openingLine != null) activity += ". Ты только что спросил Дениса: " + conversation.openingLine;
-        NpcAgent.Mood mood = npcs.respondToPlayerTone(actor, x, y, z, tone);
-        if ((stopEscort || interruption && mood != NpcAgent.Mood.CALM) && npcs.stopGuideFor(actor))
-            activity = "перестал сопровождать Дениса и остановился";
-        if (interruption && mood != NpcAgent.Mood.CALM && npcs.stopDriveFor(actor))
-            activity = "безопасно завершает поездку";
-        if (interruption && outings != null) outings.stopByPlayer(actor);
+        NpcAgent.Mood mood = committed || actor == passengerDriver
+                ? tone == NpcAgent.PlayerTone.THREAT ? NpcAgent.Mood.DEFENSIVE : actor.mood
+                : npcs.respondToPlayerTone(actor, x, y, z, tone);
+        if (!committed && interruption && outings != null) outings.stopByPlayer(actor);
         if (tone == NpcAgent.PlayerTone.THREAT) memory.adjustFamiliarity(conversation.resident, -1);
         npcs.focusConversation(actor, x, z);
         if (!onlineConversation) {
             showVoiceStatus("Подключите DeepSeek в настройках.");
             return false;
         }
-        if (!actor.readyToTalk()) return false;
+        if (!canSpeak(actor)) return false;
         int discovered = discoveries.mask();
         if (!conversation.hinted) {
             conversation.hint = NpcResidents.pickHint(conversation.resident.ordinal(), conversation.hint, discovered,
                     ThreadLocalRandom.current());
         }
         String message = address == null ? phrase : address.message;
-        NpcOuting outing = outings == null || interruption ? null : NpcOuting.invitation(message);
+        NpcOuting outing = outings == null || !mayStartTravel ? null : NpcOuting.invitation(message);
         NpcOutings.Plan outingPlan = outing == null ? null : outings.prepare(outing, actor);
         String meetingTarget = outing == null ? NpcPlaceTopic.gatheringTarget(message) : null;
-        boolean gathering = meetingTarget != null;
-        boolean drive = outing == null && !gathering && NpcAgent.asksForDrive(message);
-        boolean escort = outing == null && !gathering && !drive && NpcNavigation.asksForGuide(message);
+        boolean gathering = mayStartTravel && meetingTarget != null;
+        boolean drive = mayStartTravel && outing == null && !gathering && NpcAgent.asksForDrive(message);
+        boolean escort = mayStartTravel && outing == null && !gathering && !drive && NpcNavigation.asksForGuide(message);
         boolean confirmsPlace = NpcPlaceTopic.confirms(message) && conversation.lastPlace != null;
         String placeQuestion = outing != null || gathering || drive || escort ? null : NpcPlaceTopic.questionTarget(message);
         BirthdayScenario.Stage stage = birthdayStage.get();
         LocationPlan location = outing == null ? null : new LocationPlan(null, null, false);
         NpcAgent.Action followUp = conversation.awaitingDestination;
-        if (outing == null && !gathering && !drive && !escort && placeQuestion == null && !interruption && conversation.destinationTime > 0f) {
+        if (mayStartTravel && outing == null && !gathering && !drive && !escort
+                && placeQuestion == null && conversation.destinationTime > 0f) {
             boolean finishDrive = followUp == NpcAgent.Action.DRIVE_TO;
             boolean finishEscort = followUp == NpcAgent.Action.GUIDE;
             boolean finishGathering = followUp == NpcAgent.Action.GATHER;
@@ -403,14 +406,15 @@ final class NpcEncounters implements AutoCloseable {
                 : drive ? NpcAgent.Action.DRIVE_TO : escort ? NpcAgent.Action.GUIDE
                 : gathering ? NpcAgent.Action.GATHER : NpcAgent.Action.TALK;
         conversation.destinationTime = conversation.awaitingDestination == NpcAgent.Action.TALK ? 0f : 25f;
-        boolean jumpPossible = NpcAgent.permitsJump(phrase, conversation.last) && npcs.canJumpForConversation(actor);
-        if (!actor.readyToTalk()) return false;
+        boolean jumpPossible = !committed && NpcAgent.permitsJump(phrase, conversation.last) && npcs.canJumpForConversation(actor);
+        if (!canSpeak(actor)) return false;
         NpcMemory.Snapshot remembered = memory.recall(conversation.resident);
         NpcAgent.Context context = new NpcAgent.Context(phrase, story.get(), discovered, conversation.hinted,
                 conversation.hesitated, conversation.last, remembered, conversation.hint, mood,
                 activity, remembered.familiarity, jumpPossible, escort ? place : "", location.route != null,
                 drive ? place : "", location.driveReady, location.topic, gathering ? place : "",
-                gathering && npcs.canGatherResidents(actor, destination), outing, outingPlan != null, false);
+                gathering && npcs.canGatherResidents(actor, destination), outing, outingPlan != null, false,
+                committed ? travelDestination.label : "");
         VoiceTurn turn = new VoiceTurn(context, epoch, location.route, outingPlan);
         if (!dialogue.requestPlan(context, conversation.resident, turn.ticket, turn::complete)) {
             showVoiceStatus(turn.ticket.failure == null ? "Реплика пока не отправлена. Попробуйте чуть позже." : turn.ticket.failure);
@@ -500,7 +504,7 @@ final class NpcEncounters implements AutoCloseable {
 
     private NpcSystem.Actor nearestListener(float x, float y, float z, NpcDialogue.Actor addressed) {
         if (passengerDriver != null)
-            return passengerDriver.readyToTalk() && canHear(passengerDriver, x, y, z) ? passengerDriver : null;
+            return canSpeak(passengerDriver) ? passengerDriver : null;
         if (addressed == null) {
             NpcSystem.Actor companion = outings == null ? null : outings.companion();
             if (canHear(companion, x, y, z) && companion.readyToTalk()) return companion;
@@ -539,9 +543,13 @@ final class NpcEncounters implements AutoCloseable {
 
     private boolean canHear(NpcSystem.Actor a, float x, float y, float z, float range) {
         if (passengerDriver != null)
-            return a == passengerDriver && a.livingHuman() && inVoiceRange(a, x, y, z, 1.8f);
+            return a == passengerDriver && a.livingHuman();
         return a != null && a.livingHuman() && inVoiceRange(a, x, y, z, range)
                 && sight.clear(x, y + 1.25f, z, a.x, a.y + 1.25f, a.z);
+    }
+
+    private boolean canSpeak(NpcSystem.Actor actor) {
+        return actor != null && (actor == passengerDriver ? actor.livingHuman() : actor.readyToTalk());
     }
 
     private static boolean inVoiceRange(NpcSystem.Actor a, float x, float y, float z, float range) {
@@ -581,6 +589,7 @@ final class NpcEncounters implements AutoCloseable {
     void updateAutonomy(float dt, Runner hero, boolean inPlay, int minute) {
         Speech playing = playingReply;
         boolean available = inPlay && !closed && onlineConversation && conversation == null && voiceTurn == null
+                && !npcs.playerTravelling()
                 && (outings == null || !outings.suppressOtherGreeters())
                 && (playing == null || playing.cancelled || playing.playbackHandled) && spokenReplies.isEmpty();
         autonomy.update(dt, hero.x, hero.y, hero.z, available, minute, birthdayStage.get(), (actor, line) -> {
@@ -648,8 +657,8 @@ final class NpcEncounters implements AutoCloseable {
                 || !currentActor.livingHuman() || currentActor.cueRevision != currentCue
                 || Math.abs(currentActor.y - heroY) > 1.5f
                 || distance2(currentActor.x, currentActor.z, heroX, heroZ) > 9f * 9f
-                || (currentEvent == null && (!currentActor.readyToTalk() ||
-                    !inVoiceRange(currentActor, heroX, heroY, heroZ, captionRange()))))) {
+                || (currentEvent == null && (!canSpeak(currentActor) ||
+                    !canHear(currentActor, heroX, heroY, heroZ, captionRange()))))) {
             dismiss();
         }
         Remote remote = pending.getAndSet(null);
@@ -665,6 +674,10 @@ final class NpcEncounters implements AutoCloseable {
             boolean reachable = currentEvent == null ? canHear(currentActor, heroX, heroY, heroZ, captionRange())
                     : inSight(currentActor, heroX, heroY, heroZ);
             if (!reachable) dismiss();
+        }
+        if (canTalk && npcs.playerTravelling()) {
+            showVoice(heroX, heroY, heroZ);
+            return;
         }
 
         int speaker = -1;
@@ -743,7 +756,7 @@ final class NpcEncounters implements AutoCloseable {
     }
 
     private boolean canListenTo(Speech reply, float x, float y, float z, boolean onFoot) {
-        if (!onFoot || !onlineConversation || reply.speaker.id != reply.speakerId || !reply.speaker.readyToTalk()
+        if (!onFoot || !onlineConversation || reply.speaker.id != reply.speakerId || !canSpeak(reply.speaker)
                 || !canHear(reply.speaker, x, y, z, replyRange(reply.mood))) return false;
         Acting acting = reply.acting;
         return acting == null || (acting.stage != null ? acting.stage == birthdayStage.get()
@@ -808,7 +821,7 @@ final class NpcEncounters implements AutoCloseable {
             return false;
         }
         NpcSystem.Actor actor = conversation.actor;
-        if (!actor.readyToTalk()) {
+        if (!canSpeak(actor)) {
             cancelTurn();
             return false;
         }

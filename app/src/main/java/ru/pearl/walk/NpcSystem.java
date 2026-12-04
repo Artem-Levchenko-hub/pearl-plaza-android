@@ -381,7 +381,7 @@ final class NpcSystem {
         final float startX, startZ;
         int next;
         float blocked, recoverIn, arrivalTime, pace = 1.32f;
-        boolean waiting, arrived, obstructed;
+        boolean waiting, arrived, delivered, obstructed;
 
         Guide(Actor actor, NpcNavigation.Destination destination, float[] points) {
             this.actor = actor;
@@ -891,6 +891,7 @@ final class NpcSystem {
 
     boolean startGuide(Actor actor, NpcNavigation.Destination destination, float[] route, float heroX, float heroZ) {
         if (actor == null || destination == null || route == null || route.length < 2 || (route.length & 1) != 0
+                || playerTravelling()
                 || find(actor.id) != actor || actor.mood != NpcAgent.Mood.CALM || !canConverseMotion(actor)
                 || distance2(actor.x, actor.z, heroX, heroZ) > CONVERSATION_RANGE * CONVERSATION_RANGE) return false;
         checkNearbyDanger(actor);
@@ -911,6 +912,14 @@ final class NpcSystem {
     }
 
     Actor guideListener() { return activeGuide == null ? null : activeGuide.actor; }
+
+    boolean playerTravelling() { return activeGuide != null && !activeGuide.delivered || driveListener() != null; }
+
+    NpcNavigation.Destination travelDestination(Actor actor) {
+        if (isGuiding(actor) && !activeGuide.delivered) return activeGuide.destination;
+        NpcMobility.Trip trip = actor == null ? null : actor.mobilityTrip;
+        return trip == null || trip.stoppedByPlayer ? null : trip.destination;
+    }
 
     boolean startOutingWalk(Actor actor, NpcNavigation.Destination target, float[] route,
                             float heroX, float heroZ, boolean jogging) {
@@ -1062,11 +1071,11 @@ final class NpcSystem {
     Actor driveListener() { return mobility == null ? null : mobility.driver(); }
 
     boolean canDriveTo(Actor actor, NpcNavigation.Destination dest, float x, float y, float z) {
-        return mobility != null && dest != null && mobility.canOfferRide(actor, dest, x, y, z);
+        return mobility != null && !playerTravelling() && dest != null && mobility.canOfferRide(actor, dest, x, y, z);
     }
 
     boolean startDriveTo(Actor actor, NpcNavigation.Destination dest, float x, float y, float z) {
-        return mobility != null && dest != null && mobility.startRideWithPlayer(actor, dest, x, y, z);
+        return mobility != null && !playerTravelling() && dest != null && mobility.startRideWithPlayer(actor, dest, x, y, z);
     }
 
     boolean stopDriveFor(Actor actor) { return mobility != null && mobility.requestStop(actor); }
@@ -1645,8 +1654,7 @@ final class NpcSystem {
         if (guide.arrived) {
             a.speed = 0f;
             turn(a, bearing(heroX - a.x, heroZ - a.z), dt * 2.7f);
-            guide.arrivalTime = closeToEnd ? guide.arrivalTime + dt : 0f;
-            if (guide.arrivalTime > 2.5f && !a.onOuting) stopGuide();
+            completeGuide(guide, closeToEnd && !guidePaused, dt);
             return true;
         }
         boolean wait = guidePaused || level > 1.25f || gap > (guide.waiting ? 3.65f * 3.65f : 4.65f * 4.65f);
@@ -1659,7 +1667,22 @@ final class NpcSystem {
         }
         if (guide.waiting) showGuideProgress(guide, false, false);
         a.socialListen = approach(a.socialListen, 0f, dt * 3f);
-        return advanceGuide(guide, dt, heroX, heroY, heroZ);
+        boolean walking = advanceGuide(guide, dt, heroX, heroY, heroZ);
+        if (guide.arrived) completeGuide(guide, closeToEnd, dt);
+        return walking;
+    }
+
+    private void completeGuide(Guide guide, boolean close, float dt) {
+        if (!guide.delivered && !close) {
+            showGuideProgress(guide, true, false);
+            return;
+        }
+        if (!guide.delivered) {
+            guide.delivered = true;
+            guideView = new GuideView(guide.destination, guide.actor.dialoguePersona, false, true, false);
+        }
+        guide.arrivalTime += dt;
+        if (guide.arrivalTime > 2.5f && !guide.actor.onOuting) stopGuide();
     }
 
     private boolean advanceGuide(Guide guide, float dt, float heroX, float heroY, float heroZ) {
@@ -1722,7 +1745,6 @@ final class NpcSystem {
     private void arrive(Guide guide) {
         guide.arrived = true;
         guide.actor.speed = 0f;
-        if (guide == activeGuide) guideView = new GuideView(guide.destination, guide.actor.dialoguePersona, false, true, false);
     }
 
     private static boolean playerBlocksGuide(Actor actor, float x, float z, float heroX, float heroZ) {

@@ -20,6 +20,7 @@ final class NpcDriveNavigation {
     private static final float CELL = 20f, ROAD_MARGIN = .95f;
     private static final float PARKING_LINK = 29f, STOP_RANGE = 66f;
     private static final float SAMPLE = .33f;
+    private static final int POSE_FIELDS = 4;
     private static final int MAX_SEARCH = 1900, MAX_STOPS = 42;
     private static final float[] STOP_FRACTIONS = {.27f, .52f, .76f};
     private static final float[] PULLOUT_LENGTHS = {2.3f, 4.3f, 6.4f};
@@ -115,10 +116,12 @@ final class NpcDriveNavigation {
 
         Trace(RideSystem.GroundSample start) { ground.copyFrom(start); }
 
-        void add(Pose pose) {
-            if (size + 2 > points.length) points = Arrays.copyOf(points, points.length * 2);
+        void add(Pose pose, boolean reverse) {
+            if (size + POSE_FIELDS > points.length) points = Arrays.copyOf(points, points.length * 2);
             points[size++] = pose.x;
             points[size++] = pose.z;
+            points[size++] = pose.heading;
+            points[size++] = reverse ? -1f : 1f;
         }
     }
 
@@ -221,10 +224,17 @@ final class NpcDriveNavigation {
 
     /** Returns centre x,z waypoints from the current parking pose to a roadside stop. */
     float[] route(RideSystem rides, RideSystem.Vehicle car, float destX, float destY, float destZ) {
+        Route planned = passengerRoute(rides, car, destX, destY, destZ);
+        return planned == null ? null : planned.centres;
+    }
+
+    Route passengerRoute(RideSystem rides, RideSystem.Vehicle car, float destX, float destY, float destZ) {
         if (!available(car) || car.kind != RideSystem.Kind.CAR
                 || !Float.isFinite(destX) || !Float.isFinite(destY) || !Float.isFinite(destZ)) return null;
         if (!World.inside(world.boundary, destX, destZ)) return null;
-        return new Search(rides, car, new Pose(destX, destZ, 0f), destY, false).run();
+        Search search = new Search(rides, car, new Pose(destX, destZ, 0f), destY, false);
+        float[] poses = search.run();
+        return poses == null ? null : new Route(car, search.source, poses);
     }
 
     float[] cruise(RideSystem rides, RideSystem.Vehicle vehicle, int seed) {
@@ -232,7 +242,89 @@ final class NpcDriveNavigation {
         float offset = ((seed % 5 + 5) % 5) * .25f - .5f;
         float direction = vehicle.heading + offset;
         Pose aim = new Pose(vehicle.x + 48f * sin(direction), vehicle.z - 48f * cos(direction), direction);
-        return new Search(rides, vehicle, aim, vehicle.y, true).run();
+        float[] poses = new Search(rides, vehicle, aim, vehicle.y, true).run();
+        return poses == null ? null : centres(poses);
+    }
+
+    /** Steering and braking refer to the rear axle, the same pivot used by RideSystem. */
+    static final class Route {
+        private static final float LATERAL_ACCELERATION = 7.2f, BRAKING = 7.1f;
+        final float[] centres, axle, metres, speedSquared;
+        final float startX, startZ;
+        private final float[] poses;
+
+        private Route(RideSystem.Vehicle car, Pose start, float[] poses) {
+            this.poses = poses;
+            centres = centres(poses);
+            int count = poses.length / POSE_FIELDS;
+            axle = new float[count * 2];
+            metres = new float[count];
+            speedSquared = new float[count];
+            float pivot = car.model.rearAxle;
+            startX = start.x - pivot * sin(start.heading);
+            startZ = start.z + pivot * cos(start.heading);
+            float x = startX, z = startZ, heading = start.heading;
+            for (int i = 0; i < count; i++) {
+                float bearing = heading(i);
+                float px = centres[i * 2] - pivot * sin(bearing), pz = centres[i * 2 + 1] + pivot * cos(bearing);
+                axle[i * 2] = px;
+                axle[i * 2 + 1] = pz;
+                float length = Math.max(.001f, distance(x, z, px, pz));
+                metres[i] = (i == 0 ? 0f : metres[i - 1]) + length;
+                float bend = Math.abs(wrap(bearing - heading));
+                float cap = gear(i) > 0 ? RideSystem.RESIDENT_CAR_TOP_SPEED : 1.85f;
+                speedSquared[i] = Math.min(cap * cap, LATERAL_ACCELERATION * length / Math.max(.0001f, bend));
+                if (i > 0 && gear(i - 1) != gear(i)) speedSquared[i - 1] = .16f;
+                x = px;
+                z = pz;
+                heading = bearing;
+            }
+            speedSquared[count - 1] = .16f;
+            for (int i = count - 2; i >= 0; i--) {
+                float braking = speedSquared[i + 1] + 2f * BRAKING * (metres[i + 1] - metres[i]);
+                speedSquared[i] = Math.min(speedSquared[i], braking);
+            }
+        }
+
+        int count() { return metres.length; }
+
+        float heading(int index) { return poses[index * POSE_FIELDS + 2]; }
+
+        int gear(int index) { return poses[index * POSE_FIELDS + 3] > 0f ? 1 : -1; }
+
+        private Pose pose(int index, float across) {
+            float h = heading(index);
+            return new Pose(centres[index * 2] + across * cos(h), centres[index * 2 + 1] + across * sin(h), h);
+        }
+    }
+
+    /**
+     * Try passing in either direction around occupied road space, then rejoin the verified route.
+     * The connector checks the whole vehicle while pulling out, alongside traffic and returning.
+     */
+    Route bypass(RideSystem rides, RideSystem.Vehicle car, Route route, int obstruction) {
+        int beside = obstruction;
+        while (beside + 1 < route.count() && route.metres[beside] - route.metres[obstruction] < 3.4f) beside++;
+        int join = beside;
+        while (join + 1 < route.count() && route.metres[join] - route.metres[beside] < 8f) join++;
+        if (route.gear(join) < 0 || route.metres[join] - route.metres[beside] < 4.5f) return null;
+        Pose end = route.pose(join, 0f);
+        Search search = new Search(rides, car, end, car.y, false);
+        for (float shift : new float[]{-2.8f, 2.8f, -3.9f, 3.9f, -4.9f, 4.9f}) {
+            Pose middle = route.pose(beside, shift);
+            if (!mappedRoad(middle.x, middle.z)) continue;
+            Trace first = search.connect(search.source, middle, car.ground, false, true, null,
+                    search.source.distanceTo(middle) + 4f);
+            if (first == null) continue;
+            Trace last = search.connect(middle, end, first.ground, false, true, null, middle.distanceTo(end) + 5f);
+            if (last == null) continue;
+            int resume = (join + 1) * POSE_FIELDS;
+            float[] poses = Arrays.copyOf(first.points, first.size + last.size + route.poses.length - resume);
+            System.arraycopy(last.points, 0, poses, first.size, last.size);
+            System.arraycopy(route.poses, resume, poses, first.size + last.size, route.poses.length - resume);
+            return new Route(car, search.source, poses);
+        }
+        return null;
     }
 
     private static boolean available(RideSystem.Vehicle vehicle) {
@@ -478,7 +570,7 @@ final class NpcDriveNavigation {
                 pose = new Pose(x + pivot * sin(heading), z - pivot * cos(heading), heading);
                 if (roadOnly && !mappedRoad(pose.x, pose.z) && (stop == null || pose.distanceTo(stop.pose) > 5f)) return null;
                 if (!dry(pose) || !rides.npcDriveFits(vehicle, pose.x, pose.z, heading, trace.ground, trace.ground)) return null;
-                if (i % 3 == 0 || i == samples) trace.add(pose);
+                if (i % 3 == 0 || i == samples) trace.add(pose, reverse);
             }
             trace.length += metres;
             return pose;
@@ -499,6 +591,15 @@ final class NpcDriveNavigation {
         for (Trace piece : pieces) {
             System.arraycopy(piece.points, 0, points, offset, piece.size);
             offset += piece.size;
+        }
+        return points;
+    }
+
+    private static float[] centres(float[] poses) {
+        float[] points = new float[poses.length / 2];
+        for (int i = 0, j = 0; i < poses.length; i += POSE_FIELDS, j += 2) {
+            points[j] = poses[i];
+            points[j + 1] = poses[i + 1];
         }
         return points;
     }

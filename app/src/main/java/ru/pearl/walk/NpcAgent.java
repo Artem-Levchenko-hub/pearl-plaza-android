@@ -81,7 +81,8 @@ final class NpcAgent {
             + "(?=$| (?:меня|нас|пожалуйста|к|ко|до|в|во|на|от|из)(?: |$))");
     private static final Pattern DESTINATION_FIRST_DRIVE = Pattern.compile("^((?:к|ко|до|в|во|на) .+?)(?: (?:меня|нас))? "
             + DRIVE_VERB + "(?: (?:меня|нас|пожалуйста))*$");
-    private static final Pattern DRIVE_CANCELLATION = Pattern.compile("^(?:нет )?(?:стоп|стой(?:те)?|остановись|остановитесь|"
+    private static final Pattern STANDALONE_STOP = Pattern.compile("^(?:нет |эй )?(?:стоп|стой(?:те)?)(?: (?:пожалуйста|тут|здесь))?$");
+    private static final Pattern DRIVE_CANCELLATION = Pattern.compile("^(?:нет )?(?:остановись|остановитесь|"
             + "(?:отмени|прекрати)(?:те)? поездку|(?:высади|выпусти)(?:те)? (?:меня|нас)|"
             + "(?:можешь|можете) (?:остановиться|высадить меня)|"
             + "не (?:(?:надо|нужно|стоит|хочу|меня|нас|больше|дальше) ){0,4}(?:" + DRIVE_VERB + "|" + DRIVE_INFINITIVE
@@ -202,7 +203,7 @@ final class NpcAgent {
         final NpcMemory.Snapshot memory;
         final EasterEggCheckpoint hint;
         final Mood mood;
-        final String activity, escortRequest, driveRequest;
+        final String activity, escortRequest, driveRequest, travelDestination;
         final NpcPlaceTopic mapPlace;
         final int familiarity;
         final boolean jumpPossible, escortReady, driveReady, gatheringReady;
@@ -260,6 +261,16 @@ final class NpcAgent {
                 Mood mood, String activity, int familiarity, boolean jumpPossible, String escortRequest, boolean escortReady,
                 String driveRequest, boolean driveReady, NpcPlaceTopic mapPlace, String gatheringRequest, boolean gatheringReady,
                 NpcOuting outing, boolean outingReady, boolean opening) {
+            this(phrase, story, discovered, hintGiven, hesitated, previous, memory, assignedHint, mood, activity,
+                    familiarity, jumpPossible, escortRequest, escortReady, driveRequest, driveReady, mapPlace,
+                    gatheringRequest, gatheringReady, outing, outingReady, opening, "");
+        }
+
+        Context(String phrase, Story story, int discovered, boolean hintGiven, boolean hesitated, Action previous,
+                NpcMemory.Snapshot memory, EasterEggCheckpoint assignedHint,
+                Mood mood, String activity, int familiarity, boolean jumpPossible, String escortRequest, boolean escortReady,
+                String driveRequest, boolean driveReady, NpcPlaceTopic mapPlace, String gatheringRequest, boolean gatheringReady,
+                NpcOuting outing, boolean outingReady, boolean opening, String travelDestination) {
             this.phrase = clean(phrase);
             this.story = story;
             this.mapPlace = mapPlace;
@@ -270,6 +281,7 @@ final class NpcAgent {
             this.memory = memory;
             this.mood = mood;
             this.activity = clean(activity);
+            this.travelDestination = clean(travelDestination);
             this.familiarity = Math.max(0, familiarity);
             this.driveRequest = clean(driveRequest);
             this.driveReady = mood == Mood.CALM && !this.driveRequest.isEmpty() && driveReady;
@@ -280,15 +292,17 @@ final class NpcAgent {
             this.outing = outing;
             this.outingReady = mood == Mood.CALM && outing != null && outingReady;
             this.opening = opening;
-            jumpRequested = outing == null && permitsJump(this.phrase, previous);
+            jumpRequested = this.travelDestination.isEmpty() && outing == null && permitsJump(this.phrase, previous);
             boolean travelRequested = outing != null || !this.driveRequest.isEmpty() || !this.escortRequest.isEmpty()
                     || !this.gatheringRequest.isEmpty();
             this.jumpPossible = mood == Mood.CALM && !travelRequested && jumpRequested && jumpPossible;
-            hint = mood == Mood.CALM && !travelRequested && !jumpRequested && mapPlace == null && !hintGiven && assignedHint != null
+            hint = this.travelDestination.isEmpty() && mood == Mood.CALM && !travelRequested && !jumpRequested
+                    && mapPlace == null && !hintGiven && assignedHint != null
                     && (discovered & assignedHint.egg.bit) == 0 ? assignedHint : null;
         }
 
         boolean allows(Action action) {
+            if (!travelDestination.isEmpty()) return action == Action.TALK || action == Action.CLARIFY;
             if (outing != null) return action == (outingReady && !opening ? Action.JOIN_OUTING : Action.TALK);
             if (escortReady) return action == Action.GUIDE;
             if (driveReady) return action == Action.DRIVE_TO;
@@ -312,6 +326,7 @@ final class NpcAgent {
         }
 
         boolean allows(Gesture gesture) {
+            if (!travelDestination.isEmpty()) return gesture == Gesture.NONE;
             if (gesture == Gesture.NONE || gesture == Gesture.SHAKE_HEAD) return true;
             if (mood != Mood.CALM) return false;
             if (gesture == Gesture.POINT) return escortRequest.isEmpty() && driveRequest.isEmpty()
@@ -391,12 +406,19 @@ final class NpcAgent {
     }
 
     static boolean asksToEndDrive(String phrase) {
+        if (isStandaloneStop(phrase)) return true;
         Matcher sentences = SENTENCE.matcher(QUOTED_WORDS.matcher(clean(phrase)).replaceAll(" "));
         while (sentences.find()) {
             String spoken = ADDRESS.matcher(words(sentences.group(1))).replaceFirst("");
+            spoken = spoken.replaceFirst("^(?:нет )?(?:стоп|стой) (?=(?:высади|выпусти|остановись|отмени) )", "");
             if (!travelReference(spoken) && DRIVE_CANCELLATION.matcher(spoken).find()) return true;
         }
         return false;
+    }
+
+    static boolean isStandaloneStop(String phrase) {
+        String spoken = ADDRESS.matcher(words(QUOTED_WORDS.matcher(clean(phrase)).replaceAll(" "))).replaceFirst("");
+        return STANDALONE_STOP.matcher(spoken).matches();
     }
 
     static NpcNavigation.Destination driveDestination(String phrase, BirthdayScenario.Stage stage) {

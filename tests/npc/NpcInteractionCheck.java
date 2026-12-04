@@ -175,8 +175,11 @@ final class NpcInteractionCheck {
         AtomicReference<JSONObject> sent = new AtomicReference<>();
         NpcDialogue dialogue = new NpcDialogue(() -> "test-transport", (key, bytes) -> {
             JSONObject request = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
-            sent.set(new JSONObject(request.getJSONArray("messages").getJSONObject(1).getString("content")));
-            return envelope(new JSONObject().put("action", "guide").put("line", "Пойдём, я покажу.")
+            JSONObject turn = new JSONObject(request.getJSONArray("messages").getJSONObject(1).getString("content"));
+            sent.set(turn);
+            boolean headingOut = turn.getBoolean("escort_ready");
+            return envelope(new JSONObject().put("action", headingOut ? "guide" : "talk")
+                    .put("line", headingOut ? "Пойдём, я покажу." : "Гриша тебе не расписание. Спроси у него.")
                     .put("egg", "none").put("hint", "").put("remember", "").put("gesture", "none"));
         });
         try (NpcEncounters encounters = new NpcEncounters(npcs, dialogue, floor::lineClear)) {
@@ -194,6 +197,16 @@ final class NpcInteractionCheck {
             require(npcs.guidance() != null && npcs.guidance().caption.contains("ждёт")
                             && guide.z > startZ + 1f && guide.z < startZ + 3.4f,
                     "the guide walks visibly and waits before leaving Denis behind");
+            require(encounters.hearPlayer(playerX, 0f, guide.z - 1.4f, "Стой, а где Гриша?"),
+                    "a casual interruption is a question while walking");
+            settle(encounters, playerX, guide.z - 1.4f);
+            NpcEncounters.Speech answer = encounters.pollSpokenReply();
+            require(answer != null && answer.line.contains("Гриша тебе не расписание")
+                    && sent.get().getString("committed_destination").equals(goal.label)
+                    && npcs.guidance().destination.label.equals(goal.label),
+                    "the provider's reply and the committed guide route coexist");
+            answer.reportPlayback(1f);
+            encounters.update(.05f, playerX, 0f, guide.z - 1.4f, 0f, true, false);
             boolean arrived = false;
             for (int i = 0; i < 320; i++) {
                 npcs.step(.05f, playerX, 0f, guide.z - 1.4f, true);

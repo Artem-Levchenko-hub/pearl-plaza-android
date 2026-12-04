@@ -6,6 +6,8 @@ import java.util.Map;
 
 /** Original ground vehicle controller. World x/z, dimensions in metres, speed in m/s. */
 final class RideSystem {
+    static final float RESIDENT_CAR_TOP_SPEED = 130f / 3.6f;
+
     enum Kind {
         BICYCLE("Велосипед",1.82f,.60f,1.10f,.34f,9.5f,2.0f,5.3f,.64f,.85f,1.45f),
         SCOOTER("Электросамокат",1.14f,.51f,.85f,.12f,35f/3.6f,2.65f,5.8f,.56f,.95f,1.60f),
@@ -823,6 +825,16 @@ final class RideSystem {
         return true;
     }
 
+    boolean residentTrafficAt(Vehicle driver,float x,float z,float heading){
+        float s=(float)Math.sin(heading),c=(float)Math.cos(heading);
+        int count=collect(x,z,driver.model.length*.5f+3f,neighbors,true);
+        for(int i=0;i<count;i++){
+            Vehicle other=neighbors[i];
+            if(other!=driver&&Math.abs(driver.y-other.y)<1.35f&&parkedContact(driver.model,x,z,s,c,other))return true;
+        }
+        return false;
+    }
+
     private boolean fitsAt(Vehicle v,float x,float z,float heading,GroundSample from){
         return fitsAt(v,x,z,heading,from,null);
     }
@@ -1020,7 +1032,9 @@ final class RideSystem {
             finishDryDrive(r,v,fromX,fromY,fromZ,fromHeading,fromSpin,dt);
             return;
         }
-        float old=v.speed,abs=Math.abs(old),ratio=abs/k.topSpeed;
+        boolean residentCar=v==residentMoving&&k==Kind.CAR;
+        float topSpeed=residentCar?RESIDENT_CAR_TOP_SPEED:k.topSpeed;
+        float old=v.speed,abs=Math.abs(old),ratio=abs/topSpeed;
         boolean braking=brake||old*demand<0;
         float wheelbase=v.model.rearAxle-v.model.frontAxle;
         float steeringLimit=k.maxSteer/(1+2.7f*ratio*ratio);
@@ -1039,9 +1053,11 @@ final class RideSystem {
             v.speed=approach(old,0,k.brakes*brakeForce*dt);
         }else if(demand!=0){
             float strength=Math.abs(demand);
-            float target=strength*(demand>0?k.topSpeed:-k.reverseSpeed);
+            float target=strength*(demand>0?topSpeed:-k.reverseSpeed);
             if(demand>0&&v.straightAssist)target=Math.min(target,manoeuvreSpeed);
-            float acceleration=demand>0?k.acceleration*(1-.72f*Math.min(1,ratio)):k.reverseAcceleration;
+            float fullAcceleration=residentCar?11.4f:k.acceleration;
+            float falloff=residentCar?.48f:.72f;
+            float acceleration=demand>0?fullAcceleration*(1-falloff*Math.min(1,ratio)):k.reverseAcceleration;
             v.speed=approach(old,target,acceleration*strength*dt);
         }else{
             // Forward momentum coasts. Letting go of reverse quickly stops the manoeuvre.
@@ -1055,7 +1071,7 @@ final class RideSystem {
         float turn=straight?0:distance*(float)Math.tan(v.steer)/wheelbase;
         if(k==Kind.CAR){
             // Slip develops only above manoeuvring speed.
-            float gripLoss=Math.max(0,(v.speed-manoeuvreSpeed)/k.topSpeed);
+            float gripLoss=Math.max(0,(v.speed-manoeuvreSpeed)/topSpeed);
             float targetSlip=Math.max(-.19f,Math.min(.19f,-v.steer*gripLoss*1.45f));
             v.slip=gripLoss==0?0:v.slip+(targetSlip-v.slip)*Math.min(1,dt*5.3f);
         }

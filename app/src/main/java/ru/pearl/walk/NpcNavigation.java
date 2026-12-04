@@ -108,7 +108,7 @@ final class NpcNavigation {
     private static final Pattern END_ESCORT = words("не (?:(?:надо|нужно|стоит|хочу|меня|нас|больше|дальше) ){0,4}"
             + "(?:" + IMPERATIVE + "|" + INFINITIVE + "|веди|вести|провожай|провожайте)"
             + "|без сопровождения|я сам(?:а)? дойду|дальше я сам(?:а)?|я дальше сам(?:а)?"
-            + "|(?<!не )(?:стоп|стой|остановись|остановитесь)|(?:отмени|прекрати)(?:те)? сопровождение");
+            + "|(?<!не )(?:остановись|остановитесь)|(?:отмени|прекрати)(?:те)? сопровождение");
     private static final Pattern REPORTED = words("что (?:значит|означает)|как (?:мне )?(?:понять|сказать|попросить)"
             + "|(?:он|она|они|друг|подруга|кто то)(?: (?:мне|нам|тебе|вам|ему|ей))?"
             + " (?:сказал[аи]?|говорил[аи]?|попросил[аи]?|просил[аи]?)");
@@ -194,6 +194,7 @@ final class NpcNavigation {
     }
 
     private static boolean endsEscort(String phrase) {
+        if (NpcAgent.isStandaloneStop(phrase)) return true;
         Matcher end = END_ESCORT.matcher(phrase);
         while (end.find()) {
             if (!reported(phrase, end.start())) return true;

@@ -81,7 +81,7 @@ public final class NpcMobilityCheck {
         if (!condition) throw new AssertionError(note);
     }
 
-    private static void passengerTrip() throws Exception {
+    private static void passengerTrip(boolean blocked) throws Exception {
         District d = new District();
         NpcSystem.Actor resident = d.resident(-71.7f, 507.25f);
         d.placeHero(-71.7f, 508.5f, 0f);
@@ -101,16 +101,32 @@ public final class NpcMobilityCheck {
         require("Сесть пассажиром".equals(d.mobility.interactionLabel(d.hero)) && d.mobility.interact(d.hero),
                 "Denis boards through the right-side passenger interaction");
         require(d.rides.active == v && d.rides.residentPassenger(), "The camera and runner share the real fleet");
+        NpcDriveNavigation.Route original = trip.passengerRoute;
+        GrishaMotorcycles.RoadPose roadBlock = new GrishaMotorcycles.RoadPose();
+        RideSystem.Vehicle motorcycle = null;
+        if (blocked) {
+            motorcycle = d.rides.createTrafficMotorcycle(0, new GrishaMotorcycles(d.world).traffic[0]);
+            for (int i = 0; i < original.count(); i++) {
+                if (original.metres[i] < 145f || original.metres[i] > 350f || original.speedSquared[i] < 400f) continue;
+                roadBlock.x = original.centres[i * 2];
+                roadBlock.z = original.centres[i * 2 + 1];
+                roadBlock.heading = original.heading(i);
+                if (d.rides.placeTrafficMotorcycle(motorcycle, roadBlock, null)) break;
+            }
+            require(motorcycle.placed, "A district motorcycle enters the planned lane after pickup");
+        }
         float high = 0f;
-        for (int i = 0; i < 60 * 430 && resident.mobilityTrip != null; i++) {
+        boolean rerouted = false;
+        for (int i = 0; i < 60 * 185 && resident.mobilityTrip != null; i++) {
             d.rides.step(d.hero, 1f, -1f, true, DT, d.water);
             d.advance();
             high = Math.max(high, v.groundSpeed());
+            rerouted |= trip.passengerRoute != original;
             if (d.rides.residentPassenger())
                 require(Math.hypot(d.hero.x - v.x, d.hero.z - v.z) < .52f, "Passenger follows the seat throughout each drive step");
         }
-        System.out.printf(Locale.ROOT, "Actual passenger drive ended (%s, %.2f seconds), position %.2f %.2f, distance %.1f m, waypoint %d/%d, speed %.1f km/h%n",
-                trip.arrival, trip.age, v.x, v.z, Math.hypot(v.x - startX, v.z - startZ),
+        System.out.printf(Locale.ROOT, "Actual passenger drive (motorcycle %s) ended (%s, %.2f seconds), position %.2f %.2f, distance %.1f m, waypoint %d/%d, speed %.1f km/h%n",
+                blocked, trip.arrival, trip.age, v.x, v.z, Math.hypot(v.x - startX, v.z - startZ),
                 trip.roadPoint / 2, trip.road.length / 2, high * 3.6f);
         require(trip.arrival && resident.mobilityTrip == null && d.rides.active == null,
                 "The real chauffeur arrives, parks, and both characters get out");
@@ -118,6 +134,11 @@ public final class NpcMobilityCheck {
                 "Open route goes most of the way from the Plaza to KB and stops by its road");
         require(d.rides.residentRideAvailable(v) && !d.rides.overlapsVehicles(d.hero.x, d.hero.z, .26f, d.hero.y),
                 "Legal curbside exit and released fleet reservation");
+        if (motorcycle != null)
+            require(rerouted && Math.hypot(motorcycle.x - roadBlock.x, motorcycle.z - roadBlock.z) < .03f,
+                    "The driver changes route around the motorcycle without pushing it or cancelling the ride");
+        else require(high * 3.6f >= 129f && high * 3.6f <= 130.1f,
+                "The chauffeur reaches the 130 km/h cap on the district roads");
     }
 
     private static void passengerPickupOnThePlazaFrontage(boolean nearbyCarsReserved) throws Exception {
@@ -226,7 +247,8 @@ public final class NpcMobilityCheck {
     public static void main(String[] args) throws Exception {
         passengerPickupOnThePlazaFrontage(false);
         passengerPickupOnThePlazaFrontage(true);
-        passengerTrip();
+        passengerTrip(false);
+        passengerTrip(true);
         residentWaterTrip(false);
         residentWaterTrip(true);
         streetJoggers();

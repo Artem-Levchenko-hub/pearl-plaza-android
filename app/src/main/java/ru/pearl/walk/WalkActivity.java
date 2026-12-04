@@ -648,6 +648,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(240)});
         input.setSaveEnabled(false);
         String[] message={null};
+        int listenerId=scene.voiceListenerId;
         String listener=scene.voiceListener;
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(listener==null?"Поговорить с прохожим":"Разговор · "+listener)
                 .setView(input)
@@ -655,7 +656,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 .setNegativeButton("К игре",null).create();
         openPanel(dialog,()->{
             // Submit after the panel's input reset.
-            if(message[0]!=null&&!message[0].isEmpty())controls.post(()->scene.queueVoicePhrase(message[0]));
+            if(message[0]!=null&&!message[0].isEmpty())controls.post(()->scene.queueVoicePhrase(message[0],listenerId));
         });
         input.requestFocus();
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
