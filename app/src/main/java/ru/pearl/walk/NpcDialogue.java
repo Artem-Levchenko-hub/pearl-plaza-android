@@ -568,6 +568,7 @@ final class NpcDialogue implements AutoCloseable {
                 .put("escort_request", context.escortRequest).put("escort_ready", context.escortReady)
                 .put("drive_request", context.driveRequest).put("drive_ready", context.driveReady)
                 .put("drive_transport", context.driveReady ? "car" : JSONObject.NULL)
+                .put("gathering_request", context.gatheringRequest).put("gathering_ready", context.gatheringReady)
                 .put("district_place", districtPlace(context.mapPlace))
                 .put("last_action", context.previous.name().toLowerCase(Locale.ROOT))
                 .put("discoveries", eggs).put("denis_said", context.phrase);
@@ -608,6 +609,8 @@ final class NpcDialogue implements AutoCloseable {
                 + "Пиши одной строкой, без подписи, ссылок и ремарок. "
                 + "Для обычной беседы выбирай talk, для прощания goodbye. Когда district_place задан, опирайся на него в вопросах о месте. "
                 + "Для вопроса об адресе назови указанный адрес, а при необходимости этаж или подъезд. "
+                + "Если Денис просто назвал найденное место или подтвердил его, продолжи с указанным district_place. "
+                + "Не переспроси название места, которое уже найдено или подтверждено. "
                 + "Учитывай access. Если там сказано, что можно дойти до входа в здание, не обещай провести до витрины или внутрь помещения. "
                 + "Когда found ложно, скажи, что точку не удалось найти на карте района, либо попроси уточнить название, номер дома или корпус. "
                 + "Не придумывай адреса, этажи, повороты или наличие входа. Используй point только для найденного места, если point_available истинно. "
@@ -632,6 +635,15 @@ final class NpcDialogue implements AutoCloseable {
                 + "Не меняй тему, не предлагай задания или наводки. ";
         boolean unknownPlace = context.mapPlace != null && context.mapPlace.place == null
                 && context.mapPlace.destination == null;
+        if (!context.gatheringRequest.isEmpty()) {
+            if (context.gatheringReady) {
+                return speech + "Выбери gather. Скажи, что позовёшь свободных соседей к gathering_request. "
+                        + "Не обещай, что все уже пришли.";
+            }
+            return speech + (unknownPlace
+                    ? "Выбери clarify. Спроси, где собрать людей."
+                    : "Выбери talk. Скажи, что сейчас встречу у gathering_request устроить не получится.");
+        }
         if (!context.driveRequest.isEmpty()) {
             if (context.driveReady) {
                 return speech + "Машина и маршрут доступны. Выбери drive_to, чтобы начать поездку до drive_request. "

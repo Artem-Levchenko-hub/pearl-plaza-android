@@ -93,7 +93,7 @@ final class NpcEncounters implements AutoCloseable {
     private static final float VOICE_RANGE = 5f;
     private static final float SHOUT_RANGE = 8.7f;
     private static final float VOICE_LEVEL = .65f;
-    private static final float DIALOGUE_IDLE_SECONDS = 25f;
+    private static final float DIALOGUE_IDLE_SECONDS = 36f;
     private static final int MAX_APPROACH_PROBES = 5;
 
     private static final class Conversation {
@@ -121,10 +121,12 @@ final class NpcEncounters implements AutoCloseable {
         NpcAgent.Plan result;
         volatile boolean completed;
         float wait = NpcDialogue.REPLY_TIMEOUT_SECONDS;
+        final float[] guideRoute;
 
-        VoiceTurn(NpcAgent.Context context, int epoch) {
+        VoiceTurn(NpcAgent.Context context, int epoch, float[] guideRoute) {
             this.context = context;
             this.epoch = epoch;
+            this.guideRoute = guideRoute;
         }
 
         void complete(NpcAgent.Plan reply) {
@@ -302,6 +304,10 @@ final class NpcEncounters implements AutoCloseable {
             NpcSystem.Actor actor = recipient == null ? nearestListener(x, y, z, addressed) : recipient;
             if (actor == null) return false;
             conversation = new Conversation(actor);
+            NpcPlaces.Place known = places.byId(memory.recall(conversation.resident).placeId);
+            if (known != null) {
+                conversation.lastPlace = chooseApproach(Collections.singletonList(known), false, false, actor, x, y, z).topic;
+            }
         }
         NpcSystem.Actor actor = conversation.actor;
         if (!actor.readyToTalk()) return false;
@@ -331,48 +337,63 @@ final class NpcEncounters implements AutoCloseable {
                     ThreadLocalRandom.current());
         }
         String message = address == null ? phrase : address.message;
-        boolean drive = NpcAgent.asksForDrive(message);
-        boolean escort = !drive && NpcNavigation.asksForGuide(message);
-        String placeQuestion = drive || escort ? null : NpcPlaceTopic.questionTarget(message);
+        String meetingTarget = NpcPlaceTopic.gatheringTarget(message);
+        boolean gathering = meetingTarget != null;
+        boolean drive = !gathering && NpcAgent.asksForDrive(message);
+        boolean escort = !gathering && !drive && NpcNavigation.asksForGuide(message);
+        boolean confirmsPlace = NpcPlaceTopic.confirms(message) && conversation.lastPlace != null;
+        String placeQuestion = gathering || drive || escort ? null : NpcPlaceTopic.questionTarget(message);
         BirthdayScenario.Stage stage = birthdayStage.get();
         LocationPlan location = null;
         NpcAgent.Action followUp = conversation.awaitingDestination;
-        if (!drive && !escort && placeQuestion == null && !interruption && conversation.destinationTime > 0f) {
+        if (!gathering && !drive && !escort && placeQuestion == null && !interruption && conversation.destinationTime > 0f) {
             boolean finishDrive = followUp == NpcAgent.Action.DRIVE_TO;
             boolean finishEscort = followUp == NpcAgent.Action.GUIDE;
-            if (finishDrive || finishEscort) {
-                LocationPlan candidate = locate(NpcAgent.spokenDestination(message), phrase,
-                        finishEscort, finishDrive, stage, actor, mood, x, y, z);
+            boolean finishGathering = followUp == NpcAgent.Action.GATHER;
+            if (finishDrive || finishEscort || finishGathering) {
+                String target = confirmsPlace ? "туда" : NpcAgent.spokenDestination(message);
+                LocationPlan candidate = locate(target, phrase, finishEscort, finishDrive, stage, actor, mood, x, y, z);
                 if (candidate.namedPlace()) {
                     drive = finishDrive;
                     escort = finishEscort;
+                    gathering = finishGathering;
                     location = candidate;
                 }
             }
         }
         if (location == null) {
-            String query = drive ? NpcAgent.driveTarget(message) : escort ? NpcNavigation.guideTargetWords(message)
-                    : placeQuestion;
+            String query = gathering ? meetingTarget : drive ? NpcAgent.driveTarget(message)
+                    : escort ? NpcNavigation.guideTargetWords(message) : confirmsPlace ? "туда" : placeQuestion;
             location = locate(query, phrase, escort, drive, stage, actor, mood, x, y, z);
+            if (query == null && !gathering && !drive && !escort && !interruption) {
+                NpcPlaces.Lookup named = places.findNamed(message, x, y, z);
+                if (!named.candidates.isEmpty()) {
+                    location = chooseApproach(named.candidates, false, false, actor, x, y, z);
+                }
+            }
         }
+        if (gathering && location.topic == null) location = new LocationPlan(new NpcPlaceTopic(null, null), null, false);
         NpcNavigation.Destination destination = location.topic == null ? null : location.topic.destination;
         String place = destination != null ? destination.label : location.topic != null && location.topic.place != null
                 ? location.topic.place.name : "место не определено";
+        if (location.namedPlace()) {
+            conversation.lastPlace = location.topic;
+            memory.rememberPlace(conversation.resident, location.topic.place);
+        }
         conversation.awaitingDestination = location.namedPlace() ? NpcAgent.Action.TALK
-                : drive ? NpcAgent.Action.DRIVE_TO : escort ? NpcAgent.Action.GUIDE : NpcAgent.Action.TALK;
-        conversation.destinationTime = conversation.awaitingDestination == NpcAgent.Action.TALK ? 0f : 14f;
+                : drive ? NpcAgent.Action.DRIVE_TO : escort ? NpcAgent.Action.GUIDE
+                : gathering ? NpcAgent.Action.GATHER : NpcAgent.Action.TALK;
+        conversation.destinationTime = conversation.awaitingDestination == NpcAgent.Action.TALK ? 0f : 25f;
         boolean jumpPossible = NpcAgent.permitsJump(phrase, conversation.last) && npcs.canJumpForConversation(actor);
         if (!actor.readyToTalk()) return false;
-        boolean escortStarted = location.route != null && npcs.startGuide(actor, destination, location.route, x, z);
-        if (escortStarted) conversation.lastPlace = location.topic;
         NpcMemory.Snapshot remembered = memory.recall(conversation.resident);
         NpcAgent.Context context = new NpcAgent.Context(phrase, story.get(), discovered, conversation.hinted,
                 conversation.hesitated, conversation.last, remembered, conversation.hint, mood,
-                activity, remembered.familiarity, jumpPossible, escort ? place : "", escortStarted,
-                drive ? place : "", location.driveReady, location.topic);
-        VoiceTurn turn = new VoiceTurn(context, epoch);
+                activity, remembered.familiarity, jumpPossible, escort ? place : "", location.route != null,
+                drive ? place : "", location.driveReady, location.topic, gathering ? place : "",
+                gathering && npcs.canGatherResidents(actor, destination));
+        VoiceTurn turn = new VoiceTurn(context, epoch, location.route);
         if (!dialogue.requestPlan(context, conversation.resident, turn.ticket, turn::complete)) {
-            if (escortStarted) return true;
             showVoiceStatus(turn.ticket.failure == null ? "Реплика пока не отправлена. Попробуйте чуть позже." : turn.ticket.failure);
             return false;
         }
@@ -551,7 +572,6 @@ final class NpcEncounters implements AutoCloseable {
     void update(float dt, float heroX, float heroY, float heroZ, float heroSpeed, boolean onFoot, boolean territoryMode) {
         if (closed || !(dt > 0f) || Float.isInfinite(dt)) return;
         boolean canTalk = onFoot || passengerDriver != null;
-        if (!onFoot) npcs.stopGuide();
         updateSpokenReplies(heroX, heroY, heroZ, canTalk);
         if (voiceTurn != null) {
             if (voiceTurn.epoch != epoch) cancelTurn();
@@ -747,8 +767,7 @@ final class NpcEncounters implements AutoCloseable {
         NpcAgent.Plan plan = turn.completed && turn.epoch == epoch ? turn.result : null;
         cancelTurn();
         if (plan == null) {
-            if (!turn.context.escortReady)
-                showVoiceStatus(turn.ticket.failure == null ? "DeepSeek не ответил. Попробуйте ещё раз." : turn.ticket.failure);
+            showVoiceStatus(turn.ticket.failure == null ? "DeepSeek не ответил. Попробуйте ещё раз." : turn.ticket.failure);
             return true;
         }
         boolean storyReply = turn.context.storyQuestion();
@@ -762,7 +781,19 @@ final class NpcEncounters implements AutoCloseable {
             showVoiceStatus("Поездка сейчас недоступна.");
             return true;
         }
-        if (plan.action == NpcAgent.Action.GUIDE && npcs.guideListener() != actor) return true;
+        if (plan.action == NpcAgent.Action.GUIDE) {
+            NpcNavigation.Destination destination = topic == null ? null : topic.destination;
+            if (!npcs.startGuide(actor, destination, turn.guideRoute, x, z)
+                    && !npcs.startGuide(actor, destination, npcs.routeForGuide(actor, destination), x, z)) {
+                showVoiceStatus("Сейчас не получается пройти к этому месту.");
+                return true;
+            }
+        }
+        if (plan.action == NpcAgent.Action.GATHER
+                && !npcs.gatherResidents(actor, topic == null ? null : topic.destination)) {
+            showVoiceStatus("Сейчас не получается собрать людей у этой точки.");
+            return true;
+        }
         boolean jump = plan.action == NpcAgent.Action.JUMP && conversation.hesitated;
         boolean hesitate = plan.action == NpcAgent.Action.JUMP && !conversation.hesitated;
         if (hesitate) conversation.hesitated = true;
@@ -776,7 +807,7 @@ final class NpcEncounters implements AutoCloseable {
         memory.remember(resident, turn.context.phrase, plan, goodMeeting ? 1 : 0);
         conversation.bonded |= goodMeeting;
         conversation.last = plan.action;
-        if (topic != null) conversation.lastPlace = topic;
+        if (topic != null && (topic.place != null || topic.destination != null)) conversation.lastPlace = topic;
         if (plan.action == NpcAgent.Action.GOODBYE) endConversation();
         float pointX = turn.context.story.targetX, pointZ = turn.context.story.targetZ;
         if (topic != null && topic.destination != null) {

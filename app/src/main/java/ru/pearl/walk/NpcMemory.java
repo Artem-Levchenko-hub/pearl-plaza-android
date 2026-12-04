@@ -13,7 +13,7 @@ import org.json.JSONObject;
 
 /** A separate, bounded conversation record for each named resident. */
 final class NpcMemory {
-    private static final int MAX_TURNS = 6;
+    private static final int MAX_TURNS = 8;
     private static final int MAX_NOTES = 6;
     private static final int MAX_NOTE_LENGTH = 96;
     private static final int MAX_RECORD_LENGTH = 32_768;
@@ -22,11 +22,13 @@ final class NpcMemory {
     static final class Snapshot {
         final List<NpcAgent.Exchange> turns;
         final List<String> notes;
+        final String placeId;
         final int familiarity;
 
         Snapshot(Record record) {
             turns = new ArrayList<>(record.turns);
             notes = new ArrayList<>(record.notes);
+            placeId = record.placeId;
             familiarity = record.familiarity;
         }
     }
@@ -34,6 +36,7 @@ final class NpcMemory {
     private static final class Record {
         final ArrayDeque<NpcAgent.Exchange> turns = new ArrayDeque<>(MAX_TURNS);
         final ArrayDeque<String> notes = new ArrayDeque<>(MAX_NOTES);
+        String placeId = "";
         int familiarity;
     }
 
@@ -74,6 +77,13 @@ final class NpcMemory {
         write.accept(actor.name(), encode(record));
     }
 
+    synchronized void rememberPlace(NpcDialogue.Actor actor, NpcPlaces.Place place) {
+        Record record = record(actor);
+        if (place == null || place.id.equals(record.placeId)) return;
+        record.placeId = place.id;
+        write.accept(actor.name(), encode(record));
+    }
+
     synchronized void adjustFamiliarity(NpcDialogue.Actor actor, int change) {
         Record record = record(actor);
         int adjusted = clampFamiliarity(record.familiarity + change);
@@ -111,6 +121,8 @@ final class NpcMemory {
         try {
             JSONObject object = new JSONObject(text);
             record.familiarity = clampFamiliarity(object.optInt("familiarity", 0));
+            String placeId = NpcAgent.clean(object.optString("place_id", ""));
+            if (placeId.length() <= 160) record.placeId = placeId;
             JSONArray turns = object.optJSONArray("turns");
             if (turns != null) {
                 for (int i = Math.max(0, turns.length() - MAX_TURNS); i < turns.length(); i++) {
@@ -141,7 +153,7 @@ final class NpcMemory {
                 turns.put(new JSONObject().put("denis", turn.player).put("resident", turn.resident));
             }
             return new JSONObject().put("turns", turns).put("notes", new JSONArray(record.notes))
-                    .put("familiarity", record.familiarity).toString();
+                    .put("familiarity", record.familiarity).put("place_id", record.placeId).toString();
         } catch (JSONException invalid) {
             throw new IllegalStateException(invalid);
         }

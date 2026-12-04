@@ -209,8 +209,21 @@ final class NpcPlaces {
         return new NpcPlaces(places, streets.values());
     }
 
+    Place byId(String id) {
+        if (!id.isEmpty()) for (Place place : places) if (place.id.equals(id)) return place;
+        return null;
+    }
+
     /** Searches the destination of a place request, keeping exact qualifications when a route fails. */
     Lookup find(String query, float x, float y, float z) {
+        return find(query, x, y, z, false);
+    }
+
+    Lookup findNamed(String query, float x, float y, float z) {
+        return find(query, x, y, z, true);
+    }
+
+    private Lookup find(String query, float x, float y, float z, boolean requireName) {
         Phrase phrase = new Phrase(NpcAgent.clean(query));
         if (places.isEmpty() || phrase.size() == 0) return new Lookup(false, Collections.emptyList());
         Qualifier entrance = qualifier(phrase, false);
@@ -231,7 +244,7 @@ final class NpcPlaces {
             boolean useCategory = category != null && !category.span.overlaps(name)
                     && (!useStreet || !category.span.overlaps(street.span));
             boolean addressOnly = name == null && !useCategory && useStreet && street.house != null;
-            if (name == null && !useCategory && !addressOnly) continue;
+            if (name == null && !addressOnly && (requireName || !useCategory)) continue;
             if (name != null && phrase.fillerBefore(name.start) && phrase.locationAfter(name.end)) handled = true;
             if (!phrase.covered(name, useStreet ? street.span : null, useScope ? scope.span : null,
                     useCategory ? category.span : null, span(entrance), span(floor))) continue;

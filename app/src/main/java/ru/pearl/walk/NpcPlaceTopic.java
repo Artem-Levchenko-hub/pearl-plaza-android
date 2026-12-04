@@ -21,6 +21,17 @@ final class NpcPlaceTopic {
                     + "|где это|где он[аои]?|(?:какой |точный )?адрес)(?:[ ,.?!]+)?$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
+    private static final Pattern CONFIRM = Pattern.compile(
+            "^(?:да(?:[ ,]+да)?|угу|ага|точно|именно|верно|правильно)"
+                    + "(?:[ ,]+(?:это (?:он|она|тот|та|магазин|точка)|(?:тот|этот|тот самый) магазин))?[ ,.!?]*$",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
+    private static final Pattern GATHER = Pattern.compile(
+            "^(?:(?:пожалуйста|давай|можешь|помоги)[ ,]+)*(?:позови|собери|созови|пригласи|подговори)"
+                    + "[ ,]+(?:всех(?: (?:жителей|людей|прохожих|нпс))?|жителей|людей|ребят|народ|прохожих)"
+                    + "(?:[ ,]+(.*))?[.!?]*$",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+
     final NpcPlaces.Place place;
     final NpcNavigation.Destination destination;
 
@@ -38,6 +49,15 @@ final class NpcPlaceTopic {
 
     static boolean directionsQuestion(String phrase) {
         return EXPLICIT_LOCATION.matcher(NpcAgent.clean(phrase)).find();
+    }
+
+    static String gatheringTarget(String phrase) {
+        Matcher request = GATHER.matcher(NpcAgent.clean(phrase));
+        return request.matches() ? NpcAgent.clean(request.group(1)) : null;
+    }
+
+    static boolean confirms(String phrase) {
+        return CONFIRM.matcher(NpcAgent.clean(phrase)).matches();
     }
 
     static boolean previous(String target) {
