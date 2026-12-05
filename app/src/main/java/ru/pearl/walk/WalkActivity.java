@@ -6,10 +6,13 @@ import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.*;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.hardware.display.DisplayManager;
 import android.opengl.GLSurfaceView;
 import android.os.Build;
@@ -23,13 +26,15 @@ import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.*;
-import android.widget.Button;
+import android.widget.ImageButton;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -66,7 +71,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private HallMusic hallMusic;
     private HallDoorAudio hallDoorAudio;
     private Controls controls;
-    private Button checkpointButton,easterEggButton;
+    private ImageButton settingsButton;
     private final DesktopInput.MouseDrag mouseDrag=new DesktopInput.MouseDrag();
     private AlertDialog panel;
     private String pendingCutscene;
@@ -200,7 +205,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         });
         // Only the GL buffer is scaled. Input and the map use the entire window.
         root.addView(surface,-1,-1);root.addView(controls,-1,-1);
-        if((getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)!=0)addCheckpointButtons(root);
+        addSettingsButton(root);
         FrameLayout.LayoutParams updatePosition=new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,FrameLayout.LayoutParams.WRAP_CONTENT,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
         updatePosition.topMargin=Math.round(3*getResources().getDisplayMetrics().density);
@@ -240,34 +245,73 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         updateStatus.setVisibility(message==null?View.GONE:View.VISIBLE);
     }
 
-    private void addCheckpointButtons(FrameLayout root){
-        checkpointButton=addCheckpointButton(root,"Этапы",104,84,view->showBirthdayCheckpoints());
-        easterEggButton=addCheckpointButton(root,"Пасхалки",192,96,view->showEasterEggCheckpoints());
-    }
-
-    private Button addCheckpointButton(FrameLayout root,String text,int left,int width,View.OnClickListener click){
-        Button button=new Button(this);
-        button.setText(text);
-        button.setAllCaps(false);
-        button.setTextSize(12);
-        button.setTextColor(Color.WHITE);
-        button.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xe6324444));
-        button.setMinHeight(0);
-        button.setMinimumHeight(0);
-        button.setPadding(0,0,0,0);
-        button.setOnClickListener(click);
+    private void addSettingsButton(FrameLayout root){
         float density=getResources().getDisplayMetrics().density;
-        FrameLayout.LayoutParams position=new FrameLayout.LayoutParams(Math.round(width*density),
-                Math.round(40*density),Gravity.TOP|Gravity.START);
-        position.setMarginStart(Math.round(left*density));
+        int target=Math.round(48*density),inset=Math.round(6*density),padding=Math.round(12*density);
+        settingsButton=new ImageButton(this);
+        settingsButton.setContentDescription(getString(R.string.settings_title));
+        settingsButton.setImageResource(R.drawable.settings_gear);
+        settingsButton.setPadding(padding,padding,padding,padding);
+        GradientDrawable circle=new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(0xb52a383a);
+        settingsButton.setBackground(new InsetDrawable(
+                new RippleDrawable(ColorStateList.valueOf(0x55fff4df),circle,null),inset));
+        settingsButton.setOnClickListener(view->showSettings());
+        settingsButton.setVisibility(View.INVISIBLE);
+        FrameLayout.LayoutParams position=new FrameLayout.LayoutParams(target,target,Gravity.TOP|Gravity.END);
+        position.setMarginEnd(Math.round(7*density));
         position.topMargin=Math.round(4*density);
-        root.addView(button,position);
-        return button;
+        root.addView(settingsButton,position);
     }
 
-    private void setCheckpointButtonsVisibility(int visibility){
-        if(checkpointButton!=null)checkpointButton.setVisibility(visibility);
-        if(easterEggButton!=null)easterEggButton.setVisibility(visibility);
+    private void updateSettingsButton(){
+        settingsButton.setVisibility(scene.ready&&scene.vitals.alive()&&!inCutscene()?View.VISIBLE:View.INVISIBLE);
+    }
+
+    private boolean hasTestTools(){
+        return (getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)!=0;
+    }
+
+    private static final class MenuOption{
+        final String title;
+        final Runnable select;
+
+        MenuOption(String title,Runnable select){
+            this.title=title;
+            this.select=select;
+        }
+    }
+
+    private void showMenu(String title,List<MenuOption> entries){
+        String[] labels=new String[entries.size()];
+        for(int i=0;i<labels.length;i++)labels[i]=entries.get(i).title;
+        openPanel(new AlertDialog.Builder(this).setTitle(title)
+                .setItems(labels,(dialog,index)->entries.get(index).select.run())
+                .setPositiveButton("К игре",null).create());
+    }
+
+    private void showSettings(){
+        if(!scene.ready||checkpointBusy||inCutscene()||panel!=null)return;
+        List<MenuOption> entries=new ArrayList<>(Arrays.asList(
+                new MenuOption("Карта района",this::showMap),
+                new MenuOption("Текущее задание",this::showBirthdayChecklist),
+                new MenuOption("Инвентарь",this::showInventory),
+                new MenuOption("Микрофон",this::showVoiceSettings),
+                new MenuOption("Графика",this::showGraphics),
+                new MenuOption("Режимы игры и NPC",this::showGameSettings),
+                new MenuOption("Обновления игры",updates::checkManually)));
+        if(hasTestTools())entries.add(new MenuOption("Для тестирования",this::showTestTools));
+        showMenu(getString(R.string.settings_title),entries);
+    }
+
+    private void showTestTools(){
+        if(!hasTestTools()||!scene.ready||checkpointBusy||inCutscene())return;
+        List<MenuOption> entries=new ArrayList<>(Arrays.asList(
+                new MenuOption("Этапы сценария",this::showBirthdayCheckpoints),
+                new MenuOption("Пасхалки",this::showEasterEggCheckpoints)));
+        if(ordinaryRun!=null)entries.add(new MenuOption("Вернуться к прохождению",this::returnToBirthdayRun));
+        showMenu("Для тестирования",entries);
     }
 
     private void showBirthdayCheckpoints(){
@@ -290,8 +334,7 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     }
 
     private void showCheckpointPanel(String title,String[] labels,android.content.DialogInterface.OnClickListener click){
-        if((getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)==0
-                ||!scene.ready||checkpointBusy||inCutscene())return;
+        if(!hasTestTools()||!scene.ready||checkpointBusy||inCutscene())return;
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(title)
                 .setItems(labels,click).setNegativeButton("Закрыть",null);
         if(ordinaryRun!=null)dialog.setNeutralButton("Вернуться к прохождению",(d,id)->returnToBirthdayRun());
@@ -482,27 +525,23 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
     private void showInventory(){
         String item=scene.inventory.hasItem()?(scene.inventory.isEquipped()?"Рукопашный бой · убрать клинки":"Приливные клинки · экипировать")
                 :"Пусто · клинки в центральной галерее";
+        List<MenuOption> entries=new ArrayList<>();
+        entries.add(new MenuOption(item,this::toggleBlades));
+        if(scene.birthday.hasTamedMark())entries.add(new MenuOption(SERYOGA_NOTE_TITLE,()->showSeryogaNote(false)));
+        showMenu(Runner.PLAYER_NAME+" · инвентарь",entries);
+    }
+
+    private void showGameSettings(){
         String mode=scene.territoryMode()?"Захват территорий · включён":"Захват территорий · выключен";
-        SharedPreferences prefs=getPreferences(MODE_PRIVATE);
-        boolean online=prefs.getBoolean("npcAgentSpeech",false);
-        String voiceMode="Микрофон рядом · "+(!voiceEnabled?"выключен":voiceAutomatic?"автоматически":"по удержанию");
-        String[] options={item,mode,online?"DeepSeek · подключён":"DeepSeek · настройки",voiceMode,"Графика","Обновления игры"};
-        if(scene.birthday.hasTamedMark()){
-            options=Arrays.copyOf(options,options.length+1);
-            options[options.length-1]=SERYOGA_NOTE_TITLE;
-        }
-        openPanel(new AlertDialog.Builder(this).setTitle(Runner.PLAYER_NAME+" · инвентарь")
-            .setItems(options,(dialog,index)->{
-                if(index==0)toggleBlades();
-                else if(index==1){
-                    scene.setTerritoryMode(!scene.territoryMode());
-                    if(ordinaryRun==null)getPreferences(MODE_PRIVATE).edit().putBoolean("territoryMode",scene.territoryMode()).apply();
-                }else if(index==2)showNpcSettings();
-                else if(index==3)showVoiceSettings();
-                else if(index==4)showGraphics();
-                else if(index==5)updates.checkManually();
-                else showSeryogaNote(false);
-            }).setPositiveButton("К игре",null).create());
+        boolean online=getPreferences(MODE_PRIVATE).getBoolean("npcAgentSpeech",false);
+        showMenu("Режимы игры и NPC",Arrays.asList(
+                new MenuOption(mode,this::toggleTerritoryMode),
+                new MenuOption(online?"DeepSeek · подключён":"DeepSeek · настройки",this::showNpcSettings)));
+    }
+
+    private void toggleTerritoryMode(){
+        scene.setTerritoryMode(!scene.territoryMode());
+        if(ordinaryRun==null)getPreferences(MODE_PRIVATE).edit().putBoolean("territoryMode",scene.territoryMode()).apply();
     }
 
     private void showGraphics(){
@@ -954,17 +993,10 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         surface.queueEvent(scene::askMountedPocketHint);
     }
 
-    private void showDesktopPause(){
-        openPanel(new AlertDialog.Builder(this).setTitle("Пауза")
-                .setNeutralButton("Карта",(d,key)->showMap())
-                .setNegativeButton("Инвентарь",(d,key)->showInventory())
-                .setPositiveButton("К игре",null).create());
-    }
-
     @Override public boolean onKeyDown(int keyCode,KeyEvent event){
         if(keyCode==KeyEvent.KEYCODE_ESCAPE&&active&&hasSurface){
             if(event.getRepeatCount()==0){
-                if(!skipCutscene()&&!mouseDrag.cancel()&&acceptsDesktopInput())showDesktopPause();
+                if(!skipCutscene()&&!mouseDrag.cancel()&&acceptsDesktopInput())showSettings();
             }
             return true;
         }
@@ -1180,7 +1212,6 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         if(playing!=null){
             if(!playing.finished())return false;
             scene.liveCutscene=null;
-            setCheckpointButtonsVisibility(View.VISIBLE);
             finishBirthdayCutscene(!playing.inGameplay());
             return !playing.inGameplay();
         }
@@ -1202,7 +1233,6 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
         if(!story.inGameplay()){
             resetInteraction();
             scene.audio.pause();
-            setCheckpointButtonsVisibility(View.GONE);
         }
         scene.liveCutscene=story;
         return false;
@@ -1240,7 +1270,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
 
     @Override public void doFrame(long now){
         if(!active||!hasSurface||panel!=null||checkpointBusy)return;
-        if(showBirthdayCutscene())return;
+        boolean finishedCutscene=showBirthdayCutscene();
+        updateSettingsButton();
+        if(finishedCutscene)return;
         storeEasterEggProgress();
         int traversal=scene.traversalProgress();
         if(ordinaryRun==null&&savedTraversal!=traversal){
@@ -1401,10 +1433,6 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
             drawBirthday(c,birthday,w/2,d);
             if(scene.webNotice)drawWebNotice(c,w/2,d);
             else drawEasterEggNotice(c,w/2,d);
-            fill(0x862a383a);c.drawRoundRect(w-122*d,13*d,w-14*d,34*d,8*d,8*d,paint);
-            label(c,"Карта района  ⓘ",w-68*d,27*d,11*d,0xfff6f3e5,false,true);
-            fill(0x862a383a);c.drawRoundRect(w-212*d,13*d,w-130*d,34*d,8*d,8*d,paint);
-            label(c,"Инвентарь",w-171*d,27*d,11*d,0xfff6f3e5,false,true);
             syncRideInput();
             fill(0x63313d3c);c.drawCircle(baseX,baseY,stickRadius,paint);
             ring(c,baseX,baseY,stickRadius,0x94fff9df,1.25f*d);
@@ -1680,10 +1708,9 @@ public final class WalkActivity extends Activity implements Choreographer.FrameC
                 if(action==MotionEvent.ACTION_DOWN&&y>=66*density&&y<=105*density&&Math.abs(x-getWidth()/2f)<=144*density){
                     reset();((WalkActivity)getContext()).showBirthdayChecklist();return true;
                 }
-                if(action==MotionEvent.ACTION_DOWN&&y<44*density&&x>=getWidth()-220*density&&x<getWidth()-127*density){
-                    reset();((WalkActivity)getContext()).showInventory();return true;
+                if(action==MotionEvent.ACTION_DOWN&&mapTap){
+                    reset();activity.showMap();return true;
                 }
-                if(action==MotionEvent.ACTION_DOWN&&(mapTap||x>getWidth()-125*density&&y<42*density)){reset();((WalkActivity)getContext()).showMap();return true;}
                 boolean onFoot=scene.riding==null&&!scene.inWater;
                 if(scene.webAvailable&&actionHit(x,y,webY())){
                     if(webId<0){webId=id;scene.holdWeb(true);}
