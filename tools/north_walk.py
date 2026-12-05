@@ -1,9 +1,9 @@
 """Exterior detail for the canal-facing north approach of Pearl Plaza.
 
 OSM way 168301122 supplies the facade, including its 6.9 m central recess.
-Entrance and furniture positions below are OSM nodes, not a second footprint.
-The upper arcade follows the arch and keeps sightlines between the public
-food court and the canal. Only existing material IDs are used.
+Mapped entrances and furniture follow OSM. Unmapped fittings are estimated
+from the canal-side walkthrough. The upper arcade preserves sightlines from
+the food court to the canal.
 """
 import math
 
@@ -11,6 +11,7 @@ from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
 from embankment import RIM, _triangles
+import plaza_north_portals
 
 
 def _polygons(geometry):
@@ -79,7 +80,12 @@ def _upper_paving(m, areas, apron, exclusions, block, shade, paint):
     if parking is not None:
         # Follow the surveyed long side of the parking lot. Its cross-end is flush.
         curb = LineString(((-86.562, 336.56), (-86.519, 345.16))).buffer(.075, cap_style='flat')
-        m.slab(curb, .10, (184, 183, 175))
+        # Stone batches read as individual blocks without additional seams.
+        color = ((184, 182, 173), (176, 175, 166), (190, 187, 177))
+        for i in range(9):
+            for piece in _polygons(curb.intersection(box(-87., 336.55 + i,
+                                                          -86., 337.55 + i))):
+                m.slab(piece, .10, color[i % len(color)])
         m.walls(curb, 0., .10, (151, 150, 141))
         block(curb, .10)
 
@@ -105,17 +111,98 @@ def _upper_paving(m, areas, apron, exclusions, block, shade, paint):
         block(base, radius, step=False)
 
 
-def decorate(m, areas, roads, block, shade, plaque, *, paint=None):
-    """Add a north facade and mapped approach details; return floor supports.
+def _terrace_lights(m, apron, block, shade):
+    # Positions are fitted to the walk. The short flared head follows the video.
+    for x, z in ((-69.2, 364.1), (-28.7, 364.1)):
+        base = Point(x, z).buffer(.14, quad_segs=3)
+        if not apron.covers(base):
+            continue
+        coating = (101, 111, 112)
+        m.rings([(x, 0., z, .13, .13), (x, .11, z, .13, .13),
+                 (x, .16, z, .082, .082), (x, 2.90, z, .044, .044),
+                 (x, 3.00, z, .085, .085)], coating, n=8)
+        m.rings([(x, 3.00, z, .085, .085), (x, 3.21, z, .20, .20)],
+                (216, 215, 197), n=8)
+        m.rings([(x, 3.21, z, .20, .20), (x, 3.255, z, .215, .215),
+                 (x, 3.29, z, .14, .14)], coating, n=8)
+        m.slab(Point(x, z).buffer(.14, quad_segs=2), 3.29, coating)
+        shade(Point(x + .10, z - .04).buffer(.20, quad_segs=3), 63)
+        block(base)
 
-    Low thresholds have matching
-    support rectangles; freestanding fixtures have matching collision shapes.
-    The terrain baker supplies the three mapped flights below this entrance.
-    """
+
+
+def _forest_camp(m, footprint):
+    """Face the mapped Forest Camp shell with its timber, glass and steel."""
+    rim = list(footprint.exterior.coords)
+    a, b = max(zip(rim, rim[1:]), key=lambda edge: edge[0][1] + edge[1][1])
+    a, b = sorted((a, b))
+    width = math.dist(a, b)
+    ux, uz = (b[0] - a[0]) / width, (b[1] - a[1]) / width
+
+    def at(s, y, depth):
+        return a[0] + ux * s - uz * depth, y, a[1] + uz * s + ux * depth
+
+    def panel(start, end, bottom, top, depth, color, mat=0):
+        corners = ((start, bottom), (end, bottom), (end, top), (start, top))
+        m.quad(*(at(s, y, depth) for s, y in corners), color, mat,
+               [(s - .10, y - .37) for s, y in corners])
+
+    def trim(start, end, y, height, depth, thickness, color):
+        x, _, z = at((start + end) * .5, y, depth)
+        m.box(x, y, z, end - start, height, thickness, color)
+
+    # The general building bake keeps its 3.65 m roof and 0.33 m parapet.
+    # The thicker skin covers them and preserves the mapped collision shell.
+    roof, crown = 3.65, 3.995
+    steel = (40, 46, 46)
+    body = footprint.buffer(.025, join_style='mitre')
+    fascia = footprint.buffer(.049, join_style='mitre')
+    louvre = footprint.buffer(.077, join_style='mitre')
+    well = footprint.buffer(-.024, join_style='mitre')
+    m.walls(body, .018, 3.36, (53, 55, 51))
+    m.walls(fascia, 3.28, crown, (62, 66, 64))
+    m.walls(well, roof + .014, crown, steel)
+    m.slab(body, roof + .014, steel)
+    m.slab(louvre.difference(well), crown, steel)
+    band = louvre.difference(fascia)
+    for y in (3.30, 3.46, 3.62, 3.78, 3.93):
+        m.walls(louvre, y, y + .055, steel)
+        m.slab(band, y, steel)
+        m.slab(band, y + .055, steel)
+
+    # The full-height glass on the left shares the charcoal frames of the roof.
+    glass_left, glass_right = .10, 3.22
+    # Material 4 stores the outward normal in the vertex color.
+    glass_normal = tuple(round((c + 1.) * 127.5) for c in (-uz, 0., ux))
+    panel(glass_left, glass_right, .37, 3.12, .044, glass_normal, 4)
+    for s in (glass_left, 1.66, glass_right):
+        trim(s - .036, s + .036, .29, 2.89, .063, .054, steel)
+    for y in (.30, 2.16, 3.115):
+        trim(.064, 3.256, y, .065, .063, .060, steel)
+    trim(1.48, 1.63, 1.12, .046, .086, .029, (151, 154, 146))
+
+    # Warm vertical battens meet the broad honey-coloured timber panels.
+    timber = ((180, 119, 64), (193, 131, 72), (177, 115, 62), (186, 126, 70))
+    for i in range(16):
+        s = 3.34 + i * .125
+        trim(s, s + .052, .18, 2.98, .057, .057, timber[i % len(timber)])
+    boards = (5.34, 6.46, 7.55, width - .10)
+    for i, (start, end) in enumerate(zip(boards, boards[1:])):
+        panel(start, end - .012, .18, 3.16, .054, timber[(i + 1) % len(timber)])
+    trim(3.318, width - .075, .128, .053, .064, .079, steel)
+    trim(3.318, width - .075, 3.16, .060, .064, .079, steel)
+
+
+def decorate(m, areas, roads, block, shade, plaque, *, paint=None, open_portals=False):
+    """Add the facade and upper terrace, with portal cuts enabled by the baker."""
+    # Opening these cuts requires the baker to remove the matching shell and
+    # F1 wall sections and to append the two threshold surfaces.
     mall = next((p for _, p, key in areas if str(key) == '168301122'), None)
     if mall is None:
         return []
     supports = []
+    portals = plaza_north_portals.ENTRANCES if open_portals else ()
+    by_axis = {portal.axis[1]: portal for portal in portals}
     metal = (155, 161, 156)
     dark = (52, 65, 65)
     bronze = (187, 158, 106)
@@ -135,12 +222,35 @@ def decorate(m, areas, roads, block, shade, plaque, *, paint=None):
             return x, y, a[1] + slope * (x - a[0]) - offset
 
         def band(lo, hi, color, material, offset):
-            corners = ((right, lo), (left, lo), (left, hi), (right, hi))
-            m.quad(*(pt(x, y, offset) for x, y in corners), color, material,
-                   [(x + 151., y) for x, y in corners])
+            cuts = []
+            for portal in portals:
+                if lo >= portal.clear_height:
+                    continue
+                section = LineString([pt(x, 0., offset)[::2] for x in (left, right)])
+                for piece in plaza_north_portals.line_parts(portal.aperture.intersection(section)):
+                    cut_left, _, cut_right, _ = piece.bounds
+                    cuts.append(box(cut_left, lo, cut_right, min(hi, portal.clear_height)))
+            uv = lambda points: [(x + 151., y) for x, y in points]
+            if cuts:
+                visible = box(left, lo, right, hi).difference(unary_union(cuts))
+                for triangle in _triangles(visible):
+                    points = triangle[::-1]
+                    m.tri(*(pt(x, y, offset) for x, y in points), color, material, uv(points))
+            else:
+                corners = ((right, lo), (left, lo), (left, hi), (right, hi))
+                m.quad(*(pt(x, y, offset) for x, y in corners), color, material, uv(corners))
 
-        band(.035, .22, (83, 88, 88), 0, .09)
+        band(.035, .103, (72, 78, 77), 0, .087)
+        band(.103, .22, (94, 98, 94), 0, .09)
         band(.22, 3.17, (103, 133, 137), 4, .068)
+        for x in (-135.5, -132.7, -128.4, -125.6, -56.10, -54.32,
+                  -52.25, -50.32, -45.87, -43.92, -41.91, -40.02):
+            if left + .031 < x < right - .031:
+                z = pt(x, 0., .079)[2]
+                if not any(portal.aperture.intersects(box(x - .027, z - .045,
+                                                           x + .027, z + .026))
+                           for portal in portals):
+                    m.box(x, .22, z, .052, 2.95, .052, (77, 85, 84))
         band(3.17, 3.31, (181, 184, 180), 0, .115)
         band(16.31, 16.54, bronze, 12, .115)
         clip = box(left, 3.31, right, 16.31)
@@ -172,15 +282,22 @@ def decorate(m, areas, roads, block, shade, plaque, *, paint=None):
                 m.quad(pt(lo, ylo, .115), pt(hi, yhi, .115),
                        pt(hi, yhi, .042), pt(lo, ylo, .042), (73, 70, 61))
 
-    def threshold(x, z, width, depth):
-        # Two very shallow outside steps, supported by the existing floor API.
-        for w, d, h in ((width + .5, depth + .45, .03),
-                        (width, depth, .065)):
-            cz = z - d * .5
-            m.box(x, 0, cz, w, h, d, (188, 187, 174))
-            supports.append([x - w * .5, z - d, x + w * .5, z, h])
-        m.box(x, .066, z - depth + .08, width, .007, .11,
-              (211, 208, 188))
+    def threshold(x, z, width, depth, portal):
+        for w, d, h in ((width + .5, depth + .45, .03), (width, depth, .065)):
+            left, right = x - w * .5, x + w * .5
+            if portal is None:
+                m.box(x, 0., z - d * .5, w, h, d, (188, 187, 174))
+                supports.append([left, z - d, right, z, h])
+            else:
+                for wing in _polygons(box(left, z - d, right, z).difference(portal.surface)):
+                    m.slab(wing, h, (188, 187, 174))
+                    m.walls(wing, 0., h, (150, 148, 136))
+                    block(wing, h)
+        stripe = box(x - width * .5, z - depth + .025, x + width * .5, z - depth + .135)
+        if portal is not None:
+            stripe = stripe.difference(portal.surface)
+        for piece in _polygons(stripe):
+            m.slab(piece, .073, (211, 208, 188))
 
     def doors(x, z, width, height, count):
         # Closed doors: deep dark panes, pale sky reflections and real frames.
@@ -205,11 +322,22 @@ def decorate(m, areas, roads, block, shade, plaque, *, paint=None):
         m.box(x + width * .5 - .03, .13, z - .053,
               .055, height - .08, .065, metal)
 
-    # Nodes 2502554983 and 8198894263 are the actual two north entrances.
+    # Canopy and storefront extents at the two mapped entrances.
     for x, z, width, canopy in ((-48.094, 378.805, 14.9, 17.9),
                                 (-130.541, 372.210, 3.65, 5.2)):
-        threshold(x, z - .12, width + .38, 1.35)
-        doors(x, z - .14, width, 2.76, 8 if width > 10 else 2)
+        portal = by_axis.get((x, z))
+        threshold(x, z - .12, width + .38, 1.35, portal)
+        if portal is None:
+            doors(x, z - .14, width, 2.76, 8 if width > 10 else 2)
+        else:
+            left, front, right, back = portal.lintel.bounds
+            for a, b in ((x - width * .5, left + .034), (right - .034, x + width * .5)):
+                doors((a + b) * .5, z - .14, b - a, 2.76, 3 if width > 10 else 1)
+            for jamb in (left + .035, right - .035):
+                m.box(jamb, 0., z - .102, .07, portal.clear_height, .34, dark)
+            m.box((left + right) * .5, portal.clear_height, (front + back) * .5,
+                  right - left, plaza_north_portals.LINTEL_HEIGHT, back - front, dark)
+            plaza_north_portals.decorate(m, block, portal)
         m.box(x, 3.12, z - 1.31, canopy, .17, 2.75, (151, 157, 149))
         m.box(x, 3.29, z - 1.31, canopy + .08, .045, 2.81, pale)
         m.box(x, 3.01, z - 2.63, canopy - .18, .065, .065, bronze)
@@ -238,14 +366,20 @@ def decorate(m, areas, roads, block, shade, plaque, *, paint=None):
     if exclusions:
         apron = apron.difference(unary_union(exclusions))
     _upper_paving(m, areas, apron, exclusions, block, shade, paint)
+    if paint is not None:
+        terrace = apron.intersection(box(-72.3, 362.84, -25.9, 378.9))
+        for p in _polygons(terrace):
+            paint(p, (168, 123, 108))
+    _terrace_lights(m, apron, block, shade)
+    paving = apron.difference(plaza_north_portals.floor_cut()) if portals else apron
     for z in (364.9, 369.7):
-        for p in _polygons(box(-150, z, 54.2, z + .16).intersection(apron)):
+        for p in _polygons(box(-150, z, 54.2, z + .16).intersection(paving)):
             m.slab(p, .018, (148, 147, 136))
     for x in range(-148, 54, 6):
-        for p in _polygons(box(x, 359.8, x + .025, 378.9).intersection(apron)):
+        for p in _polygons(box(x, 359.8, x + .025, 378.9).intersection(paving)):
             m.slab(p, .015, (141, 144, 133))
     for z in (372.7, 376.95):
-        drain = box(-57.4, z, -38.8, z + .17).intersection(apron)
+        drain = box(-57.4, z, -38.8, z + .17).intersection(paving)
         for p in _polygons(drain):
             m.slab(p, .024, (72, 80, 77))
         for j in range(24):
@@ -256,7 +390,7 @@ def decorate(m, areas, roads, block, shade, plaque, *, paint=None):
     # The terrain mesh follows the two 17-riser flights and the 15-riser
     # central descent. The retaining wall separates the apron from the landing.
     wall = box(-72.3, RIM, -25.9, 362.84)
-    m.slab(wall, .11, (230, 231, 225))
+    m.slab(wall, .11, (157, 158, 150))
     m.walls(wall, 0., .11, (217, 217, 209))
     supports.append([*wall.bounds, .11])
     shade(wall.buffer(.22), 58)
@@ -268,24 +402,41 @@ def decorate(m, areas, roads, block, shade, plaque, *, paint=None):
         m.box(x, .136, rail_z, .041, .85, .041, metal)
     for y in (.60, .962):
         m.box((left + right) / 2, y, rail_z, right - left, .04, .046, metal)
+    for x in (left, right):
+        m.box(x, .958, rail_z, .055, .044, .05, (175, 181, 174))
     block(box(left, rail_z - .048, right, rail_z + .048), 1.002, step=False)
 
-    def rail_run(x0, x1, z):
+    def rail_run(x0, x1, z, *, fit_lower_posts=False):
         # Handrails belong only on the two mapped side stairs (17 steps each).
-        for j in range(5):
-            x = x0 + (x1 - x0) * j / 4
-            m.box(x, .02, z, .055, .86, .055, metal)
         width = .055
         left, right = x0 - .035, x1 + .035
+        for j in range(5):
+            x = x0 + (x1 - x0) * j / 4
+            if not fit_lower_posts or j < 3 or m.drape is None:
+                m.box(x, .02, z, width, .86, width, metal)
+                continue
+            # Keep the feet on their treads and fit the tops inside the straight beam.
+            base = tuple((x + dx * width / 2, .02, z + dz * width / 2)
+                         for dx, dz in ((-1, -1), (1, -1), (1, 1), (-1, 1)))
+            top = []
+            for px, _, pz in base:
+                t = (px - left) / (right - left)
+                beam = (1 - t) * m.drape(left, pz, 0) + t * m.drape(right, pz, 0)
+                top.append((px, .88 + width / 2 + beam - m.drape(px, pz, 0), pz))
+            m.quad(*top, metal)
+            m.quad(*reversed(base), metal)
+            for i in range(4):
+                k = (i + 1) % 4
+                m.quad(base[i], base[k], top[k], top[i], metal)
         m.box((left + right) * .5, .88, z, right - left, width, width, metal)
         # A finite beam is not a curb: keep the STEP_UP allowance from letting
         # a descending shoe enter its side, while a clear jump stays possible.
         block(box(left, z - width / 2, right, z + width / 2), .88 + width, step=False)
 
-    for x0, x1, z in ((-81.915, -72.418, 361.235),
-                      (-25.747, -16.647, 361.381)):
+    for x0, x1, z, west in ((-81.915, -72.418, 361.235, True),
+                            (-25.747, -16.647, 361.381, False)):
         rail_run(x0, x1, z - 1.03)
-        rail_run(x0, x1, z + 1.03)
+        rail_run(x0, x1, z + 1.03, fit_lower_posts=west)
 
     def cycle_loop(x, z):
         # Capacity 15 at node 3166441135 is eight two-sided wall loops.
@@ -307,10 +458,15 @@ def decorate(m, areas, roads, block, shade, plaque, *, paint=None):
             m.box(x, .531, z + dz, 1.85, .018, .15, (146, 149, 135))
         shade(box(x - 1.02, z - .35, x + 1.18, z + .45), 56)
 
-    # Both kiosks are in the supplied OSM, with no invented terrace seating.
-    # Coffee SOS is tagged outdoor_seating=no: keep the apron clear.
-    for t, p, _ in areas:
-        if t.get('name') not in ('Coffee SOS', 'Forest Camp') or not t.get('building'):
+    # Forest Camp (way 1002818266) uses the archived facade photographs.
+    for t, p, key in areas:
+        if not t.get('building'):
+            continue
+        if str(key) == '1002818266':
+            _forest_camp(m, p)
+            continue
+        # Coffee SOS is tagged outdoor_seating=no: keep the apron clear.
+        if t.get('name') != 'Coffee SOS':
             continue
         left, _, right, front = p.bounds
         x = (left + right) * .5

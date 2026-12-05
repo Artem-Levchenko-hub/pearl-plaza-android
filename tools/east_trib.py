@@ -27,31 +27,149 @@ def plaza_wall(mesh, path, a, b, top_a, top_b):
     """Continuous cassette joints on both existing wall generators."""
     start, end = path.project(Point(a)), path.project(Point(b))
     origin = 1.25 * math.floor(min(start, end) / 1.25)
-    u, v = start - origin, end - origin
 
-    def panel(lo, hi_a, hi_b, color, material=0):
-        mesh.quad((a[0], lo, a[1]), (b[0], lo, b[1]),
-                  (b[0], hi_b, b[1]), (a[0], hi_a, a[1]), color, material,
+    def point(t, y):
+        return (a[0] + (b[0]-a[0])*t, y, a[1] + (b[1]-a[1])*t)
+
+    def panel(lo, hi_a, hi_b, color, material=0, left=0., right=1.):
+        u = start + (end-start)*left - origin
+        v = start + (end-start)*right - origin
+        mesh.quad(point(left, lo), point(right, lo), point(right, hi_b),
+                  point(left, hi_a), color, material,
                   ((u, lo), (v, lo), (v, hi_b), (u, hi_a)))
 
-    # Profile heights are visual estimates from the service-side reference.
-    panel(.02, .46, .46, (153, 157, 151))
-    panel(.46, 3.68, 3.68, (214, 216, 211), 28)
+    # Closed service bays read as two dark bands between the mapped retaining
+    # edges. The divider and loading-door heights are photo estimates.
+    bays = ((413.47, 429.13), (430.06, 445.74))
+    dz = b[1] - a[1]
+    cuts = [0., 1.]
+    if abs(dz) > .001:
+        for edge in (edge for bay in bays for edge in bay):
+            t = (edge-a[1])/dz
+            if .00001 < t < .99999:
+                cuts.append(t)
+    cuts.sort()
+    for left, right in zip(cuts, cuts[1:]):
+        z = a[1] + dz*(left+right)*.5
+        service = any(lo < z < hi for lo, hi in bays)
+        if service:
+            panel(.02, .20, .20, (70, 76, 73), left=left, right=right)
+            panel(.20, 3.12, 3.12, (54, 62, 61), 28, left, right)
+            panel(3.12, 3.68, 3.68, (116, 122, 118), left=left, right=right)
+        else:
+            panel(.02, .46, .46, (153, 157, 151), left=left, right=right)
+            panel(.46, 3.68, 3.68, (214, 216, 211), 28, left, right)
     panel(3.68, 3.82, 3.82, (128, 135, 133))
-    panel(3.82, top_a, top_b, (234, 235, 230), 28)
+    # Carry the three shadow bands of the curved wing across the straight
+    # cassettes. Heights are in the existing south-facade atlas projection
+    # at the join (z=445.79). Use the same UV grid through the bands.
+    cassette = (234, 235, 230)
+    shadow = (117, 126, 132)
+    bottom = 3.82
+    for low, high in ((6.9, 7.8), (10.2, 11.1), (14.1, 15.1)):
+        panel(bottom, low, low, cassette, 28)
+        panel(low, high, high, shadow, 28)
+        bottom = high
+    panel(bottom, top_a, top_b, cassette, 28)
+
+
+def _tributsa_10_approach(m, areas, block):
+    """Paved return beside the west block's north driveway."""
+    house = next((p for _, p, key in areas
+                  if key == 'r6187474' and p.bounds[0] < 180.), None)
+    if house is None:
+        return
+
+    def polygons(geometry):
+        if geometry.geom_type == 'Polygon':
+            if not geometry.is_empty:
+                yield geometry
+        else:
+            for part in getattr(geometry, 'geoms', ()):
+                yield from polygons(part)
+
+    def exposed_sides(polygon, lo, hi, color, covered, material=0):
+        for ring in (polygon.exterior, *polygon.interiors):
+            coords = list(ring.coords)
+            start = 0.
+            for a, b in zip(coords, coords[1:]):
+                end = start + math.dist(a, b)
+                if not covered.covers(LineString((a, b))):
+                    m.quad((a[0], lo, a[1]), (b[0], lo, b[1]),
+                           (b[0], hi, b[1]), (a[0], hi, a[1]), color, material,
+                           ((start, lo), (end, lo), (end, hi), (start, hi)))
+                start = end
+
+    # Way 307078711 fixes the building corner. The radius and paving width
+    # are estimated from the street view at 30.147704 E, 59.852207 N.
+    x, z = min(house.exterior.coords, key=lambda p: p[0])
+    curb_x, curb_z, radius = 152.735, 90.77, 3.05
+    bend = [(curb_x + radius*(1.-math.cos(t)),
+             curb_z + radius*(1.-math.sin(t)))
+            for t in (math.pi*i/12 for i in range(7))]
+    edge = LineString([(152.76, 107.6), *bend, (185., 90.70)])
+    walk = edge.buffer(1.66, single_sided=True, join_style='mitre')
+    landing = box(x+4.35, z-4., x+5.85, z+.04).difference(house)
+    pavement = walk.union(landing)
+    kerb = edge.buffer(.16, single_sided=True, join_style='mitre').intersection(walk)
+    wall_contact = house.exterior.buffer(.0001, quad_segs=1)
+    top = .082
+    for part in polygons(pavement):
+        exposed_sides(part, 0., top, (117, 116, 109), wall_contact)
+    for surface, color in ((walk.difference(kerb), (154, 149, 139)),
+                           (landing.difference(walk), (144, 141, 133))):
+        for part in polygons(surface):
+            m.slab(part, top, color, 38, lambda x,z: (0., 0.))
+    for part in polygons(kerb):
+        m.slab(part, top, (155, 154, 146), 28,
+               lambda x,z: (edge.project(Point(x,z)), .525))
+    block(pavement, top)
+
+    # The asphalt at the curved mouth is wider than the mapped service
+    # corridors 647848202 and 530097461. Fill only their missing shoulder.
+    street = LineString([(150.621, -81.296), (150.559, 81.084), (150.823, 220.804)])
+    driveway = LineString([(145.016, 80.895), (150.559, 81.084), (157.111, 81.04),
+                           (162.889, 88.615), (243.993, 88.359)])
+    mouth = Polygon([*bend, (185., 90.70), (185., 88.546), (162.889, 88.615),
+                     (157.111, 81.04), (150.559, 81.084), (150.583, 93.82)])
+    road_edges = [line.buffer(2.15, quad_segs=2, join_style='mitre', mitre_limit=2.)
+                  for line in (street, driveway)]
+    mapped = road_edges[0].union(road_edges[1])
+    shoulder = mouth.difference(mapped).difference(pavement)
+    kerb_contact = pavement.boundary.buffer(.0001, quad_segs=1)
+    for part in polygons(shoulder):
+        if part.area > .01:
+            exposed_sides(part, 0., .018, (105, 105, 100), kerb_contact)
+            m.slab(part, .018, (109, 110, 105), 38, lambda x,z: (3., 0.))
+            block(part, .018)
+
+    # Low stone facing follows the actual two walls and stops at the landing.
+    corner = house.exterior.intersection(box(x-.1, z-.1, x+13., z+8.))
+    stone = corner.buffer(.032, cap_style='flat', join_style='mitre')
+    stone = stone.difference(house).difference(pavement)
+    for part in polygons(stone):
+        if part.area > .0001:
+            exposed_sides(part, .006, .186, (91, 94, 91), wall_contact, 16)
+            m.slab(part, .186, (110, 109, 102))
 
 
 def decorate(m, areas, roads, block, shade, plaque):
+    _tributsa_10_approach(m, areas, block)
+
     concrete = (188, 190, 181)
     cap = (211, 210, 196)
     steel = (104, 113, 110)
     dark = (48, 59, 59)
 
-    def curb(points, width=.19, height=.12, collision=False):
-        """A narrow real edge, rather than a second coplanar ground surface."""
-        p = LineString(points).buffer(width / 2, cap_style=2, join_style=2)
+    def curb(points, width=.19, height=.12, retaining=False):
+        edge = LineString(points)
+        p = edge.buffer(width / 2, cap_style=2, join_style=2)
         m.walls(p, .007, height, concrete)
-        m.slab(p, height, cap)
+        if len(points) == 2 and not retaining:
+            m.slab(p, height, cap, 28, lambda x,z: (edge.project(Point(x,z)), .525))
+            shade(p.buffer(.055, quad_segs=2), 29)
+        else:
+            m.slab(p, height, cap)
         block(p,height)
         return p
 
@@ -107,29 +225,20 @@ def decorate(m, areas, roads, block, shade, plaque):
             return 71.43 + (z - 395.77) * .12 / 16.16
 
         m.box(71.54, .01, 403.85, .20, .22, 16.00, (125, 133, 128))
-        door_z = 399.85
-        face = east_face(door_z) + .055
-        m.box(face, .08, door_z, .13, 2.59, 2.35, (79, 88, 86))
-        for offset in (-.575, .575):
-            panel_x(face + .083, .19, door_z + offset, 2.35, 1.08,
-                    (125, 134, 128))
-        m.box(face + .091, .20, door_z, .04, 2.31, .034, dark)
-        for offset in (-.11, .11):
-            m.box(face + .12, 1.18, door_z + offset, .045, .19, .025,
-                  (186, 188, 175))
-        # A small warning plate has no invented lettering or shop branding.
-        panel_x(face + .100, 1.79, door_z - .57, .21, .26,
-                (211, 184, 87))
-        for vent_z in (405.25, 408.85):
-            face = east_face(vent_z) + .052
-            m.box(face, .81, vent_z, .14, 1.68, 2.65, dark)
-            # Project the hood past the slats to make the drip edge readable.
-            m.box(face + .06, 2.475, vent_z, .24, .065, 2.75, cap)
-            m.box(face + .075, .823, vent_z, .04, .051, 2.59, steel)
-            for n in range(8):
-                color = (132, 142, 135) if n <= 1 else (142, 151, 144)
-                m.box(face + .082, .89 + n * .195, vent_z,
-                      .065, .066, 2.49, color)
+        # The street view shows four pale cabinet bays with high and low louvers.
+        for i, z in enumerate((397.95, 401.70, 405.48, 409.22)):
+            face = east_face(z) + .055
+            m.box(face, .16, z, .14, 2.91, 2.45, (198, 201, 196))
+            m.box(face + .071, 3.055, z, .16, .061, 2.59, cap)
+            for side in (-1, 1):
+                m.box(face + .079, .56, z + side*.53, .04, 1.83, 1.026,
+                      (218, 221, 215) if i % 2 == 0 else (207, 212, 207))
+                m.box(face + .109, 1.26, z + side*.095, .034, .16, .025, steel)
+            for y in (.235, 2.63):
+                m.box(face + .077, y, z, .046, .193, 2.05, (91, 102, 99))
+                for n in range(3):
+                    m.box(face + .104, y + .036 + n*.056, z, .026, .023, 1.99,
+                          (142, 151, 144))
         shade(box(71.50, 395.9, 72.05, 411.9), 43)
 
     # OSM way 1002818262 is explicitly "2 emergency generators of the mall".

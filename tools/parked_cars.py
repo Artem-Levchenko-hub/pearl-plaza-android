@@ -7,7 +7,6 @@ from functools import lru_cache
 from pathlib import Path
 import math
 from shapely.geometry import Polygon
-from shapely import affinity
 import vehicle_shell
 
 
@@ -207,9 +206,9 @@ def read_model(name,detailed=True):
     return triangles,colors,min(p[0] for p in positions),max(p[0] for p in positions),min(p[2] for p in positions),max(p[2] for p in positions)
 
 
-def park(mesh,x,z,rng,block,shade,bay,roads,grass,detailed=True):
+def park(x,z,rng,register,key,bay,roads,grass,detailed=True):
     name=rng.choices(MODELS,(39,34,23,4))[0]
-    triangles,colors,x0,x1,z0,z1=read_model(name,detailed)
+    _,_,x0,x1,z0,z1=read_model(name,detailed)
     angle=rng.choice((0,math.pi))+rng.uniform(-.022,.022)
     x+=rng.uniform(-.065,.065)
     z+=rng.uniform(-.08,.08)
@@ -220,14 +219,6 @@ def park(mesh,x,z,rng,block,shade,bay,roads,grass,detailed=True):
     if not bay.contains(outline) or roads.intersects(outline) or grass.intersects(outline):
         return
     paint=rng.choice(PAINTS)
-    number=abs(round(x*31)+round(z*17))
-    marks=_plate_marks(name,number) if detailed else []
-    for face,(nx,ny,nz),material in triangles+marks:
-        pts=[(x+co*a-si*c,b,z+si*a+co*c) for a,b,c in face]
-        kind={'Paint':26,'Glass':27,'Mirror':27}.get(material,0)
-        uv=(math.atan2(si*nx+co*nz,co*nx-si*nz),ny)
-        mesh.tri(*pts,paint if material=='Paint' else colors[material],kind,[uv]*3)
-    block(outline.buffer(-.045,join_style='mitre'))
-    shade(affinity.translate(outline,.28,-.21).buffer(.10),86)
-    shade(outline.buffer(-.19),112)
+    # Toolbench authors +Z as forward. The rideable mesh faces -Z.
+    register(key,name,x,z,angle+math.pi,paint,outline,bay.difference(roads).difference(grass))
     return name

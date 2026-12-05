@@ -42,6 +42,15 @@ final class SwimPose {
 
     float pitch(){return pitch;}
     float lift(){return lift;}
+
+    float bodyTop(){
+        // Transform the upper torso point with the same chest and water pivots as the mesh.
+        float y=rotY(.72f,0f,uniforms[12]),z=rotZ(.72f,0f,uniforms[12]);
+        float x=rotY(0f,z,uniforms[13]);
+        z=rotZ(0f,z,uniforms[13])+uniforms[10];
+        y=rotZ(x,y,uniforms[14])+uniforms[9]+uniforms[30];
+        return Math.max(.18f,HIP+rotY(y,z,pitch)+lift);
+    }
     float seatedWeight(){return seatedWeight;}
     int seatedBoard(){return seatedBoard;}
 
@@ -57,11 +66,12 @@ final class SwimPose {
         wadeAmount=clamp(wadeAmount+(wading?1:-1)*elapsed*5,0,1);
         if(wadeAmount==0)wadeMovement=0;
 
-        float floatOrWalk=1-seatedWeight;
+        float seatWeight=water.seatPoseWeight();
+        float floatOrWalk=1-seatWeight;
         float swimming=Math.min(floatOrWalk,water.swimWeight());
         float dry=floatOrWalk-swimming;
         float shallows=dry*smooth(wadeAmount);
-        if(swimming==0&&seatedWeight==0&&shallows==0){
+        if(swimming==0&&seatWeight==0&&shallows==0){
             System.arraycopy(landPose,0,uniforms,0,uniforms.length);
             pitch=0;
             lift=0;
@@ -74,11 +84,11 @@ final class SwimPose {
         pitch=0;
         lift=0;
         if(swimming>0)updateSwim(water,runner,swimming,effort,phase,sway);
-        if(seatedWeight>0)updateSeat(effort,phase,sway);
+        if(seatWeight>0)updateSeat(effort,phase,sway,water.seatFootExtension());
         if(shallows>0)updateWade(water,runner,elapsed);
         float walking=dry-shallows;
         for(int i=0;i<uniforms.length;i++){
-            uniforms[i]=landPose[i]*walking+swim[i]*swimming+seat[i]*seatedWeight+wade[i]*shallows;
+            uniforms[i]=landPose[i]*walking+swim[i]*swimming+seat[i]*seatWeight+wade[i]*shallows;
         }
     }
 
@@ -165,11 +175,13 @@ final class SwimPose {
         lift=(buoyancyLift-water.headDip())*weight;
     }
 
-    private void updateSeat(float effort,float phase,float sway){
+    private void updateSeat(float effort,float phase,float sway,float extension){
         sample(SUP_ARMS,phase,supSample);
         float pull=(float)Math.sin(phase*TAU)*effort;
-        setFoot(seat,0,.151f,.112f,-.555f,.012f,.20f,1);
-        setFoot(seat,4,-.156f,.112f,-.511f,.012f,-.22f,1);
+        // Keep both feet under the hips until the body is over the deck.
+        float ankleY=mix(.208f,.112f,extension);
+        setFoot(seat,0,mix(.128f,.151f,extension),ankleY,mix(.034f,-.555f,extension),.012f,.20f,1);
+        setFoot(seat,4,mix(-.128f,-.156f,extension),ankleY,mix(.030f,-.511f,extension),.012f,-.22f,1);
         seat[9]=-.689f+.006f*sway;
         seat[10]=.135f;
         seat[12]=-.10f-.048f*pull;

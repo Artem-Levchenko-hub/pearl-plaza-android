@@ -116,5 +116,6 @@ public final class RunReleaseCheck {
             for(float stick:new float[]{.8f,1})transitions(world,stick,hz,false);
             transitions(world,.8f,hz,true);
         }
+        BackwardRunCheck.run(world);
     }
 }

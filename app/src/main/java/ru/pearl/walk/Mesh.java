@@ -5,10 +5,13 @@ import android.opengl.GLES20;
 import android.opengl.GLES30;
 import java.io.*;
 import java.nio.*;
+import java.util.ArrayList;
+import java.util.Collections;
 
 final class Mesh {
     int vbo,indexBuffer,count;
     MeshVisibility visibility;
+    private BreakableRange[] breakableRanges;
     private int vertexArray;
     float minX,minY,minZ,maxX,maxY,maxZ;
     static Mesh[] load(Context c,String name)throws IOException{
@@ -49,6 +52,49 @@ final class Mesh {
     static float readFloat(DataInputStream in)throws IOException{
         return Float.intBitsToFloat(Integer.reverseBytes(in.readInt()));
     }
+
+    private static final class BreakableRange {
+        final World.Breakable owner;
+        final int start,end;
+
+        BreakableRange(World.Breakable owner,int start,int end){
+            this.owner=owner;this.start=start;this.end=end;
+        }
+    }
+
+    /** Resolve baked index ranges against the packed buffers, including a packer's split batch. */
+    static void bindBreakables(Mesh[] meshes,World world)throws IOException{
+        if(world.breakables.length==0)return;
+        ArrayList<BreakableRange> ranges=new ArrayList<>();
+        for(World.Breakable item:world.breakables){
+            for(int i=0;i<item.meshRanges.length;i+=2)
+                ranges.add(new BreakableRange(item,item.meshRanges[i],item.meshRanges[i+1]));
+        }
+        Collections.sort(ranges,(a,b)->Integer.compare(a.start,b.start));
+        int previous=0;
+        for(BreakableRange range:ranges){
+            if(range.start<previous)throw new IOException("Overlapping breakable mesh spans");
+            previous=range.end;
+        }
+        int offset=0,next=0;
+        for(Mesh mesh:meshes){
+            int end=offset+mesh.count;
+            if(next<ranges.size()&&ranges.get(next).start<end){
+                ArrayList<BreakableRange> local=new ArrayList<>();
+                while(next<ranges.size()){
+                    BreakableRange range=ranges.get(next);
+                    if(range.start>=end)break;
+                    local.add(new BreakableRange(range.owner,Math.max(0,range.start-offset),Math.min(mesh.count,range.end-offset)));
+                    if(range.end>end)break;
+                    next++;
+                }
+                mesh.breakableRanges=local.toArray(new BreakableRange[0]);
+            }
+            offset=end;
+        }
+        if(next!=ranges.size())throw new IOException("Breakable meshes do not match the world index buffer");
+    }
+
     void prepareVertexArray(int p,int uv,int color){
         // Attribute locations are shared by the actor and environment programs.
         // Recreated Mesh instances own new handles after EGL context loss.
@@ -66,7 +112,17 @@ final class Mesh {
     }
     void draw(int p,int uv,int color){
         bind(p,uv,color);
-        GLES20.glDrawElements(GLES20.GL_TRIANGLES,count,GLES20.GL_UNSIGNED_SHORT,0);
+        drawRange(0,count);
+    }
+    boolean visible(float[] planes){
+        return visible(planes,minX,minY,minZ,maxX,maxY,maxZ);
+    }
+    static boolean visible(float[] planes,float minX,float minY,float minZ,float maxX,float maxY,float maxZ){
+        for(int i=0;i<24;i+=4){
+            float a=planes[i],c=planes[i+1],e=planes[i+2];
+            if(a*(a>=0?maxX:minX)+c*(c>=0?maxY:minY)+e*(e>=0?maxZ:minZ)+planes[i+3]<0)return false;
+        }
+        return true;
     }
     void drawVisible(int p,int uv,int color,float[] planes){
         if(visibility==null){draw(p,uv,color);return;}
@@ -75,7 +131,18 @@ final class Mesh {
         // Preserve triangle order, binding the immutable layout once for all runs.
         bind(p,uv,color);
         for(int i=0;i<runs;i++)
-            GLES20.glDrawElements(GLES20.GL_TRIANGLES,visibility.counts[i],GLES20.GL_UNSIGNED_SHORT,visibility.starts[i]*2);
+            drawRange(visibility.starts[i],visibility.starts[i]+visibility.counts[i]);
+    }
+
+    private void drawRange(int start,int end){
+        if(breakableRanges!=null)for(BreakableRange range:breakableRanges){
+            if(range.start>=end)break;
+            if(range.end<=start||!range.owner.broken)continue;
+            if(range.start>start)GLES20.glDrawElements(GLES20.GL_TRIANGLES,range.start-start,GLES20.GL_UNSIGNED_SHORT,start*2);
+            start=range.end;
+            if(start>=end)return;
+        }
+        GLES20.glDrawElements(GLES20.GL_TRIANGLES,end-start,GLES20.GL_UNSIGNED_SHORT,start*2);
     }
     private void bind(int p,int uv,int color){
         if(vertexArray!=0){

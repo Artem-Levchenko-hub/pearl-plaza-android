@@ -6,6 +6,7 @@ import random
 import numpy as np
 import sys
 import xml.etree.ElementTree as ET
+from io import BytesIO
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
@@ -21,7 +22,9 @@ import avenue
 import north_walk
 import west_water
 import south_parking
-import forecourt
+import plaza_south
+import plaza_north_portals
+import plaza_portals
 import plaza_roof
 import plaza_interior
 import plaza_water
@@ -38,17 +41,21 @@ import street_light
 import urban_trees
 import street_materials
 import parked_cars
+from vehicle_spawns import VehicleSpawns
 import canal_housing
+import kb_storefront
 import road_markings
 import outer_district
 import katernikov
 import katernikov_street
 import district_light
+import valaam_bridge
 import katernikov_materials
 import katernikov_odd
 import outer_surroundings
 import district_houses_west
 import west_landmark
+import climb_fences
 
 assets=Path(__file__).resolve().parents[1]/'app/src/main/assets'
 assets.mkdir(exist_ok=True,parents=True)
@@ -106,20 +113,24 @@ for key,(t,pts) in ways.items():
 m=Mesh()
 m.drape=embankment.drape
 ground=Image.new('RGB',(2048,2048),(157,166,127))
-draw=ImageDraw.Draw(ground)
 sx0,sz0,sx1,sz1=scene.bounds
 def pix(x,z):return (round((x-sx0)/(sx1-sx0)*2047),round((z-sz0)/(sz1-sz0)*2047))
-def paint(g,col):
+def paint(g,col,*,target=ground):
+    draw=ImageDraw.Draw(target)
     for p in polys(g):
         if not p.interiors:
             draw.polygon([pix(*v) for v in p.exterior.coords],fill=col)
         else:
-            mask=Image.new('1',ground.size)
+            mask=Image.new('1',target.size)
             pencil=ImageDraw.Draw(mask)
             for j,r in enumerate([p.exterior,*p.interiors]):
                 pencil.polygon([pix(*v) for v in r.coords],fill=j==0)
-            ground.paste(col,(0,0,*ground.size),mask)
+            target.paste(col,(0,0,*target.size),mask)
 roads=[]
+asphalt_sidewalks = []
+matisov_compacted_spur = None
+matisov_paved_links = []
+asphalt_walk_color = (108, 110, 110)
 west_surface_ways = {'245346021', '661847587', '661847588', '1188332263', '1188332390'}
 
 
@@ -133,8 +144,18 @@ for t,l,key in lines:
     width=clean_num(t.get('width'),(2.1 if foot else 4.6 if typ=='service' else 6.4 if typ=='residential' else max(6.8,clean_num(t.get('lanes'),2)*3.25)))
     if key in west_surface_ways:
         t = {**t, '_west_surface': t.get('surface')}
+    elif key == '1002818258':
+        # The north sidewalk ends at the asphalt crossing 1002818259.
+        t = {**t, '_preserve_asphalt': True}
     cap = 2 if key in ('661847587', '661847588') else 1
-    roads.append((foot,t,l,l.buffer(width/2,cap_style=cap),width))
+    pavement = l.buffer(width/2,cap_style=cap)
+    roads.append((foot,t,l,pavement,width))
+    if foot and key in ('236510901', '373599089') and t.get('surface') == 'asphalt':
+        asphalt_sidewalks.append(pavement)
+    elif foot and key == '440700686' and t.get('surface') == 'compacted':
+        matisov_compacted_spur = pavement
+    elif foot and key in ('440700688', '978966762') and t.get('surface') == 'paving_stones':
+        matisov_paved_links.append(pavement)
 for t,p,key in areas:
     if t.get('landuse') in ['residential','retail','commercial','industrial'] or 'building' in t:paint(p,(192,190,178))
     if t.get('natural')=='water':paint(p,(96,153,155))
@@ -151,8 +172,9 @@ for foot,t,l,p,w in sorted(roads,key=lambda r:r[0]):
     if west_surface == 'paving_stones':
         color = (171, 128, 111)
     elif west_surface == 'asphalt':
-        color = (108, 110, 110)
-    if foot and (west_surface or t.get('footway')=='crossing' and t.get('surface','asphalt')=='asphalt'):
+        color = asphalt_walk_color
+    asphalt_crossing = t.get('footway')=='crossing' and t.get('surface','asphalt')=='asphalt'
+    if foot and (west_surface or asphalt_crossing or t.get('_preserve_asphalt')):
         border=border.difference(driveways)
         p=p.difference(driveways)
     paint(border,(171,170,156))
@@ -165,36 +187,61 @@ for t,p,key in areas:
     if t.get('landuse') in ('grass','meadow') or t.get('leisure') in ('garden','park') or t.get('natural') in ('wood','scrub','grassland'):
         paint(p,(131,151,92));grass.append(p)
 # Red brick follows the full storefront up to the drop-off lane in the
-# 2025/26 panoramas. The short landing under the canopy is grey paving.
+# 2025/26 panoramas. The grey landing is emitted as geometry above this
+# paving so the filtered ground texture keeps a clean edge.
 south_mall=next(poly for _,poly,key in areas if key=='168301122')
 front_walk=box(-151,456.8,41,476.8).difference(south_mall).difference(unary_union(grass))
 paint(front_walk.difference(driveways),(163,112,96))
-paint(box(-57.65,456.8,-38.51,461.15).difference(south_mall),(169,167,158))
 # Crossings are emitted once, clipped to the actual carriageways, below.
 
 obstacles=[]
 supports=[]
+vehicle_spawns=VehicleSpawns()
 shadow=Image.new('L',ground.size);sd=ImageDraw.Draw(shadow)
 def shade(g,amount):
     for p in polys(g):
         sd.polygon([pix(*v) for v in p.exterior.coords],fill=amount)
 raised=[]
-def block(poly,height=None,*,step=True):
+fence_segments=[]
+def block(poly,height=None,*,step=True,climb=()):
+    if climb and (height is None or step):
+        raise ValueError('Climbable fences require a finite non-step solid')
+    ids=[]
     for p in polys(poly.intersection(collision_extent)):
         rings=[[list(v) for v in r.coords] for r in [p.exterior,*p.interiors]]
-        if height is None:obstacles.append(rings)
-        else:raised.append([rings,height] if step else [rings,height,False])
+        if height is None:
+            ids.append(len(obstacles))
+            obstacles.append(rings)
+        else:
+            ids.append(len(raised))
+            raised.append([rings,height] if step else [rings,height,False])
+            if climb:
+                climb_fences.register(fence_segments,len(raised)-1,p,height,climb)
+    return ids
 bridges = unary_union([p for _, t, _, p, _ in roads if t.get('bridge') not in (None, 'no')])
+district_features=outer_district.read_features(xml,local,boundary)
+connected_canal=outer_district.plaza_connected_water(district_features[0])
 shore_guards=[]
+surface_shore_guards=[]
+
+def block_water(wet):
+    first=len(obstacles)
+    block(wet)
+    for rings in obstacles[first:]:
+        sample=Polygon(rings[0],rings[1:]).representative_point()
+        if connected_canal.covers(sample):
+            shore_guards.append(rings[0])
+
+
 for t, p, key in areas:
     if t.get('natural') == 'water' and p.intersects(boundary):
         first=len(obstacles)
-        block(p.difference(bridges))
-        if key=='72064245':
-            shore_guards.extend(rings[0] for rings in obstacles[first:])
-        for pond in polys(p.intersection(scene).difference(bridges)):
-            m.slab(pond, .016, (72, 112, 113), 11)
-district_features=outer_district.read_features(xml,local,boundary)
+        block_water(p.difference(bridges))
+        if key == embankment.CANAL_WAY_ID:
+            surface_shore_guards.extend(rings[0] for rings in obstacles[first:])
+        else:
+            for pond in polys(p.intersection(scene).difference(bridges)):
+                m.slab(pond, .016, (72, 112, 113), 11)
 cherokova_passage=next((outer_district._corridor(line,width+.30)
                        for tags_,line,width,key_ in district_features[1]
                        if key_=='530405522' and tags_.get('tunnel')=='building_passage'),None)
@@ -244,12 +291,12 @@ for t,p,key in areas:
         continue
     elif (block_w_school509.build_facade(m,p,key,t,0,h)
           or block_w_grishchenko.build_facade(m,p,key,t,0,h)
-          or block_w_petergof55.build_facade(m,p,key,t,0,h)):
+          or block_w_petergof55.build_facade(m,p,key,t,0,h,block=block)):
         continue
     elif district_houses_west.build_facade(m,p,key,t,0,h,passage=passage,doors=residential_doors):
         continue
     elif canal_housing.build_walls(m,p,key,h):
-        pass
+        if key=='r2954300':kb_storefront.build(m,p,block)
     elif key in house_facades.ADDRESSES:
         if house_facades.building(m,p,h,key,passage=passage):
             continue
@@ -257,7 +304,9 @@ for t,p,key in areas:
         mat=13 if t.get('building')=='apartments' and h>5 else 2 if h>5 else 7
         if key in canal_housing.BLOCKS:mat=19
         if t.get('name') in ('Coffee SOS','Веломарка'):mat=15
-        m.walls(p,.02,h,color,mat)
+        # The east generator enclosure meets the ground at the service approach.
+        wall_base = 0. if key == '1002818262' else .02
+        m.walls(p,wall_base,h,color,mat)
     if (t.get('roof:shape')=='pyramidal' and not p.interiors
             and all(p.covers(LineString([p.centroid.coords[0],v])) for v in p.exterior.coords)):
         x0,z0,x1,z1=p.bounds
@@ -281,7 +330,7 @@ for t,p,key in areas:
         for porch in polys(p.buffer(-.55)):
             m.walls(porch,h+.32,h+.88,(151,156,153))
 
-supports.extend(south_front(m,mall_footprint,block,open_entry=True))
+supports.extend(south_front(m,mall_footprint,block,open_entry=True,open_drums=True))
 print('Mapped mall skylights, horizontal area m²:',round(plaza_roof.build(m,ways,mall_footprint,16.4),1))
 # Text sits on the roofline above the main entrance.
 font_directory=Path('C:/Windows/Fonts')
@@ -298,11 +347,12 @@ regular_font=font_directory/'arial.ttf'
 elevation_atlas=katernikov_materials.pack(canal_housing.add_to_signs(sign),
                           regular_font if regular_font.exists() else 'DejaVuSans.ttf',
                           font_path if font_path.exists() else 'DejaVuSans-Bold.ttf')
+kb_storefront.paint_signs(elevation_atlas)
 elevation_atlas.save(assets/'sign.png')
 house_facades.pack(assets/'cladding.jpg')
 with Image.open(Path(__file__).with_name('surfaces-base.jpg')) as surface_source:
-    import asphalt_scan
-    atlas=asphalt_scan.pack_into(surface_source.convert('RGB'))
+    import open_city_materials
+    atlas=open_city_materials.pack_into(surface_source.convert('RGB'))
     katernikov_odd.pack_into(atlas).save(assets/'surfaces.webp',lossless=True,method=4)
 def plaque(x,y,z,width,height,row):
     lo=row*.25+.004;hi=(row+1)*.25-.004
@@ -326,29 +376,8 @@ for xx in np.arange(-35.8,-30.7,.8):
     for zz in (466.8,467.55):m.box(xx,0,zz,.065,.78,.065,(157,163,158))
     m.box(xx,.76,467.175,.065,.065,.80,(180,183,172))
     block(box(xx-.065,466.76,xx+.065,467.59))
-def cycle_tube(a,b,width,color):
-    start=np.asarray(a);end=np.asarray(b);direction=end-start
-    direction=direction/max(.001,np.linalg.norm(direction))
-    side=np.cross(direction,[0.,1.,0.])
-    if np.linalg.norm(side)<.001:side=np.cross(direction,[1.,0.,0.])
-    side=side/np.linalg.norm(side)*width;other=np.cross(direction,side)
-    for i in range(5):
-        angle=i*math.tau/5;after=(i+1)*math.tau/5
-        v=side*math.cos(angle)+other*math.sin(angle);w=side*math.cos(after)+other*math.sin(after)
-        m.quad(start+v,start+w,end+w,end+v,color)
-def bicycle(x,z,paint):
-    wheels=[(x-.55,.35,z),(x+.55,.35,z)]
-    for xx,yy,zz in wheels:
-        for i in range(16):
-            a=i*math.tau/16;b=(i+1)*math.tau/16
-            def point(r,ang):return (xx+r*math.cos(ang),yy+r*math.sin(ang),zz)
-            m.quad(point(.35,a),point(.35,b),point(.298,b),point(.298,a),(40,44,44))
-            if i%2==0:cycle_tube((xx,yy,zz),point(.302,a),.006,(154,163,159))
-    crank=(x-.06,.31,z);seat=(x-.19,.82,z);head=(x+.34,.78,z)
-    for a,b in [(wheels[0],crank),(wheels[0],seat),(seat,crank),(seat,head),(crank,head),(head,wheels[1])]:cycle_tube(a,b,.025,paint)
-    m.box(x-.19,.82,z,.23,.065,.14,(49,48,45));cycle_tube(head,(x+.32,.94,z),.02,(127,134,132))
-    m.box(x+.32,.931,z,.045,.04,.38,(69,75,71))
-for j,(xx,zz) in enumerate([(-34.5,467.8),(-33.4,468.1),(-30.4,467.9)]):bicycle(xx,zz,[(68,99,108),(149,66,52),(114,126,75)][j])
+for j,(x,bike_paint) in enumerate([(-34.5,(68,99,108)),(-33.2,(149,66,52)),(-30.4,(114,126,75))]):
+    vehicle_spawns.bike(f'plaza-bike-rack:{j}',x,468.75,0,bike_paint)
 # Pale concrete hemispheres divide the drop-off lane from the red pedestrian square.
 for xx in np.arange(-86,-7,3.2):
     if abs(xx+48)<3.6:continue
@@ -389,14 +418,15 @@ def tree(x,z,size,unplantable=unary_union(
     if unplantable.contains(point):
         rng.random()  # Preserve the deterministic layout of subsequent site features.
         return
-    if distance<=42:
-        raised=.112 if -108<x<5 and 482<z<555 and any(p.contains(point) for p in grass) else 0.
-        urban_trees.place(m,x,z,size,rng.random()*math.tau,distance,raised)
-    else:
-        m.rings([(x,0,z,.12,.12),(x,size*.27,z,.085,.085)],(99,88,67),n=6)
-        foliage(x,z,size,size*.39)
+    segments=m.breakable('tree',block(point.buffer(.13,quad_segs=4)),x,z,.26,size)
+    with m.mark_breakable_mesh(segments):
+        if distance<=42:
+            raised=.112 if -108<x<5 and 482<z<555 and any(p.contains(point) for p in grass) else 0.
+            urban_trees.place(m,x,z,size,rng.random()*math.tau,distance,raised)
+        else:
+            m.rings([(x,0,z,.12,.12),(x,size*.27,z,.085,.085)],(99,88,67),n=6)
+            foliage(x,z,size,size*.39)
     canopies.draw(shadow,pix,x,z,size)
-    block(Point(x,z).buffer(.13,quad_segs=4))
 for e in xml.findall('node'):
     x,z=nodes[e.get('id')]
     if not scene.contains(Point(x,z)):continue
@@ -447,7 +477,8 @@ for x,z in [(-66.4,474),(-30.2,474),(-15.4,473),(27.6,474),(41.7,487.3),(46.7,49
         xx=x+math.cos(angle)*r;zz=z+math.sin(angle)*r;yy=.76+rng.uniform(0,.15)
         m.rings([(xx,yy,zz,.025,.026),(xx,yy+.035,zz,.060,.049),(xx,yy+.084,zz,.030,.026)],(232,227,191),n=5)
     block(Point(x,z).buffer(.68,quad_segs=5),.41)
-for x,z in [(-61,493),(-41,493),(-64,508),(-37,508),(-67,522),(-33,522),(-59.7,484.5),(-43,484.5)]:
+# Leave two open crossings between the mall forecourt and the parking lanes.
+for x,z in [(-64,508),(-37,508),(-67,522),(-33,522)]:
     m.rings([(x,0,z,.15,.15),(x,.50,z,.145,.145),(x,.61,z,.145,.145),(x,.67,z,.125,.125)],(81,88,88),n=10)
     m.rings([(x,.53,z,.149,.149),(x,.568,z,.149,.149)],(202,199,182),n=10)
     shade(Point(x+.17,z-.12).buffer(.18),57)
@@ -463,16 +494,17 @@ for t,p,key in areas:
             if not p.contains(stall) or road_surface.intersects(stall) or greens.intersects(stall):continue
             parking_stalls.append((x,z,p))
             if vehicle_rng.random()<.58:
-                name=parked_cars.park(m,x,z,vehicle_rng,block,shade,p,road_surface,greens,near_plaza.distance(Point(x,z))<38)
+                name=parked_cars.park(x,z,vehicle_rng,vehicle_spawns.car,f'central-bay:{key}:{x}:{z}',
+                                      p,road_surface,greens,near_plaza.distance(Point(x,z))<38)
                 if name:parked[name]=parked.get(name,0)+1
 print('Parked vehicles:',parked,flush=True)
 east_trib.decorate(m,areas,roads,block,shade,plaque)
 avenue.decorate(m,areas,roads,block,shade,plaque)
-supports.extend(north_walk.decorate(m,areas,roads,block,shade,plaque,paint=paint) or [])
+supports.extend(north_walk.decorate(m,areas,roads,block,shade,plaque,paint=paint,open_portals=True) or [])
 west_water.decorate(m,areas,roads,block,shade,plaque)
 south_parking.decorate(m,areas,roads,block,shade,plaque)
-forecourt.drainage(m,areas)
-southeast_corner.decorate(m,areas,roads,block,shade,plaque)
+plaza_south.drainage(m,areas)
+southeast_corner.decorate(m,areas,roads,block,shade,plaque,vehicle_spawns.bike)
 print('Geometric road paint:',road_markings.decorate(m,areas,roads,parking_stalls),flush=True)
 soft_shadow=Image.blend(shadow.filter(ImageFilter.GaussianBlur(3.1)),shadow,.64)
 base_rgb=np.asarray(ground,dtype=np.int16)
@@ -480,36 +512,80 @@ red,green,blue=base_rgb.transpose(2,0,1)
 # Keep surface identity independent of baked illumination. Alpha carries
 # the mipmapped material index in the existing ground texture fetch.
 surface=np.select([red-green>19,green-blue>27,red>153],[32,96,160],default=224).astype(np.uint8)
-ground=Image.composite(Image.new('RGB',ground.size,(37,51,64)),ground,soft_shadow.point(lambda v:min(255,round(v*1.54))))
+shadow_tint = Image.new('RGB',ground.size,(37,51,64))
+shadow_mask = soft_shadow.point(lambda v:min(255,round(v*1.54)))
+ground = Image.composite(shadow_tint,ground,shadow_mask)
 ground.putalpha(Image.fromarray(surface))
-ground.save(assets/'ground.webp',quality=92,method=4)
+ground_path = assets/'ground.webp'
+mapped_walk_surfaces = []
+for sidewalk in asphalt_sidewalks:
+    mapped_walk_surfaces.append((sidewalk, asphalt_walk_color, 224))
+if matisov_compacted_spur is not None:
+    spur = matisov_compacted_spur.difference(unary_union(matisov_paved_links))
+    mapped_walk_surfaces.append((spur, (166, 153, 123), 96))
+if not mapped_walk_surfaces:
+    ground.save(ground_path,quality=92,method=4)
+else:
+    # Preserve the decoded atlas outside the mapped paths.
+    original = BytesIO()
+    ground.save(original,format='WEBP',quality=92,method=4)
+    with Image.open(original) as decoded:
+        for shape, color, material in mapped_walk_surfaces:
+            pavement = Image.new('L',ground.size)
+            paint(shape.difference(driveways),255,target=pavement)
+            selected = Image.fromarray((np.asarray(pavement) > 0) & (surface == 160))
+            finish = Image.composite(shadow_tint,Image.new('RGB',ground.size,color),shadow_mask)
+            finish.putalpha(material)
+            decoded.paste(finish,(0,0),selected)
+        decoded.save(ground_path,lossless=True,method=6)
 m.drape=None
 district_map.render_full(assets,xml,local,boundary,district_features)
-canal=next(poly for _,poly,key in areas if key=='72064245')
+canal=unary_union([poly for _,poly,key in areas if key==embankment.CANAL_WAY_ID])
+for part in polys(canal):
+    m.slab(part,embankment.WATER_LEVEL,(72,112,113),11)
 embankment.terrain(m,scene,canal)
 district_extra_matisov.build(m, block)
 district_features=katernikov.garden(m,district_features,block,grass_mesh)
-katernikov_street.decorate(m,district_features,block)
+katernikov_street.decorate(m,district_features,block,vehicle_spawns.car)
 grass_mesh.write(assets/'grass.bin')
 interior=plaza_interior.build(m,mall_footprint)
-entry_steps,entry_lintels=entry_surfaces()
+entry_steps,entry_lintels=entry_surfaces(open_drums=True)
 interior['decks'].extend(entry_steps)
 interior['walls'].extend(entry_lintels)
+plaza_north_portals.append_surfaces(interior)
+interior['portals']=plaza_portals.metadata()
 shell,*holes=interior['region']
-block(collision_footprint(mall_footprint).difference(Polygon(shell,holes)))
+mall_shell=collision_footprint(mall_footprint).difference(Polygon(shell,holes))
+for portal in plaza_north_portals.ENTRANCES:
+    # The opening removes an unlimited-height solid. Restore the shell above each lintel.
+    for piece in polys(mall_shell.intersection(portal.aperture)):
+        rings=[list(r.coords) for r in (piece.exterior,*piece.interiors)]
+        interior['walls'].append([rings,portal.clear_height,plaza_interior.ROOF])
+block(mall_shell.difference(plaza_north_portals.openings()))
 print('Outer district:',outer_district.build(m,xml,local,scene,skyline,boundary,block,
-                                              features=district_features,facade=katernikov.build_facade),flush=True)
+                                              register_car=vehicle_spawns.car,features=district_features,block_water=block_water,
+                                              facade=katernikov.build_facade),flush=True)
 print('Outside the walking boundary:',outer_surroundings.build(m,xml,local,boundary,skyline,core=scene),flush=True)
 water_mask,decks=outer_district.water_mask(*district_features[:2],boundary)
-water=plaza_water.build(m,water_mask,decks,boundary)
-if shore_guards:
-    water['shoreGuards']=shore_guards
+water=plaza_water.build(m,water_mask,decks,boundary,connected_canal)
+water['shoreGuards']=shore_guards
+water['surfaceShoreGuards']=surface_shore_guards
 for support in supports:
     x0,z0,x1,z1,y=support
     support[4]=y+embankment.height((x0+x1)*.5,(z0+z1)*.5)
+vehicles=vehicle_spawns.finish(boundary,water_mask,*district_features,obstacles,raised,supports,mall_footprint)
 m.write(assets/'world.bin')
-district_light.bake(m,assets/'daylight.webp')
+skylights=[Polygon(ways[key][1]) for key in plaza_roof.SKYLIGHTS]
+bridge=valaam_bridge.find(*district_features[:2])
+if bridge is not None and not boundary.difference(scene).covers(bridge.footprint):
+    bridge=None
+district_light.bake(m,assets/'daylight.webp',gallery=(interior,skylights,boundary),bridge=bridge)
 if '--world-only' not in sys.argv:build_avatar(assets/'hero.bin')
-meta={'play':list(boundary.exterior.coords),'obstacles':obstacles,'raised':raised,'supports':supports,'spawn':[-53,518],'yaw':.115,'mall':list(mall_footprint.exterior.coords),'interior':interior,'water':water}
+fences=climb_fences.with_clear_approaches(fence_segments,boundary,water_mask.difference(decks),
+                                          obstacles,raised,supports,embankment.height)
+meta={'play':list(boundary.exterior.coords),'obstacles':obstacles,'raised':raised,'supports':supports,'spawn':[-53,518],'yaw':.115,'mall':list(mall_footprint.exterior.coords),'interior':interior,'water':water,
+      'climbFences':fences,'vehicles':vehicles,'breakables':m.breakable_metadata()}
+print('Climbable fence segments',len(fences),'of',len(fence_segments))
+print('Rideable district fleet',len(vehicles),'vehicles')
 (assets/'world.json').write_text(json.dumps(meta,separators=(',',':')),encoding='utf8')
 print('Play area',boundary.bounds,'square metres',boundary.area,'world triangles',sum(len(b)//72 for b in m.parts.values()),'batches',len(m.parts),'obstacles',len(obstacles))

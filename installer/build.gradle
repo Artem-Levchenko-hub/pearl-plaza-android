@@ -1,0 +1,32 @@
+plugins { id 'com.android.application' version '8.11.1' }
+
+def deliverySources = layout.buildDirectory.dir('generated/deliverySources')
+def installerResources = layout.buildDirectory.dir('generated/installerResources')
+def copyDeliverySources = tasks.register('copyDeliverySources', Sync) {
+    from(rootProject.file('app/src/main/java/ru/pearl/walk')) {
+        include 'AndroidRelease.java', 'UpdateInstallReceiver.java'
+    }
+    into(deliverySources.map { it.dir('ru/pearl/walk') })
+}
+def copyInstallerIcon = tasks.register('copyInstallerIcon', Sync) {
+    from(rootProject.file('app/src/main/res/drawable/icon.png'))
+    into(installerResources.map { it.dir('drawable') })
+}
+
+android {
+    namespace 'ru.pearl.walk.installer'
+    compileSdk 36
+    sourceSets.main.java.srcDir(deliverySources)
+    sourceSets.main.res.srcDir(installerResources)
+    defaultConfig {
+        applicationId 'ru.pearl.walk.installer'
+        minSdk 23
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+}
+
+tasks.named('preBuild').configure {
+    dependsOn(copyDeliverySources, copyInstallerIcon)
+}

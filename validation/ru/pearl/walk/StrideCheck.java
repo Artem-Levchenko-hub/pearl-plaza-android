@@ -10,7 +10,10 @@ public final class StrideCheck {
         World w=new World(new android.content.Context());
         for(java.util.ArrayList<World.Solid> cell:w.cells)cell.clear();
         for(float[] b:w.supports){b[0]=b[2]=10000;b[1]=b[3]=10000;b[4]=0;}
-        Runner r=new Runner(w);r.x=-50;r.z=510;r.y=w.floor(r.x,r.z);r.heading=0;return r;
+        return onLane(w);
+    }
+    private static Runner onLane(World world){
+        Runner r=new Runner(world);r.x=-50;r.z=510;r.y=world.floor(r.x,r.z);r.heading=0;return r;
     }
     private static void advance(Runner r,float dx,float dz,int hz,float seconds){
         for(int i=0;i<Math.round(seconds*hz);i++)r.step(dx,dz,1f/hz);
@@ -117,16 +120,57 @@ public final class StrideCheck {
         check(r.speed<.002f,"release must finish braking");
         return Math.abs(r.z-start);
     }
+    private static void reachReleasePhase(Runner runner,float input,int phase){
+        advance(runner,0,-input,120,3);
+        float cycle=(float)(2*Math.PI);
+        float target=((float)Math.floor(runner.phase/cycle)+1+phase/8f)*cycle;
+        for(int tick=0;tick<180&&runner.phase<target-.0001f;tick++){
+            float dt=Math.min(1f/120,(target-runner.phase)/(runner.cadence*cycle));
+            runner.step(0,-input,dt);
+        }
+    }
+
+    private static float forwardRunout(Runner runner,float dx,float dz){
+        float start=runner.z,flightChange=0;
+        for(int tick=0;tick<240&&runner.vz<-.02f;tick++){
+            float vx=runner.vx,vz=runner.vz;
+            boolean air=runner.strideAir;
+            runner.step(dx,dz,1f/120);
+            if(air&&runner.strideAir)
+                flightChange=Math.max(flightChange,(float)Math.hypot(runner.vx-vx,runner.vz-vz));
+        }
+        check(runner.vz>=-.02f,"Nearly released stick must arrest the old sprint");
+        check(flightChange<.00001f,"Nearly released stick must retain ballistic momentum in flight");
+        return start-runner.z;
+    }
+
+    private static void deadZoneBraking()throws Exception{
+        World world=open().world;
+        float worst=0;
+        // A stick at .046 has crossed the .045 dead zone by just one thousandth.
+        for(int phase=0;phase<8;phase++){
+            Runner released=onLane(world),opposed=onLane(world),lateral=onLane(world);
+            reachReleasePhase(released,1,phase);
+            reachReleasePhase(opposed,1,phase);
+            reachReleasePhase(lateral,1,phase);
+            float reference=forwardRunout(released,0,0);
+            float opposite=forwardRunout(opposed,0,.046f);
+            float side=forwardRunout(lateral,.046f,0);
+            float difference=Math.max(Math.abs(opposite-reference),Math.abs(side-reference));
+            check(difference<.025f,"Small input crossed the braking envelope at phase "+phase
+                    +": release "+reference+" m, opposite "+opposite+" m, lateral "+side+" m");
+            worst=Math.max(worst,difference);
+        }
+        System.out.printf(Locale.ROOT,"Near-dead-zone sprint braking across 8 phases: max runout difference %.1f mm%n",
+            worst*1000);
+    }
+
     private static void releasePhases(float input)throws Exception{
         float minimum=10,maximum=0,sum=0;
         StringBuilder distances=new StringBuilder();
         for(int release=0;release<8;release++){
-            Runner r=open();advance(r,0,-input,120,3);
-            float cycle=(float)(2*Math.PI),target=((float)Math.floor(r.phase/cycle)+1+release/8f)*cycle;
-            for(int tick=0;tick<180&&r.phase<target-.0001f;tick++){
-                float dt=Math.min(1f/120,(target-r.phase)/(r.cadence*cycle));
-                r.step(0,-input,dt);
-            }
+            Runner r=open();
+            reachReleasePhase(r,input,release);
             float distance=stop(r);
             minimum=Math.min(minimum,distance);maximum=Math.max(maximum,distance);sum+=distance;
             distances.append(String.format(Locale.ROOT,"%s%.3f",release==0?"":", ",distance));
@@ -147,6 +191,7 @@ public final class StrideCheck {
     public static void main(String[] args)throws Exception{
         captureContactTopology();
         releasePhases(.58f);releasePhases(1);
+        deadZoneBraking();
         float[][] walk=new float[3][],run=new float[3][];int index=0;
         for(int hz:new int[]{30,60,120}){walk[index]=gait(hz,.58f);run[index]=gait(hz,1);releaseAndBufferedRunJump(hz);index++;}
         rateAgreement(walk);rateAgreement(run);

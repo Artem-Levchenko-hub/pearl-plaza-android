@@ -180,7 +180,7 @@ public final class InteriorCheck {
     }
 
     private static void vehicles(World w) {
-        for (RideSystem.Kind kind : RideSystem.Kind.values()) {
+        for (RideSystem.Kind kind : new RideSystem.Kind[]{RideSystem.Kind.BICYCLE,RideSystem.Kind.SCOOTER,RideSystem.Kind.CAR}) {
             RideSystem rides = new RideSystem(w);
             RideSystem.Vehicle vehicle = rides.vehicles[kind.ordinal()];
             for (RideSystem.Vehicle other : rides.vehicles) {
@@ -189,13 +189,22 @@ public final class InteriorCheck {
             }
             Runner r = at(w,0,-7,0);
             require(rides.interact(r)&&rides.active==vehicle,"mount on street " + kind);
+            if(kind==RideSystem.Kind.BICYCLE){
+                for(int i=0;i<850&&vehicle.z<4;i++)rides.step(r,0,.45f,false,DT);
+                require(w.interiorAt(vehicle.x,vehicle.z)&&vehicle.z>=4,"bicycle enters the open ground-floor doorway");
+                for(int i=0;i<120;i++)rides.step(r,0,0,true,DT);
+                require(rides.interact(r)&&rides.active==null&&w.interiorAt(r.x,r.z),"bicycle dismount on F1");
+                require(rides.interact(r)&&rides.active==vehicle,"bicycle remount on F1");
+                continue;
+            }
             for (int i=0;i<600;i++) rides.step(r,0,1,false,DT);
             require(vehicle.z>-7&&Math.abs(vehicle.speed)<.001f&&!w.interiorAt(vehicle.x,vehicle.z),
                 "vehicle stops at entry " + kind);
             require(rides.interact(r)&&rides.active==null,"dismount at entry " + kind);
             require(rides.nearby(at(w,0,.35f,0))==null,"cannot mount from inside " + kind);
             float z=vehicle.z;
-            float[] save=rides.snapshot();
+            float[] save={-1,rides.vehicles[0].x,-7,(float)Math.PI,rides.vehicles[1].x,-7,(float)Math.PI,
+                    rides.vehicles[2].x,-7,(float)Math.PI};
             save[2+kind.ordinal()*3]=3;
             rides.restore(save,r);
             near(vehicle.z,z,.001f,"reject persisted vehicle indoors " + kind);

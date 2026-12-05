@@ -3,6 +3,7 @@ from pathlib import Path
 import math
 import numpy as np
 from PIL import Image, ImageDraw
+from shapely import get_parts
 from shapely.geometry import LineString, Point, Polygon, box
 
 
@@ -52,6 +53,8 @@ def paint_panel(index, samples):
     wall,accent,base,glass,sequence=FAMILIES[index]
     image=Image.new('RGB',(512,512));draw=ImageDraw.Draw(image)
     rng=np.random.default_rng(283+index)
+    # Keep a fixed pattern for each street family, within the same frame grid.
+    balcony_seed = {0: 3, 2: 8, 3: 12, 6: 0}.get(index)
     def tone(color,delta):
         return tuple(int(np.clip(c+delta,0,255)) for c in color)
     def pane(x,y,w,h,apron,state=None):
@@ -102,7 +105,8 @@ def paint_panel(index, samples):
                 continue
             if mode in 'gG':
                 margin=1 if mode=='G' or index==1 else 5
-                state = (row*7+bay*3)%17 if index == 6 and 1 <= row <= 4 else None
+                state = ((balcony_seed + row*7 + bay*3) % 17
+                         if balcony_seed is not None and 1 <= row <= 4 else None)
                 pane(x+margin,y+2,end-x-2*margin,59,True,state)
                 draw.rectangle((x,y+61,end-1,y+63),fill=tone(base,-17))
                 if row==0 and index in (0,2,3) and bay in (1,4):
@@ -131,7 +135,7 @@ def pack(target):
     atlas.save(target,quality=95,subsampling=0)
 
 
-def wall(m,a,b,lo,hi,tile,module,p=None,loggia_depth=None):
+def wall(m,a,b,lo,hi,tile,module,p=None,loggia_depth=None,*,base_at_grade=False):
     length=math.dist(a,b)
     if length<.04:return
     count=max(1,round(length/module))
@@ -188,6 +192,13 @@ def wall(m,a,b,lo,hi,tile,module,p=None,loggia_depth=None):
                     if row in (0,6):
                         y=y2 if row==0 else y1
                         m.quad(at(s,y,0),at(e,y,0),at(e,y,depth),at(s,y,depth),(147,155,154))
+            if base_at_grade and floor==0:
+                # Continue the first cladding row to grade once per atlas repeat.
+                seam=(upper+row*64+63.)/2048
+                ground=seam+(62./2048)*y1/(y2-y1)
+                a0,b0=j/count,(j+1)/count
+                m.quad(at(a0,0.,0.),at(b0,0.,0.),at(b0,y1,0.),at(a0,y1,0.),
+                       (250,250,248),34,[(u0,ground),(u1,ground),(u1,seam),(u0,seam)])
 
 
 def skin(m,p,lo,hi,tile,module,loggia_depth=None):
@@ -205,6 +216,7 @@ def height(p,key,default):
 
 
 WEST_LOWER = 3.20
+WEST_PASSAGE_LIGHT_DEPTHS = (1.75, 5.5)
 
 
 def covered_passage(footprint, key, ways):
@@ -221,29 +233,60 @@ def covered_passage(footprint, key, ways):
     return opening if opening.intersects(footprint) else None
 
 
+def _passage_light(boundary, ambient):
+    def shade(x, y, z):
+        # In this straight passage the nearest facade is at one of the two mouths.
+        depth = boundary.distance(Point(x, z))
+        daylight = np.interp(depth, (0., *WEST_PASSAGE_LIGHT_DEPTHS), (1., .38, 0.))
+        return ambient + (1. - ambient) * daylight
+
+    return shade
+
+
+def _passage_wall(m, edge, insets, light):
+    a, b = edge.coords
+    stations = {a, b}
+    for inset in insets:
+        stations.update(point.coords[0] for point in get_parts(edge.intersection(inset.boundary))
+                        if point.geom_type == 'Point')
+    stations = sorted(stations, key=lambda point: math.dist(a, point))
+    for left, right in zip(stations, stations[1:]):
+        m.quad((left[0],.52,left[1]),(right[0],.52,right[1]),
+               (right[0],WEST_LOWER,right[1]),(left[0],WEST_LOWER,left[1]),(174,170,158),
+               light_scale=light)
+
+
 def _west_ground_floor(m, p, tile, module, passage):
     lower = p if passage is None else p.difference(passage)
     parts = [lower] if lower.geom_type == 'Polygon' else lower.geoms
     street = p.boundary.buffer(.02)
+    if passage is not None:
+        # Lighting stops are artistic, with the actual passage outline kept intact.
+        near, deep = insets = [p.buffer(-depth, join_style=2) for depth in WEST_PASSAGE_LIGHT_DEPTHS]
+        wall_light = _passage_light(p.boundary, .72)
+        soffit_light = _passage_light(p.boundary, .64)
     for part in parts:
         if part.geom_type != 'Polygon' or part.area < .01:
             continue
-        m.walls(part,.02,.52,(121,117,109),20)
+        # Meet the ground where the terrain mesh ends at the footprint.
+        m.walls(part,-.01,.52,(121,117,109),20)
         for ring in (part.exterior, *part.interiors):
             for a,b in zip(ring.coords,list(ring.coords)[1:]):
                 edge = LineString([a,b])
-                if street.covers(edge):
+                if passage is None or street.covers(edge):
                     wall(m,a,b,.52,WEST_LOWER,tile,module,part)
                 else:
-                    m.quad((a[0],.52,a[1]),(b[0],.52,b[1]),
-                           (b[0],WEST_LOWER,b[1]),(a[0],WEST_LOWER,a[1]),(174,170,158))
+                    _passage_wall(m, edge, insets, wall_light)
     if passage is not None:
         opening = p.intersection(passage)
         floor_sections = [opening] if opening.geom_type == 'Polygon' else opening.geoms
         for floor in floor_sections:
             if floor.geom_type == 'Polygon' and floor.area >= .01:
                 m.slab(floor,0.,(172,170,159),38,lambda x,z:(2.,0.))
-                m.slab(floor,WEST_LOWER,(162,160,148))
+                for band in (p.difference(near), near.difference(deep), deep):
+                    for soffit in get_parts(floor.intersection(band)):
+                        if soffit.geom_type == 'Polygon' and not soffit.is_empty:
+                            m.slab(soffit,WEST_LOWER,(162,160,148),light_scale=soffit_light)
 
 
 def building(m,p,h,key,*,passage=None):
@@ -275,13 +318,13 @@ def building(m,p,h,key,*,passage=None):
                 for a,b in zip(ring.coords,list(ring.coords)[1:]):
                     x,z=(a[0]+b[0])/2,(a[1]+b[1])/2
                     if levels==21 and x<=cx and z>=cz and abs(math.hypot(x-cx,z-cz)-rad)<.08:
-                        wall(m,a,b,.02,8*STOREYS,0,6.)
+                        wall(m,a,b,.02,8*STOREYS,0,6.,base_at_grade=True)
                         continue
                     if abs(a[0]-b[0])<.002 and any(abs(a[0]-edge)<.002 for edge in (181,239,323)):
                         neighbour={181:16,239:11,323:11}[round(a[0])]
                         if levels<=neighbour:continue
                         wall(m,a,b,neighbour*STOREYS+.60,cap,tile,module)
-                    else:wall(m,a,b,.02,cap,tile,module,part)
+                    else:wall(m,a,b,.02,cap,tile,module,part,base_at_grade=True)
             m.slab(part,cap,(145,146,137))
             m.walls(part,cap,cap+.22,(208,206,196))
     # The upper glazed corner faces the intersection. Horizontal spandrels and

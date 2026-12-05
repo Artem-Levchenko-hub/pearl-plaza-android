@@ -56,3 +56,28 @@ https://creativecommons.org/licenses/by-sa/4.0/
 https://commons.wikimedia.org/wiki/File:Katernikov_Street_SPB_01.jpg
 https://creativecommons.org/licenses/by-sa/4.0/
 
+
+Городские PBR-покрытия: Concrete Pavers (Amal Kumar), Concrete Pavement 02 и Asphalt 07 (Charlotte Baglioni),
+Concrete Wall 004 (съёмка Charlotte Baglioni, обработка Dario Barresi) — Poly Haven, CC0 1.0.
+Использованы адаптированные цвет, Normal GL и высота. Карты упакованы в существующий surfaces.webp.
+https://polyhaven.com/a/concrete_pavers
+https://polyhaven.com/a/concrete_pavement_02
+https://polyhaven.com/a/asphalt_07
+https://polyhaven.com/a/concrete_wall_004
+https://polyhaven.com/license
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Модели прохожих адаптированы из Animated Men Pack и Animated Women Pack, Quaternius, CC0 1.0.
+https://quaternius.com/packs/animatedmen.html
+https://quaternius.com/packs/animatedwomen.html
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Тело собаки Марка, риг, движения и палитра — German Shepherd из Zombie Apocalypse Kit, Quaternius, CC0 1.0.
+Голова и снаряжение исходной модели сняты. Добавлен скульптурный человеческий портрет Марка, палитра адаптирована под окрас шерсти.
+https://quaternius.com/packs/zombieapocalypsekit.html
+https://creativecommons.org/publicdomain/zero/1.0/
+https://drive.google.com/file/d/1QovajqzAj7gFG8vCG4DmQ_vm7OP0cVLq/view
+Файл взят с зеркала Dog Park Rush. Дополнительная анимация зеркала Mark не используется.
+https://dogparkrush.com/credits
+https://dogparkrush.com/assets/zombie-kit/Characters_GermanShepherd.gltf
+SHA-256 файла зеркала: 542ab2a517ca2a8e69162ff178b88ec5737a3472de0ce2520283ef35bbc725a6

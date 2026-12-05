@@ -12,6 +12,8 @@ import numpy as np
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
+import plaza_south_forecourt
+
 
 REGION = box(-160.0, 480.0, -65.0, 526.0)
 _GROUND = (-340.0, 170.0, 560.0, 480.0)
@@ -116,7 +118,9 @@ def _ramp_cheek(m, start, end, block, shade):
     # submitting a full hidden-bottom box for each long rail.
     nx, nz = -(bz - az) / length * .027, (bx - ax) / length * .027
     low, high = .905, .960
-    block(line.buffer(.028,cap_style=2),high,step=False)
+    half_width = .028
+    block(line.buffer(half_width,cap_style=2),high,step=False,
+          climb=((start,end,high,half_width),))
     m.quad((ax - nx, low, az - nz), (bx - nx, low, bz - nz),
            (bx - nx, high, bz - nz), (ax - nx, high, az - nz),
            (131, 144, 136))
@@ -215,6 +219,7 @@ def decorate(m, areas, roads, block, shade, plaque):
         _drain(m, x, z, along_x)
     _manhole(m, -105.54, 504.6)
 
+    forecourt_triangles = plaza_south_forecourt.decorate(m, areas, block)
     after = sum(len(part) // 72 for part in m.parts.values())
     return {'triangles': after - before, 'islands': island_count,
-            'ramp_cheeks': 2}
+            'ramp_cheeks': 2, 'forecourt_triangles': forecourt_triangles}

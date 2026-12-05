@@ -9,13 +9,16 @@ import math
 from shapely.geometry import GeometryCollection, LineString, Point, Polygon, box
 from shapely.ops import unary_union
 
+import katernikov_props
 import outer_parking
 import street_light
 import valaam_bridge
 
 CROSSING = '1185663429'
 STOP_NODE = '11013618876'
-APPROACHES = ('1185663427', '1185663428')
+SHELTER_STOP = '9796751567'
+EAST_APPROACH = '1185663427'
+APPROACHES = (EAST_APPROACH, '1185663428')
 DRIVEWAY_CROSSINGS = ('965943199', '965943204', '965943208')
 BUMPS = ('11013618877', '11013618878')
 EAST_SIDEWALK = '965943200'
@@ -213,6 +216,9 @@ def _ramp(m, start, end, stations, block):
             plan = (pt(start_s,0.,-start_w), pt(end_s,0.,-end_w),
                     pt(end_s,0.,end_w), pt(start_s,0.,start_w))
             block(Polygon([(x,z) for x,_,z in plan]), h+(k-h)*(u+j)*.5)
+    left = [pt(s, 0., -w)[::2] for s, _, w, _, _ in stations]
+    right = [pt(s, 0., w)[::2] for s, _, w, _, _ in reversed(stations)]
+    return Polygon(left + right)
 
 
 def dropped_approach(m, line, kerb, width, block):
@@ -228,7 +234,7 @@ def dropped_approach(m, line, kerb, width, block):
                 (taper,.112,half,(116,118,110),3.),
                 (length-taper,.112,half,(111,115,109),3.),
                 (length,.012,half,None,None))
-    _ramp(m, start, end, stations, block)
+    return _ramp(m, start, end, stations, block), half
 
 
 def _driveway_approach(m, line, width, block):
@@ -245,11 +251,28 @@ def _driveway_approach(m, line, width, block):
         _ramp(m, start, next_point, stations, block)
 
 
-def _platform(m, road_x, crossing_z, stop_z, sidewalk, block):
+def _boarding_strip(road_x, start, end, near, far, stations=()):
+    if not stations:
+        count = max(1, math.ceil((end - start) / 3.))
+        stations = [start + (end - start) * i / count for i in range(count + 1)]
+    return Polygon([(road_x(z) + near, z) for z in stations] +
+                   [(road_x(z) + far, z) for z in reversed(stations)])
+
+
+def _platform(m, road_x, crossing_z, stop_z, sidewalk, block, *, approach=None):
+    from outer_district import _components
+
     end_z = stop_z+21.78
-    start_z = crossing_z+1.26
-    plot = [(road_x(s)+offset,s) for s,offset in ((start_z,.150),(end_z,.150),(end_z,1.78),(start_z,1.78))]
-    footprint = Polygon(plot)
+    edge_origin = crossing_z+1.26
+    start_z = min(edge_origin, crossing_z+approach[1]) if approach is not None else edge_origin
+    stations = sorted({start_z, end_z, *(z for z in range(math.floor(start_z)+1, math.ceil(end_z), 2))})
+    edge = _boarding_strip(road_x, start_z, end_z, .150, .30, stations)
+    footprint = _boarding_strip(road_x, start_z, end_z, .150, 1.78, stations)
+    if approach is not None:
+        # Join the existing raised areas along the asphalt taper. Keep the
+        # full curb opening and cut the brick top at the shared outline.
+        footprint = footprint.difference(approach[0])
+        edge = edge.intersection(footprint)
     if sidewalk is not None:
         tie = end_z-2.0
         along = sidewalk.project(Point(road_x(tie), tie))
@@ -263,14 +286,16 @@ def _platform(m, road_x, crossing_z, stop_z, sidewalk, block):
             _ramp(m, (ramp_x,tie), (walk_x,tie),
                   ((0., PLATFORM_HEIGHT,.69,(161,116,100),0.),(1.12,.009,.69,None,None)), block)
 
-    brick = ((157,112,96),(162,117,100),(151,108,93),(158,112,96))
-    for i, color in enumerate(brick):
-        begin = start_z+(end_z-start_z)*i/len(brick)
-        finish = start_z+(end_z-start_z)*(i+1)/len(brick)
-        tile = footprint.intersection(box(footprint.bounds[0]-1,begin,footprint.bounds[2]+1,finish))
-        m.slab(tile, PLATFORM_HEIGHT, color, GRAIN, lambda *_: (0.,0.))
-    m.walls(footprint, 0., PLATFORM_HEIGHT, (122,106,96))
-    block(footprint, PLATFORM_HEIGHT)
+    # Type 0 supplies the shared brick texture. Only the concrete edge has
+    # an independent joint pitch, in metres along the platform.
+    for part in _components(footprint.difference(edge), 'Polygon'):
+        m.slab(part, PLATFORM_HEIGHT, (158,113,96), GRAIN, lambda *_: (0.,0.))
+    for part in _components(edge, 'Polygon'):
+        m.slab(part, PLATFORM_HEIGHT, (158,156,143), 28,
+               lambda x,z: (.06 + (x - road_x(z) - .15) * 7., (z - edge_origin) * 1.05))
+    for part in _components(footprint, 'Polygon'):
+        m.walls(part, 0., PLATFORM_HEIGHT, (122,106,96))
+        block(part, PLATFORM_HEIGHT)
     return end_z
 
 
@@ -346,6 +371,12 @@ def _crossing_kerbs(m, roads, by_road, block):
         axis = LineString([(a[0] - dx, a[1] - dz), (b[0] + dx, b[1] + dz)])
         opening = LOWERED_HALF_WIDTH[key]
         low = _corridor(axis, opening * 2.)
+        if key != CROSSING:
+            # The main crossing already has its concrete lip in the approach.
+            for p in _components(kerb.intersection(low), 'Polygon'):
+                m.slab(p, LOWERED_HEIGHT, (167,166,153), GRAIN, lambda *_: (2.,0.))
+                m.walls(p, 0., LOWERED_HEIGHT, (132,135,127))
+                block(p, LOWERED_HEIGHT)
         edge = cut.boundary.buffer(.001)
         for p in _components(kerb.difference(low), 'Polygon'):
             join = p.intersection(edge)
@@ -414,10 +445,110 @@ def _yellow_zebra(m, crossing, street):
         _paint(m,band,(205+i%3*6,172+i%3*5,87+i%3*3))
 
 
-def decorate(m,features,block):
-    _, roads, points = features
+def _stop_marking(m, road_x, begin, pitch=1.87, depth=1.60):
+    points = [(road_x(begin)-.11,begin)]
+    for i in range(7):
+        z = begin + pitch*i
+        points.append((road_x(z)-(depth if i%2==0 else .12),z))
+    points.append((road_x(z)-.11,z))
+    paint = LineString(points).buffer(.052,cap_style='flat',join_style='mitre',mitre_limit=2.)
+    _paint(m, paint, (202,169,76))
+
+
+def prepare_stops(m, roads, points, block):
+    """Place the covered stop on its apron, with one downstream stop marker."""
+    from outer_district import _corridor
+
+    stop = next((pos for tags, pos, key in points if key == SHELTER_STOP and tags.get('shelter') == 'yes'), None)
+    if stop is None:
+        return points
+    x, z = stop
+    centre = x - .18
+    site = box(centre-.73, z-2.27, centre+.73, z+2.27)
+    if not katernikov_props.has_room(site, roads, points):
+        return points
+    street = unary_union([_corridor(line, width) for _, line, width, key in roads
+                          if key in KERB_SURVEYS[2][1]])
+    start, end = z-7.7, z+6.1
+    if not all(street.intersects(Point(x-11., s)) for s in (start, z, end)):
+        return points
+
+    def road_x(s):
+        section = street.intersection(LineString([(x-14.,s),(x+2.,s)]))
+        return section.bounds[2]
+
+    # The grey apron reaches the longitudinal sidewalk while all furniture
+    # stays between that sidewalk and the carriageway.
+    apron = _boarding_strip(road_x, start, end, .15, 6.55)
+    m.slab(apron, .043, (163,159,148), GRAIN, lambda *_: (2.,0.))
+    m.walls(apron, 0., .043, (134,132,122))
+    block(apron, .043)
+    katernikov_props.shelter(m, centre, z, block)
+    _stop_marking(m, road_x, start+.35, pitch=2.17, depth=1.74)
+    xx, zz = centre, z+3.10
+    waste = ('waste_basket','waste_disposal','recycling')
+    if katernikov_props.has_room(box(xx-.22,zz-.22,xx+.22,zz+.22), roads, points, waste):
+        katernikov_props.stone_bin(m, xx, zz, block)
+    return [({**tags, 'shelter':'no'}, (x,z-3.30), key) if key == SHELTER_STOP else (tags,pos,key)
+            for tags,pos,key in points]
+
+
+def _surveyed_props(m, roads, points, by_road, block):
+    waste = ('waste_basket','waste_disposal','recycling')
+    for way, x, z in (('782564089',617.6,373.2),('782564094',600.9,-260.75)):
+        if way in by_road and katernikov_props.has_room(box(x-.22,z-.22,x+.22,z+.22), roads, points, waste):
+            katernikov_props.stone_bin(m, x, z, block)
+    for way, x, z in (('965943204',620.05,136.0),('965943208',620.70,146.94)):
+        if way in by_road and katernikov_props.has_room(Point(x,z).buffer(.34), roads, points):
+            katernikov_props.planter(m, x, z, block)
+
+
+def _driveway_island_kerb(m, island, roads, block):
+    # Street and lawn edges of the two angled runs visible between the
+    # garage and courtyard driveways at No. 8. Kerb dimensions are estimates.
+    stations = (((619.01,145.11), (619.05,145.25)),
+                ((615.99,146.91), (616.23,146.94)),
+                ((618.88,149.87), (618.96,149.73)))
+    tops = ((166,165,159), (159,160,154), (163,162,156), (156,158,152))
+    face = (143,144,138)
+    joint = (130,132,126)
+
+    def lerp(a, b, t):
+        return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+
+    for (front_a, back_a), (front_b, back_b) in zip(stations, stations[1:]):
+        footprint = Polygon((front_a, front_b, back_b, back_a))
+        if not island.covers(footprint) or not katernikov_props.has_room(footprint, roads, ()):
+            continue
+
+        def section(t):
+            x, z = lerp(front_a, front_b, t)
+            bx, bz = lerp(back_a, back_b, t)
+            bevel_x, bevel_z = lerp((x, z), (bx, bz), .18)
+            return ((x,0.,z), (bx,0.,bz), (bx,KERB_HEIGHT,bz), (bevel_x,KERB_HEIGHT,bevel_z))
+
+        length = math.dist(front_a, front_b)
+        count = math.ceil(length / 1.20)
+        half_joint = .006 / length
+        for i in range(count):
+            a0, a1, a2, a3 = section(i / count + half_joint)
+            b0, b1, b2, b3 = section((i + 1) / count - half_joint)
+            m.quad(a0, b0, b3, a3, face)
+            m.quad(a3, b3, b2, a2, tops[i % len(tops)])
+            m.quad(b1, a1, a2, b2, face)
+            m.quad(a1, a0, a3, a2, joint)
+            m.quad(b0, b1, b2, b3, joint)
+        block(footprint, KERB_HEIGHT)
+
+
+def decorate(m,features,block,register_car):
+    areas, roads, points = features
     by_road = {key:(line,width) for _,line,width,key in roads}
     _crossing_kerbs(m, roads, by_road, block)
+    _surveyed_props(m, roads, points, by_road, block)
+    island = next((p for _, p, key in areas if key == '801376499'), None)
+    if island is not None:
+        _driveway_island_kerb(m, island, roads, block)
     if CROSSING not in by_road:
         return
     crossing, _ = by_road[CROSSING]
@@ -437,10 +568,13 @@ def decorate(m,features,block):
     def road_east(s):
         return edges(s)[1]
 
+    east_approach = None
     for key in APPROACHES:
         if key in by_road:
             line,width = by_road[key]
-            dropped_approach(m,line,crossing,width,block)
+            approach = dropped_approach(m,line,crossing,width,block)
+            if key == EAST_APPROACH:
+                east_approach = approach
     for key in DRIVEWAY_CROSSINGS:
         if key in by_road:
             _driveway_approach(m,*by_road[key],block)
@@ -455,21 +589,14 @@ def decorate(m,features,block):
     if STOP_NODE in by_point:
         bx,bz = by_point[STOP_NODE]
         sidewalk, _ = by_road.get(EAST_SIDEWALK,(None,None))
-        end_z = _platform(m,road_east,z,bz,sidewalk,block)
+        end_z = _platform(m,road_east,z,bz,sidewalk,block,approach=east_approach)
         _concrete_ball(m,east[0]+.43,z+1.61,PLATFORM_HEIGHT,(154,153,133),block)
         # The platform node locates the stop. On the 2026 view the timetable
         # pole stands a few metres farther along the same brick strip.
         timetable_z = bz+5.2
         timetable_x = road_east(timetable_z)+(bx-road_east(bz))
         _stop_signs(m,timetable_x,timetable_z,road_east,end_z,block)
-        begin = bz+9.65
-        corners = [(road_east(begin)-.11,begin)]
-        for i in range(7):
-            s = begin+i*1.87
-            corners.append((road_east(s)-(1.60 if i%2==0 else .12),s))
-        corners.append((road_east(s)-.11,s))
-        marking = LineString(corners).buffer(.052,cap_style='flat',join_style='mitre',mitre_limit=2.)
-        _paint(m,marking,(202,169,76))
+        _stop_marking(m, road_east, bz+9.65)
 
     for i,key in enumerate(BUMPS):
         if key not in by_point:
@@ -487,4 +614,4 @@ def decorate(m,features,block):
     for i,s in enumerate((88.8,95.5,102.3,109.2,116.8)):
         xx = edges(s)[0]+1.27
         bay = box(xx-1.22,s-3.05,xx+1.22,s+3.05)
-        outer_parking.place_car(m,bay,xx,s,0.,f'katernikov-kerb-{i}',GeometryCollection(),block,False)
+        outer_parking.place_car(bay,xx,s,0.,f'katernikov-kerb-{i}',GeometryCollection(),register_car,False)

@@ -22,12 +22,16 @@ from shapely.prepared import prep
 import numpy as np
 import mapbox_earcut
 import district_extra_matisov as pier
+from matisov_detail import concrete_riser
 
 WEST_TOP, WEST_FOOT = -81.915, -72.418
 EAST_FOOT, EAST_TOP = -25.747, -16.647
 LANDING, BOTTOM, RIM = 361.314, 350.752, 362.66
+CANAL_WAY_ID = '72064245'
 WATER_LEVEL = -3.84
+WEST_WALK_ID = '440700688'
 WALK_WIDTH = 2.10
+WALK_STONE = (184, 178, 161)
 COPING_WIDTH = .20
 
 # The mapped paths sit halfway up the banks. Coordinates use bake.local.
@@ -60,9 +64,7 @@ def height(x,z):
     return (stairs*(1.-blend)+(WATER_LEVEL+.05)*grass_bank*blend)*unit((z-158.)/12.)
 
 
-def drape(x,z,material):
-    if material==11 and -66<x<-32 and z<351:
-        return WATER_LEVEL-.016
+def drape(x,z,_material):
     return height(x,z)
 
 
@@ -87,6 +89,19 @@ def _triangles(poly):
         yield points[ids]
 
 
+def _stone_repeat_offset(first, last):
+    # Five mortar repeats match nine grain repeats in the GLES stone material.
+    # Subtract whole groups before mediump interpolation loses their fractions.
+    return 5. * round((first + last) / 10.)
+
+
+def promenade_uv(line, x, z, origin_z):
+    # Keep whole repeats of both the slab joints and the grain across tiles.
+    origin = 5. * math.floor(origin_z / (.72 * 5.))
+    center = line.interpolate(line.project(Point(x, z)))
+    return (z / .72 - origin, .5 + (x - center.x) / WALK_WIDTH)
+
+
 def _stone_band(mesh,a,b,lo,hi,color):
     # Keep stone UVs local to the strip for mediump precision on GLES 2.
     u0,u1 = [(z+.30*x)/1.22 for x,z in (a,b)]
@@ -109,10 +124,11 @@ def _shore_faces(mesh,edge,sample):
             if max(bank) < WATER_LEVEL+.17:
                 _stone_band(mesh,a,b,base,bank,(118,126,110))
                 continue
-            damp = tuple(min(y-.018,WATER_LEVEL+.105) for y in bank)
-            # Separate light concrete and the damp line on the existing face.
-            _stone_band(mesh,a,b,base,damp,(101,113,98))
-            _stone_band(mesh,a,b,damp,bank,(164,163,149))
+            damp = tuple(min(y - .018, WATER_LEVEL + .105) for y in bank)
+            underside = tuple(y - min(.065, (y - lower) * .30) for y, lower in zip(bank, damp))
+            _stone_band(mesh, a, b, base, damp, (101, 113, 98))
+            _stone_band(mesh, a, b, damp, underside, (157, 157, 145))
+            _stone_band(mesh, a, b, underside, bank, (187, 187, 177))
 
 
 def _reeds(mesh,canal):
@@ -153,16 +169,30 @@ def terrain(mesh,scene,canal):
     walkway = unary_union([line.buffer(WALK_WIDTH/2,cap_style='flat',join_style='mitre')
                            for line in walks])
     coping = canal.buffer(COPING_WIDTH,join_style='mitre').difference(cutouts)
+    walkway = walkway.difference(coping)
     paving = coping.union(walkway)
     paving_cut = prep(paving)
+    stair_join = prep(box(-56.61, pier.LANDING.bounds[1], -41.55, BOTTOM)
+                      .difference(cutouts).buffer(1.e-8))
+    west, east = pier.BACK_WEST, pier.BACK_EAST
 
     def uv(x,z):
         return ((x-scene.bounds[0])/560,(z-scene.bounds[1])/480)
 
     def ground(corners):
         footprint = Polygon([(x,z) for x,y,z in corners])
+        emit = mesh.quad if len(corners) == 4 else mesh.tri
+        if stair_join.covers(footprint):
+            # Continue the grey slabs across the dry strip below the last tread.
+            along = [x / 1.18 for x, _, _ in corners]
+            period = _stone_repeat_offset(min(along), max(along))
+            coords = []
+            for (x, _, z), u in zip(corners, along):
+                edge = west[1] + (east[1] - west[1]) * (x - west[0]) / (east[0] - west[0])
+                coords.append((u - period, .055 + .885 * (z - edge) / (BOTTOM - edge)))
+            emit(*corners, (181, 179, 174), 24, coords)
+            return
         if not paving_cut.intersects(footprint) or footprint.area < 1.e-8:
-            emit = mesh.quad if len(corners) == 4 else mesh.tri
             emit(*corners,(255,255,255),1,[uv(x,z) for x,y,z in corners])
             return
 
@@ -187,20 +217,16 @@ def terrain(mesh,scene,canal):
                 mesh.tri(*points,color,material,[coords(x,z) for x,z in face])
 
         s0 = 5.*math.floor((a[2]+.30*a[0])/(1.22*5.))
-        w0 = 5.*math.floor(a[2]/(.72*5.))
 
         def stone(x,z):
             return ((z+.30*x)/1.22-s0,shore.distance(Point(x,z))/COPING_WIDTH)
 
         def walk(x,z):
-            line = walks[0 if x < -49. else 1]
-            pos = Point(x,z)
-            center = line.interpolate(line.project(pos))
-            return (z/.72-w0,.5+(x-center.x)/WALK_WIDTH)
+            return promenade_uv(walks[0 if x < -49. else 1], x, z, a[2])
 
         draw(footprint.difference(paving),(255,255,255),1,uv)
         draw(footprint.intersection(coping),(154,154,141),24,stone)
-        draw(footprint.intersection(walkway),(184,178,161),24,walk)
+        draw(footprint.intersection(walkway),WALK_STONE,24,walk)
 
     def top(corners):
         mx=sum(p[0] for p in corners)*.25;mz=sum(p[2] for p in corners)*.25
@@ -208,13 +234,19 @@ def terrain(mesh,scene,canal):
         lateral=360.24<mz<RIM and (WEST_TOP<mx<WEST_FOOT or EAST_FOOT<mx<EAST_TOP)
         if central or lateral:
             run=(LANDING-BOTTOM)/15. if central else ((WEST_FOOT-WEST_TOP) if mx<WEST_FOOT else (EAST_TOP-EAST_FOOT))/17.
-            def coord(x,z):
-                along=x if central else z
+            centre=(mz-BOTTOM if central else WEST_FOOT-mx if mx<WEST_FOOT else mx-EAST_FOOT)/run
+            row=math.floor(centre)
+            stagger=(row%3)*.334
+            along_axis=0 if central else 2
+            u=[p[along_axis]/1.18+stagger for p in corners]
+            period=_stone_repeat_offset(min(u),max(u))
+
+            def coord(p,along):
+                x,_,z=p
                 towards=(z-BOTTOM if central else WEST_FOOT-x if mx<WEST_FOOT else x-EAST_FOOT)/run
-                centre=(mz-BOTTOM if central else WEST_FOOT-mx if mx<WEST_FOOT else mx-EAST_FOOT)/run
-                row=math.floor(centre)
-                return along/1.18+(row%3)*.334,towards-row
-            mesh.quad(*corners,(188,186,176),24,[coord(x,z) for x,y,z in corners])
+                return along-period,towards-row
+
+            mesh.quad(*corners,(188,186,176),24,[coord(p,along) for p,along in zip(corners,u)])
         else:
             ground(corners)
     def skirt(a,b,c,d):
@@ -239,15 +271,12 @@ def terrain(mesh,scene,canal):
                 axis=0 if abs(a[0]-b[0])>abs(a[2]-b[2]) else 2
                 row=round(max(hi0[1],hi1[1])/.13)
                 u0=hi0[axis]/1.18+(row%3)*.334;u1=hi1[axis]/1.18+(row%3)*.334
+                period = _stone_repeat_offset(u0, u1)
+                u0, u1 = u0-period, u1-period
                 lateral = (axis == 2 and min(a[2], b[2]) >= 360.24
                            and (WEST_TOP < a[0] <= WEST_FOOT or EAST_FOOT <= a[0] < EAST_TOP))
                 if lateral:
-                    def inset(low, high):
-                        return high[0], high[1] - min(.018, (high[1] - low[1]) * .25), high[2]
-                    upper0, upper1 = inset(low0, hi0), inset(low1, hi1)
-                    mesh.quad(low0, low1, upper1, upper0, (162, 160, 151), 23,
-                              [(u0, 0.), (u1, 0.), (u1, .85), (u0, .85)])
-                    mesh.quad(upper0, upper1, hi1, hi0, (123, 124, 119))
+                    concrete_riser(mesh, (low0, low1), (hi0, hi1), (u0, u1))
                 else:
                     mesh.quad(low0,low1,hi1,hi0,(147,146,139),23,[(u0,0.),(u1,0.),(u1,1.),(u0,1.)])
                 if axis==0 and -56.61<.5*(a[0]+b[0])<-41.55:

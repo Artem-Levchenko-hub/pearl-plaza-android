@@ -77,7 +77,9 @@ final class DistrictMap {
         canvas.restore();
     }
 
-    void drawRadar(Canvas canvas,float cx,float cy,float radius,float x,float z,float yaw,float heading,float[] boundary){
+    void drawRadar(Canvas canvas,float cx,float cy,float radius,float x,float z,float yaw,float heading,float[] boundary,
+                   TerritorySystem territories,BirthdayScenario.Stage objective,float markX,float markZ,
+                   NpcSystem.GuideView guide){
         paint.setStyle(Paint.Style.FILL);paint.setColor(0xd91c2628);canvas.drawCircle(cx,cy,radius+2.5f,paint);
         canvas.save();clip.rewind();clip.addCircle(cx,cy,radius,Path.Direction.CW);canvas.clipPath(clip);
         canvas.translate(cx,cy);float scale=radius/52;canvas.scale(scale,scale);
@@ -86,24 +88,83 @@ final class DistrictMap {
         // In the district interior the mask and both strokes are fully clipped.
         boolean border=World.near(boundary,x,z,(radius+4)/scale)||!World.inside(boundary,x,z);
         drawGround(canvas,boundary,1.2f/scale,border);
+        drawTerritories(canvas,territories,3.7f,false);
+        drawBirthdayGoal(canvas,objective,3.8f,false,markX,markZ);
+        drawGuide(canvas,guide,4.3f,false);
         drawPlayer(canvas,x,z,heading,5.1f,0xfffff5cc);
         canvas.restore();
     }
 
-    View overview(Context context,float[] boundary,float x,float z,float heading){
-        return new Overview(context,boundary,x,z,heading);
+    View overview(Context context,float[] boundary,float x,float z,float heading,TerritorySystem territories,
+                  BirthdayScenario.Stage objective,float markX,float markZ,NpcSystem.GuideView guide){
+        return new Overview(context,boundary,x,z,heading,territories,objective,markX,markZ,guide);
+    }
+
+    private void drawGuide(Canvas canvas,NpcSystem.GuideView guide,float size,boolean names){
+        if(guide==null)return;
+        NpcNavigation.Destination target=guide.destination;
+        paint.setStyle(Paint.Style.FILL);paint.setColor(0xff123e46);
+        canvas.drawCircle(guide.markerX,guide.markerZ,size,paint);
+        paint.setColor(0xff9cf3ff);
+        canvas.drawCircle(guide.markerX,guide.markerZ,size*.69f,paint);
+        if(names){
+            paint.setTypeface(Typeface.DEFAULT_BOLD);paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(size*1.8f);
+            String label=guide.markerX!=target.x||guide.markerZ!=target.z?"Посадка":target.label;
+            canvas.drawText(label,guide.markerX,guide.markerZ-size*1.6f,paint);
+        }
+    }
+
+    private void drawBirthdayGoal(Canvas canvas,BirthdayScenario.Stage objective,float size,boolean label,float markX,float markZ){
+        if(!objective.hasMarker())return;
+        boolean tracking=objective.chasingMark()&&Float.isFinite(markX)&&Float.isFinite(markZ);
+        float x=tracking?markX:objective.x,z=tracking?markZ:objective.z;
+        paint.setStyle(Paint.Style.FILL);paint.setColor(0xff452f25);
+        canvas.drawCircle(x,z,size,paint);
+        paint.setColor(0xffffcd76);
+        canvas.drawCircle(x,z,size*.70f,paint);
+        if(label){
+            paint.setTypeface(Typeface.DEFAULT_BOLD);paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(size*1.8f);
+            canvas.drawText(objective.marker,x,z-size*1.55f,paint);
+        }
+    }
+
+    private void drawTerritories(Canvas canvas,TerritorySystem territories,float size,boolean names){
+        if(territories==null)return;
+        for(int i=0;i<TerritorySystem.count();i++){
+            TerritorySystem.Site site=TerritorySystem.site(i);
+            boolean owned=territories.stage(i)==TerritorySystem.Stage.CAPTURED;
+            paint.setStyle(Paint.Style.FILL);paint.setColor(0xfff3eee3);
+            canvas.drawCircle(site.x,site.z,size,paint);
+            paint.setColor(owned?TerritorySystem.CAPTURED_COLOR:site.color);
+            canvas.drawCircle(site.x,site.z,size*.73f,paint);
+            if(names){
+                String name=owned?TerritorySystem.CAPTURED_NAME:site.name;
+                paint.setTypeface(Typeface.DEFAULT_BOLD);paint.setTextAlign(Paint.Align.CENTER);paint.setTextSize(size*1.8f);
+                paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(size*.35f);paint.setColor(0xff273536);
+                canvas.drawText(name,site.x,site.z+size*2.9f,paint);
+                paint.setStyle(Paint.Style.FILL);paint.setColor(0xfffff5df);
+                canvas.drawText(name,site.x,site.z+size*2.9f,paint);
+            }
+        }
     }
 
     private final class Overview extends View {
         private final float[] boundary;
-        private final float x,z,heading,density;
+        private final TerritorySystem territories;
+        private final BirthdayScenario.Stage objective;
+        private final NpcSystem.GuideView guide;
+        private final float x,z,heading,density,markX,markZ;
         private final ScaleGestureDetector detector;
         private float centreX=originX+bitmap.getWidth()/2f,centreZ=originZ+bitmap.getHeight()/2f;
         private float zoom=1,fit,lastX,lastY;
 
-        Overview(Context context,float[] boundary,float x,float z,float heading){
+        Overview(Context context,float[] boundary,float x,float z,float heading,TerritorySystem territories,
+                 BirthdayScenario.Stage objective,float markX,float markZ,NpcSystem.GuideView guide){
             super(context);
             this.boundary=boundary;this.x=x;this.z=z;this.heading=heading;
+            this.territories=territories;this.objective=objective;
+            this.markX=markX;this.markZ=markZ;
+            this.guide=guide;
             density=getResources().getDisplayMetrics().density;
             setContentDescription("Карта района, текущее положение и направление обозначены стрелкой. Два пальца изменяют масштаб.");
             detector=new ScaleGestureDetector(context,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
@@ -151,6 +212,9 @@ final class DistrictMap {
             paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(2.3f*unit);paint.setColor(0xff283431);
             canvas.drawText("Плаза",-48,419,paint);
             paint.setStyle(Paint.Style.FILL);paint.setColor(0xfffff2ca);canvas.drawText("Плаза",-48,419,paint);
+            drawTerritories(canvas,territories,5.4f*unit,true);
+            drawBirthdayGoal(canvas,objective,5.4f*unit,true,markX,markZ);
+            drawGuide(canvas,guide,5.4f*unit,true);
             drawPlayer(canvas,x,z,heading,6.1f*unit,0xffa6edff);
             canvas.restore();
         }

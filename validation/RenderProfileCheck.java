@@ -100,6 +100,59 @@ public final class RenderProfileCheck {
         System.out.println("Fallbacks: low-RAM 960/30; SwiftShader/LLVMpipe/Softpipe 480/20 to 320/20 and back; Adreno/Mali retain hardware profile");
     }
 
+    private static void resolutionRetry(){
+        Run run=new Run(false,800,480);
+        check(run.profile.useSoftwareRenderer(),"Software capacity probe");
+        run.baseline();
+        run.windows(1,14);run.size(394,236);
+        run.windows(4,20);run.size(480,288);
+        run.windows(1,14);run.size(394,236);
+        run.windows(7,20);run.size(394,236);
+        run.windows(1,20);run.size(480,288);
+        run.windows(1,14);run.size(394,236);
+        run.windows(15,20);run.size(394,236);
+        run.windows(1,20);run.size(480,288);
+        run.windows(4,20);run.size(480,288);
+        run.windows(1,14);run.size(394,236);
+        run.windows(4,20);run.size(480,288);
+        check(run.profile.targetFps()==20,"Resolution retries must preserve cadence");
+        Run differentLoad=new Run(false,800,480);
+        differentLoad.profile.useSoftwareRenderer();
+        differentLoad.baseline();
+        differentLoad.windows(1,14);differentLoad.size(394,236);
+        differentLoad.windows(4,20);differentLoad.size(480,288);
+        differentLoad.windows(1,14);differentLoad.size(394,236);
+        differentLoad.windows(1,14);differentLoad.size(323,194);
+        differentLoad.windows(3,20);differentLoad.size(323,194);
+        differentLoad.windows(1,20);differentLoad.size(480,288);
+        System.out.println("Resolution recovery: 24s and 48s after failures; fresh size recovers in 12s");
+    }
+
+    private static void detailProfile(){
+        Run run=new Run(false,2640,1080);
+        check(run.profile.setDetailMode(true)&&run.profile.detailMode(),"Enable detail profile");
+        run.size(2080,851);
+        check(run.profile.targetFps()==30,"Detail target");
+        run.baseline();run.windows(1,30);
+        check(run.profile.measuredFps()==30,"Completed render count");
+        run.thermal(true,true);
+        run.size(1440,589);
+        check(run.profile.setDetailMode(false),"Switch to auto in severe thermal state");
+        check(run.profile.targetFps()==30,"Profile switch preserves thermal cap");
+        run.size(1440,589);
+        run.thermal(false,false);
+        run.windows(4,30);
+        check(run.profile.targetFps()==60,"Auto recovers after cooling");
+        Run software=new Run(false,800,480);
+        software.profile.useSoftwareRenderer();
+        software.profile.setDetailMode(true);
+        software.size(640,384);
+        software.baseline();software.windows(10,9);
+        software.size(320,192);
+        check(software.profile.targetFps()==20,"Software detail retains adaptive fallback");
+        System.out.println("Detail profile: 2080/30; severe cap preserved; software 640 adapts to 320");
+    }
+
     private static void cadence(int refresh,int fps){
         FrameClock clock=new FrameClock();clock.setRefreshRate(refresh);
         int requests=0,callbacks=0,last=-1;
@@ -121,7 +174,7 @@ public final class RenderProfileCheck {
 
     public static void main(String[] args){
         heat(2636,787,590);heat(2640,785,589);
-        overload();resizingAndModes();fallbacks();
+        overload();resizingAndModes();fallbacks();resolutionRetry();detailProfile();
         for(int hz:new int[]{60,120})for(int fps:new int[]{60,30,20})cadence(hz,fps);
         System.out.println("PASS RenderProfileCheck");
     }

@@ -1,10 +1,13 @@
 precision mediump float;
 varying mediump vec2 pos;
 uniform vec3 aim;
+uniform vec2 uLens;
 uniform sampler2D clouds;
 uniform vec4 uDayCycle; // night, twilight, horizontal sun direction (X, Z)
 void main(){
-    vec3 ray=normalize(vec3(pos.x*aim.z*.53171,pos.y*.53171,1.));
+    vec2 p=vec2(pos.x*aim.z,pos.y);
+    p=mat2(uLens.x,uLens.y,-uLens.y,uLens.x)*p;
+    vec3 ray=normalize(vec3(p,1.));
     float up=ray.y*cos(aim.y)-ray.z*sin(aim.y);
     float forward=ray.z*cos(aim.y)+ray.y*sin(aim.y);
     float azimuth=atan(ray.x,forward)+aim.x;

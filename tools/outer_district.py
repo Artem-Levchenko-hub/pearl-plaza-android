@@ -33,6 +33,9 @@ import west_guardhouse
 FOOTWAYS = frozenset(('footway', 'path', 'pedestrian', 'steps', 'cycleway', 'bridleway'))
 MAJOR = frozenset(('trunk', 'primary', 'secondary', 'tertiary', 'trunk_link', 'primary_link',
                    'secondary_link', 'tertiary_link'))
+NORTH_KATERNIKOV_SHELTER = '4185176350'
+GEROYEV_31_GROUND_PATHS = frozenset(('1583954422', '1583954423'))
+ZUBKOV_DECK = '800523610'
 _ROAD_WIDTH = {
     'service': 4.3, 'residential': 6.4, 'unclassified': 6., 'living_street': 4.8,
     'path': 1.65, 'cycleway': 2.6, 'footway': 2.1, 'pedestrian': 4.2, 'steps': 2.1,
@@ -189,6 +192,17 @@ def water_mask(areas, roads, boundary):
     return water, unary_union(decks).intersection(boundary)
 
 
+def plaza_connected_water(areas):
+    """Resolve the Plaza canal's adjoining OSM water polygons before scene clipping."""
+    waterways = [(p, key) for tags, p, key in areas if _is_water(tags)]
+    canal = unary_union([p for p, key in waterways if key == embankment.CANAL_WAY_ID])
+    if canal.is_empty:
+        return canal
+    water = unary_union([p for p, _ in waterways])
+    return unary_union([p for p in _components(water, 'Polygon')
+                        if p.intersection(canal).area > 0.])
+
+
 # Sort order is also the drawing priority. All coincident land surfaces are
 # resolved as planar differences during the bake, independent of camera depth.
 _GROUND = {
@@ -245,6 +259,10 @@ def _bank_height(x,z):
     return embankment.height(x,z) if 158. < z <= 170.001 else 0.
 
 
+_RELIEF_X = (-82., -81.915, -71., -59.115, -49., -38.747, -27., -16.647, -16.)
+_RELIEF_Z = (158., 160., 162., 166., 170.)
+
+
 def _tile_cells(area):
     # Keep ground triangles in their visibility cell. Narrow stations sample the
     # only graded seam, along the canal where it leaves the detailed plaza.
@@ -254,9 +272,9 @@ def _tile_cells(area):
             tile = box(x,z,x+80,z+80).intersection(area)
             if tile.area < .002:
                 continue
-            if x < -16 and x+80 > -82 and z < 170 and z+80 > 158:
-                xs=sorted({x,x+80,*[i for i in (-82.,-81.915,-71.,-59.115,-49.,-38.747,-27.,-16.647,-16.) if x<i<x+80]})
-                zs=sorted({z,z+80,*[j for j in (158.,162.,166.,170.) if z<j<z+80]})
+            if x < _RELIEF_X[-1] and x+80 > _RELIEF_X[0] and z < _RELIEF_Z[-1] and z+80 > _RELIEF_Z[0]:
+                xs=[x,*[i for i in _RELIEF_X if x<i<x+80],x+80]
+                zs=[z,*[j for j in _RELIEF_Z if z<j<z+80],z+80]
                 for a,b in zip(xs,xs[1:]):
                     for c,d in zip(zs,zs[1:]):
                         small=tile.intersection(box(a,c,b,d))
@@ -266,16 +284,46 @@ def _tile_cells(area):
                 yield tile
 
 
-def _terrain(m,areas,roads,outer,water,decks):
+def _promenade_sections(paving):
+    x0, z0, x1, z1 = paving.bounds
+    # Short UV ranges preserve the slab joints on mediump mobile shaders.
+    if z1 - z0 <= 7.2:
+        yield from _components(paving, 'Polygon')
+        return
+    for index in range(math.floor(z0 / 7.2), math.ceil(z1 / 7.2)):
+        section = box(x0, index * 7.2, x1, (index + 1) * 7.2)
+        yield from _components(paving.intersection(section), 'Polygon')
+
+
+def _terrain(m,areas,roads,outer,water,decks,*,bridge=None):
     layers = defaultdict(list)
+    unsealed_corridors = []
+    west_promenade = None
     for t,p,_ in areas:
         style = _area_style(t)
         if style:
             layers[style].append(p)
     footlines = [l for t,l,_,_ in roads if t['highway'] in FOOTWAYS]
     footindex = STRtree(footlines)
-    for t,l,w,_ in roads:
-        layers[_road_style(t)].append(_corridor(l,w))
+    for t,l,w,key in roads:
+        style = _road_style(t)
+        corridor = _corridor(l,w)
+        if key == embankment.WEST_WALK_ID and style == 'brick':
+            west_promenade = l, corridor, corridor.buffer(1.e-6)
+        if style == 'soil' and key in GEROYEV_31_GROUND_PATHS and t.get('surface') == 'ground':
+            unsealed_corridors.append(corridor)
+        if key == valaam_bridge.SOUTH_EAST_FOOTWAY and style == 'walk_asphalt' and bridge is not None:
+            corridor = corridor.union(bridge.south_east_landing(l,w))
+        elif key == '242538972' and style == 'walk_asphalt':
+            # Paving in the 2026 panorama reaches 59.8569580 N.
+            # The outer terrain clip already removes the bridge deck.
+            end_z = -440.96078
+            x0, _, x1, z1 = corridor.bounds
+            if z1 > end_z:
+                paving = corridor.intersection(box(x0, end_z, x1, z1))
+                layers['brick'].append(paving)
+                corridor = corridor.difference(paving)
+        layers[style].append(corridor)
         if t['highway'] not in MAJOR or t.get('sidewalk') in ('no','separate'):
             continue
         # Use surveyed paths when they exist. Supplement an arterial's unmapped
@@ -291,6 +339,8 @@ def _terrain(m,areas,roads,outer,water,decks):
     layers['deck'].append(decks)
     geoms = {k: unary_union(ps).intersection(outer) for k,ps in layers.items()}
     geoms['earth'] = outer
+    # Keep the existing terrain partition. The buffer covers roundoff at clipped path edges.
+    unsealed = unary_union(unsealed_corridors).buffer(1e-6)
     # Subtract surface layers inside each tile, keeping neither coincident
     # asphalt nor grass geometry underneath the water or pavement.
     dry = outer.difference(water.difference(decks))
@@ -302,14 +352,29 @@ def _terrain(m,areas,roads,outer,water,decks):
             if region is None or not left.intersects(region):
                 continue
             top = left if kind=='earth' else left.intersection(region)
-            for p in _components(top,'Polygon'):
+            for p in _components(top, 'Polygon'):
                 if p.area < .002:
                     continue
-                if near_seam:
-                    for face in _triangulate(p):
-                        m.tri(*[(x,_bank_height(x,z),z) for x,z in face],rgb,38,[(grain,0)]*3)
-                else:
-                    m.slab(p,0.,rgb,38,lambda x,z: (grain,0.))
+                pieces = (p,)
+                if kind == 'brick' and west_promenade is not None:
+                    line, corridor, coverage = west_promenade
+                    stone = p if coverage.covers(p) else p.intersection(corridor)
+                    if stone.area > .002:
+                        # Continue the same mapped promenade across the terrain boundary.
+                        for section in _promenade_sections(stone):
+                            origin_z = section.bounds[1]
+                            for face in _triangulate(section):
+                                points = [(x, _bank_height(x, z) if near_seam else 0., z) for x, z in face]
+                                uv = [embankment.promenade_uv(line, x, z, origin_z) for x, z in face]
+                                m.tri(*points, embankment.WALK_STONE, 24, uv)
+                        pieces = _components(p.difference(stone), 'Polygon')
+                for part in pieces:
+                    column = 1 if kind == 'soil' and unsealed.covers(part) else grain
+                    if near_seam:
+                        for face in _triangulate(part):
+                            m.tri(*[(x,_bank_height(x,z),z) for x,z in face],rgb,38,[(column,0)]*3)
+                    else:
+                        m.slab(part,0.,rgb,38,lambda x,z: (column,0.))
             if kind=='earth':
                 break
             left = left.difference(region)
@@ -354,6 +419,16 @@ def _bay(m,a,b,lo,hi,depth,color,mat):
         m.quad(*[(x,h,z) for x,z in (a,b,c,d)],(167,165,151))
 
 
+def _door_mesh(m, edge, door, *, margin=.84):
+    length = edge.length
+    mid = max(margin, min(length - margin, edge.project(door)))
+    side = lambda offset: edge.interpolate(mid + offset).coords[0]
+    _facade_quad(m, side(-.78), side(.78), .06, 2.24, (63, 76, 77), 0, .045)
+    _facade_quad(m, side(-.58), side(.58), .87, 2.04, (122, 150, 155), 0, .05)
+    if length > 2.5:
+        _bay(m, side(-1.02), side(1.02), 2.38, 2.56, .73, (128, 128, 115), 0)
+
+
 def _roof(m,p,eave,t,kind,palette):
     shape = t.get('roof:shape','flat')
     tint = _color(t.get('roof:colour'), (113,121,122) if shape=='mansard' else (141,148,145))
@@ -383,12 +458,12 @@ def _roof(m,p,eave,t,kind,palette):
                 m.slab(part,eave+1.7,(158,163,159))
 
 
-def _building_mesh(m,p,key,t,base,eave,doors,facade):
+def _building_mesh(m,p,key,t,base,eave,doors,facade,*,roads=(),block=None,passage=None):
     if west_guardhouse.build(m, p, key):
         return True
-    if (block_e_school547.build_facade(m,p,key,t,base,eave)
+    if (block_e_school547.build_facade(m,p,key,t,base,eave,passage=passage)
             or block_e_konovalova.build_facade(m,p,key,t,base,eave)
-            or block_n_clinic106.build_facade(m,p,key,t,base,eave)):
+            or block_n_clinic106.build_facade(m,p,key,t,base,eave,roads=roads,block=block)):
         return True
     if district_extra_east.build_facade(m,p,key,t,base,eave):
         return True
@@ -407,6 +482,24 @@ def _building_mesh(m,p,key,t,base,eave,doors,facade):
     if school:
         color=_mix(color,(200,179,145),.45)
     p=orient(p,sign=1)
+    if key == '871939409' and base <= .1:
+        # The mapped approach shares an untagged wall node at 4 k2.
+        approach = next((line for _, line, _, path in roads if path == '1572318465'), None)
+        if approach is not None:
+            ends = (Point(approach.coords[0]), Point(approach.coords[-1]))
+            threshold = next((end for end in ends if p.boundary.covers(end)), None)
+            if threshold is not None and all(door.distance(threshold) > .28 for door in doors):
+                doors = [*doors, threshold]
+    if key in ('594547873', '871939409') and base <= .1 and doors:
+        # Join the straight wall spans for entrance placement so each door is drawn once.
+        outline = p.simplify(.02, preserve_topology=True)
+        walls = [LineString((a, b)) for ring in (outline.exterior, *outline.interiors)
+                 for a, b in zip(ring.coords, list(ring.coords)[1:]) if math.dist(a, b) > 1.8]
+        for door in doors:
+            wall = min(walls, key=door.distance, default=None)
+            if wall is not None and wall.distance(door) <= .28:
+                _door_mesh(m, wall, door, margin=1.02 if wall.length > 2.5 else .84)
+        doors = ()
     tall=eave-base>7. and p.area>60
     for ring in (p.exterior,*p.interiors):
         for a,b in zip(ring.coords,list(ring.coords)[1:]):
@@ -420,7 +513,10 @@ def _building_mesh(m,p,key,t,base,eave,doors,facade):
                 plinth = .64 if key == district_extra_east.BACK_BLOCK else base
                 if plinth > base:
                     _facade_quad(m,a,b,base,plinth,district_extra_east.PLINTH)
-                _facade_quad(m,a,b,plinth,lower,_mix(color,(137,131,118),.40),7)
+                lower_color = _mix(color, (137,131,118), .40)
+                if not (district_extra_east.geroyev_30_ground_floor(m,key,a,b,plinth,lower,lower_color)
+                        or district_extra_east.geroyev_34_corner(m,p,key,a,b,plinth,lower,lower_color)):
+                    _facade_quad(m,a,b,plinth,lower,lower_color,7)
                 _facade_quad(m,a,b,lower,min(eave,lower+.23),_mix(color,(130,126,118),.34))
                 _facade_quad(m,a,b,lower+.23,eave,color,mat)
             else:
@@ -438,12 +534,7 @@ def _building_mesh(m,p,key,t,base,eave,doors,facade):
                 for door in doors:
                     if edge.distance(door)>.28:
                         continue
-                    mid=max(.84,min(length-.84,edge.project(door)))
-                    side=lambda off:edge.interpolate(mid+off).coords[0]
-                    _facade_quad(m,side(-.78),side(.78),.06,2.24,(63,76,77),0,.045)
-                    _facade_quad(m,side(-.58),side(.58),.87,2.04,(122,150,155),0,.05)
-                    if length>2.5:
-                        _bay(m,side(-1.02),side(1.02),2.38,2.56,.73,(128,128,115),0)
+                    _door_mesh(m, edge, door)
     _roof(m,p,eave,t,kind,color)
     return False
 
@@ -503,10 +594,10 @@ def _buildings(m, areas, roads, points, boundary, old_skyline, block, facade, st
                         if not block_e_school547.build_facade(m,lower,key,t,base,clearance,whole=piece):
                             _building_mesh(m,lower,key,t,base,clearance,doors,None)
                 if clearance < eave:
-                    stats['facades'] += bool(_building_mesh(m,piece,key,t,clearance,eave,[],callback))
+                    stats['facades'] += bool(_building_mesh(m,piece,key,t,clearance,eave,[],callback,passage=clear))
                 stats['passages'] += 1
             else:
-                stats['facades'] += bool(_building_mesh(m,piece,key,t,base,eave,doors,callback))
+                stats['facades'] += bool(_building_mesh(m,piece,key,t,base,eave,doors,callback,roads=roads,block=block))
 
     for i,(t,p,key) in enumerate(parents):
         # bake.py keeps whole roofs for its former skyline, rather than clipping
@@ -514,7 +605,9 @@ def _buildings(m, areas, roads, points, boundary, old_skyline, block, facade, st
         if p.intersects(old_skyline):
             continue
         if key == '594547881':
-            district_extra_east.build(m, block)
+            sidewalk = next((_corridor(line, width) for tags, line, width, way in roads
+                             if way == district_extra_east.SIDEWALK and tags.get('surface') == 'asphalt'), None)
+            district_extra_east.build(m, block, sidewalk)
         stats['buildings'] += 1
         owned = children[i]
         inherited = _building_height(t)[1]
@@ -562,35 +655,70 @@ def _buildings(m, areas, roads, points, boundary, old_skyline, block, facade, st
     return unary_union(footprints)
 
 
-def _water_height(x,z):
-    if -66. < x < -32. and 158. < z <= 170.001:
-        t = max(0.,min(1.,(z-158.)/12.))
-        return -.16 + (embankment.WATER_LEVEL+.16)*t
-    return -.16
+def _bank_segments(a, b):
+    # Subdivide mapped shore edges at the same grade changes as the land mesh.
+    grid = (_RELIEF_X, _RELIEF_Z)
+    if any(max(a[i], b[i]) < axis[0] or min(a[i], b[i]) > axis[-1] for i, axis in enumerate(grid)):
+        return [(a, b)]
+
+    stations = [a, b]
+    for i, axis in enumerate(grid):
+        other = 1 - i
+        span = b[i] - a[i]
+        if span == 0.:
+            continue
+        for station in axis:
+            t = (station - a[i]) / span
+            if 0. < t < 1.:
+                across = a[other] + (b[other] - a[other]) * t
+                if grid[other][0] <= across <= grid[other][-1]:
+                    stations.append((station, across) if i == 0 else (across, station))
+    stations.sort(key=lambda p: math.dist(a, p))
+    return zip(stations, stations[1:])
 
 
-def _waterfront(m,water,decks,outer,boundary,block,stats,named=None):
-    wet = water.intersection(outer)
-    block(wet.difference(decks))
+def _water_surfaces_and_banks(m, water, canal, extent, border, *, shore_trim=.03):
+    wet = water.intersection(extent)
+    if wet.is_empty:
+        return
     for tile in _tile_cells(wet):
         for p in _components(tile,'Polygon'):
             if p.area < .002:
                 continue
+            level = embankment.WATER_LEVEL if canal.covers(p.representative_point()) else -.16
             for tri in _triangulate(p):
-                m.tri(*[(x,_water_height(x,z),z) for x,z in tri],(72,112,113),11,
+                m.tri(*[(x,level,z) for x,z in tri],(72,112,113),11,
                       [(x,z) for x,z in tri])
-    # Only surveyed shores get a bank face: the district clipping edge is open.
-    shore = water.boundary.intersection(outer).difference(boundary.boundary.buffer(.03))
-    for line in _components(shore,'LineString'):
-        for a,b in zip(line.coords,list(line.coords)[1:]):
-            if math.dist(a,b) < .02:
-                continue
-            m.quad((a[0],_water_height(*a)-.28,a[1]),(b[0],_water_height(*b)-.28,b[1]),
-                   (b[0],_bank_height(*b)+.025,b[1]),(a[0],_bank_height(*a)+.025,a[1]),(118,126,113))
+    trim = border.buffer(shore_trim)
+    shores = [(part.boundary.intersection(extent).difference(trim), -.16)
+              for part in _components(water, 'Polygon') if not canal.covers(part.representative_point())]
+    clip_edges = border.buffer(1.e-7)
+    if not canal.is_empty:
+        # Clip the existing shore lines so they meet exactly at the scene and play edges.
+        shores.append((canal.boundary.intersection(extent), embankment.WATER_LEVEL))
+    for shore, level in shores:
+        for line in _components(shore, 'LineString'):
+            for start,end in zip(line.coords,list(line.coords)[1:]):
+                if math.dist(start,end) < .02:
+                    continue
+                # Partial OSM relations can close along the extraction edge.
+                if level == embankment.WATER_LEVEL and clip_edges.covers(LineString((start,end))):
+                    continue
+                for a,b in _bank_segments(start,end):
+                    if math.dist(a,b) < 1.e-7:
+                        continue
+                    m.quad((a[0],level-.28,a[1]),(b[0],level-.28,b[1]),
+                           (b[0],_bank_height(*b)+.025,b[1]),(a[0],_bank_height(*a)+.025,a[1]),(118,126,113))
+
+
+def _waterfront(m,water,decks,outer,boundary,canal,block,stats,named=None,*,zubkov=None):
+    _water_surfaces_and_banks(m, water, canal, outer, boundary.boundary)
     near_water = water.buffer(.6)
     generic = decks.difference(named.footprint) if named is not None else decks
+    zubkov_anchor = zubkov.representative_point() if zubkov is not None else None
     for p in _components(generic.intersection(outer),'Polygon'):
         m.walls(p,-.40,-.018,(129,137,130))
+        finish_rail = zubkov_anchor is not None and p.covers(zubkov_anchor)
         # Long edges carry a rail. Short edges remain open at the abutments.
         rect = list(p.minimum_rotated_rectangle.exterior.coords)
         segments = list(zip(rect,rect[1:]))
@@ -605,12 +733,16 @@ def _waterfront(m,water,decks,outer,boundary,block,stats,named=None):
                 for c,d in zip(rail.coords,list(rail.coords)[1:]):
                     _facade_quad(m,c,d,.84,.90,(91,111,109))
                     _facade_quad(m,c,d,.37,.41,(110,128,124))
-                for distance in np.arange(0.,rail.length+.01,2.8):
+                stations = np.arange(0., rail.length+.01, 2.8)
+                if finish_rail and rail.length - stations[-1] > .065:
+                    # Support the existing rail end beyond the final regularly spaced post.
+                    stations = np.append(stations, rail.length)
+                for distance in stations:
                     q = rail.interpolate(distance)
                     m.box(q.x,0,q.y,.065,.93,.065,(96,116,113))
                 block(rail.buffer(.075,quad_segs=1),.93,step=False)
         stats['bridges'] += 1
-    stats['water_m2'] = round(wet.area,1)
+    stats['water_m2'] = round(water.intersection(outer).area,1)
 
 
 def _paint_slab(m,shape,height=.026,color=(219,219,202)):
@@ -625,7 +757,10 @@ def _street_edges(m,roads,outer,water,decks,block,stats):
     drive = unary_union([_corridor(l,w) for _,l,w in motor]).intersection(outer)
     safe = outer.difference(water.difference(decks))
     crossings = [(t,l) for t,l,_,_ in roads if t.get('footway')=='crossing' or t.get('crossing:markings')=='zebra']
-    cross_clear = unary_union([_corridor(l,3.8) for _,l in crossings])
+    cut_width = 3.8
+    cross_clear = unary_union([_corridor(l,cut_width) for _,l in crossings])
+    short_dash_cut = next((_corridor(l,cut_width) for t,l,_,key in roads
+                           if key=='782564089' and t.get('footway')=='crossing'), Polygon())
     kerb_roads = unary_union([_corridor(l,w) for t,l,w in motor if t['highway'] in MAJOR or t['highway']=='residential'])
     # A continuous kerb follows the edge of the carriageway. Cut its return at
     # every joining driveway as well as at pedestrian crossings.
@@ -637,6 +772,7 @@ def _street_edges(m,roads,outer,water,decks,block,stats):
             m.walls(p,0,.105,(154,158,143))
             block(p,.105)
     seen = set()
+    dash_width = .16
     for t,l,w in motor:
         if w < 6.2 or t.get('lane_markings')=='no' or t['highway']=='service':
             continue
@@ -650,9 +786,13 @@ def _street_edges(m,roads,outer,water,decks,block,stats):
                     if a.distance(b)<.2:
                         continue
                     before=paint.count
-                    line_piece=LineString([a,b]).difference(cross_clear)
+                    dash = LineString((a,b))
+                    line_piece=dash.difference(cross_clear)
                     for piece in _components(line_piece,'LineString'):
-                        paint.line(piece.coords[0],piece.coords[-1],.16)
+                        # Keep the middle Katernikov crossing clear of the nearly square dash tail.
+                        if piece.length < 2*dash_width and dash.intersects(short_dash_cut):
+                            continue
+                        paint.line(piece.coords[0],piece.coords[-1],dash_width)
                     stats['lane_dashes'] += paint.count-before
     asphalt = drive.intersection(safe)
     for tags,path in crossings:
@@ -751,7 +891,7 @@ def _bench(m,x,z,angle,tags):
             _oriented_box(m,x+nx*.228,height+y,z+nz*.228,1.74,.097,.042,angle,color)
 
 
-def _bus_shelter(m,q,road,clear,block):
+def _bus_shelter(m,q,road,clear,block,*,sidewalk=None):
     """Place a mapped shelter behind the walkway, facing the carriageway."""
     s=road.project(q)
     a,b=road.interpolate(max(0.,s-1.2)),road.interpolate(min(road.length,s+1.2))
@@ -766,9 +906,17 @@ def _bus_shelter(m,q,road,clear,block):
         shape=box(along-width/2,depth-length/2,along+width/2,depth+length/2)
         return affinity.translate(affinity.rotate(shape,angle,origin=(0,0),use_radians=True),x,z)
 
-    for offset in (1.55,2.75,3.95):
+    canopy_width,canopy_depth=4.48,1.54
+    offsets=(1.55,2.75,3.95)
+    if sidewalk is not None:
+        # Find the far edge of the protected sidewalk across the canopy's span.
+        local=affinity.rotate(affinity.translate(sidewalk,-q.x,-q.y),-angle,origin=(0,0),use_radians=True)
+        span=local.intersection(box(-canopy_width/2,local.bounds[1],canopy_width/2,local.bounds[3]))
+        if not span.is_empty:
+            offsets+=(span.bounds[3]+canopy_depth/2+1e-6,)
+    for offset in offsets:
         x,z=q.x+nx*offset,q.y+nz*offset
-        site=footprint(0.,0.,4.48,1.54)
+        site=footprint(0.,0.,canopy_width,canopy_depth)
         if clear.covers(site):
             break
     else:
@@ -783,7 +931,7 @@ def _bus_shelter(m,q,road,clear,block):
         _oriented_box(m,x+dx*along+nx*depth,base+y,z+dz*along+nz*depth,w,height,d,angle,color)
 
     part(0.,.006,0.,4.40,.022,1.48,(162,165,151))
-    part(0.,roof,0.,4.48,.095,1.54,(151,162,155))
+    part(0.,roof,0.,canopy_width,.095,canopy_depth,(151,162,155))
     part(0.,roof,-.738,4.48,.064,.06,frame)
     for side in (-2.06,2.06):
         for depth in (-.59,.62):
@@ -813,17 +961,18 @@ def _bus_shelter(m,q,road,clear,block):
 
 def _tree(m,x,z,height,angle,block,shrub=False):
     y=_bank_height(x,z)
-    if not shrub:
-        m.rings([(x,y,z,.11,.11),(x,y+height*.27,z,.065,.065)],(117,113,88),n=5)
-        block(Point(x,z).buffer(.11,quad_segs=2))
+    piece=None if shrub else m.breakable('tree',block(Point(x,z).buffer(.11,quad_segs=2)),x,z,.22,height)
     base=y+.02
     width=height*(1.5 if shrub else .76)
     u0,u1=(.502,.998) if shrub else (.002,.498)
-    for i in range(3):
-        a=angle+i*math.pi/3
-        dx,dz=math.cos(a)*width*.5,math.sin(a)*width*.5
-        m.quad((x-dx,base,z-dz),(x+dx,base,z+dz),(x+dx,y+height,z+dz),(x-dx,y+height,z-dz),
-               (229,235,211),10,[(u0,.997),(u1,.997),(u1,.003),(u0,.003)])
+    with m.mark_breakable_mesh(piece):
+        if not shrub:
+            m.rings([(x,y,z,.11,.11),(x,y+height*.27,z,.065,.065)],(117,113,88),n=5)
+        for i in range(3):
+            a=angle+i*math.pi/3
+            dx,dz=math.cos(a)*width*.5,math.sin(a)*width*.5
+            m.quad((x-dx,base,z-dz),(x+dx,base,z+dz),(x+dx,y+height,z+dz),(x-dx,y+height,z-dz),
+                   (229,235,211),10,[(u0,.997),(u1,.997),(u1,.003),(u0,.003)])
 
 
 def _street_furniture(m,points,roads,outer,blocked,water,drive,sidewalks,block,stats):
@@ -834,9 +983,9 @@ def _street_furniture(m,points,roads,outer,blocked,water,drive,sidewalks,block,s
     street_index=STRtree(streets)
     blocked=blocked.buffer(.10)
     # Preserve the full walkable width and room for the runner around the edge.
-    clearance=[_corridor(l,w+1.40) for l,w in footways]
-    clearance.extend(Point(pos).buffer(1.,quad_segs=3) for t,pos,_ in points
-                     if t.get('natural')=='tree' or t.get('amenity')=='bench' or t.get('highway')=='street_lamp')
+    walk_clearance=[_corridor(l,w+1.40) for l,w in footways]
+    clearance=walk_clearance+[Point(pos).buffer(1.,quad_segs=3) for t,pos,_ in points
+                              if t.get('natural')=='tree' or t.get('amenity')=='bench' or t.get('highway')=='street_lamp']
     shelter_sites=outer.difference(unary_union([blocked,water,drive.buffer(.22),sidewalks.buffer(.7),*clearance]))
     no_shade=lambda *args:None
     import street_light
@@ -887,7 +1036,8 @@ def _street_furniture(m,points,roads,outer,blocked,water,drive,sidewalks,block,s
             stats['bus_stops']+=1
             if t.get('shelter')=='yes' and streets:
                 street=streets[int(street_index.nearest(q))]
-                site=_bus_shelter(m,q,street,shelter_sites,block)
+                sidewalk=walk_clearance[nearest] if key==NORTH_KATERNIKOV_SHELTER and nearest is not None else None
+                site=_bus_shelter(m,q,street,shelter_sites,block,sidewalk=sidewalk)
                 if site is not None:
                     shelters.append(site)
                     shelter_sites=shelter_sites.difference(site.buffer(.25))
@@ -971,7 +1121,7 @@ def _playgrounds(m,areas,outer,occupied,block,stats):
             stats['playgrounds']+=1
 
 
-def build(m,xml,local,core,old_skyline,boundary,block,*,facade=None,features=None):
+def build(m,xml,local,core,old_skyline,boundary,block,*,register_car=None,facade=None,features=None,block_water=None):
     """Append the full OSM district without rebaking the detailed central scene.
 
     Geometry remains in the renderer's normal spatial batches. The callback can
@@ -1002,8 +1152,11 @@ def build(m,xml,local,core,old_skyline,boundary,block,*,facade=None,features=Non
         stats['bridges']+=1
     else:
         bridge=None
-    terrain=_terrain(m,areas,roads,ground,water,decks)
-    _waterfront(m,water,decks,outer,boundary,block,stats,bridge)
+    terrain=_terrain(m,areas,roads,ground,water,decks,bridge=bridge)
+    register_wet = block if block_water is None else block_water
+    register_wet(water.intersection(outer).difference(decks))
+    zubkov = next((p for _,p,key in areas if key == ZUBKOV_DECK), None)
+    _waterfront(m,water,decks,outer,boundary,plaza_connected_water(areas),block,stats,bridge,zubkov=zubkov)
     drive=_street_edges(m,roads,street_ground,water,decks,block,stats)
     stats['tactile_pads']=_tactile_paving(m,points,roads,drive,ground.difference(water.difference(decks)))
     mapped,shelters=_street_furniture(m,points,roads,outer,all_buildings,water,drive,
@@ -1013,7 +1166,7 @@ def build(m,xml,local,core,old_skyline,boundary,block,*,facade=None,features=Non
     _planting(m,areas,outer,occupied,mapped,block,stats)
     _playgrounds(m,areas,outer,all_buildings.union(pavement),block,stats)
     import outer_parking
-    stats['parking']=outer_parking.build(m,areas,roads,points,outer,block)
+    stats['parking']=outer_parking.build(m,areas,roads,points,outer,register_car)
     stats.update(areas=len(areas),road_segments=len(roads),tagged_nodes=len(points),
                  terrain_m2=round(ground.difference(water.difference(decks)).area,1),
                  road_m=round(sum(l.intersection(boundary).length for t,l,_,_ in roads if t['highway'] not in FOOTWAYS),1),

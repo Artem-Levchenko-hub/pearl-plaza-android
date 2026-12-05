@@ -62,7 +62,7 @@ public final class ReelPath {
         if(args.length>0&&args[0].equals("--walk")){take(world,3,-49,518,265);return;}
         if(args.length>0&&args[0].equals("--run")){take(world,4,-49,518,160);return;}
         take(world,0,-49,518,475);
-        take(world,1,-61,502,180);
+        take(world,1,-64,517,180);
         take(world,2,-49,360.9f,280);
     }
 }

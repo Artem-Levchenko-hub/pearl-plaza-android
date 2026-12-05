@@ -92,6 +92,9 @@ public final class FrameClockCheck {
         check(Math.abs(FrameClock.simulationSeconds(last,next)-1f/60)<.000001,"Unexpected display delta");
         check(Math.abs(FrameClock.simulationSeconds(last,tick(4,60))-.05f)<.000001,"Lost coalesced frames");
         check(FrameClock.simulationSeconds(last,tick(120,60))==.10f,"Unbounded pause catch-up");
+        check(FrameClock.presentationSeconds(0L,tick(120,60))==0f,"A suspended cutscene must keep its position");
+        check(Math.abs(FrameClock.presentationSeconds(last,tick(21,60))-1f/3f)<.000001,
+                "A slow frame must not slow authored camera timing or sound");
         check(Math.abs(FrameClock.movementSeconds(.10f,60)-1f/30)<.000001,
                 "Recovery frame advanced the actor by more than two frame intervals");
         check(FrameClock.movementSeconds(.05f,20)==.05f,"Low-resolution fallback lost normal movement time");

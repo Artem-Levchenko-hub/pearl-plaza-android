@@ -143,17 +143,8 @@ def build(m,xml,local,boundary,old_skyline,*,core=None,margin=300.):
     ground=ring.difference(unary_union(masks).difference(unary_union(passage_floors)))
     district._terrain(m,areas,roads,ground,water,decks)
     wet=water.intersection(ring)
-    for tile in district._tile_cells(wet):
-        for p in district._components(tile,'Polygon'):
-            if p.area>.002:
-                m.slab(p,-.16,(72,112,113),11)
-    # Source bank edges continue across the play boundary. Neither clipping
-    # edge is turned into a wall or an artificial fence across a bridge.
-    shore=water.boundary.intersection(ring).difference(region.boundary.buffer(.04))
-    for line in district._components(shore,'LineString'):
-        for a,b in zip(line.coords,list(line.coords)[1:]):
-            if math.dist(a,b)>.02:
-                district._facade_quad(m,a,b,-.44,.025,(118,126,113))
+    canal=district.plaza_connected_water(areas)
+    district._water_surfaces_and_banks(m,water,canal,ring,region.boundary,shore_trim=.04)
     for p in district._components(decks.intersection(ring),'Polygon'):
         m.walls(p,-.40,-.018,(129,137,130))
     stats.update(road_segments=sum(l.intersects(ring) for _,l,_,_ in roads),

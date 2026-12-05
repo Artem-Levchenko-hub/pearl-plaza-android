@@ -1,4 +1,4 @@
-"""The taller street block of Zhemchuzhny Bereg at Prospekt Geroev 32.
+"""Street facades of Zhemchuzhny Bereg at Prospekt Geroev 30 and 32.
 
 Plan and stepped 10/11/12 storeys: © OpenStreetMap contributors, ODbL.
 https://www.openstreetmap.org/way/594547881
@@ -24,7 +24,7 @@ and parapet dimensions are estimates. The public sidewalk stays at grade.
 """
 import math
 
-from shapely.geometry import Polygon
+from shapely.geometry import Point, Polygon
 from shapely.geometry.polygon import orient
 
 from katernikov import Wall
@@ -32,6 +32,8 @@ from katernikov import Wall
 
 SECTIONS = {'594547881': 10, '864178456': 11, '864178457': 12}
 BACK_BLOCK = '594547875'
+SIDEWALK = '242538969'
+GEROYEV_30_LOW_WING = frozenset(('594547877', '860296465'))
 ENTRY = (346.69402, -486.82352)
 # Two OSM nodes at the ends of the northern wall of the twelve-storey part.
 FRONT = ((306.796605, -475.88795), (353.418, -488.667))
@@ -43,6 +45,53 @@ MULLION = (78, 82, 84)
 GLASS = (118, 144, 151)
 ROOF = (111, 116, 116)
 PITCH = 3.05
+
+
+def geroyev_30_ground_floor(mesh, key, a, b, low, high, color):
+    """Ground-floor glazing on the mapped street and courtyard faces of no. 30."""
+    if key not in GEROYEV_30_LOW_WING:
+        return False
+    length = math.dist(a, b)
+    # Select the two long runs as they cross the mapped building-part join.
+    if length < 20. or abs(b[1] - a[1]) <= .8 * length:
+        return False
+    wall = Wall(mesh, a, b)
+    # Material 7's existing bay grid supplies the opening positions and sizes.
+    pitch = 3.25
+    sill, head = max(low, .24 * PITCH), min(high, .81 * PITCH)
+    if head - sill < .003:
+        return False
+    wall.face(0., wall.length, low, sill, 0., color)
+    wall.face(0., wall.length, head, high, 0., color)
+    variant = round(a[0]) + 3 * round(a[1])
+    cursor = 0.
+    for bay in range(math.ceil(wall.length / pitch)):
+        left = pitch * (bay + .18)
+        right = min(wall.length, pitch * (bay + .77))
+        if right - left < .003:
+            break
+        wall.face(cursor, left, sill, head, 0., color)
+        wall.window(left, right, sill, head, .10, variant + 5 * bay, sill_overhang=0.)
+        cursor = right
+    wall.face(cursor, wall.length, sill, head, 0., color)
+    return True
+
+
+def geroyev_34_corner(mesh, outline, key, a, b, low, high, color):
+    """Keep the incomplete ground-floor pane out of the northwest corner."""
+    if key != '594547886' or b[1] != outline.bounds[1] or a[1]-b[1] <= abs(a[0]-b[0]):
+        return False
+    wall = Wall(mesh, a, b)
+    # Material 7 repeats the pane window between .18 and .77 of each bay.
+    pitch = 3.25
+    bays = wall.length / pitch
+    last = math.floor(bays)
+    if not .18 < bays-last < .77:
+        return False
+    start = pitch * (last + .18)
+    wall.face(0., start, low, high, 0., color, 7)
+    wall.face(start, wall.length, low, high, 0., color)
+    return True
 
 
 def _window_band(wall, left, right, lo, hi, color, floor_zero):
@@ -182,7 +231,7 @@ def build_facade(m, p, key, tags, base, eave):
     return True
 
 
-def build(m, obstacles):
+def build(m, obstacles, sidewalk=None):
     """Add the photographed short entrance approach; obstacles is bake.block."""
     wall = Wall(m,*FRONT)
     mid = (ENTRY[0]-wall.a[0])*wall.dx + (ENTRY[1]-wall.a[1])*wall.dz
@@ -194,12 +243,36 @@ def build(m, obstacles):
     # Two-toned interlocking paving lies between the door and existing
     # asphalt footway. Keep the original through route completely clear.
     paving = strip(-2.56,2.56,0,4.03,.024)
-    m.slab(paving,.024,(162,153,141),38,lambda x,z:(0.,0.))
+    border = (139, 139, 130)
+    riser = (119, 116, 109)
+    # The border and field share the same walked surface and support.
+    strips = (
+        (-2.56, 2.28, 0., 3.86, (162, 153, 141)),
+        (-2.56, 2.28, 3.86, 4.03, border),
+        (2.28, 2.56, 0., 4.03, border),
+    )
+    for left, right, back, front, tint in strips:
+        m.slab(strip(left,right,back,front,.024),.024,tint,38,lambda x,z:(0.,0.))
+    if sidewalk is not None:
+        # Close the narrow grass seam using the mapped edge of the footway.
+        seam = strip(-2.56, 2.56, 4.03, 4.13, .024)
+        infill = seam.difference(sidewalk)
+        joined = paving.union(infill)
+        if isinstance(infill, Polygon) and 0. < infill.area < seam.area and isinstance(joined, Polygon):
+            m.slab(infill, .024, border, 38, lambda x,z: (0.,0.))
+            # Close the exposed lip against the lower asphalt surface.
+            edge = list(orient(infill, sign=-1).exterior.coords)
+            for a, b in zip(edge, edge[1:]):
+                centre = Point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+                if sidewalk.distance(centre) < 1.e-7:
+                    trim = Wall(m, a, b)
+                    trim.face(0., trim.length, 0., .024, 0., riser)
+            paving = joined
     obstacles(paving,.024)
     # A short stair on the west half, beside the flush eastern doorway.
     # Use one polygon per terrace for both its visible top and walk support.
     for back,front,top in ((1.00,1.34,.17),(.66,1.00,.32),(0,.66,.47)):
         tread = strip(-2.26,-.13,back,front,top)
-        m.walls(tread,.024,top,(119,116,109))
+        m.walls(tread,.024,top,riser)
         m.slab(tread,top,(164,159,147),38,lambda x,z:(2.,0.))
         obstacles(tread,top)

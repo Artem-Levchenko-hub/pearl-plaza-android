@@ -23,6 +23,7 @@ Photographs informed the geometry and palette. The mesh uses project materials.
 from itertools import groupby
 import math
 
+from shapely import get_parts
 from shapely.geometry import LineString, Point, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
@@ -45,7 +46,9 @@ CAP = (177, 180, 172)
 ROOF = (112, 119, 116)
 FRAME = (121, 121, 113)
 WHITE = (255, 255, 255)
-ENTRY_GLAZING = 4
+ENTRY_GLASS = (119, 128, 130)
+ENTRY_FRAME = (77, 82, 83)
+ENTRY_GLAZING = 26
 WINDOW_GLAZING = 39
 WINDOW_SWATCHES = (0, 1, 4, 5, 6)
 GRANITE = 16
@@ -85,6 +88,30 @@ def _passage_wall(quad, left, right, length, top):
     quad(cursor, right, 2.66, 2.80, (162, 157, 142))
 
 
+def _entrance_glazing(quad, left, right, facing):
+    # Keep the existing aperture and the five-by-two division. The grey panes
+    # use the lower-reflection glazing already used elsewhere in the district.
+    bottom, top, recess = .12, 3.13, .16
+    aperture = (left, right, bottom, top)
+    half_frame = .029
+    transom = (bottom+top)/2
+    rails = [(bottom, bottom+half_frame), (transom-half_frame, transom+half_frame),
+             (top-half_frame, top)]
+    stiles = [(left, left+half_frame)]
+    for col in range(1, 5):
+        x = left+col*(right-left)/5
+        stiles.append((x-half_frame, x+half_frame))
+    stiles.append((right-half_frame, right))
+    for low, high in rails:
+        quad(left, right, low, high, ENTRY_FRAME, recess=recess, reveal_bounds=aperture)
+    for (_, low), (high, _) in zip(rails, rails[1:]):
+        for l, r in stiles:
+            quad(l, r, low, high, ENTRY_FRAME, recess=recess, reveal_bounds=aperture)
+        for (_, l), (r, _) in zip(stiles, stiles[1:]):
+            quad(l, r, low, high, ENTRY_GLASS, ENTRY_GLAZING, recess=recess,
+                 texture=(facing, 0., 0.), reveal_bounds=aperture)
+
+
 def _wall(mesh, a, b, low, high, bounds, east, courtyard, parent_edge, is_reveal):
     """Emit one oriented wall and replace its openings with inset panes."""
     length = math.dist(a, b)
@@ -102,7 +129,8 @@ def _wall(mesh, a, b, low, high, bounds, east, courtyard, parent_edge, is_reveal
         return (a[0] + ux*distance + uz*inset, y,
                 a[1] + uz*distance - ux*inset)
 
-    def quad(left, right, bottom, top, color, material=0, *, recess=0., texture=None):
+    def quad(left, right, bottom, top, color, material=0, *, recess=0., texture=None,
+             reveal_bounds=None):
         l, r = max(umin, left), min(umax, right)
         lo, hi = max(low, bottom), min(high, top)
         if r-l <= .00002 or hi-lo <= .00002:
@@ -118,7 +146,8 @@ def _wall(mesh, a, b, low, high, bounds, east, courtyard, parent_edge, is_reveal
         mesh.quad(*inset, color, material, uv)
         if recess:
             face = tuple(position(s, y, 0.) for s, y in corners)
-            limits = (lo == bottom, v in (left, right), hi == top, u in (left, right))
+            outer_l, outer_r, outer_low, outer_high = reveal_bounds or (left, right, bottom, top)
+            limits = (lo == outer_low, v in (outer_l, outer_r), hi == outer_high, u in (outer_l, outer_r))
             for i, visible in enumerate(limits):
                 if visible:
                     j = (i+1) % 4
@@ -163,8 +192,7 @@ def _wall(mesh, a, b, low, high, bounds, east, courtyard, parent_edge, is_reveal
                 quad(l, r, 0, .45, STONE, GRANITE)
                 quad(l, r, .45, 3.20, RUSSET, PANELS)
             quad(door_left, door_right, 0, .12, STONE, GRANITE)
-            quad(door_left, door_right, .12, 3.13, WHITE, ENTRY_GLAZING, recess=.16,
-                 texture=(0., 5*1.56, 2*1.82))
+            _entrance_glazing(quad, door_left, door_right, math.atan2(ux, -uz))
             quad(door_left, door_right, 3.13, 3.20, RUSSET, PANELS)
             band_top = 3.20
         else:
@@ -226,6 +254,12 @@ def _entrance_fascia(mesh, x, z0):
     mesh.quad((front, bottom, right), (front, top, right),
               (x, top, right), (x, bottom, right), SAND)
 
+    # Inset pilasters stay inside the existing building collision.
+    for z in (left + 1.37, right - 1.37):
+        mesh.box(x-.055, .121, z, .08, 3.015, .23, RUSSET)
+        mesh.box(x+.88, bottom-.073, z, .23, .084, .21, FRAME)
+        mesh.box(x+.88, bottom-.095, z, .18, .027, .165, (229, 220, 190))
+
     def face(l, r, lo, hi, color):
         mesh.quad((front, lo, r), (front, lo, l),
                   (front, hi, l), (front, hi, r), color)
@@ -280,7 +314,36 @@ def _roof(mesh, poly, east):
                  (center.x, TOWER_TOP, center.y), (126, 149, 155), 26, [reflection]*3)
 
 
-def build_facade(m, p, key, tags, base, eave, *, whole=None):
+def _passage_ceiling(mesh, footprint, height, passage):
+    color = (108, 106, 96)
+    exposed = footprint.intersection(passage) if passage is not None else None
+    if exposed is None or exposed.area == 0.:
+        mesh.slab(footprint, height, color)
+        return
+
+    # The modeled opening gets daylight at both ends. Keep the original
+    # ceiling and its facade joins at the mouths.
+    x0, z0, x1, z1 = exposed.bounds
+    span = x1-x0
+    stops = ((.07,1.), (.24,.89), (.44,.76), (.56,.76), (.76,.89), (.93,1.))
+    shaded = exposed.intersection(box(x0+span*stops[0][0], z0, x0+span*stops[-1][0], z1))
+    for solid in get_parts(footprint.difference(shaded)):
+        if solid.geom_type == 'Polygon':
+            mesh.slab(solid, height, color)
+
+    for (t0, light0), (t1, light1) in zip(stops, stops[1:]):
+        left, right = x0+span*t0, x0+span*t1
+
+        def fade(x, y, z):
+            return light0 + (light1-light0)*(x-left)/(right-left)
+
+        band = exposed.intersection(box(left, z0, right, z1))
+        for piece in get_parts(band):
+            if piece.geom_type == 'Polygon':
+                mesh.slab(piece, height, color, light_scale=fade)
+
+
+def build_facade(m, p, key, tags, base, eave, *, whole=None, passage=None):
     """Handle the shell and its clipped base via the existing passage hook."""
     if key != OSM_ID or p.is_empty or p.geom_type != 'Polygon':
         return False
@@ -314,7 +377,7 @@ def build_facade(m, p, key, tags, base, eave, *, whole=None):
         if base > .01:
             # This shared soffit closes the raised shell; the terrain owns
             # the passage floor and the courtyard stays open above it.
-            m.slab(poly, base, (108, 106, 96))
+            _passage_ceiling(m, poly, base, passage)
         _entrance_fascia(m, east, z0)
         _roof(m, poly, east)
     return True
