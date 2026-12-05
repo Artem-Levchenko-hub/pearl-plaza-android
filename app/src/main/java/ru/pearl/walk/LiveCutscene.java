@@ -50,7 +50,7 @@ final class LiveCutscene {
                 new Cue(2.61f, 3.58f, Speaker.PASSERBY, "Медсестра: С утра лежит."),
                 new Cue(3.65f, 6.33f, Speaker.SERYOGA, "Серёга: Возьми хлеб у Лизы. От запаха проснётся.")),
         BAKERY_LIZA("bakery_liza", 6.7f, true,
-                new Cue(.75f, 2.54f, Speaker.LIZA, "Лиза: Артём снова ебало топит?"),
+                new Cue(.75f, 2.54f, Speaker.LIZA, "Лиза: Что, Артём снова ебало топит?"),
                 new Cue(2.70f, 5.47f, Speaker.DENIS, "Денис: Да он уже в сиськи сопли напускал.")),
         ARTEM_WAKES("artem_wakes", 13.2f, true,
                 new Cue(0.6667f, 2.375f, Speaker.DENIS, "Денис: Артём, я хлеб принёс."),
@@ -342,6 +342,20 @@ final class LiveCutscene {
     String title() { return shot == Shot.OPENING && skipAge < 0f && time < 2.6f ? "Жемчужный переполох" : null; }
     String caption() { Cue cue = currentCue(); return cue == null ? null : cue.caption; }
     Speaker speaker() { Cue cue = currentCue(); return cue == null ? Speaker.NONE : cue.speaker; }
+
+    // RMS envelope of Liza's recording in 50 ms windows, placed at 718 ms in the mix.
+    private static final byte[] LIZA_JAW = {
+            0, 2, 67, 87, 90, 90, 81, 20, 2, 15, 50, 33, 22, 0, 22, 47, 28, 43, 28,
+            27, 25, 22, 90, 90, 75, 75, 19, 0, 53, 37, 3, 9, 6, 0, 0, 0, 0
+    };
+
+    float lizaJaw() {
+        if (shot != Shot.BAKERY_LIZA) return 0f;
+        float sample = (time - .718f) * 20f;
+        if (sample < 0f || sample >= LIZA_JAW.length - 1) return 0f;
+        int at = (int) sample;
+        return (LIZA_JAW[at] + (LIZA_JAW[at + 1] - LIZA_JAW[at]) * (sample - at)) * .01f;
+    }
     private Cue currentCue() {
         if (skipAge >= 0f) return null;
         float t = time;

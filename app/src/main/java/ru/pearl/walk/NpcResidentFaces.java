@@ -10,7 +10,8 @@ import java.util.zip.GZIPInputStream;
 /** Resident face meshes, packed offline with a shared material atlas. */
 final class NpcResidentFaces {
     static final String MESH = "resident-faces.npf", ATLAS = "resident-faces.webp";
-    static final int STRIDE = 20, COUNT = NpcSystem.MAX_HUMANS;
+    static final int STRIDE = 20;
+    static final int LIZA = NpcSystem.MAX_HUMANS, VLAD = LIZA + 1, COUNT = VLAD + 1;
     private static final int PACKED_STRIDE = 13, MAX_VERTICES = 12000, MAX_INDICES = 50000;
 
     final ByteBuffer vertices, indices;

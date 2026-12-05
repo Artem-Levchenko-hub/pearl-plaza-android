@@ -10,7 +10,7 @@ import java.util.zip.GZIPInputStream;
 /** Clothed resident meshes and their two strongest joint influences per vertex. */
 final class NpcResidentBodies {
     static final String MESH = "resident-bodies.npb", ATLAS = "resident-bodies.webp";
-    static final int STRIDE = 24, COUNT = NpcSystem.MAX_HUMANS;
+    static final int STRIDE = 24, COUNT = NpcResidentFaces.COUNT;
     private static final int PACKED_STRIDE = 16, MAX_VERTICES = 16000, MAX_INDICES = 45000;
 
     final ByteBuffer vertices, indices;

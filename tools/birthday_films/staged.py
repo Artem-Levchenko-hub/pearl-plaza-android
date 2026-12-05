@@ -212,7 +212,10 @@ def bakery_liza(t):
         props += (Prop('box', cash, (.089, .004, .045), '#c2c3a4', yaw=liza.yaw, shine=.08),)
     cam = camera(t, 6.7, shift(BAKERY, 3.97, 1.64, -2.65), shift(BAKERY, 3.52, 1.63, -1.98),
                  shift(BAKERY, .32, 1.30, .03), fov=49)
-    subtitle = line(t, (.75, ''), (2.54, 'Лиза\nАртём снова ебало топит?'),
+    close = smooth(t, .20, .74) * (1. - smooth(t, 2.53, 3.10))
+    cam = replace(cam, eye=mix(cam.eye, shift(BAKERY, 1.43, 1.53, -.50), close),
+                  target=mix(cam.target, shift(BAKERY, .09, 1.42, -.09), close))
+    subtitle = line(t, (.75, ''), (2.54, 'Лиза\nЧто, Артём снова ебало топит?'),
                     (2.70, ''), (5.47, 'Денис\nДа он уже в сиськи сопли напускал.'))
     return Frame(cam, (denis, liza), props, subtitle=subtitle, checklist=2)
 

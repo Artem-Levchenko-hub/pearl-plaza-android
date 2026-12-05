@@ -535,6 +535,7 @@ final class NpcRenderer {
         if (program == 0) return;
         int lightingZone = -1, glassCount = 0;
         NpcSystem.Actor dog = null;
+        NpcSystem.Actor vlad = scene.birthday.vladActor();
         for (int slot = 0; slot < NpcSystem.CAPACITY; slot++) {
             NpcSystem.Actor a = npcs.actorAt(slot);
             if (swims[slot] != null && (a == null || a.residentWater == null)) swims[slot] = null;
@@ -570,9 +571,13 @@ final class NpcRenderer {
             float dx = a.x - eyeX, dz = a.z - eyeZ;
             boolean resident = a.kind == NpcSystem.Kind.HUMAN && residentTexture != 0;
             float detailRange = resident ? RESIDENT_DETAIL_DISTANCE_SQUARED : FACE_DETAIL_DISTANCE_SQUARED;
-            int face = faceTexture != 0 && !grisha && !artem && a.kind != NpcSystem.Kind.TRAFFIC
-                    && dx * dx + dz * dz <= detailRange ? faceProfile(a, nurse) : -1;
-            boolean fittedBody = resident && face >= 0;
+            int face = -1;
+            if (faceTexture != 0) {
+                if (a == vlad) face = NpcResidentFaces.VLAD;
+                else if (!grisha && !artem && a.kind != NpcSystem.Kind.TRAFFIC && dx * dx + dz * dz <= detailRange)
+                    face = faceProfile(a, nurse);
+            }
+            boolean fittedBody = face >= 0 && residentTexture != 0 && (resident || a == vlad);
             boolean detailedPedestrian = pedestrian >= 0 && pedestrian < pedestrianCounts.length
                     && (spectator || dx * dx + dz * dz <= PEDESTRIAN_DETAIL_DISTANCE_SQUARED);
             Style[] styles = rival ? COURIERS : HUMANS;
@@ -802,6 +807,9 @@ final class NpcRenderer {
             case 3:
                 count = seryogaIndices;
                 break;
+            case BirthdayStageData.LIZA_MODEL:
+                face = NpcResidentFaces.LIZA;
+                break;
             case BirthdayStageData.VLAD_GUEST_MODEL:
                 face = SPECTATOR_FACES[VladCrowd.GUEST];
                 int pedestrian = VladCrowd.model(VladCrowd.GUEST);
@@ -816,7 +824,8 @@ final class NpcRenderer {
         }
         if (count == 0) return;
         float dx = storyPose[0] - eyeX, dz = storyPose[2] - eyeZ;
-        if (faceTexture == 0 || dx * dx + dz * dz > FACE_DETAIL_DISTANCE_SQUARED) face = -1;
+        boolean liza = model == BirthdayStageData.LIZA_MODEL;
+        if (faceTexture == 0 || !liza && dx * dx + dz * dz > FACE_DETAIL_DISTANCE_SQUARED) face = -1;
         int array = model == 3 ? seryogaVao[0] : vao[0];
         int[] handles = model == 3 ? seryogaBuffers : buffers;
         glUseProgram(program);
@@ -834,6 +843,7 @@ final class NpcRenderer {
         LiveCutscene live = scene.liveCutscene;
         boolean artemCloth = model == 2 && artemIndices > 0 && storyArtemMotion != null && live != null;
         boolean fisherman = model == 0 && live != null && live.shot == LiveCutscene.Shot.CANAL_FISHERMAN;
+        float lizaJaw = liza && live != null && face >= 0 ? live.lizaJaw() : 0f;
         try {
             if (artemCloth) {
                 if (artemMotionClip != live) {
@@ -844,14 +854,19 @@ final class NpcRenderer {
                 glUniform2f(artemClothUniform, storyArtemMotion.left, storyArtemMotion.right);
             }
             if (fisherman) glUniform2f(seryogaFaceUniform, 0f, -CanalFisherman.mouth(live.seconds()));
-            if (face >= 0) prepareResidentBody(face);
-            glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
+            if (lizaJaw > 0f) glUniform4f(socialPoseUniform, 0f, 0f, lizaJaw, faceMouth[face]);
+            if (liza && face >= 0 && residentTexture != 0) drawResidentBody(face, array, handles);
+            else {
+                if (face >= 0) prepareResidentBody(face);
+                glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, first * Short.BYTES);
+            }
             if (face >= 0) drawResidentFace(face, array, handles, bodyTexture);
             if (glasses != 0) drawStoryGlasses(first + count, glasses);
         } finally {
             if (face >= 0) glUniform1f(faceModeUniform, 0f);
             if (artemCloth) glUniform2f(artemClothUniform, 0f, 0f);
             if (fisherman) glUniform2f(seryogaFaceUniform, 0f, 0f);
+            if (lizaJaw > 0f) glUniform4f(socialPoseUniform, 0f, 0f, 0f, 0f);
             resetStoryPose();
             if (texture != 0) glBindTexture(GL_TEXTURE_2D, bodyTexture);
             unbindMesh(array);

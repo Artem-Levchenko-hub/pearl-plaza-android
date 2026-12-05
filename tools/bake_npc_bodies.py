@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bake_npc_faces import Atlas, CAST, read_obj, target, texture  # noqa: E402
+from bake_npc_faces import Atlas, CAST, LIZA, VLAD, fitted_human, read_obj, texture  # noqa: E402
 
 
 WARDROBE = (
@@ -30,7 +30,10 @@ WARDROBE = (
     ('female_elegantsuit01', 'shoes03'),
     ('male_casualsuit02', 'shoes01'),
     ('female_casualsuit01', 'shoes06'),
+    ('female_elegantsuit01', 'shoes03'),
+    ('male_elegantsuit01', 'shoes01'),
 )
+STORY_SUIT_COLORS = {LIZA: (66, 75, 90), VLAD: (49, 63, 84)}
 # Dye colors for the stock tee and sports fabric. More structured outfits keep their original prints.
 DYES = {
     0: (58, 82, 78), 2: (102, 63, 75), 4: (38, 104, 96), 5: (108, 86, 64),
@@ -140,7 +143,17 @@ def color_wardrobe(atlas, key, garment, dye):
         row = np.clip(np.rint((y + dy - rect[1]) / (rect[3] - rect[1]) * (image.height - 1)),
                       0, image.height - 1).astype(int)
         rgb += (rgb[row, col] - rgb) * coverage[..., None]
-    if dye is not None:
+    if dye is not None and 'elegantsuit' in garment:
+        lum = rgb @ np.array([.2126, .7152, .0722])
+        # Retain the suit's woven pattern. The white shirt and its collar keep their material.
+        if garment.startswith('female'):
+            cloth = np.ones_like(lum)
+            shade = .68 + .49 * np.sqrt(lum / 255.)
+        else:
+            cloth = 1. - smooth((lum - 132.) / 65.)
+            shade = np.clip(.43 + lum / 112., .55, 1.50)
+        rgb += (shade[..., None] * np.array(dye) - rgb) * cloth[..., None]
+    elif dye is not None:
         if garment == 'male_casualsuit06':
             shirt = smooth((.43-y) / .045)
             level = 219.
@@ -293,17 +306,6 @@ def normalized_source_weights(path, count):
     return names, weights / weights.sum(axis=1, keepdims=True)
 
 
-def morph(base, targets, profile):
-    _, shape, age, _, _, nose, chin, fullness = profile
-    result = base.copy()
-    target(targets, shape+'-young', 1-age, result)
-    if age:
-        target(targets, shape+'-old', age, result)
-    for name, amount in (('nose-scale-depth', nose), ('chin-width', chin), ('head-fat', fullness)):
-        target(targets, name + ('-incr' if amount > 0 else '-decr'), abs(amount), result)
-    return result
-
-
 def make_surface(name, points, chart, faces, weights, cap):
     used = sorted({v for f in faces for v,_ in f})
     remap = {v:i for i,v in enumerate(used)}
@@ -369,7 +371,7 @@ def main():
     atlas = Atlas()
     batches = []
     for i,(profile,(outfit,shoes)) in enumerate(zip(CAST, WARDROBE)):
-        human = morph(base, args.targets, profile)
+        human = fitted_human(base, args.targets, profile, i)
         foot, foot_weights = garments[shoes].fit(human, raw_weights)
         fit = BodyFit(human,joints,names,foot)
         hidden = set(garments[outfit].hidden) | set(garments[shoes].hidden)
@@ -389,9 +391,11 @@ def main():
         tuck_socks(posed_boots, clothes)
         for garment, code, size, cap, p, w in ((garments[outfit],FABRIC,(409,442),4250,clothes,clothes_weights),
                                              (garments[shoes],SHOE,(248,250),1200,posed_boots,boot_weights)):
-            dye = DYES.get(i) if code == FABRIC else None
+            dye = STORY_SUIT_COLORS.get(i, DYES.get(i)) if code == FABRIC else None
             key = ('cloth',garment.name,dye)
             if key not in atlas.tiles:
+                if code == FABRIC and i in STORY_SUIT_COLORS:
+                    size = (385, 418)
                 atlas.tile(key,garment.image,garment.uv,size)
                 color_wardrobe(atlas,key,garment.name,dye)
             pieces.append((make_surface(f'Resident {i+1:02} {garment.name}',p,garment.uv,garment.faces,w,cap),key,code))

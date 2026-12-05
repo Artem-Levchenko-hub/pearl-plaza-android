@@ -4,6 +4,8 @@
 
 Модель Silero CIS выпущена Silero Team под лицензией MIT. Акцентуатор RUAccent и его модели также выпущены под MIT. [Лицензия Silero CIS](https://github.com/snakers4/silero-models/blob/e382298387332f2bf461fe6eadfde99104611b0c/LICENSE_CIS) · [Описание голосов](https://github.com/snakers4/silero-models/blob/e382298387332f2bf461fe6eadfde99104611b0c/README.md#models-and-speakers) · [RUAccent](https://github.com/Den4ikAI/ruaccent) · [Модель RUAccent и лицензия](https://huggingface.co/ruaccent/accentuator/tree/b78ae5ea1e62beaf138bed1865cd8c3b0b5ca855)
 
+В `bakery_liza.m4a` записанный дубль Лизы начинается в 0,718 с. Ответ Дениса взят из прежней дорожки. При повторном синтезе сохраняйте этот микс и кривую движения губ в `LiveCutscene`.
+
 ## Повторная сборка дорожек
 
 Нужны Python 3.12, JDK 17, FFmpeg с AAC и локальная копия `org.json:json:20240303`. Команды запускаются из корня проекта. `voice_work` задаёт рабочий каталог для весов и метаданных.

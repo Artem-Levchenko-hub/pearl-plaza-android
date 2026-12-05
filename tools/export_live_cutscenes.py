@@ -31,7 +31,7 @@ from story_sites import EXTERIORS
 
 RATE = 24
 NATIVE_SHOTS = {'arrival', 'vlad_dance', 'vlad_again', 'grisha_call'}
-ACTOR_MODEL = {'grisha': 1, 'artem': 2, 'seryoga': 3, 'vlad_guest': 4}
+ACTOR_MODEL = {'grisha': 1, 'artem': 2, 'seryoga': 3, 'vlad_guest': 4, 'liza': 5}
 CAST_SLOT = {name: i + 1 for i, name in enumerate(sorted(CAST.keys() - {'vlad_guest'}))}
 CAST_SLOT['vlad_guest'] = max(CAST_SLOT.values()) + 1
 PROP_MATERIAL = {'shadow': 2, 'smoke': 3, 'ear': 4}

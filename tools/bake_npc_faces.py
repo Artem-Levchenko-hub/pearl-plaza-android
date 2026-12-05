@@ -30,6 +30,23 @@ CAST = (
     ('old_caucasian_male', 'caucasian-male', .56, 'short04', 'grey', .35, .53, -.18),
     ('old_caucasian_female', 'caucasian-female', .55, 'bob02', 'bluegreen', .25, -.19, .31),
 )
+LIZA, VLAD = len(CAST), len(CAST) + 1
+CAST += (
+    ('young_caucasian_female', 'caucasian-female', .03, 'ponytail01', 'bluegreen', -.18, -.38, -.14),
+    ('young_caucasian_male2', 'caucasian-male', .06, 'short02', 'grey', .07, .22, -.18),
+)
+# Fit the two portraits separately. The same morphs are used for the neck and hands.
+STORY_MORPHS = {
+    LIZA: (('head-oval', .25), ('forehead-temple-incr', .21), ('forehead-scale-vert-incr', .16),
+           ('chin-height-decr', .13), ('nose-scale-horiz-decr', .23), ('nose-point-width-decr', .20),
+           ('mouth-lowerlip-volume-incr', .25), ('mouth-upperlip-volume-incr', .10),
+           ('mouth-cupidsbow-incr', .24), ('mouth-scale-horiz-decr', .16),
+           ('eyebrows-angle-up', .15), ('eyebrows-trans-up', .08)),
+    VLAD: (('head-rectangular', .23), ('forehead-scale-vert-incr', .14), ('chin-jaw-drop-incr', .20),
+           ('chin-prominent-incr', .18), ('nose-scale-horiz-decr', .12), ('mouth-scale-horiz-incr', .23),
+           ('mouth-angles-up', .44), ('mouth-dimples-in', .13), ('eyebrows-trans-down', .12)),
+}
+HAIR_TINT = {LIZA: (.66, .59, .55), VLAD: (1.15, 1.10, .96)}
 SIDE_LEAD = {'bob02': 1, 'ponytail01': 1, 'long01': 1}
 ATLAS_SIZE = 2048
 PAD = 7
@@ -99,6 +116,27 @@ def target(folder, key, amount, body):
     body[data[:, 0].astype(int)] += data[:, 1:] * amount
 
 
+def fitted_human(base, targets, profile, index):
+    _, shape, age, _, _, nose, chin, fullness = profile
+    body = base.copy()
+    target(targets, shape + '-young', 1 - age, body)
+    if age:
+        target(targets, shape + '-old', age, body)
+    for morph, amount in (('nose-scale-depth', nose), ('chin-width', chin), ('head-fat', fullness)):
+        if amount:
+            target(targets, morph + ('-incr' if amount > 0 else '-decr'), abs(amount), body)
+    for morph, amount in STORY_MORPHS.get(index, ()):
+        target(targets, morph, amount, body)
+    for side in ('l', 'r'):
+        if index == LIZA:
+            target(targets, f'{side}-cheek-bones-incr', .22, body)
+            target(targets, f'{side}-eye-corner2-up', .11, body)
+        elif index == VLAD:
+            target(targets, f'{side}-eye-height2-decr', .15, body)
+            target(targets, f'{side}-ear-flap-incr', .08, body)
+    return body
+
+
 def texture(folder):
     material = next(folder.glob('*.mhmat'))
     image = next(line.split(maxsplit=1)[1].strip() for line in material.read_text().splitlines()
@@ -126,9 +164,13 @@ class Atlas:
         if key[0] == 'iris':
             pixels = ImageEnhance.Color(pixels).enhance(.50)
             pixels = ImageEnhance.Brightness(pixels).enhance(.92)
+        if key[0] == 'hair' and len(key) == 3:
+            rgba = np.array(pixels)
+            rgba[:, :, :3] = np.clip(rgba[:, :, :3] * key[2], 0, 255).astype(np.uint8)
+            pixels = Image.fromarray(rgba)
         if key[0] == 'brow':
             strands = pixels.getchannel('A')
-            pixels = Image.new('RGBA', pixels.size, (95, 73, 61) if key[2] else (63, 43, 34))
+            pixels = Image.new('RGBA', pixels.size, (*key[2], 255))
             pixels.putalpha(strands)
         if bump:
             lum = pixels.convert('L')
@@ -171,13 +213,8 @@ class Section:
 
 
 def bake_face(args, base, uv, joints, head, proxy, sphere, atlas, profile, index):
-    skin, shape, age, hair, iris, nose, chin, weight = profile
-    body = base.copy()
-    target(args.targets, shape + '-young', 1 - age, body)
-    if age:
-        target(args.targets, shape + '-old', age, body)
-    for morph, amount in (('nose-scale-depth', nose), ('chin-width', chin), ('head-fat', weight)):
-        target(args.targets, morph + ('-incr' if amount > 0 else '-decr'), abs(amount), body)
+    skin, _, _, hair, iris, _, _, _ = profile
+    body = fitted_human(base, args.targets, profile, index)
     neck = body[joints['joint-neck']].mean(axis=0)
     # Affix the neck to the existing mobile skeleton. Taper the original shoulder below the collar.
     def local(vertices):
@@ -225,12 +262,28 @@ def bake_face(args, base, uv, joints, head, proxy, sphere, atlas, profile, index
     if hair in SIDE_LEAD:
         # A small swept part distinguishes residents that share a licensed hairstyle.
         fitted[:, 0] += (.027 if index % 3 == 0 else -.016) * np.maximum(0, fitted[:, 1] - 7.3)
-    key = 'hair', hair
+    hair_pos = local(fitted)
+    if index == LIZA:
+        # Gather the hanging part of the ponytail at the back of her head.
+        tail = np.clip((hair_pos[:, 2] - .072) / .075, 0, 1)
+        low = np.clip((1.635 - hair_pos[:, 1]) / .16, 0, 1)
+        hair_pos[:, 1] += .12 * tail * low
+        hair_pos[:, 2] -= .037 * tail * low
+    elif index == VLAD:
+        # Short tapered sides with the front brushed upward and across.
+        front = np.clip((.025 - hair_pos[:, 2]) / .10, 0, 1)
+        crown = np.clip((hair_pos[:, 1] - 1.66) / .08, 0, 1)
+        temple = np.clip((np.abs(hair_pos[:, 0]) - .038) / .044, 0, 1)
+        hair_pos[:, 0] *= 1 - .072 * temple * (1 - crown)
+        hair_pos[:, 0] += .010 * front * crown
+        hair_pos[:, 1] += front * (.020 * (1 - crown) * (1 - temple) + .008 * crown)
+    key = ('hair', hair, HAIR_TINT[index]) if index in HAIR_TINT else ('hair', hair)
     atlas.tile(key, texture(path), [uvs[t] for f in faces for _, t in f], (310, 316))
-    sections.append(Section(local(fitted), uvs, faces, key, HAIR))
-    brows = 'eyebrow001' if index % 2 == 0 else 'eyebrow004'
+    sections.append(Section(hair_pos, uvs, faces, key, HAIR))
+    brows = 'eyebrow003' if index == LIZA else ('eyebrow001' if index % 2 == 0 else 'eyebrow004')
     path, uvs, faces = proxy[brows]
-    key = 'brow', brows, hair == 'bob02'
+    brow_color = (95, 73, 61) if hair == 'bob02' or index == VLAD else (63, 43, 34)
+    key = 'brow', brows, brow_color
     atlas.tile(key, texture(path), [uvs[t] for f in faces for _, t in f], (156, 105))
     sections.append(Section(local(follow(path / (brows + '.mhclo'), body)), uvs, faces, key, BROW))
     return sections, float(local(body[joints['joint-mouth']])[..., 1].mean()), skin_tone
@@ -284,7 +337,7 @@ def main():
         directory = args.pack / 'hair' / name
         _, chart, mesh = read_obj(directory / (name + '.obj'))
         proxies[name] = directory, chart, faces_of(mesh)
-    for name in ('eyebrow001', 'eyebrow004'):
+    for name in ('eyebrow001', 'eyebrow003', 'eyebrow004'):
         directory = args.pack / 'eyebrows' / name
         _, chart, mesh = read_obj(directory / (name + '.obj'))
         proxies[name] = directory, chart, faces_of(mesh)
